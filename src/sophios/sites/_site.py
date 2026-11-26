@@ -25,6 +25,7 @@ from ..ir.resolved import Requirement, ResolvedWorkflow, bind, tool_steps
 from ..lang.diagnostics import Diagnostic, Locator, Severity, SophiosError, report
 from ..lang.error_codes import SophiosErrorCode as Code
 from ..lang.names import WRITTEN_NAME
+from ..lang.values import FileKind, FileValue, Location
 from ..nextflow.lower import nextflow_names
 from ..nextflow.render import NEXTFLOW_CONFIG, NF_ENGINE_CONFIG
 from ..runtime import preflight
@@ -356,8 +357,10 @@ class _Site:
             value = view.values.get(name)
             listed, items = (True, value) if isinstance(value, list) else (False, [value])
             for item in items:
-                written = item.get('location', item.get('path', item.get('basename'))) if isinstance(item, dict) \
-                    and item.get('class') == 'Directory' else item
+                if isinstance(item, FileValue) and item.kind is FileKind.DIRECTORY:
+                    written = item.location.text if item.location is not None else dict(item.written).get('basename')
+                else:
+                    written = item
                 if not isinstance(written, str):
                     continue
                 if '://' in written or written.startswith('/'):
@@ -375,7 +378,7 @@ class _Site:
                                            'site nor a local run makes the output folders of a list: give the step '
                                            'one folder'))
                 elif target == Nextflow.target:
-                    made[name] = {'class': 'Directory', 'path': f'{run}/made/{written}'}
+                    made[name] = FileValue(FileKind.DIRECTORY, Location(f'{run}/made/{written}', uri=False))
         return made, problems
 
     def _inputs(self, values: Mapping[str, Any], relative_to: str | None,
@@ -398,8 +401,8 @@ class _Site:
                                        ".relative_to('/path/to/project'), or an absolute path"))
             else:
                 path = posixpath.normpath(posixpath.join(relative_to or '/', written))
-                asks.append((f'kind {_q(path)}', partial(self._input, name, value['class'], path)))
-                if outdir is not None and value['class'] == 'Directory' and _around(outdir, path):
+                asks.append((f'kind {_q(path)}', partial(self._input, name, value.kind.value, path)))
+                if outdir is not None and value.kind is FileKind.DIRECTORY and _around(outdir, path):
                     problems.append(_error(Code.DIRECTORY_NOT_WRITABLE, f'Sophios writes the outputs to {outdir} on '
                                            f"{host(self.url)}, which is inside {path}, the folder input '{name}' "
                                            'reads: name a folder beside it'))
