@@ -105,10 +105,10 @@ def test_generate_schemas_writes_the_schema_and_compiles_nothing(monkeypatch: py
         raise AssertionError('--generate_schemas reached discovery or compilation')
 
     for module, name in [(sophios.compiler, 'compile_source'), (sophios.plugins, 'get_tools_cwl'),
-                         (sophios.plugins, 'get_yml_paths'), (sophios.main.config, 'get_config')]:
+                         (sophios.plugins, 'get_yml_paths'), (sophios.main.config, 'load_config')]:
         monkeypatch.setattr(module, name, forbidden)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr('sys.argv', ['sophios', '--generate_schemas', '--homedir', str(tmp_path)])
+    monkeypatch.setattr('sys.argv', ['sophios', '--generate_schemas'])
     with pytest.raises(SystemExit) as caught:
         sophios.main._main(*sophios.cli.parser.parse_known_args())  # pylint: disable=protected-access
     assert caught.value.code == 0

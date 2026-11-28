@@ -27,7 +27,7 @@ from sophios.lang.spans import SourceSpan
 
 from .budgets import FAST, budget
 from .cases import case_dirs, match, printed
-from .helpers import run_cli
+from .helpers import ADAPTERS, run_cli, search_config
 from .hermetic import compile_hermetic, compile_hermetic_source, cwl_tree
 from .strategies import author_names, pinned
 from .synthetic_tools import clt, registered
@@ -318,14 +318,17 @@ def test_the_command_line_on_this_machine_does_what_its_scenario_states(
     machine it describes: what the command line exits with, the diagnostics it reports, what it prints, asks of the
     engine, pulls, fetches, writes, leaves alone and never makes. Nothing is pulled or started once a check has
     failed."""
+    search_config(tmp_path / 'sophios.toml', [ADAPTERS])
     for number, run in enumerate(expected['runs'], start=1):
         root = tmp_path / str(number)
         shutil.copytree(scenario, root, ignore=shutil.ignore_patterns('expected.yaml'))
         if run.get('posix_user') and (sys.platform == 'win32' or os.geteuid() == 0):
             continue   # file modes stop neither Windows nor root
         for path in root.rglob('*'):
-            if path.suffix in ('.wic', '.yml', '.json'):
-                path.write_text(path.read_text(encoding='utf-8').replace('{tmp_uri}', root.as_uri()), encoding='utf-8')
+            if path.suffix in ('.wic', '.yml', '.json', '.toml'):
+                text = path.read_text(encoding='utf-8').replace('{tmp_uri}', root.as_uri())
+                text = text.replace('{adapters}', ADAPTERS.as_posix())
+                path.write_text(text, encoding='utf-8')
         cwd = root / run.get('cwd', '')
         cwd.mkdir(exist_ok=True)
         if run.get('cwd'):

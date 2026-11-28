@@ -23,14 +23,14 @@ from sophios.cwl.io import write_artifacts_to_disk
 from sophios.nextflow.render import write_nextflow_artifacts
 
 from ..budgets import budget
-from ..helpers import REPO_ROOT
+from ..helpers import ADAPTERS
 from ..hermetic import cwl_tree
 from .testkit import assert_succeeded, compiled_case, execute_nextflow, lowered_case
 
 
 def _adapter(name: str) -> dict[str, Any]:
     """A tool of cwl_adapters; one with no base command has an empty one, which a case's tool otherwise defaults."""
-    document: dict[str, Any] = yaml.safe_load((REPO_ROOT / "cwl_adapters" / f"{name}.cwl").read_text("utf-8"))
+    document: dict[str, Any] = yaml.safe_load((ADAPTERS / f"{name}.cwl").read_text("utf-8"))
     return {"baseCommand": [], **document}
 
 

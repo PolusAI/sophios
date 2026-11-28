@@ -28,7 +28,7 @@ from sophios.ir.infer import InferencePolicy
 from sophios.ir.locations import absolute_paths
 from sophios.lang.values import read_value
 from sophios.ir.policy import RunPolicy
-from sophios.ir.realtime import ADAPTER, Declaration
+from sophios.ir.realtime import ADAPTER, Declaration, declaration_document
 from sophios.ir.resolve import RegistrySnapshot
 from sophios.ir.refusals import NotLowered
 from sophios.ir.resolved import ResolvedWorkflow, bind
@@ -176,6 +176,9 @@ def load_clt(clt_path: Path, tool_registry: Tools) -> tuple[Process, dict[str, A
         logger.info("%s does not exist, but %s was found in the provided tool registry.", clt_path, clt_path.stem)
         logger.info("Using file contents from %s", tool.run_path)
         return _loaded(tool)
+
+    if clt_path.stem == ADAPTER:
+        return load_clt_document(declaration_document(), run_path=Path(ADAPTER))
 
     logger.warning("Warning! %s does not exist, and", clt_path)
     logger.warning("%s was not found in the provided tool registry.", clt_path.stem)
@@ -404,8 +407,6 @@ def draw_workflow(
         "graph_inline_depth": inline_depth,
         "graph_label_edges": label_edges,
         "graph_label_stepname": label_stepname,
-        "graph_show_inputs": False,
-        "graph_show_outputs": False,
     }
     background = _DARK_BACKGROUND if dark else _LIGHT_BACKGROUND
     return drawing.draw(result, settings, result.graph.name, background=background)

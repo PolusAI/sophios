@@ -1,4 +1,3 @@
-from pathlib import Path
 import copy
 import sys
 from dataclasses import replace
@@ -66,11 +65,11 @@ async def compile_wf(request: Request) -> Json:
     # Build a list of CLTs
     # The default list
     tools_cwl: Tools = {}
-    global_config = sophios_config.get_config(None, Path.home())
-    tools_cwl = plugins.get_tools_cwl(global_config)
+    project_config = sophios_config.load_config()
+    tools_cwl = plugins.get_tools_cwl(project_config)
     settings = compiler.CompileSettings(replace(
         compiler.CompileSettings().inference,
-        renaming_conventions=tuple(sophios_config.renamings_of(global_config))))
+        renaming_conventions=tuple(sophios_config.renamings_of(project_config))))
 
     # ========= COMPILE WORKFLOW ================
     bundle = frontdoor.bundle_from_source(

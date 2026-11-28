@@ -285,11 +285,8 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
         cli.parser.error(f'{" ".join(unknown_args)} would go to the runner, which this command does not run. '
                          'Add --run_local or --generate_run_script, or remove them')
 
-    # `--yaml` is required unless one of the generate modes was asked for.
-    # Checked here rather than by argparse: the requirement is conditional on
-    # another flag, which argparse cannot express without reading `sys.argv`
-    # at import time — see the note in cli.py.
-    if not args.yaml and not (args.generate_config or args.generate_schemas or args.explain):
+    # `--yaml` is required unless one of the standalone modes was asked for.
+    if not args.yaml and not (args.generate_schemas or args.explain):
         cli.parser.error('the following arguments are required: --yaml')
 
     if args.explain:
@@ -298,14 +295,6 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
         print(f'Fix: {explanation.fix}')
         sys.exit(0)
 
-    if args.generate_config:
-        default_config_file = config.default_config_file(Path(args.homedir))
-        if default_config_file.exists():
-            print(f'Config already exists. To overwrite delete {default_config_file.parent} directory. Exiting')
-        else:
-            config.generate_config(Path(args.homedir))
-            print('Finished generating config. Exiting.')
-        sys.exit(0)
     if args.generate_schemas:
         schema_path = Path(args.basepath) / 'schemas' / 'wic.json'
         _write_schema(schema_path)
@@ -325,11 +314,11 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
             return
         print(f'--allow_raw_cwl: --target {args.target} does not take a plain CWL workflow as it is, so {args.yaml} '
               'is compiled as a Sophios document', file=sys.stderr)
-    global_config: Json = config.get_config(args.config_file, Path(args.homedir))
+    project_config: Json = config.load_config(Path(args.yaml))
 
-    tools_cwl = plugins.get_tools_cwl(global_config, args.validate_plugins, args.basepath)
+    tools_cwl = plugins.get_tools_cwl(project_config, args.validate_plugins, args.basepath)
     # pass around config object instead of reading from the disk!
-    yml_paths = plugins.get_yml_paths(global_config, args.basepath)
+    yml_paths = plugins.get_yml_paths(project_config, args.basepath)
 
     yaml_path, yaml_stem, bundle = _load_source_bundle(args, yml_paths, tools_cwl)
 
@@ -337,8 +326,8 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
     # Everything below this line takes values; no Namespace goes further.
     settings, graph_settings = cli.settings_from_args(args)
     settings = replace(settings, inference=replace(
-        settings.inference, format_rules=tuple(global_config.get('inference_rules', {}).items()),
-        renaming_conventions=tuple(config.renamings_of(global_config))))
+        settings.inference, format_rules=tuple(project_config.get('inference_rules', {}).items()),
+        renaming_conventions=tuple(config.renamings_of(project_config))))
     compilation, analyses = _compile_loaded_document(yaml_path, bundle, yml_paths, tools_cwl, settings)
     report((*compilation.diagnostics, *(note for analysis in analyses for note in analysis.diagnostics)),
            args.diagnostics)

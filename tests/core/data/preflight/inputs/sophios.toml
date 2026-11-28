@@ -1,0 +1,5 @@
+[search_paths_cwl]
+global = ["tools", "{adapters}"]
+
+[search_paths_wic]
+global = ["."]

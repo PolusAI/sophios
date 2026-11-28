@@ -1,17 +1,24 @@
-import shutil
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 import pytest
 
-import sophios
-import sophios.cli
 from sophios import config as sophios_config
 import sophios.plugins
-import sophios.api
-import sophios.api.python.workflow
 from sophios.wic_types import Json, Tools
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+_SIBLING_CWL = (
+    ('global', 'image-workflows/cwl_adapters'),
+    ('global', 'biobb_adapters/biobb_adapters'),
+    ('global', 'mm-workflows/cwl_adapters'),
+    ('gpu', 'mm-workflows/gpu'),
+)
+_SIBLING_WIC = (
+    ('global', 'image-workflows/workflows'),
+    ('global', 'mm-workflows/examples'),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,9 +30,20 @@ class CorpusRegistry:
 
 
 def corpus_config() -> Json:
-    """The configuration Sophios itself would use: the one named or found, generated first when there is none."""
-    args = sophios.cli.get_args()
-    return sophios_config.get_config(args.config_file, Path(args.homedir))
+    """Load repo ``sophios.toml`` and include any sibling corpus repos checked out beside it."""
+    loaded = sophios_config.load_config(REPO_ROOT)
+    workspace = REPO_ROOT.parent
+    cwl_paths: dict[str, list[str]] = {ns: list(paths) for ns, paths in loaded.get('search_paths_cwl', {}).items()}
+    wic_paths: dict[str, list[str]] = {ns: list(paths) for ns, paths in loaded.get('search_paths_wic', {}).items()}
+    for ns, rel in _SIBLING_CWL:
+        candidate = workspace / rel
+        if candidate.is_dir():
+            cwl_paths.setdefault(ns, []).insert(0, str(candidate))
+    for ns, rel in _SIBLING_WIC:
+        candidate = workspace / rel
+        if candidate.is_dir():
+            wic_paths.setdefault(ns, []).append(str(candidate))
+    return {**loaded, 'search_paths_cwl': cwl_paths, 'search_paths_wic': wic_paths}
 
 
 @lru_cache(maxsize=1)
@@ -44,16 +62,3 @@ def load_test_registry() -> CorpusRegistry:
 def corpus_registry() -> CorpusRegistry:
     """Explicit registry fixture for tests that exercise the discovered corpus."""
     return load_test_registry()
-
-
-def home_with_shipped_tools(home: Path, repo_root: Path) -> Path:
-    """`home`, given this checkout's tools under `wic/cwl_adapters`, where `sophios --generate_config` puts them and
-    the documented examples name them (`Path.home() / 'wic' / 'cwl_adapters' / <tool>`)."""
-    shutil.copytree(repo_root / 'cwl_adapters', home / 'wic' / 'cwl_adapters')
-    return home
-
-
-def use_home(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
-    """Make `home` what `Path.home()` returns, on POSIX (`HOME`) and on Windows (`USERPROFILE`)."""
-    monkeypatch.setenv('HOME', str(home))
-    monkeypatch.setenv('USERPROFILE', str(home))

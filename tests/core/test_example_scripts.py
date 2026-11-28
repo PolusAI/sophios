@@ -11,15 +11,11 @@ import yaml
 
 from .cases import DATA, match
 from .helpers import REPO_ROOT, import_python_file
-from .test_setup import home_with_shipped_tools, use_home
 
 
 @pytest.mark.fast
-def test_each_shipped_script_makes_what_it_states(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-                                                  capsys: pytest.CaptureFixture[str]) -> None:
-    """Each script's `compiled` workflow, `printed` request and built `tools`, as data/shipped_scripts.yaml states
-    them. A script names the shipped tools under `Path.home() / 'wic' / 'cwl_adapters'`, as the docs run it."""
-    use_home(monkeypatch, home_with_shipped_tools(tmp_path, REPO_ROOT))
+def test_each_shipped_script_makes_what_it_states(capsys: pytest.CaptureFixture[str]) -> None:
+    """Each script's `compiled` workflow, `printed` request and built `tools`, as data/shipped_scripts.yaml states."""
     for script, stated in yaml.safe_load((DATA / 'shipped_scripts.yaml').read_text(encoding='utf-8')).items():
         path = REPO_ROOT / script
         module = import_python_file(path.stem, path.resolve())

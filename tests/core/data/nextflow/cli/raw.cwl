@@ -6,6 +6,6 @@ inputs:
 outputs: {}
 steps:
   say:
-    run: ../../../../../cwl_adapters/echo.cwl
+    run: ../../adapters/echo.cwl
     in: {message: msg}
     out: [stdout]
