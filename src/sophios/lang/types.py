@@ -9,10 +9,12 @@ that wrote it back reads. Pure data and functions over it, importing nothing of 
 import enum
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Final, NewType, TypeAlias
+from typing import TYPE_CHECKING, Any, Final, NewType, TypeAlias, TypeVar
+
+from .unread import UnreadField
 
 if TYPE_CHECKING:
-    from .nodes import OpaqueCwl
+    from .nodes import Value
 
 
 class Atom(str, enum.Enum):
@@ -40,7 +42,8 @@ class Array:
 
 @dataclass(frozen=True, slots=True)
 class Union:
-    """Any one of `members`: `null` first when it is one, no member twice, none itself a union."""
+    """Any one of `members`: `null` first when it is one, none itself a union, and one type twice only where the
+    port's `Unread` items tell the two apart."""
 
     members: 'tuple[Type, ...]'
 
@@ -84,7 +87,7 @@ class Unread:
 
     path: Place
     key: str | None
-    value: 'OpaqueCwl'
+    value: 'Value'
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,16 +99,24 @@ class PortDeclaration:  # pylint: disable=too-many-instance-attributes
     """
 
     type: Type
-    format: 'OpaqueCwl' = None
+    format: 'Value' = None
     has_format: bool = False
-    default: 'OpaqueCwl' = None
+    default: 'Value' = None
     has_default: bool = False
-    passthrough: 'tuple[tuple[str, OpaqueCwl], ...]' = ()
+    passthrough: 'tuple[tuple[str, Value], ...]' = ()
     shorthand: bool = False
     #: What the type wrote that none of its nodes holds, in the order the door found it.
     unread: tuple[Unread, ...] = ()
     #: The fields of `passthrough` a workflow boundary promoted from this port may state, already reduced, in order.
-    kept: 'tuple[tuple[str, OpaqueCwl], ...]' = ()
+    kept: 'tuple[tuple[str, Value], ...]' = ()
+    #: The fields of `passthrough` that earn a refusal, and for each array of the type (or of the members of a union
+    #: it is) the fields its schema writes beside `type` and `items` that do.
+    refused: tuple[UnreadField, ...] = ()
+    schemas: tuple[tuple[UnreadField, ...], ...] = ()
+
+
+#: A type and what it wrote beyond its nodes: two are one type only where both are the same.
+Written: TypeAlias = tuple[Type, tuple[Unread, ...]]
 
 
 #: A `PortDeclaration` reduced to what a workflow boundary may state. Only
@@ -136,6 +147,24 @@ class Pick(str, enum.Enum):
     ALL = 'all_non_null'
 
 
+_Name = TypeVar('_Name', bound=enum.Enum)
+
+
+@dataclass(frozen=True, slots=True)
+class Unknown:
+    """A merge, a pick or a scatter method the standard has no name for: `value`, as the author wrote it. Nothing
+    judges it; a target that cannot run it refuses it by name."""
+
+    value: 'Value'
+
+
+def named(names: 'type[_Name]', written: 'Value') -> '_Name | Unknown | None':
+    """The member of `names` that `written` is, an `Unknown` of it where it is none of them, None where it is null."""
+    if written is None:
+        return None
+    return next((way for way in names if way == written), Unknown(written))
+
+
 #: The names of the methods above, which a document spells them with.
 SCATTER_METHODS: Final = frozenset(method.value for method in ScatterMethod)
 LINK_MERGES: Final = frozenset(way.value for way in Merge)
@@ -152,14 +181,14 @@ class TypeRelation(enum.Enum):
     UNKNOWN = 'unknown'
 
 
-def spell(type_: Type, unread: tuple[Unread, ...] = (), path: Place = ()) -> 'OpaqueCwl':
-    """`type_` as 0.1.0 writes it, in plain `str`, `list` and `dict` values: the text a diagnostic prints and a
-    target reads where it has no spelling of its own. With the `unread` items of its port, the spelling that read as
-    `type_` and said what no node holds."""
+def spell(type_: Type, unread: tuple[Unread, ...] = (), path: Place = ()) -> 'Value':
+    """`type_` as 0.1.0 writes it, in plain `str`, `list` and `dict` values: the text a target reads where it has no
+    spelling of its own. With the `unread` items of its port, the spelling that read as `type_` and said what no node
+    holds."""
     held = [item for item in unread if item.path == path]
     if any(item.key is None for item in held):
         return deepcopy(held[0].value)
-    body: dict[str, OpaqueCwl]
+    body: dict[str, Value]
     match type_:
         case Atom():
             return type_.value
@@ -231,7 +260,26 @@ def layered(type_: Type, rank: int) -> Type:
     return type_
 
 
-def delivered(produced: Type, *, sources: int, merge: 'Merge | OpaqueCwl', pick: 'Pick | OpaqueCwl') -> Type:
+def unread_within(unread: tuple[Unread, ...], rank: int) -> tuple[Unread, ...]:
+    """The `unread` items of a type inside `rank` array layers."""
+    return tuple(replace(item, path=(*('items',) * rank, *item.path)) for item in unread)
+
+
+def _parts(written: Written) -> list[Written]:
+    """The members of a union, or the one type, each with its own unread items, placed from it."""
+    type_, unread = written
+    if not isinstance(type_, Union):
+        return [written]
+    return [(member, tuple(replace(item, path=item.path[1:]) for item in unread if item.path[:1] == (index,)))
+            for index, member in enumerate(type_.members)]
+
+
+def _same(one: Written, other: Written) -> bool:
+    """Whether two types mean the same and wrote the same beyond it, in any order."""
+    return one[0] == other[0] and len(one[1]) == len(other[1]) and all(item in other[1] for item in one[1])
+
+
+def delivered(produced: Type, *, sources: int, merge: 'Merge | Unknown | None', pick: 'Pick | Unknown | None') -> Type:
     """The type a step-input record delivers from sources of type `produced`: the list `merge` makes of them (a
     merged array stays flat; one source with no `merge` is not wrapped) or, for a `pick` that picks one value, one
     element of it. `Any` where a pick has no array to take an element of, so nothing is proved against it."""
@@ -282,18 +330,9 @@ def relation(source: Type, sink: Type) -> TypeRelation:
     return TypeRelation.OVERLAPS if kinds[0] == kinds[1] else TypeRelation.DISJOINT
 
 
-def types_match(in_type: Type, out_type: Type) -> bool:
-    """Legacy inferred-candidate relation, intentionally not a rejection judge."""
-    if in_type == out_type:
-        return True
-    match in_type, out_type:
-        case Union(members=members), Union(members=others):
-            return any(member in members for member in others)
-        case Union(members=members), _:
-            return any(member == out_type for member in members)
-        case _, Union(members=members):
-            return any(member == in_type for member in members)
-    return False
+def types_match(sink: Written, output: Written) -> bool:
+    """Legacy inferred-candidate relation, intentionally not a rejection judge: one type, or a member in common."""
+    return _same(sink, output) or any(_same(one, other) for one in _parts(sink) for other in _parts(output))
 
 
 def permits_format(type_: Type | None) -> bool:
@@ -308,7 +347,7 @@ def permits_format(type_: Type | None) -> bool:
     return False
 
 
-def expand_shorthand(declared: 'OpaqueCwl') -> 'OpaqueCwl':
+def expand_shorthand(declared: 'Value') -> 'Value':
     """One layer of CWL's type shorthand, without changing the caller's declaration: `T[]` is an array of `T`, and
     `T?` is `T` or null."""
     if not isinstance(declared, str):
@@ -324,7 +363,7 @@ _ATOMS: Final = {atom.value: atom for atom in Atom}
 _STREAMS: Final = ('stdin', 'stdout', 'stderr')
 
 
-def read_type(raw: 'OpaqueCwl') -> Type:
+def read_type(raw: 'Value') -> Type:
     """The neutral type a written one means; `read_typed` says what it wrote beyond that. `T?` and `T[]` shorthand
     is expanded wherever it is written, through array items and every union member, so `string?[]` is an array of
     nullable strings and not a nullable array, and `[File?, string]` accepts null in either spelling of that member.
@@ -334,7 +373,7 @@ def read_type(raw: 'OpaqueCwl') -> Type:
     return _read(raw, (), [], frozenset())
 
 
-def read_typed(raw: 'OpaqueCwl') -> tuple[Type, tuple[Unread, ...]]:
+def read_typed(raw: 'Value') -> tuple[Type, tuple[Unread, ...]]:
     """`read_type`, and what the type wrote that no node of it holds: every key of a schema but the ones its node
     holds, a record field's keys but its name and type, and the whole of a shape that is none of the types."""
     found: list[Unread] = []
@@ -370,24 +409,19 @@ def _read(raw: Any, path: Place, unread: list[Unread], open_: frozenset[int]) ->
         return Other()
     inside = open_ | {id(raw)}
     if isinstance(raw, list):
-        # A member's own shorthand, expanded: `null` once, first; no duplicates. What a member left unread moves to
+        # A member's own shorthand, expanded: `null` once, first; none twice. What a member left unread moves to
         # the place its type takes in the union that results, not the place it was written.
-        read: list[tuple[Type, list[Unread]]] = []
+        members: list[Written] = []
         for item in raw:
             held: list[Unread] = []
-            read.append((_read(item, (), held, inside), held))
-        members: list[Type] = []
-        for expanded, _ in read:
-            for member in expanded.members if isinstance(expanded, Union) else (expanded,):
-                if member not in members:
-                    members.append(member)
-        union = Union((*[Atom.NULL] * (Atom.NULL in members), *(member for member in members if member != Atom.NULL)))
-        for expanded, held in read:
-            for found in held:
-                inner, rest = ((expanded.members[int(found.path[0])], found.path[1:]) if isinstance(expanded, Union)
-                               else (expanded, found.path))
-                unread.append(replace(found, path=(*path, union.members.index(inner), *rest)))
-        return union
+            expanded = _read(item, (), held, inside)
+            for part in _parts((expanded, tuple(held))):
+                if not any(_same(part, member) for member in members):
+                    members.append(part)
+        members.sort(key=lambda member: member[0] is not Atom.NULL)
+        for index, (_, left) in enumerate(members):
+            unread.extend(replace(found, path=(*path, index, *found.path)) for found in left)
+        return Union(tuple(type_ for type_, _ in members))
     kind = raw.get('type') if isinstance(raw, dict) else None
     fields = _fields(raw) if kind == 'record' else None
     if kind not in ('array', 'record', 'enum') or kind == 'record' and fields is None \
@@ -405,12 +439,12 @@ def _read(raw: Any, path: Place, unread: list[Unread], open_: frozenset[int]) ->
         case 'record':
             for name, _, other in fields or ():
                 unread.extend(Unread((*path, 'fields', name), key, deepcopy(value)) for key, value in other.items())
-            return Record(tuple((name, _read(field, (*path, 'fields', name, 'type'), unread, inside))
-                                for name, field, _ in fields or ()))
+            return Record(tuple((name, _read(member, (*path, 'fields', name, 'type'), unread, inside))
+                                for name, member, _ in fields or ()))
     return Enum(tuple(raw['symbols']))
 
 
-def required(type_: 'OpaqueCwl') -> 'tuple[OpaqueCwl, bool]':
+def required(type_: 'Value') -> 'tuple[Value, bool]':
     """A port's type without its `null`, and whether it had one: the one type that remains, or the list of the
     several."""
     if not isinstance(type_, list) or 'null' not in type_:

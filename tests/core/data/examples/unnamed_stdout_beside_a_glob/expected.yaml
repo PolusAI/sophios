@@ -1,0 +1,8 @@
+outputs:
+  result: {class: File, basename: result.txt, contents: "made\n"}
+  copied: {class: File, basename: copy.txt, contents: "logged\n"}
+compiled:
+  requirements: {exact: {}}
+  steps:
+    say: {}
+    copy: {in: {source: say/log}}
