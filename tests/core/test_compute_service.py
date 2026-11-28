@@ -1,5 +1,5 @@
 """`sophios.compute` against the slurm driver (vjaganat90/compute, vasu_revamp; Node 26+) under fake Slurm and Toil.
-A local lane (`test_ci_coverage.LOCAL_ONLY`): `SOPHIOS_SLURM_DRIVER=<checkout>/packages/slurm-driver pytest <file>`;
+A local-only lane: `SOPHIOS_SLURM_DRIVER=<checkout>/packages/slurm-driver pytest <file>`;
 with `SOPHIOS_NEXTFLOW_ENV=<a conda env holding nextflow>` it runs Nextflow runs too."""
 import getpass
 import json

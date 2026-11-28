@@ -1,4 +1,4 @@
-"""A run's states, as its folder and, on Slurm, its jobs say them (design Appendix B)."""
+"""A run's states, as its folder and, on Slurm, its jobs say them."""
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -86,7 +86,7 @@ class Decision:
 
 # pylint: disable-next=too-many-return-statements  # the design's table: the first row that applies
 def decide(folder: Folder, scratch: str | None, queue: Callable[[], Sequence[Job]] | None = None) -> Decision:
-    """A run's state and why (design Appendix B): the first row that applies.
+    """A run's state and why: the first row that applies.
 
     The folder decides first; `queue`, the run's jobs as Slurm lists them, is asked only when it has not, and raises
     when Slurm does not answer, deciding nothing. It is None on a machine, where `folder.alive` says whether the leader

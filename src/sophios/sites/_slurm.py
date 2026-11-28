@@ -54,7 +54,7 @@ _TASK_OPTIONS: Final = ('job-name', 'output', 'error', 'no-requeue', 'signal', '
 @dataclass(frozen=True)
 class Slurm(_Site):
     """A Slurm cluster's login node you can `ssh` to, as a site: each run is one job, its leader, and under Toil each
-    step, under Nextflow each task, a job of its own (design Appendix A). Its compute nodes share `runs`, and the
+    step, under Nextflow each task, a job of its own. Its compute nodes share `runs`, and the
     folders the run reads and writes, with it. Where the jobs go and for how long is the config's `SlurmSettings`, else
     your `SBATCH_` settings there, else the cluster's; the account is your `SBATCH_ACCOUNT`, else Slurm's default.
 
@@ -124,7 +124,7 @@ class Slurm(_Site):
                 {**placed, **({'account': (account, 'your SBATCH_ACCOUNT')} if account else {})})
 
     def _header(self, run: str, read: Mapping[str, str]) -> list[str]:
-        """The leader's `#SBATCH` lines (design Appendix A), given where the site placed the run, `read`: named after
+        """The leader's `#SBATCH` lines, given where the site placed the run, `read`: named after
         the run, with its comment, the account, its partition and time, the memory when one is set, and, for cwltool,
         the run's one job, the largest step's cores and GPUs; its log the run's; in one leader at a time (`singleton`),
         never requeued."""
@@ -218,7 +218,7 @@ class Slurm(_Site):
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals  # the conventions' table
 def placement(rows: Sequence[Sequence[str]], variables: tuple[str, str], slurm: SlurmSettings, runner: str,
               needs: tuple[int, int, int], there: str) -> tuple[list[str], dict[str, tuple[str, str]]]:
-    """Where a run's jobs go on Slurm (design §5), each setting with where it came from; else every problem, a line
+    """Where a run's jobs go on Slurm, each setting with where it came from; else every problem, a line
     each, naming the setting to give.
 
     Given `sinfo -a`'s rows (a partition's name, `*` marking the default, its time limit and its GRES), your

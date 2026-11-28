@@ -1,5 +1,5 @@
-"""What each site adds to each runner (the table of design §5), how it reads a runner value, and the parts of the
-leader script (Appendix A)."""
+"""What each site adds to each runner, how it reads a runner value, and the parts of the
+leader script."""
 import math
 import re
 from collections.abc import Callable, Mapping
@@ -46,13 +46,13 @@ _COUNT: Final = re.compile(r'[1-9][0-9]*')
 #: is cwltool.
 DEFAULT_RUNNER: Final[Mapping[str, str]] = {'cwl': Toil.name, 'nextflow': Nextflow.name}
 #: The oldest version of each runner a site runs: cwltool's is the one Sophios requires (pyproject.toml); Toil's and
-#: Nextflow's, those the sites design was read against (design_docs/sites-design.md §7).
+#: Nextflow's supported container engines for site runs (docs/sites.md).
 OLDEST: Final[Mapping[str, tuple[int, ...]]] = {
     'cwltool': (3, 1, 20241217163858), 'toil-cwl-runner': (9, 5, 0), 'nextflow': (26, 4, 2)}
 
 
 def _toil(run: str, max_parallel: str, clean: str, system: str, *more: str) -> tuple[str, ...]:
-    """Toil's flags on a site (design Appendix A): its batch system, the scratch in the run, `more`, and `--clean`."""
+    """Toil's flags on a site: its batch system, the scratch in the run, `more`, and `--clean`."""
     return ('--batchSystem', system, '--bypass-file-store', '--leave-tmpdir', '--no-cwl-default-ram',
             '--defaultMemory', f'{DEFAULT_MEMORY_GIB}Gi', '--maxJobs', max_parallel, '--workDir', f'{run}/toil/work',
             '--tmpdir-prefix', f'{run}/toil/tmp/t', '--tmp-outdir-prefix', f'{run}/toil/tmp/o', *more, '--clean',
@@ -108,7 +108,7 @@ ON_SLURM: Final[Mapping[str, Callable[[str, Mapping[str, str]], tuple[str, ...]]
 
 
 def nextflow_block(read: Mapping[str, str]) -> dict[str, dict[str, str]]:
-    """What a site sets for Nextflow, the one function it sets it with (decision 25): settings of the run's
+    """What a site sets for Nextflow, the one function it sets it with: settings of the run's
     configuration, by scope, each a Groovy value, which `nextflow_config` writes as a block appended to the run's copy
     of the generated `nextflow.config`, the one configuration Nextflow reads (`-C`), since only a configuration sets a
     task's options by the task. At most `max_parallel` tasks at once."""
@@ -158,7 +158,7 @@ def set_by_the_site(there: Runner, block: Mapping[str, Mapping[str, str]]) -> fr
 
 
 def read_runner(runner: Runner, refused: frozenset[str]) -> tuple[tuple[str, ...], dict[str, tuple[str, str]]]:
-    """What a runner value asks of a site, the one place it is read (decision 27): its flags that are passed on, in
+    """What a runner value asks of a site, the one place it is read: its flags that are passed on, in
     order, and each setting a site reads from its flags (`_READ`), with the flag that gave it, or Sophios's default.
     `refused` is what the site sets itself (`set_by_the_site`). A flag of an option's other name (`_OTHER_NAMES`) is
     that option. Its `quiet` is not read: a site's run is never quiet, as its log is where a failed step is read from.

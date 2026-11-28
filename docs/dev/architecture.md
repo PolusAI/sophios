@@ -236,7 +236,7 @@ for a `StepInput` default against the working directory.
   runner's `provenance` is off) and `outcome` (after exit: the output object
   and the failed steps, read from what the runner printed and left, writing
   nothing), so a site can run the same launch on another machine, as the
-  runner's `name` in a folder of its own (`design_docs/sites-design.md`).
+  runner's `name` in a folder of its own ([Sites](../sites.md)).
 - `sophios.runtime.local` is the one path that runs a launch: `launch` places it
   on this machine (absolute paths, the default output directory, this
   process's environment under the run's), and it runs always as a child
@@ -270,7 +270,7 @@ for a `StepInput` default against the working directory.
   on the service's Unix socket, reached through the user's own `ssh`. The
   Python API does not import it, and it never goes through the pre-flight.
 - `sophios.sites` runs a workflow on another computer, a machine or a Slurm
-  cluster, over the user's own `ssh` (`design_docs/sites-design.md`). It
+  cluster, over the user's own `ssh` ([Sites](../sites.md)). It
   reads the `RunConfig` with `read_config` as the compute service does, and
   refuses itself what it leaves to the service (`_site.site_config`);
   compiles and lowers through `targets`, the workflow's output folders made
