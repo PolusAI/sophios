@@ -37,6 +37,7 @@ from ..lang.nodes import GraphvizEntry, InputValue, Step, Value
 from ..lang.tools import ToolNode, stem
 from ..lang.types import PortDeclaration
 from ..lang.values import read_value
+from . import realtime
 from .check import CheckedDocument, check as check_document
 from .types import RegistryKey
 
@@ -292,6 +293,15 @@ def _resolve_process(step: Step, index: int, sidecar: WicSidecar | None, registr
         return _resolve_workflow(step, sidecar, workflow, registry, trail, diagnostics, reported, check)
 
     if tool is None:
+        if name == realtime.ADAPTER:
+            builtin_node = realtime.builtin_tool_node()
+            return ResolvedProcess(
+                key,
+                builtin_node.run_path,
+                tuple(ResolvedPort(port.name, port.declaration) for port in builtin_node.inputs),
+                (),
+                builtin_node,
+            )
         diagnostics.error(SophiosErrorCode.SUBWORKFLOW_INVALID,
                           f'process {namespace}/{name} is absent from the supplied registry',
                           step.span)

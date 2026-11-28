@@ -12,7 +12,7 @@ import yaml
 from sophios import main
 
 from .cases import DATA, match
-from .helpers import no_preflight, run_cli
+from .helpers import ADAPTERS, no_preflight, run_cli, search_config
 
 DRAWING: Final = DATA / 'drawing'
 #: A node or edge name in DOT: quoted, or a bare word.
@@ -51,6 +51,7 @@ def test_the_drawing_is_what_its_example_states(monkeypatch: pytest.MonkeyPatch,
     A workflow's `ranksame` steps share one rank=same group in its own cluster, and an entry that addresses no step is
     named on stderr, as for a stale `wic: steps:` key."""
     shutil.copytree(DRAWING, tmp_path / 'drawing', ignore=shutil.ignore_patterns('expected.yaml'))
+    search_config(tmp_path / 'drawing' / 'sophios.toml', [ADAPTERS])
     no_preflight(monkeypatch)
     monkeypatch.setattr(main.shutil, 'which', lambda _name: '/usr/bin/dot')
     monkeypatch.setattr(main, 'sub', SimpleNamespace(run=lambda *_a, **_k: SimpleNamespace(stdout=b'')))

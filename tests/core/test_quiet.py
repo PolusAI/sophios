@@ -24,7 +24,7 @@ def _project(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """A copy of the project, with a config that searches `tools/`. Nothing is pulled."""
     root = tmp_path / 'project'
     shutil.copytree(DATA / 'quiet', root)
-    search_config(root / 'config.json', [root / 'tools'], [root])
+    search_config(root / 'sophios.toml', [root / 'tools'], [root])
     no_preflight(monkeypatch)
     monkeypatch.chdir(root)
     return root
@@ -58,7 +58,7 @@ def test_quiet_changes_only_what_cwltool_is_told(project: Path, monkeypatch: pyt
     for quiet in (True, False):
         flags = ['--quiet'] if quiet else []
         for mode, base in (('--generate_cwl_workflow', 'compiled'), ('--generate_run_script', 'run')):
-            assert run_cli(monkeypatch, '--yaml', 'w.wic', '--config_file', 'config.json', mode, *flags,
+            assert run_cli(monkeypatch, '--yaml', 'w.wic', mode, *flags,
                            '--cwl_runner', runner, '--basepath', f'{base}_{quiet}') is None
         workflow = Workflow([say, own, inline], 'w')
         workflow.run(basepath=f'py_{quiet}', runner=build('cwl', runner, (), quiet=quiet), generate_run_script=True)

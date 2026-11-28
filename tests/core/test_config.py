@@ -1,5 +1,4 @@
-"""The discovery config: a file the user names is only read; the default is generated once."""
-import json
+"""Project configuration loaded from ``sophios.toml`` with graceful empty defaults."""
 import shutil
 from pathlib import Path
 
@@ -8,77 +7,76 @@ import pytest
 from sophios import config as sophios_config
 
 from .cases import DATA
-from .helpers import run_cli
+from .helpers import ADAPTERS, run_cli, search_config
 
 
 @pytest.mark.fast
-def test_an_explicit_config_file_is_only_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-                                              capsys: pytest.CaptureFixture[str]) -> None:
-    """An explicit config keeps its path semantics, relative to the working directory, and creates no default
-    installation, nor anything it names. One that does not exist is a usage error naming it: a typo in --config_file
-    used to write a fresh default config over the user's own. A search path given as a string is a type error naming
-    its key, not iterated into characters."""
-    monkeypatch.setenv('HOME', str(tmp_path))
-    monkeypatch.chdir(tmp_path)
-    users_config = tmp_path / 'wic' / 'global_config.json'
-    users_config.parent.mkdir()
-    users_config.write_text('{"mine": true}', encoding='utf-8')
-    shutil.copy(DATA / 'config' / 'w.wic', tmp_path / 'w.wic')
-    assert run_cli(monkeypatch, '--yaml', 'w.wic', '--generate_cwl_workflow',
-                   '--homedir', tmp_path, '--config_file', 'typo.json') == 2
-    assert 'typo.json' in capsys.readouterr().err
-    assert users_config.read_text(encoding='utf-8') == '{"mine": true}'
+def test_sophios_toml_walks_upward_and_resolves_relative_paths(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """``sophios.toml`` is walked upward from the workflow dir, resolving relative paths against its directory."""
+    project = tmp_path / 'project'
+    nested = project / 'workflows' / 'sub'
+    nested.mkdir(parents=True)
+    config_file = project / 'sophios.toml'
+    config_file.write_text(
+        'renaming_conventions = [["a_", "b_"]]\n'
+        '[search_paths_cwl]\n'
+        'global = ["tools"]\n'
+        '[search_paths_wic]\n'
+        'global = ["workflows"]\n'
+        '[inference_rules]\n'
+        '"edam:format_3881" = "continue"\n',
+        encoding='utf-8',
+    )
+    workflow = nested / 'w.wic'
+    workflow.write_text('steps: []\n', encoding='utf-8')
+    other_cwd = tmp_path / 'elsewhere'
+    other_cwd.mkdir()
+    monkeypatch.chdir(other_cwd)
 
-    config_file = tmp_path / 'config' / 'custom.json'
-    absolute_examples = tmp_path / 'absolute-examples'
-    config_file.parent.mkdir()
-    config_file.write_text(json.dumps({'search_paths_cwl': {'global': ['relative-adapters']},
-                                       'search_paths_wic': {'global': [str(absolute_examples)]}}), encoding='utf-8')
-    before = config_file.read_bytes()
-    config = sophios_config.get_config(config_file, tmp_path / 'unused-home')
-    assert config['search_paths_cwl']['global'] == [str(tmp_path / 'relative-adapters')]
-    assert config['search_paths_wic']['global'] == [str(absolute_examples)]
-    assert config_file.read_bytes() == before
-    assert not [path for path in (tmp_path / 'unused-home', tmp_path / 'relative-adapters', absolute_examples)
-                if path.exists()]
+    assert sophios_config.find_config(workflow) == config_file
+    loaded = sophios_config.load_config(workflow)
+    assert loaded['search_paths_cwl']['global'] == [str(project / 'tools')]
+    assert loaded['search_paths_wic']['global'] == [str(project / 'workflows')]
+    assert loaded['inference_rules'] == {'edam:format_3881': 'continue'}
+    assert sophios_config.renamings_of(loaded) == [('a_', 'b_')]
+
     for tag in ('search_paths_cwl', 'search_paths_wic'):
-        config_file.write_text(json.dumps({'search_paths_cwl': {'global': []}, 'search_paths_wic': {'global': []},
-                                           tag: {'global': '/whole/disk'}}), encoding='utf-8')
+        config_file.write_text(f'[{tag}]\nglobal = "/not/a/list"\n', encoding='utf-8')
         with pytest.raises(TypeError, match=f'{tag}.global'):
             sophios_config.read_config_from_disk(config_file)
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize('generate_explicitly,relative_homedir', [(False, True), (True, False)],
-                         ids=['first-use-relative-home', 'generate-config-absolute-home'])
-def test_selected_home_is_provisioned_once_without_touching_an_existing_installation(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-        generate_explicitly: bool, relative_homedir: bool) -> None:
-    """Both CLI entry points provision --homedir; subsequent reads preserve the user's edits."""
-    process_home = tmp_path / 'process-home'
-    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: process_home))
-    monkeypatch.chdir(tmp_path)
-    sophios_config.get_config(None, process_home)
-    before = {path.relative_to(process_home): path.read_bytes()
-              for path in process_home.rglob('*') if path.is_file()}
-    homedir = Path('selected-home') if relative_homedir else tmp_path / 'selected-home'
-    if generate_explicitly:
-        assert run_cli(monkeypatch, '--homedir', homedir, '--generate_config') == 0
-    else:
-        shutil.copy(DATA / 'config' / 'w.wic', tmp_path / 'w.wic')
-        assert run_cli(monkeypatch, '--homedir', homedir, '--yaml', 'w.wic', '--generate_cwl_workflow') is None
-        assert (tmp_path / 'autogenerated' / 'w.cwl').is_file()
+def test_empty_home_and_missing_sophios_toml_work_without_writing_home(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Without ``sophios.toml``, defaults are empty and compiling a self-contained workflow writes nothing to HOME."""
+    empty_home = tmp_path / 'empty-home'
+    empty_home.mkdir()
+    monkeypatch.setenv('HOME', str(empty_home))
+    monkeypatch.setenv('USERPROFILE', str(empty_home))
 
-    config = sophios_config.read_config_from_disk(sophios_config.default_config_file(homedir))
-    adapters = homedir.absolute() / 'wic' / 'cwl_adapters'
-    examples = homedir.absolute() / 'wic' / 'examples'
-    assert config['search_paths_cwl']['global'] == [str(adapters)]
-    assert config['search_paths_wic']['global'] == [str(examples)]
-    assert (adapters / 'touch.cwl').is_file()
-    assert any(examples.rglob('*.wic'))
+    workdir = tmp_path / 'work'
+    workdir.mkdir()
+    monkeypatch.chdir(workdir)
+    assert sophios_config.find_config(workdir) is None
+    assert sophios_config.load_config(workdir) == sophios_config.empty_config()
+    assert sophios_config.renamings_of(sophios_config.empty_config()) == list(sophios_config.SHIPPED_RENAMINGS)
 
-    default = sophios_config.default_config_file(homedir)
-    default.write_text('{"search_paths_cwl": {}, "search_paths_wic": {}}', encoding='utf-8')
-    assert sophios_config.get_config(None, homedir) == {'search_paths_cwl': {}, 'search_paths_wic': {}}
-    assert {path.relative_to(process_home): path.read_bytes()
-            for path in process_home.rglob('*') if path.is_file()} == before
+    shutil.copy(ADAPTERS / 'echo.cwl', workdir / 'echo.cwl')
+    (workdir / 'hello.wic').write_text(
+        'steps:\n- id: echo\n  run: echo.cwl\n  in:\n    message: !ii hi\n',
+        encoding='utf-8',
+    )
+    assert run_cli(monkeypatch, '--yaml', 'hello.wic', '--generate_cwl_workflow') is None
+    assert (workdir / 'autogenerated' / 'hello.cwl').is_file()
+    assert list(empty_home.iterdir()) == []
+
+    shutil.copy(DATA / 'config' / 'w.wic', workdir / 'w.wic')
+    assert run_cli(monkeypatch, '--yaml', 'w.wic', '--generate_cwl_workflow') == 1
+    assert list(empty_home.iterdir()) == []
+
+    search_config(workdir / 'sophios.toml', [ADAPTERS])
+    assert run_cli(monkeypatch, '--yaml', 'w.wic', '--generate_cwl_workflow') is None
+    assert (workdir / 'autogenerated' / 'w.cwl').is_file()
+    assert list(empty_home.iterdir()) == []

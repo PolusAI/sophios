@@ -25,7 +25,6 @@ from sophios.wic_types import Json
 from .cases import DATA, diagnostic, match
 from .helpers import REPO_ROOT, import_python_file, shipped_tools
 from .hermetic import cwl_tree
-from .test_setup import home_with_shipped_tools, use_home
 from .wic_reading import read_wic
 
 COOKBOOK = REPO_ROOT / 'docs' / 'cookbook'
@@ -60,14 +59,6 @@ def _pairs() -> list[tuple[str, Callable[[], Workflow], Path, list[dict[str, Any
             found.append((stem, build, directory / f'{stem}.wic', [default, *default.pop('under', [])]))
         assert not stated, f'{directory.name}.yaml states pairs that are not there: {sorted(stated)}'
     return found
-
-
-@pytest.fixture(name='shipped_tools_home')
-def _shipped_tools_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The cookbook scripts name their tools under `Path.home() / 'wic' / 'cwl_adapters'`, as the docs tell a reader
-    after `sophios --generate_config`; here that home holds this checkout's tools, so an empty home and CI pass
-    alike."""
-    use_home(monkeypatch, home_with_shipped_tools(tmp_path / 'home', REPO_ROOT))
 
 
 def _compile_wic(root: Path, settings: sophios.compiler.CompileSettings) -> CompilationResult:
@@ -127,7 +118,6 @@ def _from_python(build: Callable[[], Workflow], stated: dict[str, Any], capsys: 
 
 
 @pytest.mark.fast
-@pytest.mark.usefixtures('shipped_tools_home')
 def test_every_pair_compiles_alike_from_both_surfaces_and_as_stated(
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Each compile of a pair gives the `.wic`, compiled with the stated `flags` and `settings`, and the `.py`, with
@@ -156,7 +146,6 @@ def test_every_pair_compiles_alike_from_both_surfaces_and_as_stated(
 
 
 @pytest.mark.fast
-@pytest.mark.usefixtures('shipped_tools_home')
 def test_the_docs_show_the_files_and_the_notes_as_they_are() -> None:
     """A README block headed `# <name>` is that file, byte for byte; and `docs/edge-inference.md` quotes the note
     Python prints for the greeting with its edges left out as the compiler prints it."""

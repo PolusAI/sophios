@@ -107,7 +107,7 @@ def get_tools_cwl(config: Json, validate_plugins: bool = False,
     Returns:
         Tools: The CWL CommandLineTool definitions found using glob()
     """
-    cwl_dirs_tag = config['search_paths_cwl']
+    cwl_dirs_tag = config.get('search_paths_cwl', {})
     # Index all of the tools; each is read when a step uses it.
     tools_cwl: Tools = {}
     definitions: _Definitions = {}
@@ -271,7 +271,7 @@ def get_workflow_paths(config: Json, extension: str,
     Returns:
         dict[str, dict[str, Path]]: A dict containing the filepath stem and filepath of each yml file
     """
-    search_paths_wic_tag = config['search_paths_wic']
+    search_paths_wic_tag = config.get('search_paths_wic', {})
     # Glob all of the yml files too, so we don't have to deal with relative paths.
     yml_paths_all: dict[str, dict[str, Path]] = {}
     definitions: _Definitions = {}

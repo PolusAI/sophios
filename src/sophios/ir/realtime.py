@@ -13,12 +13,53 @@ from ..lang.diagnostics import Diagnostics, Locator, SophiosError
 from ..lang.error_codes import SophiosErrorCode
 from ..lang.nodes import InlineLiteral, Value
 from ..lang.spans import SourceSpan
+from ..lang.tools import ToolNode, ToolPort
+from ..lang.types import Atom, PortDeclaration, Union
 from ..lang.values import FileValue, write_value
 from ..utils_yaml import Key
 from .types import StepNode, WorkflowGraph
 
-#: The registry name of the adapter whose steps are declarations.
+#: The built-in declaration name for real-time analysis steps.
 ADAPTER: Final = 'cwl_subinterpreter'
+
+
+def declaration_document() -> dict[str, Value]:
+    """Return the built-in tool document for ``cwl_subinterpreter`` declarations."""
+    return {
+        'cwlVersion': 'v1.0',
+        'class': 'CommandLineTool',
+        'baseCommand': 'false',
+        'inputs': {
+            'file_pattern': {'type': 'string'},
+            'cwl_tool': {'type': 'string'},
+            'max_times': {'type': 'int'},
+            'interval': {'type': 'int?'},
+            'config': {'type': 'Any'},
+        },
+        'outputs': {},
+    }
+
+
+def builtin_tool_node() -> ToolNode:
+    """Return the built-in ``ToolNode`` for ``cwl_subinterpreter`` declarations."""
+    ports = (
+        ToolPort('file_pattern', PortDeclaration(Atom.STRING)),
+        ToolPort('cwl_tool', PortDeclaration(Atom.STRING)),
+        ToolPort('max_times', PortDeclaration(Atom.INT)),
+        ToolPort('interval', PortDeclaration(Union((Atom.NULL, Atom.INT)))),
+        ToolPort('config', PortDeclaration(Atom.ANY)),
+    )
+    return ToolNode(
+        run_path=ADAPTER,
+        inputs=ports,
+        outputs=(),
+        workflow=False,
+        namespaces=(),
+        document=None,
+        passthrough=tuple(declaration_document().items()),
+        own=None,
+    )
+
 
 #: Seconds between two runs triggered by a watched file changing, unless the declaration says otherwise.
 DEFAULT_INTERVAL: Final = 60

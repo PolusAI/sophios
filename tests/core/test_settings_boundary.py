@@ -85,7 +85,7 @@ SPELLED: Final = {'inference.disabled': (['--inference_disable'], True),
                   'policy.success_codes': (['--partial_failure_success_codes', '3'], (0, 3))}
 
 UNDELIVERABLE_BY_SENTINEL: Final = frozenset({
-    # Values in global_config.json, not CLI flags, which main reads from that explicit configuration.
+    # Values in sophios.toml, not CLI flags, which main reads from project configuration.
     'inference.format_rules', 'inference.renaming_conventions',
 })
 

@@ -4,8 +4,8 @@ from pathlib import Path
 from sophios.api.python.workflow import Step, StepInput, Workflow
 
 
-#: The tools that ship with Sophios, where `sophios --generate_config` put them.
-ADAPTERS = Path.home() / 'wic' / 'cwl_adapters'
+#: The example CWL tools in this repository.
+ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 CONCAT = {

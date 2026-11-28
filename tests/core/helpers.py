@@ -65,10 +65,22 @@ def python_workflow(path: Path, tools: Tools) -> Workflow:
 
 
 def search_config(path: Path, cwl: Iterable[Path | str], wic: Iterable[Path | str] = (), **extra: Any) -> Path:
-    """Write a global config naming the CWL and wic search paths; return its path."""
-    path.write_text(json.dumps({'search_paths_cwl': {'global': [str(p) for p in cwl]},
-                                'search_paths_wic': {'global': [str(p) for p in wic]}, **extra}), encoding='utf-8')
-    return path
+    """Write a ``sophios.toml`` config naming CWL and wic search paths; return its path."""
+    target = path / 'sophios.toml' if path.is_dir() or path.suffix != '.toml' else path
+    lines: list[str] = []
+    if 'renaming_conventions' in extra:
+        pairs = ', '.join(json.dumps(list(pair)) for pair in extra['renaming_conventions'])
+        lines.append(f'renaming_conventions = [{pairs}]')
+    lines.append('[search_paths_cwl]')
+    lines.append(f'global = {json.dumps([str(p) for p in cwl])}')
+    lines.append('[search_paths_wic]')
+    lines.append(f'global = {json.dumps([str(p) for p in wic])}')
+    if 'inference_rules' in extra:
+        lines.append('[inference_rules]')
+        for key, value in extra['inference_rules'].items():
+            lines.append(f'{json.dumps(str(key))} = {json.dumps(str(value))}')
+    target.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return target
 
 
 def run_cli(monkeypatch: pytest.MonkeyPatch, *argv: str | Path) -> int | str | None:
@@ -96,7 +108,7 @@ def echo_workflow(name: str = 'wf') -> Workflow:
 
 def live_workflow(name: str, cwl_tool: str = 'touch', config: Any = None) -> Workflow:
     """A workflow of touch plus a cwl_subinterpreter step declaring a real-time analysis of cwl_tool."""
-    declaration = Step(clt_path=ADAPTERS / 'file_watchers' / 'cwl_subinterpreter.cwl')
+    declaration = Step('cwl_subinterpreter')
     declaration.inputs.file_pattern = 'empty.txt'
     declaration.inputs.cwl_tool = cwl_tool
     declaration.inputs.max_times = 2

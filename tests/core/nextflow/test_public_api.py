@@ -195,9 +195,9 @@ def test_a_plain_cwl_workflow_under_allow_raw_cwl_is_lowered_under_nextflow(
     raw = str(DATA / "nextflow" / "cli" / "raw.cwl")
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit) as caught:
-        sophios_main._main(cli.get_args(raw, ["--allow_raw_cwl", "--homedir", str(tmp_path)]), [])
+        sophios_main._main(cli.get_args(raw, ["--allow_raw_cwl"]), [])
     assert caught.value.code == 1
     assert "--generate_cwl_workflow" in capsys.readouterr().out
     sophios_main._main(cli.get_args(raw, [
-        "--allow_raw_cwl", "--homedir", str(tmp_path), "--target", "nextflow", "--basepath", "out"]), [])
+        "--allow_raw_cwl", "--target", "nextflow", "--basepath", "out"]), [])
     assert {path.name for path in (tmp_path / "out").iterdir()} == FOUR_FILES

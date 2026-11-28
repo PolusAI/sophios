@@ -26,7 +26,7 @@ from .ast_strategies import SUBWORKFLOW_BODIES, documents
 from .budgets import budget
 from .cases import DATA, case_dirs, diagnostic, match
 from .equivalence import Strength, equivalent
-from .helpers import ADAPTERS, REPO_ROOT, shipped_tools
+from .helpers import REPO_ROOT, shipped_tools
 from .hermetic import cwl_tree
 from .synthetic_tools import SYNTHETIC_NS, SYNTHETIC_TOOLS, clt
 from .test_examples import _is_includer_fragment, yml_paths_tuples_not_large
@@ -101,13 +101,9 @@ def _objects(workflow: Workflow) -> tuple[Json, Json, list[str]]:
     return compiled.cwl_workflow, compiled.cwl_job_inputs, list(map(str, result.diagnostics))
 
 
-#: The real-time analysis declaration's adapter.
-_WATCHER: Final = ADAPTERS / 'file_watchers' / 'cwl_subinterpreter.cwl'
-
 #: The synthetic tools, with `mk_file` also in a `gpu` plugin namespace; `pair_sink`, whose `energy_x` and `energy_y`
-#: read `pair_src`'s `edr_x` and `edr_y` only through the shipped renamings; and the declaration's adapter.
+#: read `pair_src`'s `edr_x` and `edr_y` only through the shipped renamings.
 TOOLS: Final[Tools] = {
-    StepId(_WATCHER.stem, SYNTHETIC_NS): Tool(str(_WATCHER), yaml.safe_load(_WATCHER.read_text(encoding='utf-8'))),
     **SYNTHETIC_TOOLS, StepId('mk_file', 'gpu'): SYNTHETIC_TOOLS[StepId('mk_file', SYNTHETIC_NS)],
     StepId('pair_src', SYNTHETIC_NS): Tool('/synthetic/pair_src.cwl', clt(
         {'name': {'type': 'string', 'inputBinding': {'position': 1}}},

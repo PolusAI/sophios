@@ -1,5 +1,5 @@
 # Commands: what reaches a tool's command line, and where its output goes. The tools echo, echo_3 and append are the
-# ones Sophios ships in cwl_adapters; the others are beside this file.
+# ones in the repository's cwl_adapters; the others are beside this file.
 steps:
 # No edge is written between these two: touch_file's File is inferred into copy_file.
 - id: touch_file

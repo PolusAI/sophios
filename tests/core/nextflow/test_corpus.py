@@ -5,17 +5,16 @@ from typing import Any
 
 import pytest
 
-from sophios import config as sophios_config
 import sophios.plugins
 from sophios.nextflow.reader import read_nextflow
 from sophios.nextflow.model import NfWorkflowOutputConnection
 from sophios.runtime.backends import recorded_outputs
 
-from ..helpers import REPO_ROOT, python_process, python_workflow
+from ..helpers import REPO_ROOT, python_process, python_workflow, search_config
+from ..test_setup import corpus_config
 from .testkit import execute_nextflow
 
 CHECKOUTS = REPO_ROOT.parent
-CONFIG = Path.home() / "wic" / "global_config.json"
 
 # Every standalone workflow of image-workflows, and the standalone mm-workflows ones the target compiles.
 WORKFLOWS = [
@@ -29,13 +28,21 @@ WORKFLOWS = [
 
 def _compile(source: Path, pipeline: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Write the Nextflow artifacts of one corpus workflow, from the command line or the Python API."""
+    cfg = corpus_config()
     if source.suffix == ".wic":
-        result = python_process("-m", "sophios.main", "--yaml", source, "--config_file", CONFIG, "--target", "nextflow",
+        search_config(
+            pipeline.parent / "sophios.toml",
+            cfg["search_paths_cwl"].get("global", []),
+            cfg["search_paths_wic"].get("global", []),
+            inference_rules=cfg.get("inference_rules", {}),
+            renaming_conventions=cfg.get("renaming_conventions", []),
+        )
+        result = python_process("-m", "sophios.main", "--yaml", source, "--target", "nextflow",
                                 "--basepath", pipeline, cwd=pipeline.parent, capture_output=True, timeout=900)
         assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
         return
     # A Python workflow names its tools relative to its repository, as run_workflows.yml compiles it.
-    tools = sophios.plugins.get_tools_cwl(sophios_config.read_config_from_disk(CONFIG))
+    tools = sophios.plugins.get_tools_cwl(cfg)
     monkeypatch.chdir(source.parents[1])
     python_workflow(source, tools).compile(target="nextflow", tool_registry=tools).write(pipeline)
 
