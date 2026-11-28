@@ -1,4 +1,4 @@
-"""Run a workflow on another computer, as yourself, over your own ssh: a site (design_docs/sites-design.md).
+"""Run a workflow on another computer, as yourself, over your own ssh: a site (docs/sites.md).
 
 A core feature, but not part of the Python API: `sophios.api.python` neither exports nor knows it.
 

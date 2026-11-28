@@ -13,6 +13,7 @@ import yaml
 
 from core.budgets import budget
 from core.cases import match
+from core.helpers import ADAPTERS, search_config
 from sophios.runtime import backends, preflight
 from sophios.contrib.converter import update_payload_missing_inputs_outputs, wfb_to_wic
 from sophios.contrib.rest import api
@@ -197,6 +198,7 @@ def test_rest_compiles_each_payload_to_what_it_states(tmp_path: Path, monkeypatc
     """Each payload of rest_wfb_objects/expected.yaml compiles, in a directory holding s.sh, to the steps it states,
     and says what it states; each input a WFB payload's edge feeds is filled with the output that feeds it."""
     shutil.copyfile(REST_OBJECTS / 's.sh', tmp_path / 's.sh')
+    search_config(tmp_path / 'sophios.toml', [ADAPTERS])
     monkeypatch.chdir(tmp_path)
     for name, stated in yaml.safe_load((REST_OBJECTS / 'expected.yaml').read_text(encoding='utf-8')).items():
         payload = tmp_path / 'payload.json'

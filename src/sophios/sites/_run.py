@@ -54,8 +54,8 @@ class Run:
 
     # pylint: disable-next=too-many-locals  # what the one call printed
     def status(self) -> RunStatus:
-        """Where the run is now, read from its folder, and on Slurm from Slurm only when the folder has not decided
-        (design Appendix B); once it has ended, as it ended, read once.
+        """Where the run is now, read from its folder, and on Slurm from Slurm only when the folder has not
+        decided; once it has ended, as it ended, read once.
 
         A run whose job has not claimed it within `UNCLAIMED_MINUTES` of the submit, and of which Slurm lists no job
         that may still claim it, is claimed `none`, and FAILED. A run whose leader was killed outright, before its EXIT

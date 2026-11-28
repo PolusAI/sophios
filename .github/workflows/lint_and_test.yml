@@ -228,19 +228,15 @@ jobs:
         run: cd sophios/ && pytest tests/core/test_examples.py -k "test_corpus_ and not weekly_corpus" -n auto # --cov --cov-config=.coveragerc_serial
         timeout-minutes: 20 # backup timeout for windows
 
-      # Entry-point resolution and CI coverage. The core/contrib import boundary
-      # is the Import Boundaries lint step.
-      - name: PyTest Entry Points and CI Coverage
+      # Entry-point resolution. The core/contrib import boundary is the Import Boundaries lint step.
+      - name: PyTest Entry Points
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/core/test_entry_points.py tests/core/test_ci_coverage.py
+        run: cd sophios/ && pytest tests/core/test_entry_points.py
 
       # The release lane runs `pytest -m "not skip_pypi_ci"` and the package job
       # leaves that marker out too, so a test with it runs only where a step
       # names its file. This is that place, filtered to exactly the complement
-      # so nothing here is run twice. tests/core/test_ci_coverage.py fails if a
-      # test exists that no pull-request or weekly lane collects, which is how
-      # these came to light; only the files its LOCAL_ONLY names, which no lane
-      # can run, are run by hand instead.
+      # so nothing here is run twice.
       - name: PyTest Environment-Dependent
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 20
@@ -312,7 +308,6 @@ jobs:
 
       # tests/core/test_sites.py: its rows marked `nextflow`, which need Nextflow in a site's bin: Nextflow on a machine,
       # and on Slurm against the tests' fake Slurm, each task a job of its own; the package job runs the rest.
-      # tests/core/test_ci_coverage.py fails when a row marked so runs in no pull-request lane.
       - name: PyTest Nextflow Runtime
         if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 20

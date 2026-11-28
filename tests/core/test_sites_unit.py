@@ -144,7 +144,7 @@ def _failing() -> Sequence[Job]:
 
 @pytest.mark.fast
 def test_a_runs_state_is_its_folders_then_its_schedulers_and_an_end_never_changes() -> None:
-    """Over every life a run can have on a machine and on Slurm (design Appendix B), each snapshot reads as its cause,
+    """Over every life a run can have on a machine and on Slurm, each snapshot reads as its cause,
     with what `status` must do there; an end never changes; and Slurm not answering decides what the folder has not."""
     lives = [(_on_a_machine(claim, code), False) for claim in ('cancelled', 'none', '4242') for code in (None,
                                                                                                          *range(256))]
@@ -357,7 +357,7 @@ _PLACED = st.fixed_dictionaries(
 def test_toils_command_line_reads_back_as_the_site_set_it_and_nextflows_block_asks_the_same(
         tmp_path_factory: pytest.TempPathFactory, max_parallel: int, clean: str, engine: str, outdir: str,
         placed: dict[str, str] | None) -> None:
-    """Toil's line of `job.sh` as its parser reads it (design Appendix A), on Slurm (`placed`) with the leader's header
+    """Toil's line of `job.sh` as its parser reads it, on Slurm (`placed`) with the leader's header
     and the `SBATCH_` variables unset before each job; the block the same site gives Nextflow asks what Toil read."""
     from toil.cwl.cwltoil import get_options  # pylint: disable=import-outside-toplevel  # it imports `pwd`
     run = str(tmp_path_factory.mktemp('runs') / 'wf-1')
@@ -456,7 +456,7 @@ def _first(*found: tuple[str | None, str]) -> tuple[str, str]:
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals  # what placement is given
 def _oracle(slurm: SlurmSettings, variables: tuple[str, str], rows: list[list[str]], runner: str,
             needs: tuple[int, int, int]) -> dict[str, tuple[str, str]] | None:
-    """Where the fallback rules (design §5) put a run's jobs, each with where it came from; None when one goes to a
+    """Where the fallback rules put a run's jobs, each with where it came from; None when one goes to a
     partition `sinfo` does not list, or the run has no time limit."""
     (partition, limit), (cores, memory, devices) = variables, needs
     limits = {name.rstrip('*'): row_limit for name, row_limit, _ in rows}
@@ -506,7 +506,7 @@ def _oracle(slurm: SlurmSettings, variables: tuple[str, str], rows: list[list[st
 def test_a_run_goes_where_its_settings_say_else_where_slurms_conventions_put_it(
         slurm: SlurmSettings, variables: tuple[str, str], rows: list[list[str]], runner: str,
         needs: tuple[int, int, int]) -> None:
-    """Each setting from the config, else your `SBATCH_` one, else the cluster's (design §5), as the oracle says; a job
+    """Each setting from the config, else your `SBATCH_` one, else the cluster's, as the oracle says; a job
     sent to a partition `sinfo -a` does not list, or a run with no time limit, is refused."""
     problems, placed = _slurm.placement(rows, variables, slurm, runner, needs, 'h')
     expected = _oracle(slurm, variables, rows, runner, needs)
