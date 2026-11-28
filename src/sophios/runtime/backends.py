@@ -23,11 +23,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Protocol
 
-from cwl_utils.parser import cwl_v1_2
-
 from . import preflight, realtime, setup
-from ..ir.artifacts import CompilationArtifact
+from ..cwl.artifacts import CompilationArtifact
+from ..cwl.containers import cwl_containers
 from ..lang.diagnostics import Diagnostic, SophiosError
+from ..lang.tools import ContainerImage
 from ..lang.values import FileKind, FileValue, Location
 from ..nextflow import render as io_nf
 from ..nextflow.lower import nextflow_names
@@ -215,7 +215,7 @@ class _Cwl:
 
     def needs(self, documents: Sequence[Path], jobs: Sequence[preflight.Job]) -> preflight.Needs:
         """Every DockerRequirement of the documents, as cwl-docker-extract reads them."""
-        return preflight.needs(documents, jobs)
+        return preflight.Needs(tuple(documents), cwl_containers(documents), tuple(jobs))
 
     def prepare(self, lowered: setup.Lowered[CompilationArtifact], analyses: tuple[realtime.Analysis, ...],
                 basepath: Path, settings: setup.Settings) -> setup.Prepared:
@@ -224,7 +224,7 @@ class _Cwl:
         The artifact written is the model, as the front door rewrote it.
         """
         return setup.prepare(lowered.model, analyses, basepath, settings, output_target_inputs(lowered.view),
-                             empty_directory=self.empty_directory)
+                             empty_directory=self.empty_directory, needs=self.needs)
 
 
 class CwltoolBackend(_Cwl):
@@ -405,10 +405,9 @@ class NextflowBackend:
         """The image of each process that has one, read from the pipeline `write` wrote into the directory of
         `documents`, as the import reads it."""
         workflow, _ = read_nextflow(documents[0].parent)
-        return preflight.Needs(tuple(documents), tuple(cwl_v1_2.DockerRequirement(dockerPull=process.container)
-                                                       for process in workflow.processes
-                                                       if process.container is not None),
-                               tuple(jobs))
+        containers = tuple(ContainerImage(pull=process.container)
+                           for process in workflow.processes if process.container is not None)
+        return preflight.Needs(tuple(documents), containers, tuple(jobs))
 
     def check(self, needs: preflight.Needs, settings: RunSettings) -> None:
         """The paths the jobs name, the outputs folder, `nextflow`, starting with a Java it can run, and the container

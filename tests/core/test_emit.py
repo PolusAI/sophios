@@ -19,9 +19,9 @@ from sophios import compute
 from sophios.cwl import post_compile
 from sophios.compiler import resolved_view
 from sophios.cwl.io import dump_wic_yaml
-from sophios.ir.artifacts import CompilationArtifact
+from sophios.cwl.artifacts import CompilationArtifact
 from sophios.ir.complete import coerce_job_value, complete
-from sophios.lang.cwl import port_declaration
+from sophios.lang.ports import port_declaration
 from sophios.lang.types import read_type
 from sophios.cwl.emit import artifact_tree
 from sophios.ir.infer import infer
@@ -159,7 +159,8 @@ def test_a_hand_built_view_emits_without_a_compiler_adapter() -> None:
     Hand-built, so this states the document the compiler ships: the `run:` path, the file beside the root named by
     the root and the step, and nothing of the compiler's own: no format says `edam:`, so no EDAM namespace either.
     """
-    message, file = PortDeclaration(read_type('string')), PortDeclaration(read_type('File'))
+    message = PortDeclaration(read_type('string'))
+    file = PortDeclaration(read_type('File'))
     step = ResolvedStep('write', 'write', Tool('write.cwl', {'class': 'CommandLineTool'}).node,
                         (StepInput('message', None, Entry((InputRef('message'),), ()), Atom.STRING, None),),
                         ('file',), None, None, (), ('message',), None)

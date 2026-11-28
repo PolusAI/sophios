@@ -17,20 +17,20 @@ import shutil
 import subprocess as sub
 import sysconfig
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
-from urllib.parse import urldefrag, urlparse
+from typing import Final
+from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-import cwl_utils.parser as cwl
 import requests
 
 from ..ir.locations import input_paths
 from ..lang.values import FileValue, read_value
 from ..lang.diagnostics import Diagnostic, Severity, SophiosError
 from ..lang.error_codes import SophiosErrorCode
+from ..lang.tools import ContainerImage
 from .runners import RunSettings
 from ..utils import strip_terminal_codes
 from ..wic_types import Yaml
@@ -55,59 +55,19 @@ class Job:
 
 @dataclass(frozen=True, slots=True)
 class Needs:
-    """What running some CWL documents needs from this machine."""
+    """What running some documents needs from this machine."""
 
     #: The documents the runner gets: the workflow first, then any real-time analyses.
     documents: tuple[Path, ...]
-    #: Every DockerRequirement, as a requirement or a hint, of every process the documents run.
-    containers: tuple[cwl.DockerRequirement, ...]
+    #: Every container image requirement, as a requirement or a hint, of every process the documents run.
+    containers: tuple[ContainerImage, ...]
     #: The values the run is given, each with where its relative paths are read from.
     jobs: tuple[Job, ...] = ()
 
     @property
     def images(self) -> list[str]:
         """The image each container requirement names."""
-        return [req.dockerPull or req.dockerImageId or 'an image built by the run' for req in self.containers]
-
-
-def needs(documents: Sequence[Path], jobs: Sequence[Job] = ()) -> Needs:
-    """Read what running `documents` with `jobs` needs, as cwl-docker-extract reads it (no `$schemas` are fetched)."""
-    containers = [requirement for document in documents
-                  for requirement in _containers(_load(document.absolute().as_uri()))]
-    return Needs(tuple(documents), tuple(containers), tuple(jobs))
-
-
-def _load(uri: str) -> Any:
-    """The process at `uri`; a fragment names one process of a packed document.
-
-    Not `cwl.load_document_by_uri`: it turns a `file:` URI back into a path with
-    `Path(unquote_plus(...))`, which reads a '+' as a space and, on Windows, `/C:/...` as a
-    path on the current drive. schema_salad's fetcher reads a `file:` URI on every platform.
-    """
-    document, fragment = urldefrag(uri)
-    text = cwl.cwl_v1_2.LoadingOptions().fetcher.fetch_text(document)
-    return cwl.load_document_by_string(text, document, id_=fragment or None)
-
-
-def _containers(process: Any) -> list[cwl.DockerRequirement]:
-    """Every DockerRequirement `process` declares, then each step's own and its process's, in order.
-
-    The traversal of `cwl_utils.docker_extract`, which is not imported: importing it imports
-    `cwl_utils.image_puller`, which calls `logging.basicConfig(level=logging.INFO)` and so prints
-    every library's INFO records in this process.
-    """
-    found = _declared(process)
-    if isinstance(process, cwl.WorkflowTypes):
-        for step in process.steps:
-            run = _load(step.run) if isinstance(step.run, str) else step.run
-            found += _declared(step) + _containers(run)
-    return found
-
-
-def _declared(node: Any) -> list[cwl.DockerRequirement]:
-    """The DockerRequirements a process or step declares itself: its requirements, then its hints."""
-    return [requirement for requirement in (*(node.requirements or ()), *(node.hints or ()))
-            if isinstance(requirement, cwl.DockerRequirementTypes)]
+        return [req.pull or req.image_id or 'an image built by the run' for req in self.containers]
 
 
 def check(found: Needs, run: RunSettings) -> None:
@@ -162,8 +122,8 @@ def _load_and_import(found: Needs, engine: str) -> None:
     them. As in cwltool, `dockerPull` wins when a requirement has it, and `dockerFile` is
     left to cwltool, which builds it at run time even with `--disable-pull`.
     """
-    shipped = dict.fromkeys((req.dockerLoad, req.dockerImport, req.dockerImageId)
-                            for req in found.containers if req.dockerPull is None)
+    shipped = dict.fromkeys((req.load, req.import_, req.image_id)
+                            for req in found.containers if req.pull is None)
     for load, import_source, image_id in shipped:
         if load is not None:
             _load_archive(engine, load)
@@ -231,7 +191,9 @@ def _unavailable(message: str) -> Diagnostic:
                       'then run again.')
 
 
-def ready(documents: Sequence[Path], run: RunSettings, jobs: Sequence[Job] = (), *, pulling: bool = True) -> None:
+def ready(documents: Sequence[Path], run: RunSettings, jobs: Sequence[Job] = (), *,
+          containers: Sequence[ContainerImage] | Callable[[], Sequence[ContainerImage]] = (),
+          pulling: bool = True) -> None:
     """Check what running `documents` with `jobs` needs from this machine, then, with `pulling`, pull their images.
 
     The one call every local run makes before it starts: the CLI's compiled and plain-CWL runs, `--check`
@@ -240,7 +202,8 @@ def ready(documents: Sequence[Path], run: RunSettings, jobs: Sequence[Job] = (),
     Raises:
         SophiosError: Every problem found, before anything is pulled.
     """
-    found = needs(documents, jobs)
+    resolved = containers() if callable(containers) else containers
+    found = Needs(tuple(documents), tuple(resolved), tuple(jobs))
     check(found, run)
     if pulling:
         pull(found, run)

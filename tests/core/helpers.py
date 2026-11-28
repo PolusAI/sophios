@@ -109,11 +109,11 @@ def no_preflight(monkeypatch: pytest.MonkeyPatch) -> list[list[Path]]:
     prepared: list[list[Path]] = []
     ready = preflight.ready
 
-    def recorder(documents: Iterable[Path], *run_and_jobs: Any, pulling: bool = True) -> None:
+    def recorder(documents: Iterable[Path], *run_and_jobs: Any, pulling: bool = True, **kwargs: Any) -> None:
         if pulling:
             prepared.append(list(documents))
         else:
-            ready(list(documents), *run_and_jobs, pulling=False)
+            ready(list(documents), *run_and_jobs, pulling=False, **kwargs)
 
     monkeypatch.setattr(preflight, 'ready', recorder)
     return prepared

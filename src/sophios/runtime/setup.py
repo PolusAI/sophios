@@ -6,7 +6,7 @@ and its real-time analyses, check the machine and pull the images, and name the
 images without entrypoints when asked.
 """
 from dataclasses import dataclass, replace
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Sequence
 from functools import partial
 from typing import Generic, TypeVar
 from pathlib import Path
@@ -15,7 +15,7 @@ import tempfile
 from .. import plugins
 from ..cwl import io as cwl_io
 from . import preflight, realtime
-from ..ir.artifacts import CompilationArtifact
+from ..cwl.artifacts import CompilationArtifact
 from ..ir.resolved import ResolvedWorkflow
 from ..lang.diagnostics import Diagnostic
 from .runners import RunSettings
@@ -86,10 +86,14 @@ def write(artifact: CompilationArtifact, analyses: tuple[realtime.Analysis, ...]
     return Prepared(artifact.name, plans, (basepath / f'{artifact.name}.cwl', *realtime.documents(analyses, basepath)))
 
 
+NeedsReader = Callable[[Sequence[Path], Sequence[preflight.Job]], preflight.Needs]
+
+
 # pylint: disable-next=too-many-arguments
 def prepare(artifact: CompilationArtifact, analyses: tuple[realtime.Analysis, ...], basepath: Path,
             settings: Settings, output_targets: Collection[str], *,
-            empty_directory: EmptyDirectory = directory_literal) -> Prepared:
+            empty_directory: EmptyDirectory = directory_literal,
+            needs: NeedsReader) -> Prepared:
     """`write`, then make this machine ready to run what it wrote. The pre-flight reads `settings.bound`, the same
     values as written.
 
@@ -100,9 +104,11 @@ def prepare(artifact: CompilationArtifact, analyses: tuple[realtime.Analysis, ..
         SophiosError: What the pre-flight found in the way, before anything is pulled.
     """
     if not settings.check:
-        return _prepare(artifact, analyses, basepath, settings, output_targets, empty_directory=empty_directory)
+        return _prepare(artifact, analyses, basepath, settings, output_targets,
+                        empty_directory=empty_directory, needs=needs)
     with tempfile.TemporaryDirectory(prefix='sophios-check-') as scratch:
-        return _prepare(artifact, analyses, Path(scratch), settings, output_targets, empty_directory=empty_directory)
+        return _prepare(artifact, analyses, Path(scratch), settings, output_targets,
+                        empty_directory=empty_directory, needs=needs)
 
 
 def inputs_job(inputs_file: str, named: str, output_targets: Collection[str] = ()) -> preflight.Job | None:
@@ -116,7 +122,8 @@ def inputs_job(inputs_file: str, named: str, output_targets: Collection[str] = (
 
 # pylint: disable-next=too-many-arguments
 def _prepare(artifact: CompilationArtifact, analyses: tuple[realtime.Analysis, ...], basepath: Path,
-             settings: Settings, output_targets: Collection[str], *, empty_directory: EmptyDirectory) -> Prepared:
+             settings: Settings, output_targets: Collection[str], *, empty_directory: EmptyDirectory,
+             needs: NeedsReader) -> Prepared:
     """`prepare`, writing under `basepath`."""
     inputs_file, root_dir = settings.run.inputs_file, settings.root_dir
     write_here = partial(write, basepath=basepath, inputs_file=inputs_file, root_dir=root_dir,
@@ -128,7 +135,9 @@ def _prepare(artifact: CompilationArtifact, analyses: tuple[realtime.Analysis, .
     bound = runner_job_inputs(settings.bound, output_targets)
     jobs = (preflight.Job({key: value for key, value in bound.items() if extra is None or key not in extra.values},
                           root_dir, 'the workflow'), *((extra,) if extra else ()))
-    preflight.ready(written.documents, settings.run, jobs, pulling=settings.pull and not settings.check)
+    preflight.ready(written.documents, settings.run, jobs,
+                    containers=lambda: needs(written.documents, jobs).containers,
+                    pulling=settings.pull and not settings.check)
     if settings.check or not settings.run.runner.remove_entrypoints:
         return written
     plugins.remove_entrypoints(settings.run.runner.container_engine,

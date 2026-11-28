@@ -4,10 +4,11 @@ from typing import Any
 
 import pytest
 from hypothesis import given
+from hypothesis import strategies as st
 
 from sophios.cwl.spelling import written_type
 from sophios.lang.types import (Array, Atom, Enum, Merge, Other, Pick, Record, TypeRelation, Unread, Union,
-                                delivered, layered, read_type, read_typed, relation, spell)
+                                delivered, layered, read_type, read_typed, relation, spell, types_match)
 
 from .strategies import cwl_types
 
@@ -32,8 +33,22 @@ _CANONICAL: tuple[tuple[Any, Any], ...] = (
     # a union's member keeps what it wrote beyond its type when the union puts `null` first
     (['string', {'type': 'array', 'items': 'string', 'inputBinding': {'prefix': '-a'}}, 'null'],
      ['null', 'string', {'type': 'array', 'items': 'string', 'inputBinding': {'prefix': '-a'}}]),
+    # two members of one type stay two where what they wrote beyond it differs
+    ([{'type': 'array', 'items': 'File', 'secondaryFiles': ['.bai']},
+      {'type': 'array', 'items': 'File', 'secondaryFiles': ['.crai']}, 'null', 'File[]', 'File[]'],
+     ['null', {'type': 'array', 'items': 'File', 'secondaryFiles': ['.bai']},
+      {'type': 'array', 'items': 'File', 'secondaryFiles': ['.crai']}, {'type': 'array', 'items': 'File'}]),
+    ([{'$import': 'a.yml'}, {'$import': 'b.yml'}], [{'$import': 'a.yml'}, {'$import': 'b.yml'}]),
     ('example.org#Thing', 'example.org#Thing'), (None, None),
 )
+
+_ONE_TYPE = st.sampled_from([
+    'null', 'string', 'string[]', {'type': 'array', 'items': 'string', 'inputBinding': {'prefix': '-v'}},
+    {'type': 'enum', 'symbols': ['a', 'b']}, {'type': 'enum', 'symbols': ['a', 'b'], 'name': 'Color'},
+    {'type': 'enum', 'symbols': ['a', 'b'], 'name': 'Shade'},
+    {'type': 'record', 'fields': [{'name': 'f', 'type': 'string', 'doc': 'd', 'label': 'l'}]},
+    {'type': 'record', 'fields': [{'name': 'f', 'type': 'string', 'label': 'l', 'doc': 'd'}]}])
+_TYPE = _ONE_TYPE | st.lists(_ONE_TYPE, max_size=3)
 
 
 @pytest.mark.fast
@@ -63,6 +78,19 @@ def test_a_spelling_holds_plain_values_only(written: Any) -> None:
 
 
 @pytest.mark.fast
+@given(_TYPE, _TYPE)
+def test_inference_matches_two_types_where_their_spellings_match(sink: Any, output: Any) -> None:
+    """Two types match where their canonical spellings are equal, or share a member: the rule of 0.0.1 files."""
+    def members(spelling: Any) -> list[Any]:
+        return spelling if isinstance(spelling, list) else [spelling]
+
+    one, other = read_typed(sink), read_typed(output)
+    wanted, given_ = spell(*one), spell(*other)
+    assert types_match(one, other) == (
+        wanted == given_ or any(member in members(wanted) for member in members(given_)))
+
+
+@pytest.mark.fast
 def test_layers_wrap_the_type() -> None:
     """A promoted port is its type inside as many array layers as it is scattered over, none or several."""
     assert layered(read_type('File?'), 0) == read_type('File?')
@@ -74,7 +102,8 @@ def test_layers_wrap_the_type() -> None:
 @pytest.mark.fast
 def test_a_record_delivers_what_its_merge_and_pick_make_of_its_sources() -> None:
     """A merged array stays flat, one source is not wrapped, a pick takes one element, none of a non-array is `Any`."""
-    files, one = Array(Atom.FILE), Atom.FILE
+    files = Array(Atom.FILE)
+    one = Atom.FILE
     assert delivered(one, sources=1, merge=None, pick=None) == one
     assert delivered(one, sources=2, merge=Merge.NESTED, pick=None) == files
     assert delivered(files, sources=2, merge=Merge.FLATTENED, pick=None) == files

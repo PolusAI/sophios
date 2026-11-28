@@ -20,8 +20,8 @@ from . import cli, compiler, config, drawing, plugins, targets
 from .cwl import post_compile as pc
 from .runtime import backends, local, preflight, realtime, setup
 from .runtime.runners import RunSettings
-from .ir import frontdoor
-from .ir.frontdoor import SourceBundle
+from . import frontdoor
+from .frontdoor import SourceBundle
 from .wic_types import Json, Tools
 
 
@@ -223,7 +223,10 @@ def _pass_through(args: argparse.Namespace, run: RunSettings) -> None:
     if _is_local_run(args):
         extra = setup.inputs_job(args.inputs_file, '--inputs_file')
         # `--check` stops after the checks, having pulled nothing.
-        preflight.ready([workflow], run, (extra,) if extra else (), pulling=not args.check)
+        jobs = (extra,) if extra else ()
+        preflight.ready([workflow], run, jobs,
+                        containers=lambda: backends.CwltoolBackend().needs([workflow], jobs).containers,
+                        pulling=not args.check)
         if args.check:
             _checked(workflow)
             return

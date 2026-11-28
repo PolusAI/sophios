@@ -3,9 +3,9 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-from ..lang import OpaqueCwl, SophiosErrorCode
+from ..lang import SophiosErrorCode, Value
 from ..lang.diagnostics import Diagnostics, Locator
-from ..lang.types import PortDeclaration, Type, layered, permits_format, types_match
+from ..lang.types import PortDeclaration, Type, Written, layered, permits_format, types_match, unread_within
 from .complete import call_interfaces, promote_outputs
 from .declarations import feeding_declaration, input_rank, output_rank, required
 from .names import Names
@@ -243,17 +243,17 @@ def _candidate(steps: Sequence[StepNode], position: int, sink: Port, policy: Inf
     on past the winner only to collect the earlier producers' matches, so
     the choice can be reported; it never changes the choice.
     """
-    sink_type = layered(sink.type, input_rank(steps[position], sink.id.port))
+    sink_type = _written(sink, input_rank(steps[position], sink.id.port))
     sink_formats = _formats(sink.declaration)
     chosen: Port | None = None
     alternatives: list[PortId] = []
     for producer in reversed(steps[:position]):
         matches: list[Port] = []
         for output in reversed(producer.outputs):
-            output_type = layered(output.type, output_rank(producer))
+            output_type = _written(output, output_rank(producer))
             output_formats = _formats(output.declaration)
             if (types_match(sink_type, output_type)
-                    and _formats_match(sink_formats, output_formats, output_type)):
+                    and _formats_match(sink_formats, output_formats, output_type[0])):
                 matches.append(output)
         if matches and chosen is None:
             named = _named(matches, sink, policy)
@@ -383,14 +383,20 @@ def _converter(steps: Sequence[StepNode], tool: ToolDefinition, policy: Inferenc
     return StepNode(identity, tool.key, inputs, outputs, inference_rules=rules, synthesized=True)
 
 
-def _formats(declaration: PortDeclaration | None) -> tuple[OpaqueCwl, ...]:
+def _written(port: Port, rank: int) -> Written:
+    """A port's type inside `rank` array layers, and what it wrote beyond its nodes."""
+    unread = port.declaration.unread if port.declaration is not None else ()
+    return layered(port.type, rank), unread_within(unread, rank)
+
+
+def _formats(declaration: PortDeclaration | None) -> tuple[Value, ...]:
     if declaration is None or not declaration.has_format:
         return ()
     value = declaration.format
     return tuple(value) if isinstance(value, list) else (value,)
 
 
-def _formats_match(sink: tuple[OpaqueCwl, ...], source: tuple[OpaqueCwl, ...],
+def _formats_match(sink: tuple[Value, ...], source: tuple[Value, ...],
                    source_type: Type) -> bool:
     if not sink:
         return True
