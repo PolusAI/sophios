@@ -289,7 +289,7 @@ def string_comparison_under_nextflow() -> None:
 
 
 def real_time_analysis_under_run_async() -> None:
-    declaration = Step(clt_path=ADAPTERS / 'file_watchers' / 'cwl_subinterpreter.cwl')
+    declaration = Step('cwl_subinterpreter')
     declaration.inputs.file_pattern = 'empty.txt'
     declaration.inputs.cwl_tool = 'touch'
     declaration.inputs.max_times = 2

@@ -71,8 +71,8 @@ from pathlib import Path
 from sophios.api.python.workflow import Step, Workflow
 
 
-#: The tools that ship with Sophios, where `sophios --generate_config` put them.
-ADAPTERS = Path.home() / 'wic' / 'cwl_adapters'
+#: The example CWL tools in this repository.
+ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 def workflow() -> Workflow:
@@ -114,8 +114,8 @@ from sophios.api.python.tool_builder import (
 )
 from sophios.api.python.workflow import Step, Workflow
 
-#: The tools that ship with Sophios, where `sophios --generate_config` put them.
-ADAPTERS = Path.home() / 'wic' / 'cwl_adapters'
+#: The example CWL tools in this repository.
+ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 word_count = (
     CommandLineTool('word_count',

@@ -67,10 +67,10 @@ def _cli(workflow: Workflow, directory: Path, monkeypatch: pytest.MonkeyPatch, *
     bundle = directory / "bundle"
     bundle.mkdir()
     wic = workflow.write_wic(bundle)
-    config = search_config(directory / "config.json", [bundle], [bundle], **(
+    search_config(directory / "sophios.toml", [bundle], [bundle], **(
         {} if renamings is None else {"renaming_conventions": [list(pair) for pair in renamings]}))
     monkeypatch.chdir(directory)
-    monkeypatch.setattr("sys.argv", ["sophios", "--yaml", str(wic), "--config_file", str(config),
+    monkeypatch.setattr("sys.argv", ["sophios", "--yaml", str(wic),
                                      "--generate_cwl_workflow", "--basepath", "out", *flags])
     cli.main()
     return cast(Json, yaml.safe_load((directory / "out" / "wf.cwl").read_text(encoding="utf-8")))

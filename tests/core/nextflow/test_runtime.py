@@ -56,8 +56,8 @@ def test_symbol_contract_matches_actual_v2_parser(tmp_path: Path) -> None:
 def _sophios_cli(home: Path, workflow: Path, cwl_dir: Path, *flags: str, cwd: Path | None = None,
                  timeout: int = 90) -> "subprocess.CompletedProcess[str]":
     """`python -m sophios.main` on a workflow, finding tools in `cwl_dir` and workflows in `home`."""
-    config = search_config(home / "config.json", [cwl_dir], [home], renaming_conventions=[], inference_rules={})
-    return python_process("-m", "sophios.main", "--yaml", workflow, "--config_file", config, "--homedir", home, *flags,
+    search_config(home / "sophios.toml", [cwl_dir], [home], renaming_conventions=[], inference_rules={})
+    return python_process("-m", "sophios.main", "--yaml", workflow, *flags,
                           cwd=cwd or home, capture_output=True, timeout=timeout)
 
 

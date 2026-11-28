@@ -130,8 +130,6 @@ class GraphSettings(TypedDict):
     graph_inline_depth: int
     graph_label_edges: bool
     graph_label_stepname: bool
-    graph_show_outputs: bool
-    graph_show_inputs: bool
 
 
 class PluginNodeConfig(TypedDict):

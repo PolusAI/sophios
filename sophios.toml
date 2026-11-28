@@ -1,0 +1,17 @@
+renaming_conventions = [
+    ["energy_", "edr_"],
+    ["structure_", "tpr_"],
+    ["traj_", "trr_"],
+]
+
+[search_paths_cwl]
+global = ["cwl_adapters"]
+
+[search_paths_wic]
+global = ["docs/tutorials", "docs/cookbook", "examples/workflows"]
+
+[inference_rules]
+"edam:format_3881" = "continue"
+"edam:format_3987" = "continue"
+"edam:format_3878" = "break"
+"edam:format_2033" = "break"

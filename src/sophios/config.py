@@ -1,122 +1,88 @@
-"""Configuration bootstrap, packaged renaming conventions, and search-path loading."""
+"""Project configuration loaded from ``sophios.toml``."""
 
-import copy
-import json
+import os
 from pathlib import Path
-from shutil import copytree, ignore_patterns
+import tomllib
+from typing import Final
 
 from .wic_types import Json
 
+#: Name of the project configuration file walked upward from a workflow or working directory.
+CONFIG_FILENAME: Final = 'sophios.toml'
 
-#: The renamings Sophios ships, read from the packaged configuration.
-SHIPPED_RENAMINGS: tuple[tuple[str, str], ...] = tuple(
-    (before, after) for before, after in
-    json.loads((Path(__file__).parent / 'config_basic.json').read_text('utf-8'))['renaming_conventions'])
+#: The renamings Sophios ships when a configuration omits ``renaming_conventions``.
+SHIPPED_RENAMINGS: Final[tuple[tuple[str, str], ...]] = (
+    ('energy_', 'edr_'),
+    ('structure_', 'tpr_'),
+    ('traj_', 'trr_'),
+)
+
+
+def empty_config() -> Json:
+    """Return graceful empty defaults when no ``sophios.toml`` exists."""
+    return {
+        'search_paths_cwl': {},
+        'search_paths_wic': {},
+        'inference_rules': {},
+    }
 
 
 def renamings_of(config: Json) -> list[tuple[str, str]]:
-    """The renamings a configuration asks for: its `renaming_conventions` as given
-    (an empty list means none), or the shipped ones when the key is missing."""
+    """Return ``renaming_conventions`` from ``config``, or shipped defaults when omitted."""
     if 'renaming_conventions' not in config:
         return list(SHIPPED_RENAMINGS)
-    return [tuple(pair) for pair in config['renaming_conventions']]
+    return [(str(before), str(after)) for before, after in config['renaming_conventions']]
 
 
-def default_config_file(homedir: Path) -> Path:
-    """The config file Sophios uses when the user does not name one."""
-    return homedir / 'wic' / 'global_config.json'
+def find_config(start: Path | None = None) -> Path | None:
+    """Walk upward from ``start``, then from the working directory, for ``sophios.toml``."""
+    roots: list[Path] = []
+    if start is not None:
+        resolved = Path(os.path.abspath(start))
+        roots.append(resolved.parent if resolved.is_file() else resolved)
+    cwd = Path.cwd()
+    if cwd not in roots:
+        roots.append(cwd)
+    for root in roots:
+        for directory in (root, *root.parents):
+            candidate = directory / CONFIG_FILENAME
+            if candidate.is_file():
+                return candidate
+    return None
 
 
-def generate_config(homedir: Path) -> Json:
-    """Writes the default config, adapters and examples under the selected home directory.
-
-    Args:
-        homedir (Path): The home directory whose wic directory will hold the config and resources
-
-    Returns:
-        Json: The config json object with absolute filepaths
-    """
-    # The packaged config names no domain search paths (mm-workflows and the like); its paths are read against homedir.
-    config = read_config_from_disk(Path(__file__).parent / 'config_basic.json', base_dir=homedir)
-    config_file = default_config_file(homedir)
-    config_file.parent.mkdir(parents=True, exist_ok=True)
-    config_file.write_text(json.dumps(config, indent=4, sort_keys=True), encoding='utf-8')
-    move_adapters_and_examples(config)
-    return config
-
-
-def get_config(config_file: Path | None, homedir: Path) -> Json:
-    """Returns the config json object with absolute paths
-
-    A config file the user names is only ever read. Without one, the default
-    under homedir is used, and generated first if it does not exist yet.
-
-    Args:
-        config_file (Path | None): The user specified config file, if any
-        homedir (Path): The user's home directory
-
-    Raises:
-        FileNotFoundError: If config_file does not exist.
-
-    Returns:
-        Json: The config json object with absolute filepaths
-    """
-    if config_file is None:
-        config_file = default_config_file(homedir)
-        if not config_file.exists():
-            config = generate_config(homedir)
-            print(f'default config file : {config_file} generated')
-            return config
-    return read_config_from_disk(config_file)
+def read_config_from_disk(config_file: Path) -> Json:
+    """Read a ``sophios.toml`` file and resolve relative search paths against its directory."""
+    raw = tomllib.loads(config_file.read_text(encoding='utf-8'))
+    resolved_base = Path(os.path.abspath(config_file)).parent
+    result: Json = empty_config()
+    for tag in ('search_paths_cwl', 'search_paths_wic'):
+        section = raw.get(tag, {})
+        if not isinstance(section, dict):
+            raise TypeError(f'{tag} must be a table of namespace path lists, not {type(section).__name__}')
+        resolved_section: dict[str, list[str]] = {}
+        for namespace, paths in section.items():
+            if not isinstance(paths, list):
+                raise TypeError(f'{tag}.{namespace} must be a list of paths, not {type(paths).__name__}')
+            resolved_section[namespace] = [os.path.abspath(resolved_base / path) for path in paths]
+        result[tag] = resolved_section
+    if 'inference_rules' in raw:
+        rules = raw['inference_rules']
+        if not isinstance(rules, dict):
+            raise TypeError(f'inference_rules must be a table, not {type(rules).__name__}')
+        result['inference_rules'] = {str(key): str(val) for key, val in rules.items()}
+    if 'renaming_conventions' in raw:
+        conventions = raw['renaming_conventions']
+        if not isinstance(conventions, list):
+            raise TypeError(
+                f'renaming_conventions must be a list of [before, after] pairs, not {type(conventions).__name__}')
+        result['renaming_conventions'] = [[str(before), str(after)] for before, after in conventions]
+    return result
 
 
-def move_adapters_and_examples(config: Json) -> None:
-    """Copies all the adapters and examples into the given search paths
-
-    Args:
-        config (Json): Json containing search path information
-    """
-    # when using dev/git install
-    paren_dir = 'src'
-    if str(Path(__file__).parent.parent).endswith(paren_dir):
-        adapters_dir = Path(__file__).parent.parent.parent / 'cwl_adapters'
-        examples_dir = Path(__file__).parent.parent.parent / 'docs' / 'tutorials'
-    # if the sophios installation is through pip package
-    else:
-        adapters_dir = Path(__file__).parent / 'cwl_adapters'
-        examples_dir = Path(__file__).parent / 'examples'
-
-    extlist = ['*.png', '*.md', '*.rst', '*.pyc', '__pycache__', '*.json']
-    # the default search paths will be the first entry in the 'global' namespace
-    # but we also want to preserve the ability of the users to add more search paths
-    # so we keep the namespace tag as a list of paths rather than a single path
-    copytree(adapters_dir, Path(config['search_paths_cwl']['global'][0]))
-    copytree(examples_dir, Path(config['search_paths_wic']['global'][0]),
-             ignore=ignore_patterns(*extlist))
-
-
-def read_config_from_disk(config_file: Path, base_dir: Path | None = None) -> Json:
-    """Returns the config json object from config_file with absolute paths
-
-    Args:
-        config_file (Path): The path of json file where it is to be read from
-        base_dir (Path | None): Base for relative search paths; defaults to the working directory
-
-    Returns:
-        Json: The config json object with absolute filepaths
-
-    Raises:
-        TypeError: A namespace under ``search_paths_cwl`` or ``search_paths_wic`` is not a list of paths.
-    """
-    # config_file can contain absolute or relative paths
-    config: Json = json.loads(config_file.read_text(encoding='utf-8'))
-    base_dir = Path.cwd() if base_dir is None else base_dir.absolute()
-    conf_tags = ['search_paths_cwl', 'search_paths_wic']
-    for tag in conf_tags:
-        sub_config = copy.deepcopy(config[tag])
-        for ns in sub_config:
-            if not isinstance(sub_config[ns], list):
-                raise TypeError(f'{tag}.{ns} must be a list of paths, not {type(sub_config[ns]).__name__}')
-            sub_config[ns] = [str(base_dir / path) for path in sub_config[ns]]
-        config[tag] = sub_config
-    return config
+def load_config(start: Path | None = None) -> Json:
+    """Find and read the nearest ``sophios.toml``, or return graceful empty defaults."""
+    found = find_config(start)
+    if found is None:
+        return empty_config()
+    return read_config_from_disk(found)

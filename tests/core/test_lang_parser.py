@@ -518,10 +518,12 @@ def test_the_corpus_parses_validates_and_round_trips() -> None:
     failed = []
     for path in corpus:
         first = parse(path.read_text(encoding='utf-8'), str(path))
-        second = parse(render(first.document), str(path)) if first.document is not None else first
-        if (first.diagnostics.has_errors or second.diagnostics.has_errors
-                or not SCHEMA_VALIDATOR.is_valid(to_json(cast(Document, first.document)))
-                or reading(second.document) != reading(first.document)):
+        node = first.document or first.tool
+        second = parse(render(node), str(path)) if node is not None else first
+        second_node = second.document or second.tool
+        if (first.diagnostics.has_errors or second.diagnostics.has_errors or node is None
+                or not SCHEMA_VALIDATOR.is_valid(to_json(node))
+                or reading(second_node) != reading(node)):
             failed.append((str(path), [str(d) for d in (*first.diagnostics, *second.diagnostics)]))
     assert not failed, failed
 
