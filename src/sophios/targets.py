@@ -13,21 +13,42 @@ from types import MappingProxyType
 from typing import Any, Final, Protocol, TypeVar
 
 from .compiler import cwl_notes
-from .cwl import emit, io as cwl_io
+from .cwl import emit, io as cwl_io, post_compile as _cwl_post_compile
 from .cwl.artifacts import CompilationArtifact
 from .ir.locations import absolute_paths
 from .ir.resolved import ResolvedWorkflow, bind
 from .lang.nodes import Value
 from .lang.values import read_value, write_value
 from .nextflow import render as io_nf
-from .nextflow.lower import NEXTFLOW as _NEXTFLOW_LOWERING
-from .nextflow.model import ExecutableNextflowWorkflow
+from .nextflow.expr import groovy_literal
+from .nextflow.lower import NEXTFLOW as _NEXTFLOW_LOWERING, nextflow_names
+from .nextflow.model import ExecutableNextflowWorkflow, NfLiteral, NfWorkflowInputConnection
 from .nextflow.tool import local_paths
 from .runtime import realtime
 from .runtime.backends import Backend, CwltoolBackend, NextflowBackend, ToilBackend
 from .runtime.inputs import name_output_targets, output_target_inputs
 from .runtime.runners import RUNNERS, Cwltool, Nextflow, Runner, RunSettings, Toil, build, named
 from .runtime.setup import Lowered
+from .wic_types import Json
+
+#: Nextflow configuration filename and supported container engine blocks, routed through targets.
+NEXTFLOW_CONFIG: Final = io_nf.NEXTFLOW_CONFIG
+NF_ENGINE_CONFIG: Final = io_nf.NF_ENGINE_CONFIG
+
+__all__ = [
+    'NEXTFLOW_CONFIG',
+    'NF_ENGINE_CONFIG',
+    'TARGETS',
+    'Target',
+    'backend',
+    'for_run',
+    'groovy_literal',
+    'inline_cwl_artifact',
+    'nextflow_names',
+    'render_nextflow_service',
+    'resolve',
+    'target',
+]
 
 ModelT = TypeVar('ModelT')
 
@@ -172,3 +193,24 @@ def resolve(name: str, runner: Runner | None) -> Runner:
 def backend(runner: Runner) -> Backend:
     """The backend that runs a workflow with `runner`."""
     return _BACKENDS[runner.name]
+
+
+def inline_cwl_artifact(artifact: CompilationArtifact) -> CompilationArtifact:
+    """Inline all step ``run:`` references inside a compiled CWL artifact tree."""
+    return _cwl_post_compile.inline_artifact_runs(artifact)
+
+
+def render_nextflow_service(executable: ExecutableNextflowWorkflow) -> tuple[str, Json]:
+    """Render a Nextflow model in single-file Singularity service form with its parameter map."""
+    return io_nf.render_nextflow(executable, engine='singularity', record=False), io_nf.nextflow_params(executable)
+
+
+def service_output_folders(executable: ExecutableNextflowWorkflow) -> frozenset[str]:
+    """The pipeline's parameters that are output folders: each a Directory input its process stages writable and a
+    Directory output's glob names, as the service finds one in a CWL workflow."""
+    made = {(process.name, port.name) for process in executable.processes for port in process.inputs
+            if port.entry and port.entry.copy and port.name in {
+                segment.name for output in process.outputs if output.glob and output.path_kind == 'directory'
+                for segment in output.glob.segments if not isinstance(segment, NfLiteral)}}
+    return frozenset(edge.from_port for edge in executable.connections
+                     if isinstance(edge, NfWorkflowInputConnection) and (edge.to_process, edge.to_port) in made)

@@ -19,7 +19,10 @@ from typing import Any, Final
 
 import pytest
 
+from sophios import cli
+from sophios.runners import RunSettings
 from sophios.runtime import local, preflight
+from sophios.settings import from_run_args_dict
 from sophios.api.python.workflow import (Cwltool, Nextflow, RunConfig, RunResult, RunState, Runner, SlurmSettings,
                                          StepStatus, Toil, Workflow, WorkflowRunError)
 from sophios.lang.diagnostics import Diagnostic, Severity, SophiosError
@@ -662,3 +665,18 @@ def test_each_door_runs_the_nextflow_target_and_reports_its_recorded_outputs(
     with pytest.raises(SophiosError) as raised:
         echo_workflow().run(target='nextflow')
     assert list(raised.value.diagnostics) == [missing]
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize('option', sorted(name.lstrip('-') for action in cli.parser._actions
+                                          for name in action.option_strings))
+def test_a_run_args_dict_key_that_is_a_cli_option_is_no_flag_of_the_runner(option: str) -> None:
+    """An option of Sophios given as a key is read, left out or refused, and never passed on to a runner."""
+    value = {'cwl_runner': 'cwltool', 'container_engine': 'docker'}.get(option, 'yes')
+    for target in ('cwl', 'nextflow'):
+        try:
+            run = from_run_args_dict(target, {option: value}, RunSettings(Cwltool()))
+        except ValueError:
+            assert target == 'nextflow'
+            continue
+        assert not run.runner.flags

@@ -19,11 +19,12 @@ from sophios.lang.diagnostics import Diagnostic, SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.lang.names import check_written_name
 from sophios.lang.spans import SourceSpan
+from sophios.lowering import WorkflowSourceInput
 from sophios.runtime.status import RunResult, RunState, RunStatus, StepStatus, WorkflowRunError
+from sophios.settings import Inference
 from sophios.wic_types import DEFAULT_BASEPATH, TargetName, Tools
 
 from ._compiled import CompiledNextflowWorkflow, CompiledWorkflow
-from ._inference import Inference
 from ._errors import (
     ApiError,
     InvalidCLTError,
@@ -72,6 +73,7 @@ from ._workflow_runtime import (
     start_workflow as _start_workflow,
     step_run as _step_run,
     validate_step_assignment as _validate_step_assignment,
+    workflow_source_input as _workflow_source_input,
     write_workflow_wic as _write_workflow_wic,
 )
 
@@ -1332,6 +1334,10 @@ class Workflow(_ProcessBase):  # pylint: disable=too-many-instance-attributes
         return await _run_workflow_async(self, _RunOptions(
             *_run_settings(target, runner, run_args_dict, config, inputs_file, generate_run_script), user_env_vars,
             basepath, tool_registry, workflow_paths, inference, policy))
+
+    def _compile_source(self, tool_registry: Tools | None = None) -> WorkflowSourceInput:
+        """Validate and return neutral source data for target lowering."""
+        return _workflow_source_input(self, tool_registry)
 
     def _as_workflow_step(self) -> nodes.Step:
         """Return this workflow as a step naming its own ``.wic`` document, with its anchored outputs."""

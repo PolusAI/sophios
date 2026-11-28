@@ -47,7 +47,7 @@ import weakref
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from importlib import resources
-from typing import TYPE_CHECKING, Any, ClassVar, Final
+from typing import Any, ClassVar, Final
 from urllib.parse import quote, urlsplit
 
 import requests
@@ -55,17 +55,13 @@ import urllib3
 from jsonschema import Draft202012Validator
 
 from . import targets
-from .api.python._inference import Inference
-from .api.python._workflow_runtime import ServicePipeline, service_document, service_pipeline
-from .nextflow.model import NfLiteral, NfWorkflowInputConnection
-from .runtime.backends import _cwl_objects
+from .lowering import CompilableWorkflow, ServicePipeline, service_document, service_pipeline
+from .runtime.backends import cwl_objects
 from .runtime.runners import (  # pylint: disable=unused-import  # SlurmSettings is re-exported
     RunConfig, SlurmSettings, read_config)
 from .runtime.status import RunState, RunStatus, StepStatus
+from .settings import Inference
 from .wic_types import Json, TargetName, Tools
-
-if TYPE_CHECKING:
-    from .api.python.workflow import Workflow
 
 #: The major version of the service's contract (its openapi.json's `info.version`) this Sophios speaks.
 CONTRACT: Final = 3
@@ -143,7 +139,7 @@ def new_run_id(name: str, now: datetime | None = None) -> str:
     return f'{base}-{stamp}-{secrets.token_hex(2)}'
 
 
-def build_request(workflow: 'Workflow', config: RunConfig | None = None, *,
+def build_request(workflow: CompilableWorkflow, config: RunConfig | None = None, *,
                   target: TargetName = 'cwl', tool_registry: Tools | None = None,
                   inference: Inference = Inference()) -> Json:
     """The request `POST /runs` takes to run `workflow` as `config` says, as `Service.submit` sends it.
@@ -238,19 +234,12 @@ def _params(pipeline: ServicePipeline) -> Json:
     """The pipeline's parameters as the service takes them, every path as written: each File and Directory at its
     location, and each output folder given a name the empty folder the service makes in the run.
 
-    An output folder is a Directory input its process stages writable and a Directory output's glob names, as the
-    service finds one in a CWL workflow; the pipeline publishes it, filled, under its name in the outputs folder.
+    The pipeline publishes each of its `output_folders`, filled, under its name in the outputs folder.
 
     Raises:
         RequestRefused: An output folder given an absolute path, which only a CWL run writes in place; one line each.
     """
-    model = pipeline.nextflow_workflow
-    made = {(process.name, port.name) for process in model.processes for port in process.inputs
-            if port.entry and port.entry.copy and port.name in {
-                segment.name for output in process.outputs if output.glob and output.path_kind == 'directory'
-                for segment in output.glob.segments if not isinstance(segment, NfLiteral)}}
-    folders = {edge.from_port for edge in model.connections
-               if isinstance(edge, NfWorkflowInputConnection) and (edge.to_process, edge.to_port) in made}
+    folders = pipeline.output_folders
     in_place: list[str] = []
 
     def sent(name: str, value: Any) -> Any:
@@ -533,7 +522,7 @@ class Service:
         follows them."""
         self._client.close()
 
-    def submit(self, workflow: 'Workflow', config: RunConfig | None = None, *,
+    def submit(self, workflow: CompilableWorkflow, config: RunConfig | None = None, *,
                target: TargetName = 'cwl', tool_registry: Tools | None = None,
                inference: Inference = Inference()) -> 'Run':
         """Send `workflow` to run as `config` says, on `target`, and return its run at once, having printed its id
@@ -709,7 +698,7 @@ def _status(answer: Json) -> RunStatus:
     outputs = answer.get('outputs')
     return RunStatus(RunState(answer['state']), answer.get('reason'), _time(answer.get('startedAt')),
                      _time(answer.get('endedAt')), steps,
-                     None if outputs is None else {name: _cwl_objects(value) for name, value in outputs.items()})
+                     None if outputs is None else {name: cwl_objects(value) for name, value in outputs.items()})
 
 
 def _step_name(entry: Json) -> str:

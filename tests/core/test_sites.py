@@ -20,7 +20,7 @@ import pytest
 
 import sophios
 from sophios import sites, targets
-from sophios.api.python._inference import Inference
+from sophios.settings import Inference
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
 from sophios.api.python.workflow import Step, Workflow
 from sophios.lang.diagnostics import Severity, SophiosError

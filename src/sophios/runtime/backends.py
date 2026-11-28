@@ -383,7 +383,7 @@ def recorded_outputs(stdout: str) -> Iterator[tuple[str, Json]]:
             yield name, value
 
 
-def _cwl_objects(value: Any) -> Any:
+def cwl_objects(value: Any) -> Any:
     """`value` with each path the pipeline recorded made a CWL File or Directory object, named by the `basename` a
     local run's record gives, its own, or, from a compute service, by its copy's; one that has its location, as a CWL
     runner's has, is that object already, and stays as it is."""
@@ -392,7 +392,7 @@ def _cwl_objects(value: Any) -> Any:
             return {'class': kind, 'location': Path(path).as_uri(), 'path': path,
                     'basename': value.get('basename', Path(path).name)}
         case list():
-            return [_cwl_objects(item) for item in value]
+            return [cwl_objects(item) for item in value]
     return value
 
 
@@ -501,7 +501,7 @@ class NextflowBackend:
                   for process, status in nextflow_failed_steps(log.splitlines()).items()}
         if exit_code != 0:
             return Outcome(None, failed)
-        return Outcome({names['outputs'][name]: _cwl_objects(value) for name, value in recorded_outputs(stdout)},
+        return Outcome({names['outputs'][name]: cwl_objects(value) for name, value in recorded_outputs(stdout)},
                        failed)
 
     def realtime_command(self, request: RunRequest) -> str:

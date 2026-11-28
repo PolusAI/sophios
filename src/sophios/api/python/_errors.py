@@ -8,25 +8,8 @@ errors such as a wrong argument type remain their usual built-in exceptions.
 Each carries an `api0NN` code rather than a `wic0NN` one. The document is not
 what is wrong in any of these; the call is.
 """
-from typing import ClassVar
-
-from ...lang.diagnostics import Diagnostic, Severity, SophiosError
 from ...lang.error_codes import SophiosErrorCode
-from ...lang.spans import SourceSpan
-
-
-class ApiError(SophiosError):
-    """A call the Python API could not carry out.
-
-    Subclasses name the code; the message is whatever the raise site says, in
-    as many lines as it needs -- the same shape as `SophiosError.error`.
-    `span` is the line of the user's script the failed call came from.
-    """
-
-    code: ClassVar[SophiosErrorCode]
-
-    def __init__(self, *messages: str, span: SourceSpan | None = None) -> None:
-        super().__init__(Diagnostic(Severity.ERROR, self.code, message, span) for message in messages)
+from ...settings import ApiError, InvalidInferenceError
 
 
 class InvalidInputValueError(ApiError):
@@ -53,7 +36,11 @@ class InvalidCLTError(ApiError):
     code = SophiosErrorCode.INVALID_TOOL
 
 
-class InvalidInferenceError(ApiError):
-    """An `Inference` whose settings the compiler cannot be given."""
-
-    code = SophiosErrorCode.INVALID_INFERENCE
+__all__ = [
+    'ApiError',
+    'InvalidCLTError',
+    'InvalidInferenceError',
+    'InvalidInputValueError',
+    'InvalidLinkError',
+    'InvalidStepError',
+]
