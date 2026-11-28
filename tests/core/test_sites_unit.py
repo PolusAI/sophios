@@ -21,7 +21,7 @@ import pytest
 from hypothesis import example, given, strategies as st
 
 from sophios import sites, targets
-from sophios.api.python._inference import Inference
+from sophios.settings import Inference
 from sophios.api.python._workflow_runtime import _view, compile_workflow_result
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
 from sophios.api.python.workflow import Step, Workflow

@@ -18,7 +18,7 @@ from hypothesis import example, given, strategies as st
 import pytest
 
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
-from sophios.api.python._workflow_runtime import ServicePipeline, service_pipeline
+from sophios.lowering import ServicePipeline, service_pipeline
 from sophios.api.python.workflow import Nextflow, RunConfig, Step, StepInput, Workflow
 from sophios.runtime.backends import recorded_outputs
 from sophios.nextflow.symbols import NEXTFLOW_SCRIPT_NAMES
