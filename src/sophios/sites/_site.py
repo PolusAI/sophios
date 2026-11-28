@@ -115,7 +115,7 @@ class _Site:
     container_engine: str
     #: What the leader claims a run with: its pid on a machine.
     _CLAIMANT: ClassVar[str] = '$$'
-    #: What the scheduler adds to the launch of each runner (design §5), by the runner's name, given the run's folder
+    #: What the scheduler adds to the launch of each runner, by the runner's name, given the run's folder
     #: and the settings the site read: a machine's.
     _RUNNERS: ClassVar[Mapping[str, Callable[[str, Mapping[str, str]], tuple[str, ...]]]] = ON_A_MACHINE
     #: The runners that give a step whose tool declares no memory `DEFAULT_MEMORY_GIB` GiB there (`wic066`): Toil.
@@ -703,8 +703,8 @@ def _announce(there: str, record: Json) -> str:
 
 
 def _memory_notes(view: ResolvedWorkflow, there: str, runner: str) -> list[Diagnostic]:
-    """`wic066` at each step whose tool declares no memory: Toil gives it `--defaultMemory` (decision 11), and refuses
-    to start it on a computer with less; on Slurm Nextflow's task asks for the same (decision 44)."""
+    """`wic066` at each step whose tool declares no memory: Toil gives it `--defaultMemory`, and refuses
+    to start it on a computer with less; on Slurm Nextflow's task asks for the same."""
     given = (f'Toil gives it {DEFAULT_MEMORY_GIB} GiB on {there} (--defaultMemory {DEFAULT_MEMORY_GIB}Gi), and '
              'refuses to start it on a computer with less' if runner == Toil.name else
              f'its Slurm job on {there} asks for {DEFAULT_MEMORY_GIB} GiB (process.memory)')

@@ -456,7 +456,7 @@ def _first(*found: tuple[str | None, str]) -> tuple[str, str]:
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals  # what placement is given
 def _oracle(slurm: SlurmSettings, variables: tuple[str, str], rows: list[list[str]], runner: str,
             needs: tuple[int, int, int]) -> dict[str, tuple[str, str]] | None:
-    """Where the fallback rules (design §5) put a run's jobs, each with where it came from; None when one goes to a
+    """Where the fallback rules put a run's jobs, each with where it came from; None when one goes to a
     partition `sinfo` does not list, or the run has no time limit."""
     (partition, limit), (cores, memory, devices) = variables, needs
     limits = {name.rstrip('*'): row_limit for name, row_limit, _ in rows}
@@ -506,7 +506,7 @@ def _oracle(slurm: SlurmSettings, variables: tuple[str, str], rows: list[list[st
 def test_a_run_goes_where_its_settings_say_else_where_slurms_conventions_put_it(
         slurm: SlurmSettings, variables: tuple[str, str], rows: list[list[str]], runner: str,
         needs: tuple[int, int, int]) -> None:
-    """Each setting from the config, else your `SBATCH_` one, else the cluster's (design §5), as the oracle says; a job
+    """Each setting from the config, else your `SBATCH_` one, else the cluster's, as the oracle says; a job
     sent to a partition `sinfo -a` does not list, or a run with no time limit, is refused."""
     problems, placed = _slurm.placement(rows, variables, slurm, runner, needs, 'h')
     expected = _oracle(slurm, variables, rows, runner, needs)

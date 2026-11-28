@@ -1,4 +1,15 @@
-from sophios.wic_types import PluginNodeConfig
+from typing import TypedDict
+
+from sophios.wic_types import Json
+
+
+class PluginNodeConfig(TypedDict):
+    """The UI-derived input/output configuration for a single WFB plugin node."""
+
+    ui: list[Json]
+    inputs: list[Json]
+    outputs: list[Json]
+
 
 _DIRECTORY_TYPES = {"directory", "file", "path", "collection", "csvCollection"}
 

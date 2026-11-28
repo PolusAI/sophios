@@ -218,7 +218,7 @@ class Slurm(_Site):
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals  # the conventions' table
 def placement(rows: Sequence[Sequence[str]], variables: tuple[str, str], slurm: SlurmSettings, runner: str,
               needs: tuple[int, int, int], there: str) -> tuple[list[str], dict[str, tuple[str, str]]]:
-    """Where a run's jobs go on Slurm (design §5), each setting with where it came from; else every problem, a line
+    """Where a run's jobs go on Slurm, each setting with where it came from; else every problem, a line
     each, naming the setting to give.
 
     Given `sinfo -a`'s rows (a partition's name, `*` marking the default, its time limit and its GRES), your

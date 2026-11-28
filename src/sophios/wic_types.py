@@ -132,13 +132,6 @@ class GraphSettings(TypedDict):
     graph_label_stepname: bool
 
 
-class PluginNodeConfig(TypedDict):
-    """The UI-derived input/output configuration for a single WFB plugin node."""
-    ui: list[Json]
-    inputs: list[Json]
-    outputs: list[Json]
-
-
 #: The targets a workflow compiles to, as `--target` and `target=` name them. `sophios.targets.TARGETS` holds each
 #: one's row; these are the names alone, which the command line's parser reads without importing a target.
 TargetName: TypeAlias = Literal['cwl', 'nextflow']
