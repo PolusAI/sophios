@@ -22,7 +22,7 @@ from hypothesis import example, given, strategies as st
 from jsonschema import Draft202012Validator
 
 from sophios import compute
-from sophios.api.python._workflow_runtime import service_pipeline
+from sophios.lowering import service_pipeline
 from sophios.compute import RunConfig, SlurmSettings
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
 from sophios.api.python.workflow import Step, StepInput, Workflow

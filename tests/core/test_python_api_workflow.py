@@ -451,7 +451,7 @@ def test_run_args_dict_means_its_typed_spelling_and_no_run_is_made_of_what_no_ru
     with pytest.warns(DeprecationWarning, match=_DEPRECATED):  # its outdir wins over the config's
         workflow.run(generate_run_script=True, config=RunConfig('lost'), run_args_dict={
             'quiet': 'no', 'no_provenance': '1', 'docker_remove_entrypoints': 'true', 'ignore_docker_install': 'yes',
-            'ignore_docker_processes': 'on', 'logLevel': 'INFO', 'parallel': 'yes', 'target': 'nextflow',
+            'ignore_docker_processes': 'on', 'logLevel': 'INFO', 'graphviz': 'yes', 'target': 'nextflow',
             'outdir': 'out'})
     assert checked[-1] == checked[-2]
 

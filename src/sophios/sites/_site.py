@@ -13,12 +13,9 @@ from dataclasses import KW_ONLY, dataclass, replace
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, ClassVar, Final
+from typing import Any, ClassVar, Final
 
 from .. import __version__, targets
-from ..api.python._inference import Inference
-from ..api.python._workflow_runtime import _view, compile_workflow_result
-from ..cwl import post_compile
 from ..ir.locations import input_paths
 from ..ir.refusals import NotLowered
 from ..ir.resolved import ResolvedWorkflow, bind, tool_steps
@@ -28,14 +25,15 @@ from ..lang.names import WRITTEN_NAME
 from ..lang.needs import Inherited
 from ..lang.tools import NeedKind, Resources, ToolNode
 from ..lang.values import FileKind, FileValue, Location
-from ..nextflow.lower import nextflow_names
-from ..nextflow.render import NEXTFLOW_CONFIG, NF_ENGINE_CONFIG
+from ..lowering import CompilableWorkflow, compile_workflow_view
 from ..runtime import preflight
 from ..runtime.backends import RunRequest, nextflow_directory
 from ..runtime.inputs import output_target_inputs
 from ..runtime.runners import (SHELL_PATH, URL_SCHEME, Cwltool, LogLevel, Nextflow, RunConfig, Runner, RunSettings,
                                SlurmSettings, Toil, build, read_config)
 from ..runtime.setup import Lowered
+from ..settings import Inference
+from ..targets import NEXTFLOW_CONFIG, NF_ENGINE_CONFIG, inline_cwl_artifact, nextflow_names
 from ..wic_types import Json, TargetName, Tools
 
 from ._run import Run, _run_folder
@@ -43,9 +41,6 @@ from ._runners import (DEFAULT_MEMORY_GIB, DEFAULT_RUNNER, OLDEST, ON_A_MACHINE,
                        nextflow_config, read_runner, set_by_the_site, _recorded)
 from ._ssh import _ALIVE, _CHECKS, _PUT, _USED, URL, _Said, _call, _q, _unreachable, host
 from ._states import UNCLAIMED_MINUTES, Job
-
-if TYPE_CHECKING:
-    from ..api.python.workflow import Workflow
 
 
 #: A folder every runner can run in and from, as the compute service takes its own: Toil runs each step's command
@@ -139,7 +134,7 @@ class _Site:
                              "'docker'")
 
     # pylint: disable-next=too-many-arguments  # check's arguments are Workflow.run's
-    def check(self, workflow: 'Workflow', config: RunConfig | None = None, *, target: TargetName = 'cwl',
+    def check(self, workflow: CompilableWorkflow, config: RunConfig | None = None, *, target: TargetName = 'cwl',
               runner: Runner | None = None, tool_registry: Tools | None = None,
               inference: Inference = Inference()) -> list[Diagnostic]:
         """Every problem `submit` would hit, at once, and every note the compile and the target made; it writes
@@ -180,7 +175,7 @@ class _Site:
         return self._prepare(workflow, config, target, runner, tool_registry, inference)[0]
 
     # pylint: disable-next=too-many-arguments  # submit's arguments are check's
-    def submit(self, workflow: 'Workflow', config: RunConfig | None = None, *, target: TargetName = 'cwl',
+    def submit(self, workflow: CompilableWorkflow, config: RunConfig | None = None, *, target: TargetName = 'cwl',
                runner: Runner | None = None, tool_registry: Tools | None = None,
                inference: Inference = Inference()) -> 'Run':
         """Start `workflow` there, as `check` checks it, and return its run at once, having printed its id, its
@@ -242,7 +237,7 @@ class _Site:
         return Run(self, found)
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals  # check's, and all it reads
-    def _prepare(self, workflow: 'Workflow', config: RunConfig | None, target: str, runner: Runner | None,
+    def _prepare(self, workflow: CompilableWorkflow, config: RunConfig | None, target: str, runner: Runner | None,
                  tool_registry: Tools | None, inference: Inference) -> tuple[list[Diagnostic], Json, dict[str, str]]:
         """`check`'s diagnostics, and what `submit` writes: the run's record and its files, by their path in it, when
         there is no error."""
@@ -258,8 +253,7 @@ class _Site:
         self._slurm(slurm, runner)
         run_id = f'{workflow.process_name}-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}-{secrets.token_hex(4)}'
         run = _run_folder(self.runs, run_id)
-        result = compile_workflow_result(workflow, tool_registry=tool_registry, inference=inference)
-        view = _view(workflow, result)
+        result, view = compile_workflow_view(workflow, tool_registry=tool_registry, inference=inference)
         found = [*result.diagnostics, *(Diagnostic(
             Severity.ERROR, Code.REALTIME_NOT_ASYNC, f'this step declares the real-time analysis '
             f'{declaration.analysis!r}, and a site never runs real-time analyses', declaration.span)
@@ -276,7 +270,7 @@ class _Site:
         except NotLowered as not_lowered:
             return [*found, *not_lowered.diagnostics], {}, {}
         if row.name == 'cwl':
-            lowered = replace(lowered, model=post_compile.inline_artifact_runs(lowered.model))
+            lowered = replace(lowered, model=inline_cwl_artifact(lowered.model))
         refused = self._engine_refused(runner, lowered)
         settings = RunSettings(self._engined(runner), outdir or f'{run}/out')
         # A CWL run's files as cwltool's backend writes them for either CWL runner: an output folder given a name is

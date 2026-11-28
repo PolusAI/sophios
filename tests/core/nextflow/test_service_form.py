@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from sophios.api.python._workflow_runtime import service_pipeline
+from sophios.lowering import service_pipeline
 from sophios.api.python.tool_builder import CommandLineTool, Inputs, Output, Outputs, cwl
 from sophios.api.python.workflow import Step, Workflow
 from sophios.nextflow.render import write_nextflow_artifacts

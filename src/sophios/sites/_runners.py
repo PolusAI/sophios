@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import Final
 
 from .. import targets
-from ..nextflow.expr import groovy_literal
+from ..targets import groovy_literal
 from ..runtime.backends import Launch, RunRequest
 from ..runtime.runners import Cwltool, Nextflow, Runner, RunSettings, Toil
 

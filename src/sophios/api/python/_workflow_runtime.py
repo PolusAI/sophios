@@ -4,7 +4,6 @@
 # This module is the private adapter layer between workflow objects and the
 # compiler/runtime boundary, so reaching internal state is intentional.
 
-import argparse
 import asyncio
 import copy
 import logging
@@ -13,45 +12,43 @@ import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING, Any, Final, NamedTuple, TypeVar
+from typing import TYPE_CHECKING, Any, Final, TypeVar
 
 import graphviz
 import yaml
 
-from sophios import cli, compiler, drawing, targets
-from sophios.config import SHIPPED_RENAMINGS
+from sophios import drawing, settings as sophios_settings, targets
 from sophios.cwl import io as cwl_io, post_compile as pc
 from sophios.ir.artifacts import CompilationResult
-from sophios.ir.complete import coerce_job_value
 from sophios.frontdoor import SourceBundle
-from sophios.ir.infer import InferencePolicy
 from sophios.ir.locations import absolute_paths
 from sophios.lang.values import read_value
 from sophios.ir.policy import RunPolicy
 from sophios.ir.realtime import ADAPTER, Declaration, declaration_document
 from sophios.ir.resolve import RegistrySnapshot
 from sophios.ir.refusals import NotLowered
-from sophios.ir.resolved import ResolvedWorkflow, bind
-from sophios.ir.types import AuthoredName
 from sophios.lang import Diagnostic, Diagnostics, Document, InputRecord, ParseResult, Severity, SophiosError, render
 from sophios.lang.cwl import Process, canonical, ports_named, tool_process
 from sophios.lang.types import SCATTER_METHODS
 from sophios.lang.diagnostics import report
 from sophios.lang import Step as LangStep
 from sophios.lang.error_codes import SophiosErrorCode
+from sophios.lowering import (
+    WorkflowSourceInput,
+    bind_workflow_view,
+    compile_settings,
+    compile_workflow_view,
+)
 from sophios.runtime import backends, local, preflight, realtime, setup
-from sophios.runtime.inputs import output_target_inputs, resolve_file_formats, runner_job_inputs
+from sophios.runtime.inputs import output_target_inputs, runner_job_inputs
 from sophios.runtime.local import RunHandle
 # Re-exported by `workflow`, which reaches the run settings only through this adapter.
-from sophios.nextflow.lower import nextflow_names
-from sophios.nextflow.model import ExecutableNextflowWorkflow
-from sophios.nextflow.render import nextflow_params, render_nextflow
 from sophios.runtime.runners import (  # pylint: disable=unused-import  # workflow.py re-exports them
     Cwltool, Nextflow, RunConfig, Runner, RunSettings, SlurmSettings, Toil, read_config)
 from sophios.runtime.status import RunResult
-from sophios.wic_types import DEFAULT_BASEPATH, GraphSettings, Json, StepId, Tool, Tools, Yaml
+from sophios.settings import Inference
+from sophios.wic_types import DEFAULT_BASEPATH, GraphSettings, StepId, Tool, Tools, Yaml
 
-from ._inference import Inference
 from ._errors import InvalidCLTError, InvalidStepError
 from ._compiled import CompiledNextflowWorkflow, CompiledWorkflow, _artifact_path
 from ._ports import InputParameter, OutputParameter, ParameterStore
@@ -324,21 +321,22 @@ def _nested_documents(workflow: "Workflow") -> dict[tuple[str, str], ParseResult
     return documents
 
 
-def compile_settings(inference: Inference, lang_version: str | None = None,
-                     policy: RunPolicy = RunPolicy()) -> compiler.CompileSettings:
-    """The settings the command line builds from its inference and partial-failure flags, from `inference` and
-    `policy`. No configuration file is read."""
-    return compiler.CompileSettings(
-        InferencePolicy(disabled=not inference.enabled,
-                        use_naming_conventions=inference.naming_conventions,
-                        renaming_conventions=tuple(
-                            SHIPPED_RENAMINGS if inference.renamings is None and inference.naming_conventions
-                            else inference.renamings or ()),
-                        insert_steps_automatically=inference.insert_steps,
-                        format_rules=tuple(inference.format_rules.items()),
-                        strict=inference.strict),
-        policy,
-        lang_version)
+def workflow_source_input(workflow: "Workflow", tool_registry: Tools | None = None) -> WorkflowSourceInput:
+    """Validate ``workflow`` and extract neutral source bundle, bound input values, and declared outputs."""
+    workflow._validate()
+    merged_tools = _merged_known_tools(workflow, tool_registry)
+    bundle = SourceBundle(
+        ParseResult(workflow_document(workflow), Diagnostics()),
+        Path(workflow.process_name).stem,
+        RegistrySnapshot.from_tools(merged_tools, workflows=_nested_documents(workflow)),
+    )
+    bound_inputs = tuple(
+        (parameter.name, serialize_value(binding.value), binding.span)
+        for parameter in workflow._inputs
+        if (binding := parameter._binding) is not None and not binding.linked
+    )
+    declared_outputs = tuple(output.name for output in workflow._outputs)
+    return WorkflowSourceInput(bundle, bound_inputs, declared_outputs)
 
 
 def compile_workflow_result(  # pylint: disable=too-many-arguments
@@ -350,35 +348,9 @@ def compile_workflow_result(  # pylint: disable=too-many-arguments
     policy: RunPolicy = RunPolicy(),
 ) -> CompilationResult:
     """Compile a Python API workflow to the graph-derived internal result."""
-    workflow._validate()
-
-    merged_tools = _merged_known_tools(workflow, tool_registry)
-
-    settings = compile_settings(inference, lang_version, policy)
-    bundle = SourceBundle(
-        ParseResult(workflow_document(workflow), Diagnostics()),
-        Path(workflow.process_name).stem,
-        RegistrySnapshot.from_tools(merged_tools, workflows=_nested_documents(workflow)))
-    result = compiler.compile_source(bundle, settings)
-    _bound_values(workflow, compiler.resolved_view(result))  # refuses a value that does not coerce
+    result, _ = compile_workflow_view(
+        workflow, tool_registry=tool_registry, lang_version=lang_version, inference=inference, policy=policy)
     return result
-
-
-def _bound_values(workflow: "Workflow", view: ResolvedWorkflow) -> dict[str, Any]:
-    """Each value bound on one of the workflow's own inputs, as an inputs file gives it, in the form a value written
-    on a step takes (design §4.3)."""
-    declarations = {port.name: port.declaration for port in view.inputs}
-    return {parameter.name: coerce_job_value(AuthoredName(parameter.name), declarations[parameter.name],
-                                             serialize_value(binding.value), span=binding.span)
-            for parameter in workflow._inputs if (binding := parameter._binding) is not None and not binding.linked}
-
-
-def _view(workflow: "Workflow", result: CompilationResult) -> ResolvedWorkflow:
-    """The view a target lowers, whichever target: the workflow's bound values, and the outputs it declares, when it
-    declares any."""
-    view = compiler.resolved_view(result)
-    return bind(view, values=_bound_values(workflow, view),
-                outputs=[output.name for output in workflow._outputs] or None)
 
 
 #: The background of a drawing from Python: opaque, so it reads in a light or a dark notebook,
@@ -412,67 +384,9 @@ def draw_workflow(
     return drawing.draw(result, settings, result.graph.name, background=background)
 
 
-class ServiceDocument(NamedTuple):
-    """What a remote service is sent to run `workflow`: see `service_document`."""
-
-    #: The one document, every process embedded, and only the outputs the workflow declares, when it declares any.
-    cwl: Json
-    #: Its job inputs, every path as written; only each File's list of possible formats is resolved.
-    job_inputs: Json
-    #: The real-time analyses the workflow declares, which no service runs.
-    realtime: tuple[Declaration, ...]
-
-
-def service_document(workflow: "Workflow", *, tool_registry: Tools | None = None,
-                     inference: Inference = Inference()) -> ServiceDocument:
-    """Compile `workflow` for a service that runs it elsewhere: what `compile()` returns, without the local run's
-    Directory literals for output directories, which only a local runner reads."""
-    result = compile_workflow_result(workflow, tool_registry=tool_registry, inference=inference)
-    artifact = pc.inline_artifact_runs(targets.TARGETS["cwl"].lower(_view(workflow, result)).model)
-    return ServiceDocument(copy.deepcopy(artifact.cwl), resolve_file_formats(artifact.job_inputs), result.realtime)
-
-
-class ServicePipeline(NamedTuple):
-    """What a remote service is sent to run `workflow` on Nextflow: see `service_pipeline`."""
-
-    #: The model the pipeline is rendered from.
-    nextflow_workflow: ExecutableNextflowWorkflow
-    #: The pipeline in its service form (design_docs/sophios_nextflow_backend.md §4.5), one file.
-    script: str
-    #: Its parameters, as `nextflow_params.json` holds them: every path as written.
-    params: Json
-    #: The real-time analyses the workflow declares, which no service runs.
-    realtime: tuple[Declaration, ...]
-
-
-def service_pipeline(workflow: "Workflow", *, tool_registry: Tools | None = None,
-                     inference: Inference = Inference()) -> ServicePipeline:
-    """Compile `workflow` to the pipeline a service runs on Nextflow, which publishes every output under its own name.
-
-    Raises:
-        SophiosError: The workflow does not compile, or an output's name is not one Nextflow keeps (`wic061`): a
-            client that attaches to the run later reads the outputs by the names the pipeline published. A workflow
-            that declares no output has its steps' outputs, each named `<step>~<port>`, which Nextflow never keeps.
-        NotLowered: The Nextflow target cannot run the workflow, as `compile(target="nextflow")` raises it.
-    """
-    result = compile_workflow_result(workflow, tool_registry=tool_registry, inference=inference)
-    view = _view(workflow, result)
-    executable = targets.TARGETS["nextflow"].lower(view).model
-    renamed = {name: published for published, name in nextflow_names(view)["outputs"].items() if published != name}
-
-    def refusal(name: str, published: str) -> str:
-        if "~" not in name:
-            return (f"workflow output {name!r} would be published as {published!r}, since Nextflow does not keep its "
-                    f"name, and a service reports each output by its published name; rename it, as to {published!r}")
-        step, port = name.rsplit("~", 1)
-        return (f"the workflow declares no output, so it returns the output {port!r} of its step {step!r} as {name!r}, "
-                f"a name Nextflow does not keep, and a service reports each output by its published name; declare "
-                f"each output to return, under a name Nextflow keeps, such as {published!r}")
-    if renamed:
-        raise SophiosError(Diagnostic(Severity.ERROR, SophiosErrorCode.NEXTFLOW_OUTPUT_RENAMED, refusal(*names))
-                           for names in renamed.items())
-    return ServicePipeline(executable, render_nextflow(executable, engine="singularity", record=False),
-                           nextflow_params(executable), result.realtime)
+def _view(workflow: "Workflow", result: CompilationResult) -> Any:
+    """Bind ``workflow``'s values and declared outputs onto ``result``'s resolved view."""
+    return bind_workflow_view(workflow_source_input(workflow), result)
 
 
 def compiled_workflow_from_result(
@@ -547,42 +461,6 @@ def check_workflow(workflow: "Workflow", options: "RunOptions") -> tuple[Diagnos
     return (*result.diagnostics, *analysis_notes, *lowered.notes)
 
 
-def _enabled(value: Any) -> bool:
-    """Whether a yes/no style `run_args_dict` value is on."""
-    return str(value).strip().lower() in {"1", "true", "yes", "on"}
-
-
-def _from_run_args_dict(target: str, run_args_dict: Mapping[str, Any], given: RunSettings) -> RunSettings:
-    """The deprecated `run_args_dict` of a run of `target` as a run: the keys the command line declares are set on
-    its parsed arguments, which `cli.run_settings_from_args` reads as it reads the command line's, over the settings
-    the keywords gave (`given`), but for `target`, which `target=` alone chooses. A key the command line does not
-    declare becomes a flag of the runner, `--<key> <value>` for a CWL runner and `-<key> <value>` for Nextflow.
-
-    Raises:
-        ValueError: `cwl_runner` names no runner of the target, or the target is not CWL and a key only a CWL run
-            reads is given.
-    """
-    declared = {option.lstrip("-"): action for action in cli.parser._actions for option in action.option_strings}
-    cwl_only = {action.dest for action in cli.target_options["cwl"]._group_actions}
-    if target != "cwl" and (refused := [key for key in run_args_dict if key in cwl_only]):
-        raise ValueError(f"target={target!r} runs no CWL runner, so it takes none of the run_args_dict keys "
-                         f"only a CWL run reads: {', '.join(map(repr, refused))}")
-    args = cli.get_args()
-    vars(args).update(target=target, outdir=given.outdir, inputs_file=given.inputs_file, quiet=given.runner.quiet,
-                      generate_run_script=given.generate_run_script)
-    flags: list[str] = []
-    for key, value in run_args_dict.items():
-        if (action := declared.get(key)) is not None:
-            if action.dest != "target":  # target= alone chooses the target, as it did before the dict was deprecated
-                setattr(args, action.dest,
-                        _enabled(value) if isinstance(action, argparse._StoreTrueAction) else str(value))
-        elif target == "cwl":
-            flags += [f"--{key}", str(value)]
-        else:
-            flags += [f"-{key}", *([str(value)] if value else [])]
-    return cli.run_settings_from_args(args, flags)
-
-
 def run_settings(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     target: str, runner: Runner | None, run_args_dict: Mapping[str, Any] | None, config: RunConfig | None,
     inputs_file: str, generate_run_script: bool,
@@ -609,7 +487,7 @@ def run_settings(  # pylint: disable=too-many-arguments,too-many-positional-argu
         warnings.warn("run_args_dict is deprecated: pass runner=Cwltool(...), Toil(...) or Nextflow(...), "
                       "config=RunConfig(outputs folder), inputs_file= and generate_run_script= to run() instead, "
                       "and quiet as Cwltool(quiet=...)", DeprecationWarning, stacklevel=3)
-        settings = _from_run_args_dict(target, run_args_dict, settings)
+        settings = sophios_settings.from_run_args_dict(target, run_args_dict, settings)
     if read.log_level is not None and isinstance(toil := settings.runner, Toil):
         settings = replace(settings, runner=toil.evolve(flags=("--logLevel", read.log_level, *toil.flags)))
     if settings.runner.target != "cwl" and settings.inputs_file:
