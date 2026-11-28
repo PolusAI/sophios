@@ -6,18 +6,18 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, replace
 from pathlib import PurePosixPath
-from typing import Any, ClassVar, Final
+from typing import ClassVar, Final
 
 from ..compute import slurm_problems
 from ..ir.resolved import ResolvedWorkflow, tool_steps
 from ..lang.diagnostics import Diagnostic, SophiosError
 from ..lang.error_codes import SophiosErrorCode as Code
+from ..lang.tools import Accelerator, NeedKind, Resources, ToolNode
 from ..runtime.runners import Cwltool, Nextflow, Runner, SlurmSettings, Toil
-from ..wic_types import Tool
 
 from ._run import Run
 from ._runners import ON_SLURM, nextflow_on_slurm, seconds
-from ._site import _Placed, _Site, _error, _started, _winning
+from ._site import _Placed, _Site, _error, _started
 from ._ssh import _ANSWER, _Said, _call, _q, _unreachable, host
 from ._states import Job, read_jobs
 
@@ -304,20 +304,29 @@ def _needs(view: ResolvedWorkflow) -> tuple[int, int, int]:
     """The most cores, at least 1, memory, in MiB, and GPUs any of the workflow's steps states in numbers, as the
     requirement that wins at it states them (`_stated`); 0 memory for none stated, and 0 GPUs when no step asks for
     one, a `cwltool:CUDARequirement`, which asks for at least 1."""
-    cores, memory, devices = 1, 0, 0
+    cores = 1
+    memory = 0
+    devices = 0
     for tool in tool_steps(view):
-        if not isinstance(tool.step.run, Tool):
+        if not isinstance(tool.step.run, ToolNode):
             continue
-        cwl, inherited = tool.step.run.cwl, tool.step.inherited
-        if isinstance(found := _winning(cwl, inherited, 'ResourceRequirement'), Mapping):
-            cores, memory = max(cores, _stated(found, 'cores')), max(memory, _stated(found, 'ram'))
-        if (found := _winning(cwl, inherited, 'cwltool:CUDARequirement')) is not None:
-            devices = max(devices, _stated(found, 'cudaDeviceCount') if isinstance(found, Mapping) else 0, 1)
+        body = tool.step.run.body(tool.step.inherited)
+        resources = body.need(NeedKind.RESOURCES)
+        if resources is not None and isinstance(resources.body, Resources):
+            cores = max(cores, _stated(resources.body.cores_min, resources.body.cores_max))
+            memory = max(memory, _stated(resources.body.ram_min, resources.body.ram_max))
+        accelerator = body.need(NeedKind.ACCELERATOR)
+        if accelerator is not None:
+            count = (_stated(accelerator.body.devices_min, accelerator.body.devices_max)
+                     if isinstance(accelerator.body, Accelerator) else 0)
+            devices = max(devices, count, 1)
     return cores, memory, devices
 
 
-def _stated(requirement: Mapping[str, Any], name: str) -> int:
-    """What `requirement` reserves of `name`, as CWL reads it, `<name>Min`, else `<name>Max`, rounded up; 0 when it
-    states neither, or an expression, which is not read here."""
-    found = requirement.get(f'{name}Min', requirement.get(f'{name}Max'))
+def _stated(minimum: object, maximum: object) -> int:
+    """What a requirement reserves, minimum else maximum, rounded up; 0 when it states neither, or an expression,
+    which is not read here."""
+    found = minimum if minimum is not None else maximum
+    if isinstance(found, bool):
+        return 0
     return math.ceil(found) if isinstance(found, (int, float)) else 0

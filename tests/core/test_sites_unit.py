@@ -25,9 +25,11 @@ from sophios.api.python._inference import Inference
 from sophios.api.python._workflow_runtime import _view, compile_workflow_result
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
 from sophios.api.python.workflow import Step, Workflow
-from sophios.ir.resolved import Requirement
+from sophios.lang import cwl_tool
+from sophios.lang.cwl import load_process
 from sophios.lang.diagnostics import SophiosError
 from sophios.lang.error_codes import SophiosErrorCode as Code
+from sophios.lang.needs import Inherited
 from sophios.nextflow.expr import GROOVY_LITERAL, groovy_unescape
 from sophios.runtime import runners
 from sophios.runtime.backends import RunRequest
@@ -581,12 +583,15 @@ def test_a_step_declares_memory_exactly_when_cwltools_lookup_which_toil_asks_fin
             'cwlVersion': 'v1.2', 'class': 'CommandLineTool', 'id': 'file:///tool.cwl', 'baseCommand': 'true',
             'inputs': [], 'outputs': [],
             **{section: spelling(body) for section, body in [('requirements', own), ('hints', hint)] if body}}
-        inherited = [] if outside is None else [Requirement('ResourceRequirement', outside, outside_hint)]
+        node = cwl_tool.node(tool, '/tool.cwl', partial(load_process, tool, '/tool.cwl'))
+        inherited = (() if outside is None else (
+            Inherited('ResourceRequirement', outside, outside_hint,
+                      *cwl_tool.read_inherited('ResourceRequirement', outside, outside_hint)),))
         written = {} if outside is None else {
             'hints' if outside_hint else 'requirements': [{'class': 'ResourceRequirement', **outside}]}
         context = LoadingContext({'construct_tool_object': default_make_tool, **written})
         found = load_tool(copy.deepcopy(tool), context).get_requirement('ResourceRequirement')[0] or {}
-        assert _site._declares_memory(tool, inherited) is ('ramMin' in found or 'ramMax' in found), (tool, inherited)
+        assert _site._declares_memory(node, inherited) is ('ramMin' in found or 'ramMax' in found), (tool, inherited)
 
 
 @pytest.mark.fast

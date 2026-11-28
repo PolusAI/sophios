@@ -74,7 +74,8 @@ def test_layers_wrap_the_type() -> None:
 @pytest.mark.fast
 def test_a_record_delivers_what_its_merge_and_pick_make_of_its_sources() -> None:
     """A merged array stays flat, one source is not wrapped, a pick takes one element, none of a non-array is `Any`."""
-    files, one = Array(Atom.FILE), Atom.FILE
+    files = Array(Atom.FILE)
+    one = Atom.FILE
     assert delivered(one, sources=1, merge=None, pick=None) == one
     assert delivered(one, sources=2, merge=Merge.NESTED, pick=None) == files
     assert delivered(files, sources=2, merge=Merge.FLATTENED, pick=None) == files

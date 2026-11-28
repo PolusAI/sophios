@@ -21,10 +21,12 @@ from ..api.python._workflow_runtime import _view, compile_workflow_result
 from ..cwl import post_compile
 from ..ir.locations import input_paths
 from ..ir.refusals import NotLowered
-from ..ir.resolved import Requirement, ResolvedWorkflow, bind, tool_steps
+from ..ir.resolved import ResolvedWorkflow, bind, tool_steps
 from ..lang.diagnostics import Diagnostic, Locator, Severity, SophiosError, report
 from ..lang.error_codes import SophiosErrorCode as Code
 from ..lang.names import WRITTEN_NAME
+from ..lang.needs import Inherited
+from ..lang.tools import NeedKind, Resources, ToolNode
 from ..lang.values import FileKind, FileValue, Location
 from ..nextflow.lower import nextflow_names
 from ..nextflow.render import NEXTFLOW_CONFIG, NF_ENGINE_CONFIG
@@ -34,7 +36,7 @@ from ..runtime.inputs import output_target_inputs
 from ..runtime.runners import (SHELL_PATH, URL_SCHEME, Cwltool, LogLevel, Nextflow, RunConfig, Runner, RunSettings,
                                SlurmSettings, Toil, build, read_config)
 from ..runtime.setup import Lowered
-from ..wic_types import Json, TargetName, Tool, Tools
+from ..wic_types import Json, TargetName, Tools
 
 from ._run import Run, _run_folder
 from ._runners import (DEFAULT_MEMORY_GIB, DEFAULT_RUNNER, OLDEST, ON_A_MACHINE, SAMPLE, argv, nextflow_block,
@@ -709,29 +711,14 @@ def _memory_notes(view: ResolvedWorkflow, there: str, runner: str) -> list[Diagn
     return [Diagnostic(Severity.NOTE, Code.SITE_DEFAULT_MEMORY,
                        f'its tool declares no memory, so {given}: declare what it needs with ramMin',
                        tool.step.span, Locator(step=tool.step.name))
-            for tool in tool_steps(view) if isinstance(tool.step.run, Tool)
-            and not _declares_memory(tool.step.run.cwl, tool.step.inherited)]
+            for tool in tool_steps(view) if isinstance(tool.step.run, ToolNode)
+            and not _declares_memory(tool.step.run, tool.step.inherited)]
 
 
-def _declares_memory(tool: Any, inherited: Iterable[Requirement]) -> bool:
+def _declares_memory(tool: ToolNode, inherited: tuple[Inherited, ...]) -> bool:
     """Whether Toil gives a step its tool's memory, not `--defaultMemory`, and Nextflow on Slurm a task, not the block's
     `process.memory`: the ResourceRequirement that wins names `ramMin` or `ramMax`. Else `check` notes it, `wic066`."""
-    found = _winning(tool, inherited, 'ResourceRequirement')
-    return isinstance(found, Mapping) and ('ramMin' in found or 'ramMax' in found)
-
-
-def _winning(tool: Any, inherited: Iterable[Requirement], cls: str) -> Any:
-    """The `cls` requirement that wins at a tool step, as cwltool's lookup, which Toil asks, picks it: the tool's own
-    requirement, else the one it inherits, else its own hint, else the hint it inherits; in a section, the last one
-    written. None when there is none."""
-    outside = {requirement.hint: requirement.body for requirement in inherited if requirement.cls == cls}
-    return next((found for found in (_section(tool.get('requirements'), cls), outside.get(False),
-                                     _section(tool.get('hints'), cls), outside.get(True)) if found is not None), None)
-
-
-def _section(section: Any, cls: str) -> Any:
-    """The last `cls` requirement a tool's requirements or hints write, in either of CWL's spellings, or None."""
-    if isinstance(section, Mapping):
-        return section.get(cls)
-    return next((entry for entry in reversed(section or ())
-                 if isinstance(entry, Mapping) and entry.get('class') == cls), None)
+    found = tool.body(inherited).need(NeedKind.RESOURCES)
+    if found is None or not isinstance(found.body, Resources):
+        return False
+    return found.body.ram_min is not None or found.body.ram_max is not None

@@ -389,7 +389,7 @@ def test_an_analysis_reads_the_newest_file_this_run_wrote(capsys: pytest.Capture
     watcher = _started(_plan(tmp_path / 'hit', pattern='*.txt', reference=False), cache)
     time.sleep(0.3)
     assert watcher.runs == 0
-    new = cache.start({'out.txt': 'x', 'out.log': 'new\n'})
+    new = cache.start({'out.log': 'new\n', 'out.txt': 'x'})
     _until(lambda: watcher.runs == 1)
     watcher.finish()
     (job,) = _jobs(cache)
