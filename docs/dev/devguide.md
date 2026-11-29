@@ -120,10 +120,11 @@ built from `EXPLANATIONS` in `src/sophios/lang/error_codes.py`.
 |---|---|
 | `lang/` | the language: parser, AST, renderer, JSON Schema, diagnostics, error codes, versions, the CWL support matrix |
 | `ir/` | the compiler's phases: front door, resolve, lower, link, infer, namespaces, the resolved view, the run policy, and the graph types |
-| `cwl/` | the CWL target: lowering (`emit.py`), post-compile rewrites (`post_compile.py`), YAML I/O (`io.py`), and cwltool helpers (`tools.py`) |
+| `cwl/` | the CWL target: lowering (`emit.py`), post-compile rewrites (`post_compile.py`), job inputs (`inputs.py`), YAML I/O (`io.py`), and cwltool helpers (`tools.py`) |
 | `nextflow/` | the Nextflow DSL2 target: capability analysis, lowering, model, rendering, and inverse reading |
-| `runtime/` | local execution: runners, pre-flight checks, staging (`setup.py`), backends, process supervision (`local.py`), real-time analyses, and status types |
-| `compiler.py`, `targets.py` | `compile_source` and the target registry |
+| `runners/` | the runners and their settings: `Cwltool`, `Toil`, `Nextflow`, `RunSettings`, `RunConfig` |
+| `runtime/` | local execution: pre-flight checks, staging (`setup.py`), backends, images without entrypoints, process supervision (`local.py`), real-time analyses, and status types |
+| `compiler.py`, `targets.py` | `compile_source`, and the target registry with the compile helpers the entry points share |
 | `api/python/` | the public Python API: `workflow.py`, `tool_builder.py`, `nextflow.py`, and the private modules behind them |
 | `main.py`, `cli.py` | the command line: argument parsing and the adapter from arguments to settings |
 | `plugins.py`, `config.py` | tool and workflow discovery, and the configuration |

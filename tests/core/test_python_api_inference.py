@@ -17,7 +17,7 @@ from sophios.config import SHIPPED_RENAMINGS
 from sophios.api.python.workflow import (Inference, InvalidInferenceError, RunResult, RunState, SophiosError,
                                          SophiosErrorCode, Step, Workflow)
 from sophios.nextflow.model import NfProcessConnection
-from sophios.wic_types import Json
+from sophios.lang.aliases import Json
 
 from .budgets import budget
 from .helpers import search_config

@@ -1,6 +1,6 @@
 from typing import TypedDict
 
-from sophios.wic_types import Json
+from sophios.lang.aliases import Json
 
 
 class PluginNodeConfig(TypedDict):

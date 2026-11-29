@@ -35,7 +35,8 @@ from sophios.ir.types import AuthoredName, WorkflowGraph
 from sophios.lang.types import Atom, PortDeclaration
 from sophios.lang.cwl import CWL_VERSION
 from sophios.lang.diagnostics import SophiosError
-from sophios.wic_types import StepId as LegacyStepId, Tool, Yaml
+from sophios.lang.aliases import Yaml
+from sophios.wic_types import StepId as LegacyStepId, Tool
 
 from . import ast_strategies as strat
 from .cwl_validation import validate_cwl

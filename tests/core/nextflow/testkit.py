@@ -29,7 +29,8 @@ from sophios.nextflow.model import (
 )
 from sophios.plugins import get_tools_cwl
 from sophios.nextflow.lower import NEXTFLOW
-from sophios.wic_types import StepId, Tool, Yaml
+from sophios.lang.aliases import Yaml
+from sophios.wic_types import StepId, Tool
 
 from ..hermetic import bundle
 from ..synthetic_tools import SYNTHETIC_NS

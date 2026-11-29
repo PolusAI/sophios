@@ -5,7 +5,7 @@ from pathlib import Path
 import tomllib
 from typing import Final
 
-from .wic_types import Json
+from .lang.aliases import Json
 
 #: Name of the project configuration file walked upward from a workflow or working directory.
 CONFIG_FILENAME: Final = 'sophios.toml'

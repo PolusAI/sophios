@@ -21,15 +21,15 @@ import requests
 from hypothesis import example, given, strategies as st
 from jsonschema import Draft202012Validator
 
-from sophios import compute
-from sophios.lowering import service_pipeline
+from sophios import compute, settings
+from sophios.targets import service_pipeline
 from sophios.compute import RunConfig, SlurmSettings
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
 from sophios.api.python.workflow import Step, StepInput, Workflow
 from sophios.lang.diagnostics import SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.runtime.status import RunState, RunStatus
-from sophios.wic_types import Yaml
+from sophios.lang.aliases import Yaml
 
 from .budgets import budget
 from .cases import cases, match
@@ -301,9 +301,9 @@ def test_a_request_is_refused_or_sent_as_the_vendored_schema_says() -> None:
     with pytest.raises(compute.RequestRefused, match='cwl_subinterpreter'):
         compute.build_request(live_workflow('live'))
     properties, defs = compute.SCHEMA['properties'], compute.SCHEMA['$defs']
-    assert sorted(compute.SLURM_FIELDS.values()) == sorted(
+    assert sorted(settings.SLURM_FIELDS.values()) == sorted(
         (job, key) for job in ('leader', 'steps') for key in defs[job.capitalize()]['properties'])
-    assert list(compute.SLURM_FIELDS) == [field.name for field in dataclasses.fields(SlurmSettings)]
+    assert list(settings.SLURM_FIELDS) == [field.name for field in dataclasses.fields(SlurmSettings)]
     core = {'id': 'r1', 'workflow': workflow, 'inputs': {}}
     every = RunConfig('results').relative_to('/projects/lab').log_level('DEBUG').slurm_settings(
         SlurmSettings(**{field.name: '10' for field in dataclasses.fields(SlurmSettings)}))

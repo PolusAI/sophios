@@ -8,12 +8,12 @@ from dataclasses import KW_ONLY, dataclass, replace
 from pathlib import PurePosixPath
 from typing import ClassVar, Final
 
-from ..compute import slurm_problems
 from ..ir.resolved import ResolvedWorkflow, tool_steps
 from ..lang.diagnostics import Diagnostic, SophiosError
 from ..lang.error_codes import SophiosErrorCode as Code
 from ..lang.tools import Accelerator, NeedKind, Resources, ToolNode
-from ..runtime.runners import Cwltool, Nextflow, Runner, SlurmSettings, Toil
+from ..runners import Cwltool, Nextflow, Runner, SlurmSettings, Toil
+from ..settings import slurm_problems
 
 from ._run import Run
 from ._runners import ON_SLURM, nextflow_on_slurm, seconds
@@ -90,7 +90,7 @@ class Slurm(_Site):
 
         Raises:
             ValueError: Each setting the run uses in a form the compute service refuses, a line each, in the compute
-                client's words (`sophios.compute.slurm_problems`).
+                client's words (`sophios.settings.slurm_problems`).
         """
         if problems := slurm_problems(slurm if runner.name != Cwltool.name else
                                       replace(slurm, steps_partition=None, steps_time=None)):

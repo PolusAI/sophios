@@ -31,7 +31,7 @@ from sophios.lang import (
 )
 from sophios.lang.diagnostics import Diagnostic, SophiosError
 from sophios.plugins import get_tools_cwl
-from sophios.wic_types import Yaml
+from sophios.lang.aliases import Yaml
 
 from .cases import DATA, case_dirs, cases
 from .hermetic import cwl_tree

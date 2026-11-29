@@ -19,14 +19,14 @@ from urllib.parse import unquote, urlsplit
 import pytest
 
 import sophios
-from sophios import sites, targets
+from sophios import sites
 from sophios.settings import Inference
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
 from sophios.api.python.workflow import Step, Workflow
 from sophios.lang.diagnostics import Severity, SophiosError
 from sophios.lang.error_codes import SophiosErrorCode as Code
 from sophios.runtime import backends
-from sophios.runtime.runners import Cwltool, Nextflow, Runner, SlurmSettings, Toil
+from sophios.runners import Cwltool, Nextflow, Runner, SlurmSettings, Toil
 from sophios.runtime.status import RunState
 from sophios.sites import RunConfig, _run, _site, _ssh, _states
 from sophios.sites._states import Decision
@@ -203,8 +203,8 @@ def test_a_site_refuses_the_options_its_job_sets_and_puts_every_other_flag_into_
                                                                     type(machine).__name__)
     assert any(with_flags[at:at + len(flags)] == list(flags) and with_flags[:at] + with_flags[at + len(flags):] == line
                for at in range(len(with_flags)))
-    launch = type(targets.backend(kind())).launch
-    monkeypatch.setattr(type(targets.backend(kind())), 'launch', lambda self, request: backends.Launch(
+    launch = type(backends.backend(kind())).launch
+    monkeypatch.setattr(type(backends.backend(kind())), 'launch', lambda self, request: backends.Launch(
         (*launch(self, request).argv, '--brandNew'), {}, None, ''))
     monkeypatch.setattr(type(machine), '_block', lambda self, run, read, runner: {'process': {'brandNew': '1'}})
     assert refused('--brandNew') and refused('-process.brandNew')
@@ -458,7 +458,7 @@ def test_under_singularity_a_machine_writes_each_runners_engine_and_image_cache(
     """On a Singularity machine every runner gets the engine and an image cache under `<runs>/.images`, Singularity's
     own unless your profile names one; the run's files are sent as the backend wrote them, a carriage return too."""
     images = site / 'runs' / '.images'
-    backend = type(targets.backend(Cwltool() if runner.target == 'cwl' else runner))
+    backend = type(backends.backend(Cwltool() if runner.target == 'cwl' else runner))
     write = backend.write
 
     def written(self: Any, lowered: Any, basepath: Path, **settings: Any) -> Any:

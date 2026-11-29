@@ -24,9 +24,9 @@ from pathlib import Path
 from collections.abc import Mapping
 from typing import IO, Final
 
-from ..wic_types import Json
-from .. import auto_gen_header, targets
-from . import preflight
+from ..lang.aliases import Json
+from .. import auto_gen_header
+from . import backends, preflight
 from .backends import Backend, Launch, RunRequest
 from .status import RunResult, RunState, RunStatus, StepStatus, WorkflowRunError
 
@@ -490,7 +490,7 @@ def start(request: RunRequest) -> RunHandle:
     """
     if request.run.generate_run_script:
         raise ValueError('a run script is written by run(), not started')
-    backend = targets.backend(request.run.runner)
+    backend = backends.backend(request.run.runner)
     return RunHandle(request, backend, launch(request, backend))
 
 
@@ -503,7 +503,7 @@ def run(request: RunRequest) -> int:
     Raises:
         KeyboardInterrupt: On Ctrl-C, after the runner was stopped.
     """
-    backend = targets.backend(request.run.runner)
+    backend = backends.backend(request.run.runner)
     if request.run.generate_run_script:
         generate_run_script(shlex.join(launch(request, backend).argv))
         return 0  # Do not actually run

@@ -4,7 +4,8 @@ from collections.abc import Mapping
 from typing import Final, cast
 
 from sophios.lang.cwl import CWL_VERSION
-from sophios.wic_types import Cwl, StepId, Tool, Tools
+from sophios.cwl.artifacts import Cwl
+from sophios.wic_types import StepId, Tool, Tools
 
 #: 'global', because the compiler looks a step's tool up under its `wic: namespace:`, which defaults to 'global'.
 SYNTHETIC_NS: Final = 'global'

@@ -27,7 +27,7 @@ from sophios.api.python.workflow import (Cwltool, Nextflow, RunConfig, RunResult
                                          StepStatus, Toil, Workflow, WorkflowRunError)
 from sophios.lang.diagnostics import Diagnostic, Severity, SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
-from sophios.wic_types import Yaml
+from sophios.lang.aliases import Yaml
 
 from .cases import cases
 from .fake_runner import POSIX_ONLY, FakeRunner, install
@@ -201,7 +201,7 @@ import os, signal, sys, threading, time
 from pathlib import Path
 from sophios.runtime import preflight, local
 from sophios.runtime.backends import RunRequest
-from sophios.runtime.runners import Cwltool, RunSettings
+from sophios.runners import Cwltool, RunSettings
 program, basepath, mode, grace, nohup = sys.argv[1], Path(sys.argv[2]), sys.argv[3], float(sys.argv[4]), sys.argv[5]
 if nohup == 'nohup':
     signal.signal(signal.SIGHUP, signal.SIG_IGN)   # as `nohup` leaves it for the program it starts

@@ -10,8 +10,10 @@ import yaml
 
 from sophios import compiler, config as sophios_config
 from sophios.cwl.post_compile import inline_artifact_runs
-from sophios.runtime.inputs import output_target_inputs, runner_job_inputs
-from sophios.wic_types import Json, Tools
+from sophios.cwl.inputs import runner_job_inputs
+from sophios.ir.inputs import output_target_inputs
+from sophios.lang.aliases import Json
+from sophios.wic_types import Tools
 from sophios.contrib import converter
 from sophios import plugins, targets
 from sophios import frontdoor

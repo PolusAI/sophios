@@ -10,7 +10,8 @@ import pytest
 
 from sophios import config as sophios_config
 import sophios.plugins
-from sophios.runtime import local, runners
+from sophios import runners
+from sophios.runtime import local
 from sophios.api.python.workflow import Step, Workflow
 
 from .cases import DATA

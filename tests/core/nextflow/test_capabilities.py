@@ -10,7 +10,7 @@ import pytest
 from sophios.api.python.nextflow import NotLowered
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
 from sophios.api.python.workflow import Step, Workflow
-from sophios.wic_types import Yaml
+from sophios.lang.aliases import Yaml
 
 from ..cases import case_dirs
 from ..helpers import ADAPTERS

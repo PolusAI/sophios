@@ -31,9 +31,9 @@ from ..lang.values import FileValue, read_value
 from ..lang.diagnostics import Diagnostic, Severity, SophiosError
 from ..lang.error_codes import SophiosErrorCode
 from ..lang.tools import ContainerImage
-from .runners import RunSettings
+from ..runners import RunSettings
 from ..utils import strip_terminal_codes
-from ..wic_types import Yaml
+from ..lang.aliases import Yaml
 
 #: Engines `<engine> info` reaches: it needs the engine's daemon or machine, and no container or network.
 DOCKER_LIKE: Final = ('docker', 'podman')
