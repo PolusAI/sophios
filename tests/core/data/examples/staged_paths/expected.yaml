@@ -1,0 +1,13 @@
+# Every output of workflow.wic, by step and port, in the order of its steps.
+outputs:
+  read_files~out: {class: File, basename: out.txt, contents: "second\nfirst\n"}
+  read_folders~out: {class: File, basename: out.txt, contents: "inner one\ninner two\n"}
+  read_none~out: {class: File, basename: out.txt, contents: ""}
+# The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
+# step or from a workflow input, and its scatter and when; a literal an input is given is left out.
+compiled:
+  requirements: {exact: {}}
+  steps:
+    read_files: {in: {sources: files}}
+    read_folders: {in: {sources: folders}}
+    read_none: {in: {sources: none}}

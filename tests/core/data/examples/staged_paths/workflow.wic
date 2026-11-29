@@ -1,0 +1,14 @@
+# Staged paths: each file or folder an input names reaches its task whole and in the order given, two of one
+# basename in two folders apart; an empty array adds nothing.
+inputs:
+  files: 'File[]'          # the job gives two files called plain.txt
+  folders: 'Directory[]'   # the job gives two folders called source_directory
+  none: 'File[]'           # the job gives none
+steps:
+- id: read_files
+  in: {sources: files}
+- id: read_folders
+  in: {sources: folders}
+- id: read_none
+  run: read_files
+  in: {sources: none}

@@ -1,0 +1,10 @@
+why: Two entries cannot both be called data in one directory.
+fails:
+  cwl: {}
+  nextflow: {step: list_both, log: "already exists in the task directory: data"}
+# The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
+# step or from a workflow input, and its scatter and when; a literal an input is given is left out.
+compiled:
+  requirements: {exact: {}}
+  steps:
+    list_both: {}

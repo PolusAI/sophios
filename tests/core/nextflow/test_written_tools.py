@@ -1,5 +1,6 @@
-"""A tool written in `.wic` is lowered from what its lines say: a stream it names as an output, and a script it
-writes, need no CWL refusal."""
+"""A tool written in `.wic` is lowered from what its lines say: a stream it names as an output with no file named is
+written to a file the target names, a name CWL leaves to each runner, so no example states it. The written_tools
+and stdin_input examples run the rest."""
 
 
 from pathlib import Path
@@ -29,24 +30,6 @@ def test_a_stream_output_with_no_file_named_is_written_to_a_file_the_output_coll
     assert [(port.name, port.glob) for port in process.outputs] == [
         ("out", process.command.stdout), ("err", process.command.stderr)]
     assert process.command.stdout != process.command.stderr
-
-
-@pytest.mark.fast
-def test_a_script_is_a_file_the_task_writes_before_it_runs_it(tmp_path: Path) -> None:
-    (tmp_path / "run.wic").write_text("script: |\n  echo \"$message\"\ninputs: {message: string}\n", encoding="utf-8")
-    (tmp_path / "root.wic").write_text("steps:\n- id: run\n  run: run.wic\n  in: {message: !ii hi}\n", encoding="utf-8")
-    (process,) = _lowered(tmp_path / "root.wic").processes
-    assert [(file.name, file.text) for file in process.files] == [(".script.sh", 'echo "$message"\n')]
-
-
-@pytest.mark.fast
-def test_a_stdin_input_is_refused_as_the_type_the_target_does_not_lower(tmp_path: Path) -> None:
-    (tmp_path / "t.wic").write_text("command: cat\ninputs: {f: stdin}\noutputs: {o: stdout}\nstdout: o.txt\n",
-                                    encoding="utf-8")
-    (tmp_path / "root.wic").write_text("steps:\n- id: t\n  run: t.wic\n  in: {f: !ii x.txt}\n", encoding="utf-8")
-    (refusal,) = refusal_of(tmp_path / "root.wic").refusals
-    assert (refusal.code, refusal.step) == (SophiosErrorCode.NF_TYPE, "t")
-    assert "stdin" in refusal.reason
 
 
 @pytest.mark.fast

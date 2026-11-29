@@ -37,20 +37,20 @@ from sophios.nextflow.model import ExecutableNextflowWorkflow
 
 from ..budgets import budget
 from ..cases import DATA
-from ..helpers import EXAMPLES, example_workflow, examples
+from ..helpers import EXAMPLES, example_workflow, examples, stated
 from ..hermetic import network_refused
 from ..provocations import IMPORT_EDITS, import_edited
 from .test_phase3_cells import calculator_workflow, predicates_workflow
 
-#: The example workflows of tests/core/data/examples, by name.
-RUNS = [param.values[0].name for param in examples()]
+#: The example workflows of tests/core/data/examples the Nextflow target lowers, by name.
+RUNS = [param.values[0].name for param in examples() if 'nextflow' not in stated(param.values[0]).get('refused', {})]
 _FILES = (NEXTFLOW_SCRIPT, NEXTFLOW_PARAMS, NEXTFLOW_CONFIG)
 
 
 @cache
 def _model(name: str) -> ExecutableNextflowWorkflow:
     """The model the example `name` compiles to, read and compiled in a copy of its directory; `calculator` is the
-    subset differential's thirty conditions."""
+    thirty conditions of the Phase 3 cells."""
     if name == "calculator":
         return calculator_workflow().compile(target="nextflow").nextflow_workflow
     with tempfile.TemporaryDirectory() as scratch:
@@ -206,7 +206,7 @@ def _generated(draw: st.DrawFn) -> Workflow:
 @example(predicates_workflow(), "docker", True)
 def test_the_import_of_a_generated_tool_compiles_to_its_model(workflow: Workflow, engine: str, record: bool) -> None:
     """The reader reads back each form the writer writes: for Docker or Singularity, with the record of the outputs
-    or without, as a compute service is sent it. Pinned: the conditions the subset differential runs, which each
+    or without, as a compute service is sent it. Pinned: the conditions of the Phase 3 cells, which each
     operator of the subset writes."""
     model = workflow.compile(target="nextflow").nextflow_workflow
     with tempfile.TemporaryDirectory() as directory:

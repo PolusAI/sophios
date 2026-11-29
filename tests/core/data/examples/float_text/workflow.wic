@@ -1,0 +1,8 @@
+# Float text: a float reaches the command, and a file name, as Python prints it, through an array binding, a prefix
+# and an expression.
+steps:
+- id: show
+  in:
+    xs: !ii [0.5, -2.5, 0.0001, 0.1, 123456789.12345679, 1.0e+15, -0.0]
+    one: !ii 1.25
+    name: !ii 0.25
