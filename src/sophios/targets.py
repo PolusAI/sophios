@@ -24,7 +24,6 @@ from .nextflow.expr import groovy_literal
 from .nextflow.lower import NEXTFLOW as _NEXTFLOW_LOWERING, nextflow_names
 from .nextflow.model import ExecutableNextflowWorkflow, NfLiteral, NfWorkflowInputConnection
 from .nextflow.tool import local_paths
-from .runtime import realtime
 from .runtime.backends import Backend, CwltoolBackend, NextflowBackend, ToilBackend
 from .runtime.inputs import name_output_targets, output_target_inputs
 from .runtime.runners import RUNNERS, Cwltool, Nextflow, Runner, RunSettings, Toil, build, named
@@ -83,10 +82,9 @@ class Target(Protocol[ModelT]):
     def clear(self, basepath: Path) -> None:
         """Remove what an earlier write of this target left under `basepath`, so a refused workflow leaves none."""
 
-    def write(self, lowered: Lowered[ModelT], analyses: tuple[realtime.Analysis, ...], basepath: Path, *,
-              run: RunSettings, root_dir: Path) -> None:
-        """Write the model under `basepath` for `run`'s runner, with the real-time analyses it runs; `run.inputs_file`
-        holds values that win over the workflow's, and a relative path is read against `root_dir`."""
+    def write(self, lowered: Lowered[ModelT], basepath: Path, *, run: RunSettings) -> None:
+        """Write the model under `basepath` for `run`'s runner; `run.inputs_file` holds values that win over the
+        workflow's."""
 
 
 class _Cwl:
@@ -110,12 +108,10 @@ class _Cwl:
     def clear(self, basepath: Path) -> None:
         """Nothing: a write replaces every document it names."""
 
-    def write(self, lowered: Lowered[CompilationArtifact], analyses: tuple[realtime.Analysis, ...], basepath: Path,
-              *, run: RunSettings, root_dir: Path) -> None:
-        """Each document under its own name, the root's job, and each analysis beside them."""
+    def write(self, lowered: Lowered[CompilationArtifact], basepath: Path, *, run: RunSettings) -> None:
+        """Each document under its own name, and the root's job."""
         cwl_io.write_artifacts_to_disk(lowered.model, basepath, run.inputs_file,
                                        output_targets=output_target_inputs(lowered.view))
-        realtime.write(analyses, basepath, lowered.model.name, root_dir)
 
 
 class _Nextflow:
@@ -139,12 +135,9 @@ class _Nextflow:
         """The four files a write makes."""
         io_nf.remove_nextflow_artifacts(basepath)
 
-    def write(self, lowered: Lowered[ExecutableNextflowWorkflow], analyses: tuple[realtime.Analysis, ...],
-              basepath: Path, *, run: RunSettings, root_dir: Path) -> None:
-        """The pipeline, for the runner's container engine, its configuration, its parameters and its model."""
-        # A real-time analysis watches cwltool's job directories, which a Nextflow run has none of, and an inputs
-        # file is a CWL runner's: neither is written, and no relative path of theirs is read.
-        del analyses, root_dir
+    def write(self, lowered: Lowered[ExecutableNextflowWorkflow], basepath: Path, *, run: RunSettings) -> None:
+        """The pipeline, for the runner's container engine, its configuration, its parameters and its model; an
+        inputs file is a CWL runner's, so it is not written."""
         io_nf.write_nextflow_artifacts(lowered.model, basepath, run.runner.container_engine)
 
 

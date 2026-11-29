@@ -12,7 +12,7 @@ multi_node_inline_cwl.json: {steps: {keys: [touch, append@2, append@3]}}
 multi_node_inline_cwl.json+declaration.json:
   why: a declared real-time analysis is taken out of the workflow, the steps numbered as written; nothing runs it
   steps: {keys: [touch, append@2, append@4]}
-  said: Real-time analysis runs only with --run_local; the returned workflow has no step for touch
+  said: Real-time analysis runs only with --run_local; the returned workflow has no step for cwl_subinterpreter
 packed.json:
   why: an inline tool that includes a file is returned with the file's text, read where the request is compiled
   steps: {say: {run: {requirements: [{class: InitialWorkDirRequirement,

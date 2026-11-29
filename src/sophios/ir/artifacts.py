@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from ..lang.diagnostics import Diagnostics
 from ..lang.tools import ToolNode
 from .policy import RunPolicy
-from .realtime import Declaration
+from .declared import RunDeclaration
 from .types import StepId, WorkflowGraph
 
 
@@ -23,7 +23,7 @@ class CompilationResult:
     lang_version: str
     #: The notes the compile made; a result never holds an error.
     diagnostics: Diagnostics = field(default_factory=Diagnostics)
-    #: The real-time analyses the workflow declares, taken out of `graph`.
-    realtime: tuple[Declaration, ...] = ()
+    #: The declaration steps taken out of `graph`, as written.
+    declarations: tuple[RunDeclaration, ...] = ()
     #: How the workflow runs: the resolved view carries it to a target.
     policy: RunPolicy = RunPolicy()

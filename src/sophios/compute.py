@@ -56,6 +56,7 @@ from jsonschema import Draft202012Validator
 
 from . import targets
 from .lowering import CompilableWorkflow, ServicePipeline, service_document, service_pipeline
+from .runtime import realtime
 from .runtime.backends import cwl_objects
 from .runtime.runners import (  # pylint: disable=unused-import  # SlurmSettings is re-exported
     RunConfig, SlurmSettings, read_config)
@@ -158,20 +159,23 @@ def build_request(workflow: CompilableWorkflow, config: RunConfig | None = None,
             name Nextflow does not keep (`wic061`).
         ValueError: No target has that name, as `Workflow.compile` raises it.
         NotLowered: `'nextflow'`, and a workflow the Nextflow target cannot run, as `Workflow.compile` raises it.
-        RequestRefused: A real-time analysis, an output folder given an absolute path to Nextflow, an outputs folder
-            and a `relative_to` that do not go together (`runners.read_config`), or a value the schema does not
-            take; every one is a line.
+        RequestRefused: A declaration step (`api008`), an output folder given an absolute path to Nextflow, an
+            outputs folder and a `relative_to` that do not go together (`runners.read_config`), or a value the schema
+            does not take; every one is a line.
     """
     if targets.target(target).name == 'nextflow':
         pipeline = service_pipeline(workflow, tool_registry=tool_registry, inference=inference)
-        realtime, compiled, inputs = pipeline.realtime, {'files': {'main.nf': pipeline.script}}, _params(pipeline)
+        declarations = pipeline.declarations
+        compiled: Json = {'files': {'main.nf': pipeline.script}}
+        inputs = _params(pipeline)
     else:
         document = service_document(workflow, tool_registry=tool_registry, inference=inference)
-        realtime, compiled, inputs = document.realtime, document.cwl, document.job_inputs
-    if realtime:
-        raise RequestRefused(*(f'{declaration.document} declares the real-time analysis {declaration.analysis!r}, '
-                               'which the compute service never runs; remove it, or run the workflow locally'
-                               for declaration in realtime))
+        declarations = document.declarations
+        compiled = document.cwl
+        inputs = document.job_inputs
+    if declarations:
+        refusals = realtime.refused(declarations, 'the compute service')
+        raise RequestRefused(*(diagnostic.message for diagnostic in refusals))
     return request_for(new_run_id(workflow.process_name), compiled, inputs, config, target=target)
 
 
@@ -184,7 +188,7 @@ def request_for(run_id: str, workflow: Json, inputs: Json, config: RunConfig | N
 
     Raises:
         ValueError: No target has that name, as `Workflow.compile` raises it.
-        RequestRefused: As `build_request` raises it, but for a real-time analysis or an output folder of the
+        RequestRefused: As `build_request` raises it, but for a declaration step or an output folder of the
             workflow's.
     """
     engine = {'engine': 'nextflow'} if targets.target(target).name == 'nextflow' else {}

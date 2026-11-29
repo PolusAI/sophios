@@ -24,10 +24,10 @@ from sophios.frontdoor import SourceBundle
 from sophios.ir.locations import absolute_paths
 from sophios.lang.values import read_value
 from sophios.ir.policy import RunPolicy
-from sophios.ir.realtime import ADAPTER, Declaration, declaration_document
+from sophios.ir.declared import ADAPTER
 from sophios.ir.resolve import RegistrySnapshot
 from sophios.ir.refusals import NotLowered
-from sophios.lang import Diagnostic, Diagnostics, Document, InputRecord, ParseResult, Severity, SophiosError, render
+from sophios.lang import Diagnostic, Diagnostics, Document, InputRecord, ParseResult, SophiosError, render
 from sophios.lang.cwl import Process, canonical, ports_named, tool_process
 from sophios.lang.types import SCATTER_METHODS
 from sophios.lang.diagnostics import report
@@ -40,6 +40,7 @@ from sophios.lowering import (
     compile_workflow_view,
 )
 from sophios.runtime import backends, local, preflight, realtime, setup
+from sophios.runtime.realtime import declaration_document
 from sophios.runtime.inputs import output_target_inputs, runner_job_inputs
 from sophios.runtime.local import RunHandle
 # Re-exported by `workflow`, which reaches the run settings only through this adapter.
@@ -511,14 +512,6 @@ class RunOptions:  # pylint: disable=too-many-instance-attributes
     lang_version: str | None = None
 
 
-def _realtime_refused(declarations: tuple[Declaration, ...]) -> SophiosError:
-    """`api008`, at each real-time analysis declaration: `run_async` never runs them."""
-    return SophiosError(Diagnostic(
-        Severity.ERROR, SophiosErrorCode.REALTIME_NOT_ASYNC,
-        f"this step declares the real-time analysis {declaration.analysis!r}, and run_async() never runs "
-        "real-time analyses", declaration.span) for declaration in declarations)
-
-
 def _run_request(workflow: "Workflow", options: RunOptions, *, refuse_realtime: bool) -> backends.RunRequest:
     """Compile `workflow`, check this machine, write what the runner reads and pull its images: the run, ready.
     Its notes are printed on stderr, as the command line prints them, and the request carries them.
@@ -552,12 +545,13 @@ def _compiled_for_run(workflow: "Workflow", options: RunOptions, *, refuse_realt
                                      policy=options.policy, lang_version=options.lang_version)
     if not check:
         report(result.diagnostics)
-    if refuse_realtime and result.realtime:
-        raise _realtime_refused(result.realtime)
-    analyses = realtime.compile_analyses(
-        result.realtime, {namespace: dict(paths) for namespace, paths in (options.workflow_paths or {}).items()},
+    if refuse_realtime and result.declarations:
+        raise SophiosError(realtime.refused(result.declarations, "run_async()"))
+    analyses = realtime.for_run(
+        options.run, result.declarations,
+        {namespace: dict(paths) for namespace, paths in (options.workflow_paths or {}).items()},
         _merged_known_tools(workflow, options.tool_registry),
-        compile_settings(options.inference, policy=options.policy))
+        compile_settings(options.inference, policy=options.policy), running=not check)
     if not check:
         report(tuple(note for analysis in analyses for note in analysis.diagnostics))
     if (problem := preflight.unwritable(Path(options.basepath), "the workflow and its run",
@@ -587,11 +581,13 @@ def _prepared(workflow: "Workflow", options: RunOptions, *,
         lowered = replace(lowered, model=pc.inline_artifact_runs(lowered.model))
         analyses = tuple(replace(analysis, artifact=pc.inline_artifact_runs(analysis.artifact))
                          for analysis in analyses)
-    prepared = targets.backend(run.runner).prepare(
-        lowered, analyses, Path(options.basepath),
-        setup.Settings(run, Path.cwd() / options.relative_to, bound, inputs_file_named="inputs_file", check=check))
-    return backends.RunRequest(workflow.process_name, Path(options.basepath), run,
-                               env=dict(options.user_env_vars or {}), realtime_plans=prepared.plans)
+    settings = setup.Settings(run, Path.cwd() / options.relative_to, bound, inputs_file_named="inputs_file",
+                              check=check)
+    basepath = Path(options.basepath)
+    env = dict(options.user_env_vars or {})
+    prepared = targets.backend(run.runner).prepare(lowered, basepath, settings)
+    beside = realtime.prepare(analyses, basepath, prepared.name, settings, env)
+    return backends.RunRequest(workflow.process_name, basepath, beside.run, env=env, beside=beside.context)
 
 
 def start_workflow(workflow: "Workflow", options: RunOptions) -> RunHandle:

@@ -16,14 +16,14 @@ or `nextflow`, run by Nextflow.
 """
 import json
 import re
-import sys
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Protocol
 
-from . import preflight, realtime, setup
+from . import preflight, setup
 from ..cwl.artifacts import CompilationArtifact
 from ..cwl.containers import cwl_containers
 from ..lang.diagnostics import Diagnostic, SophiosError
@@ -69,7 +69,7 @@ class RunRequest:
             None: the files `prepare` wrote, `<basepath>/<name>.cwl` and `<basepath>/<name>_inputs.yml`.
             Nextflow is always given the files `prepare` wrote.
         env: Environment variables the runner gets on top of this process's.
-        realtime_plans: The real-time analyses to run beside the workflow.
+        beside: Entered when the runner starts, and left when it ends or is cancelled.
         diagnostics: The notes compiling and preparing the run made, which the run's result carries.
 
     Raises:
@@ -81,7 +81,7 @@ class RunRequest:
     run: RunSettings
     documents: tuple[str, ...] | None = None
     env: Mapping[str, str] = field(default_factory=dict)
-    realtime_plans: tuple[realtime.Plan, ...] = ()
+    beside: AbstractContextManager[None] = field(default_factory=nullcontext)
     diagnostics: tuple[Diagnostic, ...] = ()
 
     def __post_init__(self) -> None:
@@ -128,17 +128,15 @@ class Backend(Protocol):
         """Whether the runner writes the run's summary, `output_<name>.json`, itself; else the caller writes there
         the output object `outcome` returns."""
 
-    def write(self, lowered: setup.Lowered[Any], analyses: tuple[realtime.Analysis, ...], basepath: Path, *,
-              run: RunSettings, root_dir: Path) -> setup.Prepared:
+    def write(self, lowered: setup.Lowered[Any], basepath: Path, *, run: RunSettings) -> setup.Prepared:
         """Write what `run`'s runner reads of the model its target `lowered` under `basepath`, and nothing elsewhere:
-        `run.inputs_file` holds values that win over the workflow's, and a relative path is read against `root_dir`.
+        `run.inputs_file` holds values that win over the workflow's.
         What the runner's machine must still do before the run starts is in what it returns."""
 
     def needs(self, documents: Sequence[Path], jobs: Sequence[preflight.Job]) -> preflight.Needs:
         """What running `documents` with `jobs` asks of its machine: the paths the jobs name and the images."""
 
-    def prepare(self, lowered: setup.Lowered[Any], analyses: tuple[realtime.Analysis, ...], basepath: Path,
-                settings: setup.Settings) -> setup.Prepared:
+    def prepare(self, lowered: setup.Lowered[Any], basepath: Path, settings: setup.Settings) -> setup.Prepared:
         """`write` under `basepath`, then make this machine ready to run it."""
 
     def launch(self, request: RunRequest) -> Launch:
@@ -149,11 +147,8 @@ class Backend(Protocol):
         """What the run left, without writing anything: `stdout` is everything the runner printed there, `log`
         both its streams, and `read` reads the other files it left."""
 
-    def realtime_command(self, request: RunRequest) -> realtime.Command | str:
-        """How a real-time analysis runs beside this run, or a line saying why none can."""
 
-
-def _container_flags(container_engine: str) -> list[str]:
+def container_flags(container_engine: str) -> list[str]:
     """The runner flags that select the container engine `container_engine`."""
     if container_engine == 'docker':
         return []
@@ -206,10 +201,10 @@ class _Cwl:
     #: An empty output directory, as this runner takes one in its job.
     empty_directory = staticmethod(directory_literal)
 
-    def write(self, lowered: setup.Lowered[CompilationArtifact], analyses: tuple[realtime.Analysis, ...],
-              basepath: Path, *, run: RunSettings, root_dir: Path) -> setup.Prepared:
-        """The workflow and its job under `basepath`, and its analyses beside it; the runner makes every folder."""
-        return setup.write(lowered.model, analyses, basepath, inputs_file=run.inputs_file, root_dir=root_dir,
+    def write(self, lowered: setup.Lowered[CompilationArtifact], basepath: Path, *,
+              run: RunSettings) -> setup.Prepared:
+        """The workflow and its job under `basepath`; the runner makes every folder."""
+        return setup.write(lowered.model, basepath, inputs_file=run.inputs_file,
                            output_targets=output_target_inputs(lowered.view),
                            empty_directory=self.empty_directory)
 
@@ -217,13 +212,13 @@ class _Cwl:
         """Every DockerRequirement of the documents, as cwl-docker-extract reads them."""
         return preflight.Needs(tuple(documents), cwl_containers(documents), tuple(jobs))
 
-    def prepare(self, lowered: setup.Lowered[CompilationArtifact], analyses: tuple[realtime.Analysis, ...],
-                basepath: Path, settings: setup.Settings) -> setup.Prepared:
-        """The workflow and its job under `basepath`, its analyses beside it, and its images pulled.
+    def prepare(self, lowered: setup.Lowered[CompilationArtifact], basepath: Path,
+                settings: setup.Settings) -> setup.Prepared:
+        """The workflow and its job under `basepath`, and its images pulled.
 
         The artifact written is the model, as the front door rewrote it.
         """
-        return setup.prepare(lowered.model, analyses, basepath, settings, output_target_inputs(lowered.view),
+        return setup.prepare(lowered.model, basepath, settings, output_target_inputs(lowered.view),
                              empty_directory=self.empty_directory, needs=self.needs)
 
 
@@ -240,7 +235,7 @@ class CwltoolBackend(_Cwl):
         # --disable-pull: the pre-flight pulled every image (cwl-docker-extract).
         runner, outdir = request.run.runner, request.run.outdir
         argv = [runner.program, '--disable-pull', *(['--quiet'] if runner.quiet else []),
-                *_provenance_flags(basepath, request), *_container_flags(runner.container_engine),
+                *_provenance_flags(basepath, request), *container_flags(runner.container_engine),
                 '--write-summary', f'{basepath}/output_{request.workflow_name}.json',
                 '--skip-schemas', '--relax-path-checks', '--move-outputs', '--enable-ext', '--outdir', outdir]
         if runner.cachedir:
@@ -253,21 +248,6 @@ class CwltoolBackend(_Cwl):
         """cwltool writes the output object to the summary it is given, and prints none."""
         summary = read(f'output_{request.workflow_name}.json') if exit_code == 0 else None
         return Outcome(None if summary is None else json.loads(summary), failed_steps(log.splitlines()))
-
-    def realtime_command(self, request: RunRequest) -> realtime.Command:
-        """cwltool in a subprocess, with this run's container engine.
-
-        Its images were pulled with the workflow's, so it does not pull; it keeps no provenance.
-        This interpreter's cwltool, and not `python -m cwltool`, which exits 0 whatever happened.
-        """
-        engine = request.run.runner.container_engine
-
-        def command(cwl: Path, job: Path, outdir: Path, cachedir: Path) -> list[str]:
-            return [sys.executable, '-c', 'import sys, cwltool.main; sys.exit(cwltool.main.run())',
-                    '--disable-pull', '--skip-schemas', '--relax-path-checks', '--enable-ext',
-                    *_container_flags(engine), '--cachedir', str(cachedir), '--outdir', str(outdir),
-                    str(cwl), str(job)]
-        return command
 
 
 class ToilBackend(_Cwl):
@@ -286,7 +266,7 @@ class ToilBackend(_Cwl):
         """`toil-cwl-runner` with a job store per workflow under the base path, then the documents."""
         basepath = str(request.basepath)
         runner, outdir = request.run.runner, request.run.outdir
-        argv = [runner.program, *_container_flags(runner.container_engine), '--relax-path-checks']
+        argv = [runner.program, *container_flags(runner.container_engine), '--relax-path-checks']
         # Toil writes no provenance under Slurm: an argument that is exactly `slurm` (as in
         # `--batchSystem slurm`) drops the provenance flags.
         if 'slurm' not in runner.flags:
@@ -308,15 +288,6 @@ class ToilBackend(_Cwl):
         """
         del request, log, read
         return Outcome(_last_json_object(stdout) if exit_code == 0 else None, {})
-
-    def realtime_command(self, request: RunRequest) -> str:
-        """Why none can: an analysis watches cwltool's job directories, and Toil has none."""
-        return _without_cwltool(request)
-
-
-def _without_cwltool(request: RunRequest) -> str:
-    """The line that says a run's real-time analyses do not run, since its runner is not cwltool."""
-    return f'Real-time analysis needs cwltool; {request.run.runner.name} runs the workflow without it.'
 
 
 def _last_json_object(text: str) -> Json | None:
@@ -419,15 +390,14 @@ class NextflowBackend:
         if problems:
             raise SophiosError(problems)
 
-    def write(self, lowered: setup.Lowered[ExecutableNextflowWorkflow], analyses: tuple[realtime.Analysis, ...],
-              basepath: Path, *, run: RunSettings, root_dir: Path) -> setup.Prepared:
+    def write(self, lowered: setup.Lowered[ExecutableNextflowWorkflow], basepath: Path, *,
+              run: RunSettings) -> setup.Prepared:
         """The four artifacts, the pipeline written for `run`'s container engine, and `nextflow_names.json` in the
-        workflow's `nextflow_directory`, and the analyses under `basepath`; the folders are each output-target
-        Directory input, which the pipeline stages, so it must exist, where a CWL runner makes it.
+        workflow's `nextflow_directory`; the folders are each output-target Directory input, which the pipeline
+        stages, so it must exist, where a CWL runner makes it.
 
-        The workflow was lowered from a view whose relative File or Directory paths are read against `root_dir`
-        and written absolute (`targets.for_run`): Nextflow runs from its `nextflow_directory`. An inputs file is a
-        CWL runner's.
+        The workflow was lowered from a view whose relative File or Directory paths were written absolute
+        (`targets.for_run`): Nextflow runs from its `nextflow_directory`. An inputs file is a CWL runner's.
 
         Raises:
             ValueError: An engine other than Docker or Singularity.
@@ -443,11 +413,10 @@ class NextflowBackend:
             match view.values.get(name):
                 case FileValue(kind=FileKind.DIRECTORY, location=Location(text=path, uri=False)):
                     folders.append(path)
-        return setup.Prepared(view.name, realtime.write(analyses, basepath, view.name, root_dir), documents,
-                              tuple(folders))
+        return setup.Prepared(view.name, documents, tuple(folders))
 
-    def prepare(self, lowered: setup.Lowered[ExecutableNextflowWorkflow], analyses: tuple[realtime.Analysis, ...],
-                basepath: Path, settings: setup.Settings) -> setup.Prepared:
+    def prepare(self, lowered: setup.Lowered[ExecutableNextflowWorkflow], basepath: Path,
+                settings: setup.Settings) -> setup.Prepared:
         """`write`, the check, and each of its folders that names nothing yet made.
 
         A check (`settings.check`) writes into a temporary directory instead, removed when the check ends,
@@ -457,14 +426,14 @@ class NextflowBackend:
             SophiosError: What the check found in the way.
         """
         if not settings.check:
-            return self._prepare(lowered, analyses, basepath, settings)
+            return self._prepare(lowered, basepath, settings)
         with tempfile.TemporaryDirectory(prefix='sophios-check-') as scratch:
-            return self._prepare(lowered, analyses, Path(scratch), settings)
+            return self._prepare(lowered, Path(scratch), settings)
 
-    def _prepare(self, lowered: setup.Lowered[ExecutableNextflowWorkflow], analyses: tuple[realtime.Analysis, ...],
-                 basepath: Path, settings: setup.Settings) -> setup.Prepared:
+    def _prepare(self, lowered: setup.Lowered[ExecutableNextflowWorkflow], basepath: Path,
+                 settings: setup.Settings) -> setup.Prepared:
         """`prepare`, writing under `basepath`."""
-        written = self.write(lowered, analyses, basepath, run=settings.run, root_dir=settings.root_dir)
+        written = self.write(lowered, basepath, run=settings.run)
         targets = output_target_inputs(lowered.view)
         # A folder need not exist yet: it is made below.
         job = preflight.Job({name: value for name, value in settings.bound.items() if name not in targets},
@@ -503,7 +472,3 @@ class NextflowBackend:
             return Outcome(None, failed)
         return Outcome({names['outputs'][name]: cwl_objects(value) for name, value in recorded_outputs(stdout)},
                        failed)
-
-    def realtime_command(self, request: RunRequest) -> str:
-        """Why none can: an analysis watches cwltool's job directories, and a Nextflow run has none."""
-        return _without_cwltool(request)

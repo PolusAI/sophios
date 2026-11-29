@@ -461,9 +461,9 @@ def test_under_singularity_a_machine_writes_each_runners_engine_and_image_cache(
     backend = type(targets.backend(Cwltool() if runner.target == 'cwl' else runner))
     write = backend.write
 
-    def written(self: Any, lowered: Any, analyses: Any, basepath: Path, **settings: Any) -> Any:
+    def written(self: Any, lowered: Any, basepath: Path, **settings: Any) -> Any:
         (basepath / 'crlf.txt').write_bytes(b'a\rb\r\n')
-        return write(self, lowered, analyses, basepath, **settings)
+        return write(self, lowered, basepath, **settings)
     monkeypatch.setattr(backend, 'write', written)
     _, _, files = _machine(site, container_engine='singularity')._prepare(
         _COPY(), RunConfig('results').relative_to(str(site)), runner.target, runner, None, Inference())
