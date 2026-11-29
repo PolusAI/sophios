@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 import yaml
 from hypothesis import example, given, strategies as st
-from schema_salad.utils import yaml_no_ts  # pylint: disable=no-name-in-module
+from schema_salad.utils import yaml_no_ts
 
 from sophios.api.python._ports import ParameterNamespace
 from sophios.api.python.tool_builder import (

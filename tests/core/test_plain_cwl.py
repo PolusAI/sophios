@@ -133,7 +133,7 @@ def test_a_plain_cwl_workflow_runs_through_sophios_as_cwltool_runs_it(sophios: C
                                                                       tmp_path: Path) -> None:
     """The run is cwltool's run of the file: `say/said` reaches `copy` because nothing renamed `say`, and the file is
     left as it is. For each conformance workflow the output object is cwltool's own for the same file and job."""
-    import cwltool.main  # pylint: disable=import-outside-toplevel
+    import cwltool.main
     shutil.copytree(DATA / 'plain_cwl', tmp_path / 'plain')   # cwltool runs no file in a directory named like a URL
     workflow = sophios(tmp_path / 'plain' / 'plain.cwl', '--allow_raw_cwl', '--run_local', '--inputs_file',
                        str(tmp_path / 'plain' / 'job.yml'))

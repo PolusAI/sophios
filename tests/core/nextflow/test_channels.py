@@ -1,6 +1,5 @@
 """Channels and pipeline safety under installed, pinned Nextflow (design §5.2, §6, §7 the stub)."""
 
-# pylint: disable=missing-function-docstring
 
 import json
 import math

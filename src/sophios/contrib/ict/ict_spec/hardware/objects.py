@@ -1,4 +1,3 @@
-# pylint: disable=no-member
 """Hardware Requirements for ICT."""
 from typing import Annotated, Any
 

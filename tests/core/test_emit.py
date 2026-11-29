@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 from cwl_utils.parser import cwl_v1_2
 from hypothesis import assume, example, given, strategies as st
-from schema_salad.utils import yaml_no_ts  # pylint: disable=no-name-in-module
+from schema_salad.utils import yaml_no_ts
 
 from sophios import compute
 from sophios.cwl import post_compile
@@ -89,7 +89,7 @@ _NESTED: Final[Yaml] = {'steps': [subworkflow_step('child.wic', {'steps': [{'id'
 @example({'steps': [{'id': 'join'}]})  # a resolver returning empty interfaces cannot satisfy this by accident
 @example(_NESTED)
 @ORACLE
-def test_a_drawn_workflow_compiles_by_every_law(workflow: Yaml) -> None:  # pylint: disable=too-many-locals
+def test_a_drawn_workflow_compiles_by_every_law(workflow: Yaml) -> None:
     """The laws one compile keeps, each over the same drawn workflow:
 
     - resolution reads the registry and nothing else, the filesystem refused, and its order changes nothing;
@@ -424,7 +424,7 @@ def _written(entries: dict[str, Any], listed: bool) -> Any:
 @example(None, {}, False, True, False).xfail(raises=AssertionError, reason='a bare requirements: drops the '
                                              'ScatterFeatureRequirement a scatter needs')
 @ORACLE
-def test_user_requirements_are_merged_into_not_copied(  # pylint: disable=too-many-positional-arguments
+def test_user_requirements_are_merged_into_not_copied(
         authored: dict[str, Any] | None, hints: dict[str, Any], listed: bool, scatter: bool, when: bool) -> None:
     """`requirements` keeps what you wrote and gains what the workflow needs (language spec §1.1).
 

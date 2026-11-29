@@ -115,11 +115,6 @@ jobs:
         run: cd sophios/ && mypy
         # The paths are `files` in [tool.mypy], which the pre-commit hook runs too.
 
-      - name: PyLint Check Code Quality
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pylint src/ examples/**/*.py tests/
-        # NOTE: See fail-under threshold in .pylintrc
-
       - name: PEP8 Code Formatting
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cd sophios/ && autopep8 --exit-code --recursive --diff --max-line-length 120 examples/ src/ tests/

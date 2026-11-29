@@ -1,7 +1,6 @@
 """The safe JavaScript subset, admitted only in a step's when (design §6, Expressions). What a when decides is the
 subset differential's; here, which texts the subset admits and how it reads them."""
 
-# pylint: disable=missing-function-docstring
 
 from hypothesis import example, given, strategies as st
 import pytest

@@ -49,7 +49,7 @@ def _braced(text: str) -> str:
     return text.replace('{', '{{').replace('}', '}}')
 
 
-@st.composite  # pylint: disable-next=dangerous-default-value,too-many-locals
+@st.composite
 def commands(draw: st.DrawFn, names: list[str] = NAMES) -> tuple[
         list[str], list[str] | None, dict[str, Any], dict[str, Any], list[str]]:
     """A command line, as the words of a typed line and as the words of a list (None when a quoted dash word stands
@@ -100,7 +100,7 @@ _REWRITTEN = {'plain': '', 'single': "'", 'double': '"\\', 'list': '"\\'}
 @given(commands(), st.sampled_from(sorted(_SPELLINGS)), st.booleans(), st.booleans())
 @example((['grep', "'a\\\\b'", '-n', '{v}', "'a\\b'", '-n', '{x_1}'], None, {'v': 'boolean', 'x_1': 'boolean'}, {}, []),
          'double', False, False)  # an escaped word reads as a later word is written
-@FAST  # pylint: disable-next=too-many-locals
+@FAST
 def test_a_word_is_read_where_it_is_written(case: tuple[list[str], list[str] | None, Any, Any, Any],
                                             spelling: str, inline: bool, listed_ports: bool) -> None:
     """Each word of a command line, and each placeholder of an output line, carries the place it is written at: the
@@ -156,7 +156,7 @@ def _tool(document: dict[str, Any]) -> dict[str, Any]:
 
 def _argv(tool: dict[str, Any], job: dict[str, Any]) -> list[str]:
     """What cwltool would run: the command line its own job builder makes of `tool` for `job`."""
-    from cwltool.context import RuntimeContext  # pylint: disable=import-outside-toplevel  # no Windows
+    from cwltool.context import RuntimeContext  # no Windows
     process = make_tool('file:///tool.cwl', dump_wic_yaml(tool))
     assert process is not None
     with tempfile.TemporaryDirectory() as scratch:
@@ -327,7 +327,7 @@ def test_a_script_owns_its_command_line(inputs: dict[str, str], arguments: list[
        st.text(st.sampled_from(list('ab $(){}`"\'\\\n\t;|*')), max_size=8),
        st.lists(st.text(st.sampled_from(list('ab $(){}`"\'\\;|*')), max_size=4), max_size=3), st.booleans(),
        st.sampled_from(['string[]', 'string[]?', {'type': 'string[]'}]))
-@budget(8)  # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+@budget(8)
 def test_a_script_runs_as_written_with_each_input_in_its_variable(
         hostile: list[str], newline: bool, text: str, items: list[str], flag: bool, array: Any) -> None:
     """A `script:` tool run by cwltool, whose one output is what the script prints: each of its variables and then its
@@ -335,7 +335,7 @@ def test_a_script_runs_as_written_with_each_input_in_its_variable(
     it holds that CWL, YAML or the line grammar would read; and each input is in the variable of its name as the
     characters it is: an array, however its type is written, as its items between spaces, a true boolean set and
     empty, a false one and a null unset."""
-    import cwltool.main  # pylint: disable=import-outside-toplevel  # no Windows
+    import cwltool.main  # no Windows
     script = '\n'.join(['printf \'%s\\0\' "$s" "$xs" "${b-unset}" "${o-unset}"', 'cat .script.sh',
                         '# ' + ' '.join(hostile)]) + '\n' * newline
     tool = _tool({'script': script, 'inputs': {'s': 'string', 'xs': array, 'b': 'boolean', 'o': 'string?'},
@@ -385,7 +385,7 @@ def _version_refusal(version: str) -> SophiosErrorCode | None:
 
 @pytest.mark.fast
 @given(_TOOLS, st.sampled_from([None, '0.0.1', '0.1.0', '9.9.9']))
-@budget(30)  # pylint: disable-next=too-many-locals
+@budget(30)
 def test_a_tool_is_one_tool_through_every_door(case: tuple[str, str | None, SophiosErrorCode | None],
                                                setting: str | None) -> None:
     """A tool named as the root, by `run:`, written as an inline body, found by its stem on the tool search paths
@@ -514,13 +514,13 @@ def _directory_twin() -> tuple[dict[str, Any], CommandLineTool, bool, int]:
             CommandLineTool('t', ports, Outputs(o=Output.of(ports.d))).command('ls', ports.d), True, 0)
 
 
-@st.composite  # pylint: disable-next=too-many-locals
+@st.composite
 def _twins(draw: st.DrawFn) -> tuple[dict[str, Any], CommandLineTool, bool, int]:
     """One tool as a `.wic` document and as the calls that build it; whether it holds an expression; and the line of
     this file on which the calls say what runs. Its command is any the command-line property draws, over names
     Python can declare, or a script over the same inputs; its output is a stream or a line; and beside them stand a
     container hint, what it needs as a number or a size, and CWL of the author's."""
-    typed, listed, declared, _job, _argv_ = draw(commands(['v', 'x_1', 'sample', 'out']).filter(  # pylint: disable=no-member
+    typed, listed, declared, _job, _argv_ = draw(commands(['v', 'x_1', 'sample', 'out']).filter(
         lambda case: case[1] is not None))
     script = draw(st.booleans())
     kinds = {name: port['type'] if isinstance(port, dict) else port for name, port in declared.items()}

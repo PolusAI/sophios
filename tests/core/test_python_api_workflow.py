@@ -228,12 +228,12 @@ def test_a_diagnostic_names_the_python_line_that_made_its_object(kind: str, dept
                                      'inputs': {'n': 'int'}, 'outputs': {}}}
     named = file if file.startswith('<') else str(Path(file).resolve())
     if kind == 'made':
-        exec(compile(source, file, 'exec'), names)  # pylint: disable=exec-used
-        span = made['step']._span  # pylint: disable=protected-access
+        exec(compile(source, file, 'exec'), names)
+        span = made['step']._span
     else:
         with pytest.raises({'literal': SophiosError, 'bind': InvalidInputValueError,
                             'order': InvalidStepError}[kind]) as caught:
-            exec(compile(source, file, 'exec'), names)  # pylint: disable=exec-used
+            exec(compile(source, file, 'exec'), names)
             made['workflow'].compile()
         diagnostic = cast(SophiosError, caught.value).diagnostics[0]
         span = diagnostic.span
@@ -293,7 +293,6 @@ def _reading_an_absent_file(directory: Path) -> Workflow:
     (_reading_an_absent_file, 'nextflow', RunPolicy(), ['wic016', 'wic029'], True, Workflow),
 ], ids=['cwl-notes', 'nextflow-notes', 'nextflow-refuses', 'nextflow-refuses-a-policy', 'does-not-compile',
         'absent-input', 'absent-input-and-nextflow'])
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def test_check_answers_what_compile_and_run_would_and_prints_and_writes_nothing(
         build: Callable[[Path], Workflow], target: Literal['cwl', 'nextflow'], policy: RunPolicy, codes: list[str],
         refused: bool, compiled: Any, capsys: pytest.CaptureFixture[str], tmp_path: Path,
@@ -327,7 +326,7 @@ def test_check_answers_what_compile_and_run_would_and_prints_and_writes_nothing(
         assert [note for note in notes if str(note.severity) == 'error'] == list(from_compile.value.diagnostics)
 
 
-class _Ended:  # pylint: disable=too-few-public-methods
+class _Ended:
     """A started run that has completed: for a test of what `run()` does around the run, not of the run."""
 
     def collect(self) -> RunResult:
@@ -336,7 +335,6 @@ class _Ended:  # pylint: disable=too-few-public-methods
 
 
 @pytest.mark.fast
-# pylint: disable-next=too-many-locals  # one run, followed from the documents to the runner
 def test_run_writes_what_compile_returns_and_hands_the_runner_its_own_flags(monkeypatch: pytest.MonkeyPatch,
                                                                             tmp_path: Path) -> None:
     """`run()` writes the one document `compile()` returns and its job, and nothing else: a workflow that declares its
@@ -479,7 +477,6 @@ def _missing_paths(monkeypatch: pytest.MonkeyPatch, workflow: Workflow, config: 
      None, []),
 ], ids=["absolute", "relative", "relative-to", "in-a-step-inputs-file", "replaced-by-an-inputs-file",
         "output-directory", "output-directory-in-an-inputs-file"])
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def test_the_pre_flight_checks_exactly_the_paths_the_runner_reads(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tool: str, bound: dict[str, Any], files: dict[str, str],
         step_inputs_file: str | None, inputs_file: str | None, relative_to: str | None, fragments: list[str]) -> None:

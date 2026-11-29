@@ -7,7 +7,7 @@ from typing import ClassVar, Final, Mapping, final
 
 
 @final
-class Tag:  # pylint: disable=too-few-public-methods  # a namespace, not a type
+class Tag:
     """The custom YAML tags Sophios owns.
 
     A namespace rather than loose module constants: these four are one
@@ -27,7 +27,7 @@ class Tag:  # pylint: disable=too-few-public-methods  # a namespace, not a type
 
 
 @final
-class Key:  # pylint: disable=too-few-public-methods  # a namespace, not a type
+class Key:
     """The desugared spelling of each tag: a single-key mapping such as
     `{wic_inline_input: value}`, the form `sophios.lang.to_json` writes.
     """

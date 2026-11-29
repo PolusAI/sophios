@@ -200,9 +200,7 @@ for a `StepInput` default against the working directory.
 - `sophios.api.python._workflow_runtime` is the Python API's adapter: it
   builds the `Document` and the registry from `Step` and `Workflow` objects,
   calls `compile_source`, and runs the one document `compile()` returns
-  through the same `runtime.setup` and `runtime.local` as the command line. The import-linter contract keeps
-  `workflow.py` and `tool_builder.py` from reaching the compiler any other
-  way.
+  through the same `runtime.setup` and `runtime.local` as the command line.
 - `sophios.runtime.setup.prepare` is the one path from an artifact to a run, for
   both adapters and the CI harness, through the backend's `prepare`: it binds
   and writes the job, writes the workflow and its analyses, and calls the

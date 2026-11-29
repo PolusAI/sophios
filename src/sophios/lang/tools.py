@@ -292,7 +292,7 @@ class Need:
 
 
 @dataclass(frozen=True, slots=True)
-class ToolBody:  # pylint: disable=too-many-instance-attributes
+class ToolBody:
     """What a tool runs, and what it needs to run it, in the order the tool wrote them."""
 
     kind: BodyKind
@@ -330,7 +330,7 @@ class ToolPort:
 
 
 @dataclass(frozen=True)
-class ToolNode:  # pylint: disable=too-many-instance-attributes
+class ToolNode:
     """A tool: where it is, its interface, and its body.
 
     `document` is the tool as `.wic` says it, when it is written there; `passthrough` is the document of a tool

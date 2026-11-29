@@ -119,7 +119,7 @@ def test_a_record_delivers_what_its_merge_and_pick_make_of_its_sources() -> None
 def test_an_api_type_with_an_empty_union_inside_a_union_is_judged_as_the_compiler_does() -> None:
     """The eager API reads a type as the compiler does, where a union that holds nothing adds nothing: `[[], 'File']`
     is `File`, disjoint from `string`."""
-    from sophios.api.python.workflow import _python_api_types_match  # pylint: disable=import-outside-toplevel
+    from sophios.api.python.workflow import _python_api_types_match
     assert not _python_api_types_match('string', [[], 'File'])
     assert not _python_api_types_match('string', ['File'])
     assert relation(read_type([[], 'File']), Atom.STRING) is TypeRelation.DISJOINT
@@ -128,7 +128,7 @@ def test_an_api_type_with_an_empty_union_inside_a_union_is_judged_as_the_compile
 @pytest.mark.fast
 def test_an_api_stream_type_is_the_file_the_compiler_reads_it_as() -> None:
     """`stdout` is a `File` to the eager API as to the compiler, so it is not a `Directory`."""
-    from sophios.api.python.workflow import _python_api_types_match  # pylint: disable=import-outside-toplevel
+    from sophios.api.python.workflow import _python_api_types_match
     assert not _python_api_types_match('Directory', 'stdout')
     assert _python_api_types_match('File', 'stdout')
 

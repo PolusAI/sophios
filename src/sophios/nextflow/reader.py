@@ -450,7 +450,7 @@ def _glob(text: str, literal: bool) -> NfTemplate:
 
 
 @dataclass(frozen=True, slots=True)
-class _Process:  # pylint: disable=too-many-instance-attributes
+class _Process:
     """What a process block states. An input's path kind, array mark and scalar type are its source's, so they come
     later. ``carried`` names the step-only inputs, the last of ``inputs``."""
 
@@ -497,7 +497,7 @@ def _output(text: str, directories: str | tuple[str, ...]) -> NfPort:
     raise ValueError("an output Sophios does not write")
 
 
-def _process(block: list[_Line]) -> _Process:  # pylint: disable=too-many-branches
+def _process(block: list[_Line]) -> _Process:
     """Read a process block's directives, declarations and script, each value at the line that holds it."""
     head, section = block[0], "directive"
     container: str | None = None

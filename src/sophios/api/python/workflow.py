@@ -1,4 +1,3 @@
-# pylint: disable=too-many-lines,protected-access
 """Python API for building Sophios workflows that compile to CWL."""
 
 import inspect
@@ -199,7 +198,7 @@ _UNSET: Final = object()
 
 
 @dataclass(frozen=True, slots=True)
-class StepInput:  # pylint: disable=too-many-instance-attributes
+class StepInput:
     """A step input written as CWL's ``WorkflowStepInput``: the Python twin of ``!cwl {...}``.
 
     ``source`` is one step output or workflow input, or a list of them; the
@@ -353,7 +352,7 @@ def _bind_workflow_output(workflow: "Workflow", output_name: str, value: Any) ->
                 "workflow outputs must be bound to a step output or a workflow input reference", span=span)
 
 
-class _ProcessBase:  # pylint: disable=too-few-public-methods
+class _ProcessBase:
     """Shared helpers for `Step`/`Workflow`; not meant to grow public surface of its own."""
 
     _SYSTEM_ATTRS: ClassVar[frozenset[str]] = frozenset()
@@ -514,7 +513,6 @@ class Step(_ProcessBase):
         step_inputs: Mapping[str, Any] | None = None,
         tool_registry: Tools | None = None,
     ) -> "Step":
-        # pylint: disable=too-many-arguments
         """Create a ``Step`` from an in-memory CWL CommandLineTool document.
 
         Args:
@@ -568,7 +566,6 @@ class Step(_ProcessBase):
         tool_registry: Tools,
         process_name: str | None = None,
     ) -> None:
-        # pylint: disable=too-many-arguments
         """Populate a step from an already parsed CLT and optional step inputs."""
         resolved_name = _written_name(process_name, "step name") if process_name else clt_path.stem
 
@@ -704,7 +701,7 @@ class Step(_ProcessBase):
         )
 
 
-class Workflow(_ProcessBase):  # pylint: disable=too-many-instance-attributes
+class Workflow(_ProcessBase):
     """A Sophios workflow composed from ``Step`` objects and nested ``Workflow`` objects."""
 
     steps: "list[Step | Workflow]"
@@ -778,7 +775,7 @@ class Workflow(_ProcessBase):  # pylint: disable=too-many-instance-attributes
             if implicit:
                 _warn_implicit_workflow_parameter(self, parameter_name, "input")
             created = InputParameter(parameter_name, parameter_type, parent_obj=self)
-            created._span = _caller_span()  # pylint: disable=protected-access
+            created._span = _caller_span()
             return created
 
         input_parameter = self._inputs.ensure(name, create_input)
@@ -987,7 +984,7 @@ class Workflow(_ProcessBase):  # pylint: disable=too-many-instance-attributes
     ) -> CompiledNextflowWorkflow:
         ...
 
-    def compile(  # pylint: disable=too-many-arguments
+    def compile(
         self,
         *,
         target: TargetName = "cwl",
@@ -1031,7 +1028,7 @@ class Workflow(_ProcessBase):  # pylint: disable=too-many-instance-attributes
         return _compiled(self, target=target, tool_registry=tool_registry, lang_version=lang_version,
                          inference=inference, policy=policy)
 
-    def check(  # pylint: disable=too-many-arguments
+    def check(
         self,
         run_args_dict: dict[str, str] | None = None,
         basepath: str = DEFAULT_BASEPATH,
@@ -1089,7 +1086,7 @@ class Workflow(_ProcessBase):  # pylint: disable=too-many-instance-attributes
             *_run_settings(target, runner, run_args_dict, config, inputs_file, generate_run_script), None, basepath,
             tool_registry, workflow_paths, inference, policy, lang_version))
 
-    def draw(  # pylint: disable=too-many-arguments
+    def draw(
         self,
         *,
         dark: bool = False,
@@ -1147,7 +1144,7 @@ class Workflow(_ProcessBase):  # pylint: disable=too-many-instance-attributes
                               inline_depth=inline_depth, inference=inference,
                               tool_registry=tool_registry, lang_version=lang_version)
 
-    def run(  # pylint: disable=too-many-arguments
+    def run(
         self,
         run_args_dict: dict[str, str] | None = None,
         user_env_vars: dict[str, str] | None = None,
@@ -1228,7 +1225,7 @@ class Workflow(_ProcessBase):  # pylint: disable=too-many-instance-attributes
             *_run_settings(target, runner, run_args_dict, config, inputs_file, generate_run_script), user_env_vars,
             basepath, tool_registry, workflow_paths, inference, policy))
 
-    def start(  # pylint: disable=too-many-arguments
+    def start(
         self,
         run_args_dict: dict[str, str] | None = None,
         user_env_vars: dict[str, str] | None = None,
@@ -1280,7 +1277,7 @@ class Workflow(_ProcessBase):  # pylint: disable=too-many-instance-attributes
             *_run_settings(target, runner, run_args_dict, config, inputs_file, False), user_env_vars, basepath,
             tool_registry, workflow_paths, inference, policy))
 
-    async def run_async(  # pylint: disable=too-many-arguments
+    async def run_async(
         self,
         run_args_dict: dict[str, str] | None = None,
         user_env_vars: dict[str, str] | None = None,

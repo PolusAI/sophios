@@ -126,7 +126,7 @@ def test_an_output_target_directory_below_calls_is_a_directory_literal_at_its_ro
 @pytest.mark.needs_cwltool
 def test_a_tool_below_a_call_writes_into_its_output_target_directory(tmp_path: Path) -> None:
     """cwltool creates the directory the job's literal names, and the tool fills it."""
-    import cwltool.main  # pylint: disable=import-outside-toplevel
+    import cwltool.main
 
     out = _written(tmp_path, 'nested.wic')
     assert cwltool.main.main(['--quiet', '--outdir', str(tmp_path / 'run'), str(out / 'nested.cwl'),

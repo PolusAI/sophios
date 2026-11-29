@@ -76,7 +76,7 @@ class Cluster:
 
 def _get(cluster: Cluster, path: str) -> requests.Response:
     """`GET path` of the driver, over its socket, as Sophios makes every call."""
-    return compute._Client(cluster.url).call('GET', path)  # pylint: disable=protected-access
+    return compute._Client(cluster.url).call('GET', path)
 
 
 @contextmanager
@@ -250,7 +250,7 @@ def test_the_client_refuses_an_output_folder_and_relative_to_exactly_as_the_driv
     refuses it for that reason; what the driver reads otherwise, a URL, a path for a shell or an empty name, it leaves
     to the driver's own words. So the client never refuses what the service takes, nor advises what the service then
     refuses. Each request also names a missing input, so the driver refuses every one and starts no run."""
-    client = compute._Client(cluster.url)  # pylint: disable=protected-access  # the request, sent unchecked
+    client = compute._Client(cluster.url)
     absolute = str(cluster.shared / 'pairs')
     for folder in (absolute, f'file://{absolute}', f'FILE://{absolute}', 'pairs', 'pairs/deeper', './pairs', '~/pairs',
                    '$HOME/pairs', 'http://x/y', 'C:\\pairs', ''):
@@ -273,7 +273,7 @@ def test_the_client_refuses_a_time_of_0_exactly_as_the_driver_does(cluster: Clus
     exactly when the driver, sent it unchecked, refuses it as no time at all, so the client never refuses a time the
     service takes, nor sends one it refuses. Each request also names a missing input, so the driver refuses every one
     and starts no run."""
-    client = compute._Client(cluster.url)  # pylint: disable=protected-access  # the request, sent unchecked
+    client = compute._Client(cluster.url)
     for limit in ('0', '00', '0:0', '0:00', '00:00:00', '0-0', '0-00', '0-0:0', '0-0:0:0', '000-00:00:00',
                   '1', '01', '10', '0:1', '1:0', '0:0:1', '0-1', '1-0', '0-0:1', '0-0:0:1', '0-00:00:01'):
         ours = settings.slurm_problems(compute.SlurmSettings(time=limit, steps_time=limit))
@@ -406,7 +406,7 @@ def test_a_busy_service_is_asked_again_every_5_s_and_then_given_up_on(
             run.status()
         monkeypatch.setattr(compute, 'PATIENCE', 60.0)
         started = time.monotonic()
-        subprocess.Popen(['sh', '-c', f'sleep 1 && rm {failing}'])  # pylint: disable=consider-using-with
+        subprocess.Popen(['sh', '-c', f'sleep 1 && rm {failing}'])
         assert run.status().state is RunState.QUEUED
         assert time.monotonic() - started >= 4  # once again, after 5 s
     finally:

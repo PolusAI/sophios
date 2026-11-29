@@ -111,6 +111,6 @@ def _validate_path(path: Path) -> ValidationResult:
     try:
         uri = path.absolute().as_uri()
         process = tools.make_tool(uri)
-    except Exception as exc:  # pylint: disable=W0718:broad-exception-caught
+    except Exception as exc:
         raise ToolBuilderValidationError(f"Generated CommandLineTool failed validation: {path}") from exc
     return ValidationResult(path=path, uri=uri, process=process)

@@ -98,9 +98,8 @@ class IO(BaseModel):
 
         if (
             isinstance(self.io_format, dict)
-            and self.io_format.get("uri", None) is not None  # pylint: disable=no-member
+            and self.io_format.get("uri", None) is not None
         ):
-            # pylint: disable-next=unsubscriptable-object
             cwl_dict_["format"] = self.convert_uri_format(self.io_format["uri"])
         if self.defaultValue is not None:
             cwl_dict_["default"] = self.defaultValue
@@ -121,9 +120,8 @@ class IO(BaseModel):
                 }
                 if (
                     not isinstance(self.io_format, list)
-                    and self.io_format.get("uri", None) is not None  # pylint: disable=no-member
+                    and self.io_format.get("uri", None) is not None
                 ):
-                    # pylint: disable-next=unsubscriptable-object
                     cwl_dict_["format"] = self.convert_uri_format(self.io_format["uri"])
                 return cwl_dict_
 

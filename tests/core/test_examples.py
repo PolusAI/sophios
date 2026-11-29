@@ -4,7 +4,6 @@ checks run over all but the large workflows on a pull request, and over the larg
 `weekly_corpus-<stem>`."""
 import json
 from collections import Counter
-# pylint: disable=redefined-outer-name
 from dataclasses import replace
 from pathlib import Path
 import argparse
@@ -34,7 +33,7 @@ from sophios.ir.resolve import ResolvedDocument, resolve
 from sophios.ir.types import WorkflowGraph
 from sophios.lang.aliases import Json
 
-# pylint: disable-next=unused-import  # `corpus_registry` is a pytest fixture
+# `corpus_registry` is a pytest fixture
 from .test_setup import CorpusRegistry, corpus_config, corpus_registry, workflow_paths
 from .helpers import python_workflow
 from .cwl_validation import validate_cwl
@@ -163,7 +162,6 @@ INLINE_CASES: Final = [pytest.param(name, path, *form.values, id=f'{name}-{form.
 @pytest.mark.cwl_corpus
 @pytest.mark.slow
 @pytest.mark.parametrize("yml_path_str, yml_path, form, flags", INLINE_CASES)
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def test_run_inlined_workflows_on_push(yml_path_str: str, yml_path: Path, form: str, flags: list[str],
                                        cwl_runner: str, corpus_registry: CorpusRegistry) -> None:
     """Runs every workflow auto-discovered from the directories in 'search_paths_wic',
@@ -195,7 +193,6 @@ WEEKLY_INLINE_FORMS: Final = [form for form in INLINE_FORMS if form.id == 'flat_
 @pytest.mark.slow
 @pytest.mark.parametrize("form, flags", WEEKLY_INLINE_FORMS)
 @pytest.mark.parametrize("yml_path_str, yml_path", yml_paths_tuples_weekly)
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def test_run_inlined_workflows_weekly(yml_path_str: str, yml_path: Path, form: str, flags: list[str],
                                       cwl_runner: str, corpus_registry: CorpusRegistry) -> None:
     """Runs every intensive workflow the config_ci.json files list, in the inline
@@ -227,7 +224,6 @@ def _inlined(artifact: CompilationArtifact, args: argparse.Namespace) -> Compila
         artifact, subworkflows=args.cwl_inline_subworkflows, runtag=args.cwl_inline_runtag)[0]
 
 
-# pylint: disable-next=too-many-arguments,too-many-locals
 def run_workflows(
     yml_path_str: str,
     yml_path: Path,
@@ -442,9 +438,9 @@ def test_corpus_compiles_clean_in_every_form(yml_path_str: str, yml_path: Path,
 
 def _tool_defaults(path: Path) -> Counter[tuple[str, str, Any, Any]]:
     """What cwltool makes of the network and directory-listing defaults of every tool under `path`."""
-    from cwltool.context import LoadingContext  # pylint: disable=import-outside-toplevel
-    from cwltool.load_tool import load_tool  # pylint: disable=import-outside-toplevel
-    from cwltool.workflow import default_make_tool  # pylint: disable=import-outside-toplevel
+    from cwltool.context import LoadingContext
+    from cwltool.load_tool import load_tool
+    from cwltool.workflow import default_make_tool
 
     found: Counter[tuple[str, str, Any, Any]] = Counter()
 

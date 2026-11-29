@@ -200,7 +200,6 @@ class Analysis:
     diagnostics: tuple[Diagnostic, ...] = ()
 
 
-# pylint: disable-next=too-many-arguments
 def for_run(run: RunSettings, declarations: tuple[RunDeclaration, ...], yml_paths: dict[str, dict[str, Path]],
             tools: Tools, settings: compiler.CompileSettings, *, running: bool) -> tuple[Analysis, ...]:
     """The analyses `run` runs beside the workflow: each declared one, compiled, when cwltool runs it; else none,
@@ -288,7 +287,7 @@ def documents(analyses: tuple[Analysis, ...], basepath: Path) -> list[Path]:
 
 
 @dataclass(frozen=True, slots=True)
-class Plan:  # pylint: disable=too-many-instance-attributes
+class Plan:
     """One analysis to run beside the workflow, with the files `write` wrote for it."""
 
     name: str
@@ -449,7 +448,7 @@ def watching(plans: tuple[Plan, ...], cachedir: Path, command: Command,
         raise
 
 
-class Watcher:  # pylint: disable=too-many-instance-attributes
+class Watcher:
     """Runs one analysis as the files it watches change in this run's cwltool job directories.
 
     cwltool runs a job in `<cachedir>/<key>/`, recreating that directory when it runs the

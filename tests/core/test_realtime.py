@@ -159,7 +159,6 @@ def _project(tmp_path: Path) -> Path:
 
 
 @pytest.mark.fast
-# pylint: disable-next=too-many-locals
 def test_declared_analyses_are_taken_out_compiled_and_written_on_their_own_from_either_door(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """The analyses of declared.wic, as tests/core/data/realtime/expected.yaml states them: a tool's `config: in:`
@@ -302,7 +301,6 @@ def _watch(tmp_path: Path, command: realtime.Command | None = None, **plan: Any)
 
 
 @pytest.mark.fast
-# pylint: disable-next=too-many-statements
 def test_an_analysis_runs_while_its_job_writes_and_once_more_at_its_end_unless_it_failed(
         capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     """Polling has no budget: `max_times` counts runs, not polls, so a job that starts long after the watcher is still
@@ -381,7 +379,6 @@ def test_an_analysis_runs_while_its_job_writes_and_once_more_at_its_end_unless_i
 
 
 @pytest.mark.fast
-# pylint: disable-next=too-many-locals
 def test_an_analysis_reads_the_newest_file_this_run_wrote(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     """Two steps of this run wrote `out.log`: the analysis gets the newer, and a line names both. A cache hit leaves
     its job alone, so it never triggers, but this run reused it, so its files resolve. A file no job of this run wrote,

@@ -1,8 +1,5 @@
 """Private spec wrappers for the Tool Builder: each wraps a `cwl_utils` class, taking snake_case names."""
 
-# pylint: disable=too-few-public-methods
-# pylint: disable=too-many-instance-attributes,too-many-arguments
-# pylint: disable=too-many-locals,redefined-builtin,too-many-lines
 
 from collections.abc import Mapping
 import copy

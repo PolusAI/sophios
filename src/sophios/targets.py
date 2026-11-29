@@ -295,7 +295,7 @@ def bind_workflow_view(source: WorkflowSourceInput, result: CompilationResult) -
     return bind(base_view, values=values, outputs=outputs)
 
 
-def compile_workflow_view(  # pylint: disable=too-many-arguments
+def compile_workflow_view(
     workflow: CompilableWorkflow,
     *,
     tool_registry: Tools | None = None,
@@ -304,7 +304,7 @@ def compile_workflow_view(  # pylint: disable=too-many-arguments
     policy: RunPolicy = RunPolicy(),
 ) -> tuple[CompilationResult, ResolvedWorkflow]:
     """Compile ``workflow`` once and return both the result and its bound ``ResolvedWorkflow`` view."""
-    source = workflow._compile_source(tool_registry)  # pylint: disable=protected-access
+    source = workflow._compile_source(tool_registry)
     settings = compile_settings(inference, lang_version, policy)
     result = compiler.compile_source(source.bundle, settings)
     return result, bind_workflow_view(source, result)

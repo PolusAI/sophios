@@ -145,7 +145,6 @@ class Backend(Protocol):
     def launch(self, request: RunRequest) -> Launch:
         """The runner's command line, environment and working directory for `request`, from it alone."""
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def outcome(self, request: RunRequest, exit_code: int, stdout: str, log: str, read: Read) -> Outcome:
         """What the run left, without writing anything: `stdout` is everything the runner printed there, `log`
         both its streams, and `read` reads the other files it left."""
@@ -246,7 +245,6 @@ class CwltoolBackend(_Cwl):
         argv += [*runner.flags, *_documents(basepath, request)]
         return Launch(tuple(argv), dict(request.env), None, outdir)
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments,unused-argument
     def outcome(self, request: RunRequest, exit_code: int, stdout: str, log: str, read: Read) -> Outcome:
         """cwltool writes the output object to the summary it is given, and prints none."""
         summary = read(f'output_{request.workflow_name}.json') if exit_code == 0 else None
@@ -262,7 +260,7 @@ class ToilBackend(_Cwl):
     def empty_directory(name: str) -> Json:
         """An empty directory named `name` in Toil's own form. Toil drops the empty listing of a CWL Directory
         literal in a step's job, then fails reading it (DataBiosphere/toil#5692)."""
-        from toil.lib.directory import encode_directory  # pylint: disable=import-outside-toplevel
+        from toil.lib.directory import encode_directory
         return {'class': 'Directory', 'basename': name, 'location': encode_directory({})}
 
     def launch(self, request: RunRequest) -> Launch:
@@ -282,7 +280,6 @@ class ToilBackend(_Cwl):
                  *runner.flags, *_documents(basepath, request)]
         return Launch(tuple(argv), dict(request.env), None, outdir)
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def outcome(self, request: RunRequest, exit_code: int, stdout: str, log: str, read: Read) -> Outcome:
         """Toil prints the output object on stdout and writes no summary.
 
@@ -462,7 +459,6 @@ class NextflowBackend:
                 '-work-dir', str(directory / 'work'), '-output-dir', outdir, '-ansi-log', 'false', *runner.flags]
         return Launch(tuple(argv), {**request.env, 'NXF_SYNTAX_PARSER': 'v2'}, directory, outdir)
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def outcome(self, request: RunRequest, exit_code: int, stdout: str, log: str, read: Read) -> Outcome:
         """The outputs the pipeline recorded, as it published them, by their Sophios names; the failed processes from
         Nextflow's log, by their Sophios step names."""

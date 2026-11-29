@@ -237,7 +237,6 @@ def resolve(document: Document, registry: RegistrySnapshot, *, name: str = 'work
     return Resolved(resolved if not diagnostics.has_errors else None, diagnostics)
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
 def _resolve_document(document: Document, registry: RegistrySnapshot, name: str,
                       trail: tuple[RegistryKey, ...], reported: set[tuple[str, str]],
                       directory: Path | None, check: ToolCheck | None) \
@@ -254,7 +253,6 @@ def _resolve_document(document: Document, registry: RegistrySnapshot, name: str,
     return _resolve_steps(checked, sidecars, registry, name, trail, reported, directory, check, diagnostics)
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def _resolve_steps(checked: CheckedDocument, sidecars: tuple[WicSidecar | None, ...], registry: RegistrySnapshot,
                    name: str, trail: tuple[RegistryKey, ...], reported: set[tuple[str, str]], directory: Path | None,
                    check: ToolCheck | None, diagnostics: Diagnostics) -> tuple[ResolvedDocument, Diagnostics]:
@@ -275,7 +273,6 @@ def _declaration_process(key: RegistryKey, step: Step) -> ResolvedProcess:
     return ResolvedProcess(key, ADAPTER, tuple(ResolvedPort(port.name, port.declaration) for port in ports), (), node)
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
 def _resolve_process(step: Step, index: int, sidecar: WicSidecar | None, registry: RegistrySnapshot,
                      trail: tuple[RegistryKey, ...], diagnostics: Diagnostics, reported: set[tuple[str, str]],
                      directory: Path | None, check: ToolCheck | None) -> ResolvedProcess | None:
@@ -337,7 +334,6 @@ def _resolve_process(step: Step, index: int, sidecar: WicSidecar | None, registr
     )
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
 def _resolve_workflow(step: Step, sidecar: WicSidecar | None, workflow: WorkflowSource,
                       registry: RegistrySnapshot, trail: tuple[RegistryKey, ...],
                       diagnostics: Diagnostics, reported: set[tuple[str, str]],
@@ -702,4 +698,4 @@ def version_pins(document: Document | ToolDocument) -> tuple[str, ...]:
 
 def _copy_diagnostics(target: Diagnostics, source: Iterable[Diagnostic]) -> None:
     for diagnostic in source:
-        target._append(diagnostic)  # pylint: disable=protected-access
+        target._append(diagnostic)

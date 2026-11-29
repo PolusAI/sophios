@@ -19,7 +19,7 @@ from .parser import SIDECAR_WRAPPER_KEY, Grammar, JsonSchema
 
 
 @final
-class Json:  # pylint: disable=too-few-public-methods  # a namespace, not a type
+class Json:
     """What this module needs to speak JSON Schema, and nothing more."""
 
     #: Draft this schema targets. 2020-12 is what current editors consume.

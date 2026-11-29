@@ -5,7 +5,6 @@ compared by name and contents. The inherited `DockerRequirement` cases and `gree
 so they are a batch of their own, in a test that needs Docker.
 """
 
-# pylint: disable=missing-function-docstring
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -177,7 +176,7 @@ def _under_nextflow(case: dict[str, Any], directory: Path) -> dict[str, Any]:
 
 
 def _under_cwltool(case: dict[str, Any], directory: Path) -> dict[str, Any]:
-    import cwltool.main  # pylint: disable=import-outside-toplevel
+    import cwltool.main
 
     artifact = cwl_tree(compiled_case(case))
     write_artifacts_to_disk(artifact, directory, output_targets=())

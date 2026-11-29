@@ -72,7 +72,7 @@ class Names:
             Names: The spelling of each step occurrence and derived name in the tree.
         """
         table = cls({})
-        table._spell(root)  # pylint: disable=protected-access
+        table._spell(root)
         return table
 
     def _spell(self, graph: WorkflowGraph) -> None:

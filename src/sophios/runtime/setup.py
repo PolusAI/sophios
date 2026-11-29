@@ -69,7 +69,6 @@ def write(artifact: CompilationArtifact, basepath: Path, *, inputs_file: str, ou
 NeedsReader = Callable[[Sequence[Path], Sequence[preflight.Job]], preflight.Needs]
 
 
-# pylint: disable-next=too-many-arguments
 def prepare(artifact: CompilationArtifact, basepath: Path, settings: Settings, output_targets: Collection[str], *,
             empty_directory: EmptyDirectory = directory_literal,
             needs: NeedsReader) -> Prepared:
@@ -99,7 +98,6 @@ def inputs_job(inputs_file: str, named: str, output_targets: Collection[str] = (
                          Path(inputs_file).parent.absolute(), named)
 
 
-# pylint: disable-next=too-many-arguments
 def _prepare(artifact: CompilationArtifact, basepath: Path, settings: Settings, output_targets: Collection[str], *,
              empty_directory: EmptyDirectory, needs: NeedsReader) -> Prepared:
     """`prepare`, writing under `basepath`."""

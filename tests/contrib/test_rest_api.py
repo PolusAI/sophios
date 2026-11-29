@@ -97,7 +97,7 @@ def run_cwl_local(workflow_name: str, cwl_runner: str, docker_cmd: str, use_subp
 
             print(
                 f"Final output json metadata blob is in output_{workflow_name}.json")
-        except Exception as exc:  # pylint: disable=W0718:broad-exception-caught
+        except Exception as exc:
             print("Failed to execute", workflow_name)
             print(
                 f"See error_{workflow_name}.txt for detailed technical information.")

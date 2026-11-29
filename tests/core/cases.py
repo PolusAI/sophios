@@ -97,7 +97,7 @@ def printed(err: str) -> list[dict[str, Any]]:
             for found in map(json.loads, (line for line in err.splitlines() if line.startswith('{')))]
 
 
-def match(expected: Any, actual: Any) -> bool:  # pylint: disable=too-many-return-statements  # one per form
+def match(expected: Any, actual: Any) -> bool:
     """Whether `actual` is what `expected` says, in the forms the module docstring lists."""
     if isinstance(expected, dict) and len(expected) == 1:
         (form, given), = expected.items()

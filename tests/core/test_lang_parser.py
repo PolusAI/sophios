@@ -50,7 +50,7 @@ from .wic_reading import YamlWithSophiosTagsOpaque
 SCHEMA_VALIDATOR: Final = jsonschema.Draft202012Validator(wic_schema())
 
 
-def reading(node: Any) -> Any:  # pylint: disable=too-many-return-statements,too-many-branches  # one per node kind
+def reading(node: Any) -> Any:
     """`node` as plain data, the form a family's expected.yaml states it in: each node its AST fields by name, empty
     ones left out; a construct its tag around what it carries; a name itself; a `wic:` step key [index, name]; a port
     of a tool the CWL it writes, with the `line` an output says; a word of a tool its text, `{quoted: text}` when

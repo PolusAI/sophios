@@ -25,7 +25,7 @@ class Construct(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class Refusal:  # pylint: disable=too-many-instance-attributes
+class Refusal:
     """One construct a target cannot lower, where its author wrote it, and the code of the reason.
 
     It is reported as its `diagnostic`, an error: `<span>: error [<code>] <construct>[ '<subject>']: <reason>`, then

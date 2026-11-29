@@ -1,7 +1,6 @@
 """A path input's references mean under Nextflow what they mean under cwltool (design §6): the idiom table's tests
 read text, but `.name` of an input staged under a directory is the whole staged path, which only a run shows."""
 
-# pylint: disable=missing-function-docstring
 
 from functools import partial
 from pathlib import Path
@@ -135,7 +134,7 @@ def test_a_path_inputs_references_mean_under_nextflow_what_they_mean_under_cwlto
     cell left out, an entry under its own basename globbed by its plain reference, neither runner takes: CWL reads
     `$(inputs.x)` as the Directory object, and a glob must be a string, so cwltool fails the step, and the Nextflow
     target refuses it when compiling instead of running what CWL does not (design §6)."""
-    import cwltool.main  # pylint: disable=import-outside-toplevel
+    import cwltool.main
 
     seen, problems = {}, []
     for runner, run in (("nextflow", _run_nextflow), ("cwltool", partial(cwltool_outputs, cwltool.main.main))):

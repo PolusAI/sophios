@@ -596,7 +596,7 @@ def link_refusal(entry: NfEntry | None, *, writes: bool) -> str | None:
 
 
 @dataclass(frozen=True, slots=True)
-class NfPort(_Model):  # pylint: disable=too-many-instance-attributes
+class NfPort(_Model):
     """A typed Nextflow process port.
 
     ``entry`` marks a path input made an ``InitialWorkDirRequirement`` entry.

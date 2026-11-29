@@ -1,7 +1,6 @@
 """Laws of the executable Nextflow boundary: names, quoting, how a command is read, and what the pipeline
 writes, each over generated values."""
 
-# pylint: disable=missing-function-docstring
 
 from decimal import Decimal
 import shlex

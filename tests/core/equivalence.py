@@ -74,7 +74,6 @@ def _first_difference(left: Any, right: Any, strength: Strength, path: str, *,
                       ordered: bool) -> Divergence | None:
     """Where two documents first disagree, so the failure message is the diff; `ordered` (IDENTICAL only) also compares
     mapping key order."""
-    # pylint: disable=too-many-return-statements  # one per node kind and way it differs
     if type(left) is not type(right):
         return Divergence(strength, path or '<root>', left, right)
     if isinstance(left, dict):
