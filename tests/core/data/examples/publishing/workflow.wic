@@ -1,0 +1,21 @@
+# Publishing: each kind of output a run returns, as a CWL run returns it: scattered folders a tool filled, a
+# file, its captured text, an optional output with no file, a file in a subfolder, a file two outputs return, and a
+# folder with a file inside it that another output returns.
+steps:
+- id: fill
+  scatter: [out_dir]
+  scatterMethod: dotproduct
+  in: {out_dir: !ii [seg-a, seg-b]}
+- id: note
+- id: tell
+  in: {word: !ii alpha}
+- id: keep
+outputs:
+  folders: {type: 'Directory[]', outputSource: fill/filled}
+  file: {type: File, outputSource: note/note}
+  text: {type: string, outputSource: note/text}
+  absent: {type: 'File?', outputSource: note/absent}
+  told: {type: File, outputSource: tell/told}
+  twice: {type: File, outputSource: note/note}
+  kept: {type: Directory, outputSource: keep/kept}
+  inner: {type: File, outputSource: keep/held}

@@ -1,0 +1,4 @@
+command: cat
+inputs: {source: stdin}
+outputs: {out: stdout}
+stdout: out.txt

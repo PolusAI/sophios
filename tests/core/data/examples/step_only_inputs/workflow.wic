@@ -1,0 +1,21 @@
+# Step-only inputs: an input a step gives that its tool does not take, read by the step's condition, or making the
+# step wait for another.
+inputs:
+  loud: boolean    # the job gives true
+  quiet: boolean   # the job gives false
+steps:
+- id: loud_echo            # Hello
+  run: echo
+  in: {message: !ii Hello, enabled: !cwl {source: loud}}
+  when: $(inputs.enabled)
+- id: quiet_echo           # null
+  run: echo
+  in: {message: !ii Hello, enabled: !cwl {source: quiet}}
+  when: $(inputs.enabled)
+- id: db
+  run: echo
+  in: {message: !ii db}
+  out: [stdout: !& db]
+- id: query                # reads nothing of db's, and runs after it
+  run: echo
+  in: {message: !ii query, after: !cwl {source: !* db}}

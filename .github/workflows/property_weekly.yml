@@ -186,10 +186,6 @@ jobs:
         run: >-
           pytest
           tests/core/nextflow/test_runtime.py::test_a_command_receives_the_arguments_cwltool_gives_it
-          tests/core/nextflow/test_runtime.py::test_a_scatter_records_what_cwl_defines_for_its_method
-          tests/core/nextflow/test_runtime.py::test_a_staged_path_reaches_its_task_whole_and_in_order
-          tests/core/nextflow/test_runtime.py::test_a_captured_text_is_the_files_utf8_up_to_the_cwl_limit
-          tests/core/nextflow/test_subset_differential.py::test_a_when_decides_as_javascript_does
           --hypothesis-seed="$HYPOTHESIS_SEED" --junitxml=property-reports/nextflow-runtime.xml
 
       - name: Upload pytest reports

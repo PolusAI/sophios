@@ -1,6 +1,6 @@
 """The compiler, judged on example workflows in files: each example of tests/core/data/examples compiles to the CWL its
-expected.yaml states (every platform) and runs under cwltool to the outputs it states (POSIX); each example of
-tests/core/data/compiler compiles, or is refused, as its expected.yaml states."""
+expected.yaml states (test_fixtures.py runs it); each example of tests/core/data/compiler compiles, or is refused, as
+its expected.yaml states."""
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -20,7 +20,7 @@ from sophios.lang.aliases import Yaml
 from sophios.wic_types import StepId, Tool, Tools
 
 from .cases import DATA, diagnostic, match
-from .helpers import cwltool_outputs, example_workflow, examples, files_beside, observed, stated
+from .helpers import example_workflow, examples, stated
 from .hermetic import cwl_tree
 from .synthetic_tools import SYNTHETIC_NS, SYNTHETIC_TOOLS
 
@@ -39,25 +39,6 @@ def test_an_example_compiles_to_the_cwl_it_states(folder: Path, tmp_path: Path,
     steps = {step['id']: step for step in cwl['steps']}
     assert list(steps) == list(expected['steps'])
     assert match(expected, {**cwl, 'steps': steps, 'requirements': cwl.get('requirements', {})})
-
-
-@pytest.mark.needs_cwltool
-@pytest.mark.parametrize('folder', [example for example in examples()
-                                    if stated(example.values[0]).get('reference') != 'none'])
-def test_an_example_runs_under_cwltool_as_stated(folder: Path, tmp_path: Path,
-                                                 monkeypatch: pytest.MonkeyPatch) -> None:
-    """cwltool, the reference runner, gives each example exactly the outputs its expected.yaml states by class,
-    basename and contents, for the CWL the workflow compiles to, and leaves the files beside the workflow as they
-    were: the statement is CWL's answer, which the Nextflow leg (test_runtime.py) is held to as well."""
-    import cwltool.main
-
-    directory = tmp_path / 'example'
-    workflow = example_workflow(folder, directory)
-    monkeypatch.chdir(directory)
-    before = files_beside(directory)
-    outputs = cwltool_outputs(cwltool.main.main, workflow, directory)
-    assert {name: observed(value) for name, value in outputs.items()} == stated(folder)['outputs']
-    assert {name: found for name, found in files_beside(directory).items() if name in before} == before
 
 
 def _tools(directory: Path) -> Tools:

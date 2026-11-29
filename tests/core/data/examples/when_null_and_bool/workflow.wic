@@ -1,0 +1,40 @@
+# Conditions decide as JavaScript decides them: a boolean, a null check of an absent and of a falsy value, and
+# arithmetic where integer division, decimal sums or rounding would decide otherwise. A step that runs gives ran.txt,
+# one that is skipped null.
+inputs:
+  maybe: int?   # no value is given for it
+steps:
+- id: flag_true               # runs
+  run: mark
+  in: {flag: !ii true}
+  when: $(inputs.flag)
+- id: flag_false              # skipped
+  run: mark
+  in: {flag: !ii false}
+  when: $(inputs.flag)
+- id: absent_is_null          # skipped
+  run: mark
+  in: {maybe: maybe}
+  when: $(inputs.maybe != null)
+- id: zero_is_not_null        # runs: 0 is false, and not null
+  run: mark
+  in: {maybe: !ii 0}
+  when: $(inputs.maybe != null)
+- id: remainder_keeps_sign    # runs: -7 % 3 is -1
+  run: mark
+  in: {n: !ii -7}
+  when: $(inputs.n % 3 == -1)
+- id: division_is_not_whole   # runs: -4 / 8 is -0.5
+  run: mark
+  in: {n: !ii -4}
+  when: $(inputs.n / 8 == -0.5)
+- id: sum_is_binary           # skipped: 0.1 + 0.2 is not 0.3
+  run: mark
+  when: $(0.1 + 0.2 == 0.3)
+- id: round_half_up           # runs: Math.round(-2.5) is -2
+  run: mark
+  when: $(Math.round(-2.5) === -2)
+- id: quoted_text             # runs
+  run: mark
+  in: {s: !ii it"s}
+  when: $(inputs.s === 'it"s')

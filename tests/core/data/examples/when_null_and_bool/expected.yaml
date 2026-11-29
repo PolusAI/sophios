@@ -1,0 +1,25 @@
+# Every output of workflow.wic, by step and port, in the order of its steps.
+outputs:
+  flag_true~ran: {class: File, basename: ran.txt, contents: "ran\n"}
+  flag_false~ran: null
+  absent_is_null~ran: null
+  zero_is_not_null~ran: {class: File, basename: ran.txt, contents: "ran\n"}
+  remainder_keeps_sign~ran: {class: File, basename: ran.txt, contents: "ran\n"}
+  division_is_not_whole~ran: {class: File, basename: ran.txt, contents: "ran\n"}
+  sum_is_binary~ran: null
+  round_half_up~ran: {class: File, basename: ran.txt, contents: "ran\n"}
+  quoted_text~ran: {class: File, basename: ran.txt, contents: "ran\n"}
+# The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
+# step or from a workflow input, and its scatter and when; a literal an input is given is left out.
+compiled:
+  requirements: {exact: {InlineJavascriptRequirement: {}}}
+  steps:
+    flag_true: {when: $(inputs.flag)}
+    flag_false: {when: $(inputs.flag)}
+    absent_is_null: {in: {maybe: maybe}, when: $(inputs.maybe != null)}
+    zero_is_not_null: {when: $(inputs.maybe != null)}
+    remainder_keeps_sign: {when: $(inputs.n % 3 == -1)}
+    division_is_not_whole: {when: $(inputs.n / 8 == -0.5)}
+    sum_is_binary: {when: $(0.1 + 0.2 == 0.3)}
+    round_half_up: {when: $(Math.round(-2.5) === -2)}
+    quoted_text: {when: $(inputs.s === 'it"s')}

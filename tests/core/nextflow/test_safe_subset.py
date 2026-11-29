@@ -1,5 +1,5 @@
 """The safe JavaScript subset, admitted only in a step's when (design §6, Expressions). What a when decides is the
-subset differential's; here, which texts the subset admits and how it reads them."""
+when_null_and_bool example's; here, which texts the subset admits and how it reads them."""
 
 
 from hypothesis import example, given, strategies as st
@@ -9,10 +9,33 @@ from sophios.lang.subset import Boolean, canonical, check, parse, source_text, v
 from sophios.nextflow.expr import render_groovy
 
 from ..budgets import budget
-from .test_subset_differential import _BOOLEAN, _NUMBER, TYPES
 
 #: Each input an expression here may read, by its CWL type; `w` and `d` are not scalar inputs.
-_TYPES = {**TYPES, "a": "int", "w": "long", "d": "double"}
+_TYPES = {"i": "int", "n": "int", "x": "float", "flag": "boolean", "s": "string", "maybe": "int?", "a": "int",
+          "w": "long", "d": "double"}
+
+_NUMBER = st.recursive(
+    st.sampled_from(["0", "1", "2", "3", "7", "10", "0.5", "1.25", "2.5", "100", "0.1", "1.0", "0.0001", "12345678.9",
+                     "0.49999999999999994", "1e15", "1e19", "9007199254740993", "inputs.i", "inputs.n", "inputs.x"]),
+    lambda inner: st.one_of(
+        st.tuples(st.sampled_from(["-", "+"]), inner).map(lambda c: f"{c[0]}({c[1]})"),
+        st.tuples(st.sampled_from(["Math.abs", "Math.floor", "Math.ceil", "Math.round"]), inner).map(
+            lambda c: f"{c[0]}({c[1]})"),
+        st.tuples(st.sampled_from(["Math.min", "Math.max"]), st.lists(inner, min_size=2, max_size=3)).map(
+            lambda call: f"{call[0]}({', '.join(call[1])})"),
+        st.tuples(inner, st.sampled_from(["+", "-", "*", "/", "%"]), inner).map(lambda c: f"({c[0]} {c[1]} {c[2]})"),
+    ),
+    max_leaves=6,
+)
+_COMPARISON = st.tuples(_NUMBER, st.sampled_from(["<", "<=", ">", ">=", "==", "!=", "===", "!=="]), _NUMBER).map(
+    " ".join)
+_BOOLEAN = st.recursive(
+    _COMPARISON | st.sampled_from(["true", "false", "inputs.flag", "inputs.s === 'x'", "inputs.s != 'y'", "'a' === 'a'",
+                                   "inputs.s !== 'it\"s'", "inputs.maybe === null", "null != inputs.maybe"]),
+    lambda inner: st.one_of(inner.map(lambda e: f"!({e})"), st.tuples(inner, st.sampled_from(["&&", "||"]), inner).map(
+        " ".join)),
+    max_leaves=3,
+)
 
 
 @pytest.mark.fast

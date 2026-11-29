@@ -1,7 +1,7 @@
 """Setup many tests repeat: files written under a directory, a Python file imported, the command line run
 in-process, the shipped tools as Python API steps, a real-time analysis declared, a run kept off the container
-engine, a test run under each CWL runner, the example workflows of tests/core/data/examples read and run, and the
-segmentation workflow a compute service is sent."""
+engine, a test run under each CWL runner, the example workflows of tests/core/data/examples read and run, a
+single-file pipeline run as a compute service runs it, and the segmentation workflow a compute service is sent."""
 from collections.abc import Callable
 import functools
 import hashlib
@@ -25,6 +25,7 @@ import sophios
 import sophios.plugins
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl as types
 from sophios.runtime import preflight
+from sophios.targets import ServicePipeline
 from sophios.api.python.workflow import Step, Workflow
 from sophios.main import main
 from sophios.wic_types import Tools
@@ -225,6 +226,24 @@ def cwltool_outputs(cwltool_main: Callable[..., int], workflow: Workflow, direct
     code, outputs, messages = cwltool_run(cwltool_main, workflow, directory)
     assert code == 0, messages
     return dict(json.loads(outputs))
+
+
+def run_service(pipeline: ServicePipeline, directory: Path) -> subprocess.CompletedProcess[str]:
+    """Run the single-file `pipeline` in `directory` as a compute service runs it: its one configuration copies each
+    output into `out`, and Nextflow prints the outputs object on stdout. Nextflow is not told it runs under an agent:
+    it would print a status line of its own after the object."""
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / 'main.nf').write_text(pipeline.script, encoding='utf-8')
+    (directory / 'params.json').write_text(json.dumps(pipeline.params), encoding='utf-8')
+    (directory / 'service.config').write_text("workflow.output.mode = 'copy'\n", encoding='utf-8')
+    env = {name: value for name, value in os.environ.items() if name not in ('CLAUDECODE', 'AI_AGENT')}
+    env |= {'NXF_AGENT_MODE': 'false', 'NXF_ANSI_LOG': 'false', 'NXF_HOME': str(directory / '.nxf-home'),
+            'NXF_OFFLINE': 'true'}
+    return subprocess.run(
+        ['nextflow', '-C', 'service.config', '-q', 'run', 'main.nf', '-params-file', 'params.json', '-work-dir', 'work',
+         '-output-dir', str(directory / 'out'), '-output-format', 'json'],
+        cwd=directory, env=env, text=True, capture_output=True, timeout=90, check=False,
+    )
 
 
 def autoseg(plate: str, folder: str | list[str], models: str, on_workflow: bool, gpu: bool = True) -> Workflow:

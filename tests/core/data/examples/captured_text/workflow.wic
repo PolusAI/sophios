@@ -1,0 +1,12 @@
+# Captured text: CWL v1.2 loadContents gives the file's text whole, trailing newlines and characters of several bytes
+# kept, and no newline added.
+steps:
+- id: lines
+  run: capture
+  in: {source: !ii lines.txt}
+- id: accents
+  run: capture
+  in: {source: !ii accents.txt}
+- id: bare
+  run: capture
+  in: {source: !ii bare.txt}

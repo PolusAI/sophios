@@ -1,0 +1,10 @@
+# Every output of workflow.wic, by step and port, in the order of its steps.
+outputs:
+  show~shown: {class: File, basename: 0.25.txt,
+    contents: "0.5\n-2.5\n0.0001\n0.1\n123456789.12345679\n1000000000000000.0\n-0.0\n--one=1.25\n"}
+# The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
+# step or from a workflow input, and its scatter and when; a literal an input is given is left out.
+compiled:
+  requirements: {exact: {}}
+  steps:
+    show: {}

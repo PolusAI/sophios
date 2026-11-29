@@ -1,0 +1,7 @@
+# CWL v1.2 loadContents reads at most 65536 bytes: a file one byte longer fails the step that captures it.
+steps:
+- id: write_bytes
+  in: {size: !ii 65537}
+  out: [big: !& big]
+- id: capture
+  in: {source: !* big}

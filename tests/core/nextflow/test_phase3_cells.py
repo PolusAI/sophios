@@ -1,6 +1,6 @@
-"""The Phase 3 acceptance cells (design §6) as builders. A1-A9, W1-W7 are decided in test_subset_differential.py,
-S1-S14 in test_runtime.py's scatter property, W8-W11 and A11 in the example workflows of
-tests/core/data/examples and nextflow/stops; A10 has no runtime test (rejected)."""
+"""The Phase 3 acceptance cells (design §6) as builders. The example workflows of tests/core/data/examples run the
+conditions (when_null_and_bool), the scatters (scatter_methods, conditions_and_scatter), W8-W11 and A11 (the stops_
+folders); A10 has no runtime test (rejected)."""
 
 
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl

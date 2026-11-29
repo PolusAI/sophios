@@ -1,0 +1,12 @@
+why: A subexpression of a condition that is not finite stops the run before the step, on Sophios's own rule;
+  JavaScript, and so cwltool, goes on.
+outputs:
+  touch_c~out: {class: File, basename: c.txt, contents: ""}
+fails:
+  nextflow: {step: touch_c, log: Infinity}
+# The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
+# step or from a workflow input, and its scatter and when; a literal an input is given is left out.
+compiled:
+  requirements: {exact: {InlineJavascriptRequirement: {}}}
+  steps:
+    touch_c: {when: $(inputs.i / (inputs.i - 7) > 0)}

@@ -1,0 +1,5 @@
+# A tool written in .wic that reads an input on its standard input.
+steps:
+- id: read
+  run: read.wic
+  in: {source: !ii source.txt}
