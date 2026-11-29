@@ -212,6 +212,29 @@ def spell(type_: Type, unread: tuple[Unread, ...] = (), path: Place = ()) -> 'Va
     return body | {str(item.key): deepcopy(item.value) for item in held}
 
 
+def written_type(type_: Type) -> str:
+    """`type_` named in a message as an author writes it: `File?`, `string[][]`, `[int, string]`, `record`."""
+    match type_:
+        case Atom():
+            return type_.value
+        case Array(items=items) if items is not None:
+            return f'{written_type(items)}[]'
+        case Array():
+            return 'array'
+        case Union(members=members):
+            rest, absent = without_null(type_)
+            if absent and not isinstance(rest, Union):
+                return f'{written_type(rest)}?'
+            return '[' + ', '.join(written_type(member) for member in members) + ']'
+        case Record():
+            return 'record'
+        case Enum():
+            return 'enum'
+        case Other(name=name) if name is not None:
+            return name
+    return 'a type Sophios does not read'
+
+
 def nullable(type_: Type) -> Type:
     """`type_` or `null`: a union with `null` first and no member twice."""
     members = type_.members if isinstance(type_, Union) else (type_,)

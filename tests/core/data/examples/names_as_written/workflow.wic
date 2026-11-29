@@ -1,0 +1,5 @@
+# Names as written: a file whose name holds a glob character is that one file, not a pattern, and an input may take
+# the name the pipeline gives a value it loops over.
+steps:
+- id: concatenate
+  in: {item: !ii ['data[1].txt', 'more[ab].txt'], last: !ii 'data[1].txt'}

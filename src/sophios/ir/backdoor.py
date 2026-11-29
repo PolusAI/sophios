@@ -137,16 +137,18 @@ def _unscattered(workflow: ResolvedWorkflow, expand: Expand) -> ResolvedWorkflow
 
 def _ask(entry: Lower[N, P] | Expand | Refuse, node: N, key: Key, message: str, span: SourceSpan | None,
          found: _Found[P]) -> None:
-    """Record what `entry` answers for `node`; an `Expand` asked means its rewrite left the construct."""
+    """Record what `entry` answers for `node`, each refusal where its node is; an `Expand` asked means its rewrite left
+    the construct."""
     if isinstance(entry, Expand):
         raise ValueError(f'{key.construct} of step {key.step!r} is still in the view its Expand rewrote')
+    locator = Locator(step=key.step) if key.step is not None else None
     if isinstance(entry, Refuse):
-        locator = Locator(step=key.step) if key.step is not None else None
         found.refused.append(Diagnostic(Severity.ERROR, entry.code, message, span, locator, entry.fix))
         return
     answer = entry(node)
     if isinstance(answer, Refusals):
-        found.refused.extend(answer.diagnostics)
+        found.refused.extend(replace(each, span=each.span or span, locator=each.locator or locator)
+                             for each in answer.diagnostics)
     else:
         found.pieces.setdefault(key, []).extend(answer)
 

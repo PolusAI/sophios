@@ -1,0 +1,4 @@
+# A File literal: its contents, and no location.
+steps:
+- id: cat_file
+  in: {f: !ii {class: File, basename: lit.txt, contents: "hello literal\n"}}

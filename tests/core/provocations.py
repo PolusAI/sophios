@@ -193,7 +193,36 @@ def _provoke_not_a_number() -> None:
         raise SophiosError(refused.diagnostics) from None
 
 
+def _provoke_new_door_refusal(code: SophiosErrorCode) -> None:
+    """The first root of tests/core/data/nextflow/refused whose refusals by the rebuilt Nextflow back door name
+    `code`; the refusals raised as Sophios raises any error."""
+    from sophios.compiler import CompileSettings, compile_source, resolved_view
+    from sophios.frontdoor import bundle_from_disk
+    from sophios.ir.backdoor import apply
+    from sophios.ir.refusals import NotLowered
+    from sophios.nextflow.backdoor import NEXTFLOW
+    from sophios.plugins import get_tools_cwl
+
+    from .cases import case_dirs
+
+    for family in case_dirs('nextflow/refused', 'roots'):
+        directory, expected = family.values
+        tools = get_tools_cwl({'search_paths_cwl': {'global': [str(directory)]}})
+        for name in expected['roots']:
+            root = directory / name
+            others = {'global': {path.stem: path for path in directory.glob('*.wic') if path != root}}
+            result = compile_source(bundle_from_disk(root, others, tools), CompileSettings())
+            refused = apply(resolved_view(result), NEXTFLOW)
+            if isinstance(refused, NotLowered) and any(each.code is code for each in refused.diagnostics):
+                raise SophiosError(refused.diagnostics)
+
+
+#: The codes of the rebuilt Nextflow back door, which the one the target runs today does not raise.
+_NEW_DOOR: Final = (SophiosErrorCode.NF_FOREIGN_EXPRESSION, SophiosErrorCode.NF_FOREIGN_FEATURE,
+                    SophiosErrorCode.NF_FOREIGN_PROCESS, SophiosErrorCode.NF_PORT_NAMES, SophiosErrorCode.NF_TOOL_SHAPE)
+
 COMPILED.update({SophiosErrorCode.NF_PARTIAL_FAILURE: _provoke_partial_failure})
 COMPILED.update({code: partial(_provoke_nextflow_refusal, code) for code in SophiosErrorCode
-                 if code.value.startswith('nf-s')
+                 if code.value.startswith('nf-s') and code not in _NEW_DOOR
                  and code not in (SophiosErrorCode.NF_PARTIAL_FAILURE, SophiosErrorCode.NF_WHEN_SUBSET)})
+COMPILED.update({code: partial(_provoke_new_door_refusal, code) for code in _NEW_DOOR})

@@ -1,0 +1,3 @@
+# A tool input whose default is a File, which the step does not give.
+steps:
+- id: cat_default

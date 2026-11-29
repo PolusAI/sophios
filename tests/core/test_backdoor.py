@@ -55,16 +55,13 @@ def _steps(view: ResolvedWorkflow) -> list[ResolvedStep]:
 def test_a_back_door_that_refuses_everything_reports_each_construct_once(drawn: tuple[ResolvedWorkflow, list],
                                                                          by_lower: set[str]) -> None:
     """Every construct the view holds is refused once, by the table or by its `Lower`, in one `NotLowered` with its
-    code and its own fix; one the table refuses names its step."""
+    code and its own fix, naming its step."""
     view, held = drawn
     backdoor: BackDoor[str] = BackDoor(**{construct: _refusal(construct, by_lower) for construct in _CONSTRUCTS})
     refused = apply(view, backdoor)
     assert isinstance(refused, NotLowered)
     reported = [each.to_json() for each in refused.diagnostics]
-    assert Counter(each['fix'] for each in reported) == Counter(f'fix-{construct}' for construct, _ in held)
-    by_lower_fixes = {f'fix-{construct}' for construct in by_lower}
-    whole = Counter((each['fix'], each['step']) for each in reported if each['fix'] not in by_lower_fixes)
-    assert whole == Counter((f'fix-{c}', s) for c, s in held if c not in by_lower)
+    assert Counter((each['fix'], each['step']) for each in reported) == Counter((f'fix-{c}', s) for c, s in held)
     assert {each['code'] for each in reported} == {str(_CODE)}
     assert all(each.fix is not None and each.fix in str(each) for each in refused.diagnostics)
 

@@ -1,0 +1,3 @@
+# A list output that matches no file is the empty list, not none.
+steps:
+- id: list_logs

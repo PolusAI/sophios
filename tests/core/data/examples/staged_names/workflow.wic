@@ -1,0 +1,9 @@
+# Outputs named like the inputs they read: an input is staged apart from the files the command writes, so writing
+# one never writes into the input.
+steps:
+- id: emit
+  out: [out: !& emitted]
+- id: sort                    # reads emit's sorted.txt and writes its own
+  in: {src: !* emitted}
+- id: copy_to_its_basename    # writes in.txt beside the in.txt it reads
+  in: {source: !ii in.txt}

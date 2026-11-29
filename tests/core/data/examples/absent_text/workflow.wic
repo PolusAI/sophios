@@ -1,0 +1,3 @@
+# Optional inputs with no value: inside other text each is null, as CWL writes it, and a whole one is no word.
+steps:
+- id: label
