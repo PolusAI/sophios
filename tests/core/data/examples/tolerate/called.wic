@@ -1,0 +1,15 @@
+# A call: one step reads its input, the others do not, one of them a scatter.
+inputs:
+  file: {type: File}
+outputs:
+  made: {type: 'File[]', outputSource: each/made}
+steps:
+- id: read
+  in: {file: file}
+- id: make
+  in: {word: !ii kept}
+- id: each
+  run: make
+  scatter: [word]
+  scatterMethod: dotproduct
+  in: {word: !ii [kept, kept]}

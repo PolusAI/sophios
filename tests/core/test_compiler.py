@@ -20,7 +20,7 @@ from sophios.lang.aliases import Yaml
 from sophios.wic_types import StepId, Tool, Tools
 
 from .cases import DATA, diagnostic, match
-from .helpers import example_workflow, examples, stated
+from .helpers import example_workflow, examples, stated, stated_policy
 from .hermetic import cwl_tree
 from .synthetic_tools import SYNTHETIC_NS, SYNTHETIC_TOOLS
 
@@ -34,7 +34,7 @@ def test_an_example_compiles_to_the_cwl_it_states(folder: Path, tmp_path: Path,
     would reverse it for every runner, so only a stated document catches it."""
     workflow = example_workflow(folder, tmp_path / 'example')
     monkeypatch.chdir(tmp_path / 'example')
-    cwl = workflow.compile().cwl_workflow
+    cwl = workflow.compile(policy=stated_policy(folder)).cwl_workflow
     expected = stated(folder)['compiled']
     steps = {step['id']: step for step in cwl['steps']}
     assert list(steps) == list(expected['steps'])

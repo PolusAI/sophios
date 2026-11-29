@@ -7,6 +7,7 @@ import pytest
 
 from sophios.compiler import resolved_view
 from sophios.ir.backdoor import AppliedView, Refuse, Refusals, apply
+from sophios.ir.policy import RunPolicy
 from sophios.ir.refusals import NotLowered
 from sophios.ir.resolved import Entry, InputRef, StepInput, bind
 from sophios.lang.error_codes import SophiosErrorCode
@@ -76,6 +77,25 @@ def test_a_list_whose_none_would_be_empty_is_refused(conditional: bool, values: 
     if refused:
         assert isinstance(applied, NotLowered)
         assert sorted(diagnostic.code for diagnostic in applied.diagnostics) == sorted(refused)
+        assert all(diagnostic.fix for diagnostic in applied.diagnostics)
+    else:
+        assert isinstance(applied, AppliedView), applied
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize('binding, type_, refused', [
+    ({'glob': 'o.txt'}, 'File', False),
+    ({'glob': 'o.txt', 'outputEval': '$(self[0])'}, 'File', True),
+    ({'glob': 'o.txt', 'loadContents': True, 'outputEval': '$(self[0].contents)'}, 'string', True)])
+def test_an_output_of_the_first_file_or_its_text_is_refused_under_partial_failure(
+        binding: dict[str, Any], type_: str, refused: bool) -> None:
+    """Refused with a fix: cwltool fails the run where a tolerated exit wrote no file for it; a file alone is none."""
+    tool = {'id': 'T', 'inputs': {}, 'outputs': {'o': {'type': type_, 'outputBinding': binding}}}
+    compiled = compiled_case({'tool': tool, 'out': [], 'job': {}}, RunPolicy(partial_failure=True, success_codes=(1,)))
+    applied = apply(bind(resolved_view(compiled), values={}), NEXTFLOW)
+    if refused:
+        assert isinstance(applied, NotLowered)
+        assert [diagnostic.code for diagnostic in applied.diagnostics] == [SophiosErrorCode.NF_TOLERATED_OUTPUT]
         assert all(diagnostic.fix for diagnostic in applied.diagnostics)
     else:
         assert isinstance(applied, AppliedView), applied

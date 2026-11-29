@@ -577,6 +577,8 @@ class ToolStep:
     calls: tuple[ResolvedStep, ...]
     #: Each of `step.inputs`' sources, resolved, in order.
     sources: tuple[tuple[Through | Crossing, ...], ...]
+    #: Of each call in `calls`, each of its inputs' sources, resolved, in order.
+    call_sources: tuple[tuple[tuple[Through | Crossing, ...], ...], ...]
 
 
 def tool_steps(workflow: ResolvedWorkflow) -> tuple[ToolStep, ...]:
@@ -611,15 +613,15 @@ class _Flattened:
     def __init__(self, root: ResolvedWorkflow) -> None:
         self._found: list[ToolStep] = []
         roots = {port.name: _Found((Through(InputRef(port.name)),)) for port in root.inputs}
-        through = self._level(root, roots, ())
+        through = self._level(root, roots, (), ())
         self.steps = tuple(self._found)
         outputs = [through(port.source) if isinstance(port.source, (InputRef, OutputRef)) else _Found(())
                    for port in root.outputs]
         self.outputs = tuple(found.sources for found in outputs)
         self.unbound = tuple(found.unbound for found in outputs)
 
-    def _level(self, workflow: ResolvedWorkflow, env: Mapping[str, _Found],
-               calls: tuple[ResolvedStep, ...]) -> Callable[[Ref], _Found]:
+    def _level(self, workflow: ResolvedWorkflow, env: Mapping[str, _Found], calls: tuple[ResolvedStep, ...],
+               call_sources: tuple[tuple[tuple[Through | Crossing, ...], ...], ...]) -> Callable[[Ref], _Found]:
         local = {step.local: step for step in workflow.steps}
         inner: dict[str, Callable[[Ref], _Found]] = {}
 
@@ -636,9 +638,10 @@ class _Flattened:
             return inner[producer.local](source)
 
         for step in workflow.steps:
+            sources = tuple(tuple(found for ref in port.sources for found in through(ref).sources)
+                            for port in step.inputs)
             if isinstance(step.run, ToolNode):
-                self._found.append(ToolStep(step, calls, tuple(
-                    tuple(found for ref in port.sources for found in through(ref).sources) for port in step.inputs)))
+                self._found.append(ToolStep(step, calls, sources, call_sources))
                 continue
             bound = {port.name: port for port in step.inputs}
             child_env: dict[str, _Found] = {}
@@ -648,7 +651,7 @@ class _Flattened:
                     child_env[port.name] = through(given.sources[0])
                 elif given is not None or port.declaration.has_default:
                     child_env[port.name] = _Found((Crossing(step.name, port.name),))
-            inner[step.local] = self._level(step.run, child_env, (*calls, step))
+            inner[step.local] = self._level(step.run, child_env, (*calls, step), (*call_sources, sources))
         return through
 
 

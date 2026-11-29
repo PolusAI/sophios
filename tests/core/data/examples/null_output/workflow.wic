@@ -1,0 +1,5 @@
+# One output, and it is null: the workflow ends, giving it as null.
+outputs:
+  made: {type: 'File?', outputSource: maybe/made}
+steps:
+- id: maybe

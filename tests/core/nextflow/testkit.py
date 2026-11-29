@@ -11,6 +11,7 @@ import yaml
 
 from sophios.compiler import CompileSettings, compile_source, resolved_view
 from sophios.ir.artifacts import CompilationResult
+from sophios.ir.policy import RunPolicy
 from sophios.frontdoor import bundle_from_disk
 from sophios.ir.refusals import NotLowered
 from sophios.ir.resolved import bind
@@ -124,7 +125,7 @@ def _case_document(data: Yaml) -> tuple[Yaml, list[Yaml]]:
     return data["workflow"], [{**tool(run["id"]), **run} for run in data.get("tools", [])]
 
 
-def compiled_case(data: Yaml) -> CompilationResult:
+def compiled_case(data: Yaml, policy: RunPolicy = RunPolicy()) -> CompilationResult:
     """A case compiled through `compile_source`, against a registry of its tools, as `hermetic` compiles a document.
 
     Each tool is registered under its `id`, as the file door registers a tool by its stem, and a step runs the tool
@@ -132,7 +133,7 @@ def compiled_case(data: Yaml) -> CompilationResult:
     """
     document, tools = _case_document(data)
     registry = {StepId(run["id"], SYNTHETIC_NS): Tool(f"{run['id']}.cwl", copy.deepcopy(run)) for run in tools}
-    return compile_source(bundle(document, "wf", registry), CompileSettings())
+    return compile_source(bundle(document, "wf", registry), CompileSettings(policy=policy))
 
 
 def lowered(result: CompilationResult, values: Yaml | None = None) -> ExecutableNextflowWorkflow:

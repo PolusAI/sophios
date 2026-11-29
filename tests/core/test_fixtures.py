@@ -1,41 +1,41 @@
-"""Each folder of tests/core/data/examples, run on every target, does what its expected.yaml states: a target its
-`refused` names refuses it by those codes, each with a fix; one its `fails` names fails, its log holding the entry's
-`log`, and an error line or that line naming its `step`; any other gives the `outputs` stated by class, basename
-and contents. No run changes the files beside the workflow. The folders of `NEW_DOOR` also do what they state
-through the rebuilt Nextflow back door, its pipeline linted and run by `nextflow` itself, and those of
-`NEW_DOOR_REFUSES` are refused by it."""
+"""Each folder of tests/core/data/examples, run on every target under the run policy its expected.yaml states, does
+what it states: a target its `refused` names refuses it by those codes, each with a fix; one its `fails` names fails,
+its log holding the entry's `log`, and an error line or that line naming its `step`; any other gives the `outputs`
+stated by class, basename and contents. No run changes the files beside the workflow. The folders of `NEW_DOOR` also
+do what they state through the rebuilt Nextflow back door, its pipeline linted and run by `nextflow` itself, and
+those of `NEW_DOOR_REFUSES` are refused by it."""
 import json
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from sophios.api.python.workflow import Workflow
-from sophios.ir.backdoor import AppliedView, apply
-from sophios.ir.locations import absolute_paths
+from sophios.ir.backdoor import AppliedView
+from sophios.ir.policy import RunPolicy
 from sophios.ir.refusals import NotLowered
-from sophios.ir.resolved import bind
 from sophios.runtime.backends import cwl_objects, recorded_outputs
-from sophios.nextflow.backdoor import CONFIG, MAIN, NEXTFLOW, PARAMS, NextflowPipeline, assemble
+from sophios.nextflow.backdoor import assemble, service
 from sophios.nextflow.backdoor.pieces import Piece
-from sophios.targets import TARGETS, compile_workflow_view, service_pipeline
+from sophios.targets import TARGETS
 from sophios.wic_types import TargetName
 
 from .helpers import (
-    EXAMPLES, cwltool_run, example_workflow, examples, files_beside, observed, run_nextflow, run_service, stated,
+    EXAMPLES, cwltool_run, example_workflow, examples, files_beside, observed, run_pipeline, run_service, stated,
+    stated_policy, through_new_door,
 )
 
 #: The examples the rebuilt Nextflow back door runs so far.
 NEW_DOOR = ['absent_text', 'captured_text', 'captured_text_over_the_limit', 'commands', 'conditions_and_scatter',
             'echo_stdout', 'empty_list', 'entry_text', 'float_output', 'float_text', 'names_as_written', 'nested',
-            'outputs', 'publishing', 'resources', 'scatter_methods', 'staged_names', 'staged_paths', 'staging',
+            'null_output', 'outputs', 'publishing', 'resources', 'scatter_methods', 'staged_names', 'staged_paths', 'staging',
             'stdin_input', 'step_inputs', 'step_only_inputs', 'stops_absent_variable', 'stops_optional_output_two_matches',
             'stops_pick_first_of_none', 'stops_pick_only_of_none', 'stops_pick_only_of_two',
             'stops_required_output_no_match', 'stops_single_output_several_matches', 'stops_two_entries_share_a_name',
-            'stops_when_is_not_finite', 'when_null_and_bool', 'written_tools']
+            'stops_when_is_not_finite', 'tolerate', 'when_null_and_bool', 'written_tools']
 # stops_entry_and_staged_input_share_a_name states the stop of the Nextflow door a run takes today; the rebuilt one
 # stages each input apart, as cwltool does, and gives cwltool's outputs, which the folder states once runs take it.
+# tolerate states the refusal of partial failure by the door a run takes today, which the rebuilt one runs.
 #: The examples the rebuilt Nextflow back door refuses so far, by codes their expected.yaml states.
 NEW_DOOR_REFUSES = ['required_input_without_value', 'container_command_can_be_empty', 'file_default',
                     'file_literal']
@@ -56,17 +56,18 @@ def _cases() -> list[Any]:
     return cases
 
 
-def _under_cwltool(workflow: Workflow, directory: Path) -> tuple[int, Any, str]:
-    """cwltool's exit code, output object and messages for the CWL `workflow` compiles to."""
+def _under_cwltool(workflow: Workflow, directory: Path, policy: RunPolicy) -> tuple[int, Any, str]:
+    """cwltool's exit code, output object and messages for the CWL `workflow` compiles to under `policy`."""
     import cwltool.main
 
-    code, outputs, messages = cwltool_run(cwltool.main.main, workflow, directory)
+    code, outputs, messages = cwltool_run(cwltool.main.main, workflow, directory, policy)
     return code, json.loads(outputs) if code == 0 else None, messages
 
 
-def _under_nextflow(workflow: Workflow, directory: Path) -> tuple[int, Any, str]:
-    """The exit code, output object and log of a run of `workflow` as Nextflow, started as the Python API starts it."""
-    handle = workflow.start(target='nextflow', basepath=str(directory / 'out'))
+def _under_nextflow(workflow: Workflow, directory: Path, policy: RunPolicy) -> tuple[int, Any, str]:
+    """The exit code, output object and log of a run of `workflow` as Nextflow under `policy`, started as the Python
+    API starts it."""
+    handle = workflow.start(target='nextflow', basepath=str(directory / 'out'), policy=policy)
     status = handle.wait()
     assert status.exit_code is not None
     return status.exit_code, status.outputs, handle.logs()
@@ -80,6 +81,7 @@ def test_an_example_does_on_each_target_what_it_states(folder: Path, target: Tar
                                                        monkeypatch: pytest.MonkeyPatch) -> None:
     """The example's outputs, failure or refusal on `target` are those its expected.yaml states."""
     statement = stated(folder)
+    policy = stated_policy(folder)
     directory = tmp_path / 'example'
     workflow = example_workflow(folder, directory)
     monkeypatch.chdir(directory)
@@ -88,12 +90,12 @@ def test_an_example_does_on_each_target_what_it_states(folder: Path, target: Tar
     refused = statement.get('refused', {})
     if target in refused:
         with pytest.raises(NotLowered) as raised:
-            workflow.compile(target=target)
+            workflow.compile(target=target, policy=policy)
         diagnostics = [diagnostic.to_json() for diagnostic in raised.value.diagnostics]
         assert [diagnostic['code'] for diagnostic in diagnostics] == refused[target]
         assert all(diagnostic['fix'] for diagnostic in diagnostics)
         return
-    code, outputs, messages = _RUNS[target](workflow, directory)
+    code, outputs, messages = _RUNS[target](workflow, directory, policy)
     failure = statement.get('fails', {}).get(target)
     if failure is None:
         assert code == 0, messages
@@ -109,19 +111,24 @@ def test_an_example_does_on_each_target_what_it_states(folder: Path, target: Tar
 
 @pytest.mark.nextflow
 @pytest.mark.serial
-def test_a_service_pipeline_publishes_what_a_run_returns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The outputs object the single-file pipeline of a compute service prints is what the publishing example states,
-    each path in the outputs folder."""
-    folder = EXAMPLES / 'publishing'
+@pytest.mark.parametrize('name', ['publishing', 'null_output'])
+def test_a_service_pipeline_publishes_what_a_run_returns(name: str, tmp_path: Path,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """The outputs object the single-file pipeline of a compute service prints is what the example states, each
+    path in the outputs folder."""
+    folder = EXAMPLES / name
     directory = tmp_path / 'example'
     workflow = example_workflow(folder, directory)
     monkeypatch.chdir(directory)
-    result = run_service(service_pipeline(workflow), directory)
+    applied = through_new_door(workflow, directory)
+    assert isinstance(applied, AppliedView), applied
+    parts = service(applied)
+    result = run_service(parts, directory)
     assert result.returncode == 0, result.stderr
     outputs, _ = json.JSONDecoder().raw_decode(result.stdout, result.stdout.index('{'))
     out = directory / 'out'
     assert all(Path(value['path']).is_relative_to(out) for value in _files(outputs.values()))
-    assert {name: observed(value) for name, value in outputs.items()} == stated(folder)['outputs']
+    assert {parts.output_names[name]: observed(value) for name, value in outputs.items()} == stated(folder)['outputs']
 
 
 def _files(values: Any) -> list[Any]:
@@ -135,19 +142,19 @@ def _files(values: Any) -> list[Any]:
     return objects
 
 
-def _through_new_door(name: str, directory: Path, monkeypatch: pytest.MonkeyPatch) -> AppliedView[Piece] | NotLowered:
-    """The example `name`, copied to `directory`, as the rebuilt back door applies it."""
+def _example_through_new_door(name: str, directory: Path,
+                              monkeypatch: pytest.MonkeyPatch) -> AppliedView[Piece] | NotLowered:
+    """The example `name`, copied to `directory`, as the rebuilt back door applies it under its policy."""
     workflow = example_workflow(EXAMPLES / name, directory)
     monkeypatch.chdir(directory)
-    _, view = compile_workflow_view(workflow)
-    return apply(bind(view, values=absolute_paths(view.values, directory)), NEXTFLOW)
+    return through_new_door(workflow, directory, stated_policy(EXAMPLES / name))
 
 
 @pytest.mark.parametrize('name', NEW_DOOR_REFUSES)
 def test_an_example_the_new_door_refuses_is_refused_by_codes_it_states(name: str, tmp_path: Path,
                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
     """The rebuilt back door refuses the example by codes its expected.yaml states for Nextflow, each with a fix."""
-    refused = _through_new_door(name, tmp_path / 'example', monkeypatch)
+    refused = _example_through_new_door(name, tmp_path / 'example', monkeypatch)
     assert isinstance(refused, NotLowered), refused
     codes = {diagnostic.to_json()['code'] for diagnostic in refused.diagnostics}
     assert codes <= set(stated(EXAMPLES / name)['refused']['nextflow'])
@@ -163,11 +170,11 @@ def test_an_example_through_the_new_door_does_what_it_states(name: str, tmp_path
     outputs the example states, by their Sophios names, as a run reads them, or fails as it states; no run changes
     the files beside the workflow."""
     directory = tmp_path / 'example'
-    applied = _through_new_door(name, directory, monkeypatch)
+    applied = _example_through_new_door(name, directory, monkeypatch)
     before = files_beside(directory)
     assert isinstance(applied, AppliedView), applied
     pipeline = assemble(applied, 'docker')
-    result = _linted_and_run(pipeline, tmp_path / 'pipeline')
+    result = run_pipeline(pipeline, tmp_path / 'pipeline')
     messages = result.stdout + result.stderr
     failure = stated(EXAMPLES / name).get('fails', {}).get('nextflow')
     if failure is None:
@@ -181,16 +188,3 @@ def test_an_example_through_the_new_door_does_what_it_states(name: str, tmp_path
         assert any(failure['step'] in line for line in messages.splitlines()
                    if 'ERROR' in line or failure['log'] in line), messages
     assert {entry: text for entry, text in files_beside(directory).items() if entry in before} == before
-
-
-def _linted_and_run(pipeline: NextflowPipeline, run: Path) -> subprocess.CompletedProcess[str]:
-    """`pipeline` written to `run`, its output folders made, and run there once `nextflow lint` passes it."""
-    run.mkdir()
-    for file_name, text in pipeline.files.items():
-        (run / file_name).write_text(text, encoding='utf-8')
-    for folder in pipeline.output_folders:
-        Path(str(pipeline.params[folder])).mkdir(parents=True)
-    linted = run_nextflow(run, 'lint', MAIN, CONFIG)
-    assert linted.returncode == 0, linted.stdout + linted.stderr
-    return run_nextflow(run, '-C', CONFIG, '-q', 'run', MAIN, '-params-file', PARAMS, '-work-dir', 'work',
-                        '-output-dir', 'out')
