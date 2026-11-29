@@ -1,12 +1,12 @@
-"""Real-time analysis: compile each declared analysis once, and run it beside the workflow.
+"""Real-time analysis, which only the CWL target run by cwltool runs: compile each declared analysis once, and run it
+beside the workflow.
 
-A `cwl_subinterpreter` step declares an analysis (see `sophios.ir.realtime`).
-After the main compile, `compile_analyses` compiles each analysis as a one-step
-workflow and `write` puts it under `<basepath>/realtime/<name>/`, with a manifest
-`<basepath>/<workflow>.realtime.json`, and returns a `Plan` for each. While cwltool
-runs the workflow with a `--cachedir`, a `Watcher` per plan runs the analysis on the
-host as the files it watches change in this run's job directories, when the job
-holding them finishes, and once more when the workflow ends.
+A `cwl_subinterpreter` step is carried out of the graph unread (`sophios.ir.declared`). `for_run` reads what each
+declares, for cwltool alone, and compiles each analysis as a one-step workflow; `prepare` writes it under
+`<basepath>/realtime/<name>/`, with a manifest `<basepath>/<workflow>.realtime.json`, makes its images ready, and
+returns what runs beside the workflow. While cwltool runs the workflow with a `--cachedir`, a `Watcher` per analysis
+runs it on the host as the files it watches change in this run's job directories, when the job holding them
+finishes, and once more when the workflow ends.
 
 Watching is polling, on purpose: inotify and its kin miss changes on network
 filesystems and container mounts, which is where long jobs write.
@@ -15,29 +15,177 @@ import json
 import os
 import re
 import subprocess as sub
+import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import AbstractContextManager, contextmanager, nullcontext
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Final
 
 import yaml
 
-from .. import compiler
+from .. import compiler, frontdoor, plugins
 from ..cwl import emit, io
-from .. import frontdoor
 from ..cwl.artifacts import CompilationArtifact
-from ..ir.realtime import Declaration
-from ..lang.diagnostics import Diagnostic, Severity, SophiosError
+from ..cwl.containers import cwl_containers
+from ..ir.declared import RunDeclaration
+from ..lang.diagnostics import Diagnostic, Diagnostics, Locator, Severity, SophiosError
 from ..lang.error_codes import SophiosErrorCode
-from .inputs import output_target_inputs
+from ..lang.nodes import InlineLiteral, Value
+from ..lang.spans import SourceSpan
+from ..lang.values import FileValue, write_value
 from ..utils_yaml import Key
 from ..wic_types import Tools, Yaml
+from . import preflight, setup
+from .backends import container_flags
+from .inputs import output_target_inputs
+from .runners import Cwltool, RunSettings
 
 #: The directory, under the base path and under the cachedir, that holds each analysis's files.
 DIRECTORY: Final = 'realtime'
+
+#: Seconds between two runs triggered by a watched file changing, unless the declaration says otherwise.
+DEFAULT_INTERVAL: Final = 60
+
+#: The ports a declaration step has, with their CWL types; `interval` alone is optional.
+_INPUTS: Final = {'file_pattern': 'string', 'cwl_tool': 'string', 'max_times': 'int', 'interval': 'int?',
+                  'config': 'Any'}
+_REQUIRED: Final = ('file_pattern', 'cwl_tool', 'max_times', 'config')
+
+
+def declaration_document() -> dict[str, Value]:
+    """The tool document a `cwl_subinterpreter` step loads as, so the Python API knows its inputs."""
+    return {
+        'cwlVersion': 'v1.0',
+        'class': 'CommandLineTool',
+        'baseCommand': 'false',
+        'inputs': {port: {'type': type_} for port, type_ in _INPUTS.items()},
+        'outputs': {},
+    }
+
+
+def refused(declarations: tuple[RunDeclaration, ...], who: str) -> tuple[Diagnostic, ...]:
+    """`api008` at each declaration step: `who` never runs a real-time analysis."""
+    return tuple(Diagnostic(
+        Severity.ERROR, SophiosErrorCode.REALTIME_NOT_ASYNC,
+        f'step {declaration.step!r} declares a real-time analysis, which runs only beside a cwltool run on this '
+        f'machine and which {who} never runs; run the workflow with cwltool here, or remove the step',
+        declaration.span, Locator(step=declaration.step, index=declaration.index)) for declaration in declarations)
+
+
+@dataclass(frozen=True, slots=True)
+class Declaration:
+    """One real-time analysis, as its declaration step wrote it.
+
+    `config` is plain data: the `!ii` a value carried inside it is unwrapped,
+    because everything in it is a literal.
+    """
+
+    #: The name of the workflow the declaration step sits in.
+    document: str
+    #: The tool or `.wic` to run, as `cwl_tool` names it.
+    analysis: str
+    file_pattern: str
+    max_times: int
+    interval: int
+    #: A `.wic` analysis's `wic: steps:` mapping, or a tool step's own keys (`{in: ...}`).
+    config: dict[str, Value]
+    span: SourceSpan | None = None
+
+
+def read(declarations: tuple[RunDeclaration, ...]) -> tuple[Declaration, ...]:
+    """The analysis each declaration step declares.
+
+    Raises:
+        SophiosError: `wic044` at each port of each declaration that is not well formed, all at once.
+    """
+    diagnostics = Diagnostics()
+    found = []
+    for declaration in declarations:
+        read_one = _declaration(declaration, diagnostics)
+        if read_one is not None:
+            found.append(read_one)
+    if diagnostics.has_errors:
+        raise SophiosError(diagnostics)
+    return tuple(found)
+
+
+def _declaration(declaration: RunDeclaration, diagnostics: Diagnostics) -> Declaration | None:
+    """What `declaration` declares, or None after recording why it cannot be read."""
+    before = len(diagnostics)
+
+    def problem(port: str, message: str) -> None:
+        diagnostics.error(SophiosErrorCode.REALTIME_DECLARATION,
+                          f'real-time analysis step {declaration.step!r}: {message}', declaration.span,
+                          Locator(step=declaration.step, index=declaration.index, port=port))
+
+    values = _literals(declaration, problem)
+    if len(diagnostics) > before:
+        return None
+
+    for port in ('file_pattern', 'cwl_tool'):
+        if not isinstance(values[port], str) or not values[port]:
+            problem(port, f'{port} must be a non-empty string, not {values[port]!r}.')
+    max_times = _positive_int(values['max_times'])
+    if max_times is None:
+        problem('max_times', f"max_times must be a positive integer such as '20', not {values['max_times']!r}.")
+    interval = _positive_int(values.get('interval', DEFAULT_INTERVAL))
+    if interval is None:
+        problem('interval', f"interval must be a positive whole number of seconds, not {values['interval']!r}.")
+    if not isinstance(values['config'], dict):
+        problem('config', "config must be a mapping: the analysis's `wic: steps:` entries for a .wic, "
+                f"or the step's own keys such as `in:` for a tool; not {values['config']!r}.")
+    match values['cwl_tool'], values['file_pattern'], values['config']:
+        case str() as tool, str() as pattern, dict() as config if (
+                len(diagnostics) == before and max_times is not None and interval is not None):
+            return Declaration(declaration.document, tool, pattern, max_times, interval, config, declaration.span)
+    return None
+
+
+def _literals(declaration: RunDeclaration, problem: Callable[[str, str], None]) -> dict[str, Value]:
+    """Each port's literal, plain; `problem` is told of each port that is unknown, not a literal, or missing."""
+    values: dict[str, Value] = {}
+    for port, value in declaration.inputs:
+        if port not in _INPUTS:
+            problem(port, f'{port} is not one of its ports: {", ".join(_INPUTS)}.')
+        elif isinstance(value, InlineLiteral):
+            values[port] = _plain(value.value)
+        else:
+            problem(port, f'{port} must be a literal, written with !ii: Sophios reads it when it compiles.')
+    bound = {port for port, _ in declaration.inputs}
+    for port in _REQUIRED:
+        if port not in bound:
+            problem(port, f'{port} is required.')
+    return values
+
+
+def _plain(value: Value) -> Value:
+    """`value` with every `!ii` inside it, tagged or desugared, replaced by the value it carries."""
+    match value:
+        case InlineLiteral(value=inner):
+            return _plain(inner)
+        case FileValue():
+            return _plain(write_value(value))
+        case dict() if set(value) == {Key.INLINE_INPUT}:
+            return _plain(value[Key.INLINE_INPUT])
+        case dict():
+            return {key: _plain(item) for key, item in value.items()}
+        case list():
+            return [_plain(item) for item in value]
+    return value
+
+
+def _positive_int(value: object) -> int | None:
+    """`value` as a positive int, accepting the digit strings the corpus writes; None if it is not one."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str) and value.strip().isdigit():
+        value = int(value)
+    return value if isinstance(value, int) and value > 0 else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,18 +199,37 @@ class Analysis:
     diagnostics: tuple[Diagnostic, ...] = ()
 
 
-def compile_analyses(declarations: tuple[Declaration, ...],
-                     yml_paths: dict[str, dict[str, Path]], tools: Tools,
-                     settings: compiler.CompileSettings) -> tuple[Analysis, ...]:
-    """Compile each declaration's analysis once, as a one-step workflow.
+# pylint: disable-next=too-many-arguments
+def for_run(run: RunSettings, declarations: tuple[RunDeclaration, ...], yml_paths: dict[str, dict[str, Path]],
+            tools: Tools, settings: compiler.CompileSettings, *, running: bool) -> tuple[Analysis, ...]:
+    """The analyses `run` runs beside the workflow: each declared one, compiled, when cwltool runs it; else none,
+    without reading the declarations, and a line on stderr says so where the workflow is `running`.
 
     Raises:
-        SophiosError: `wic044` at the declaration, carrying each of the analysis's own
+        SophiosError: `wic044`, as `compile_analyses` raises it.
+    """
+    if not declarations:
+        return ()
+    if not isinstance(run.runner, Cwltool):
+        if running:
+            print(f'Real-time analysis needs cwltool; {run.runner.name} runs the workflow without it.',
+                  file=sys.stderr)
+        return ()
+    return compile_analyses(declarations, yml_paths, tools, settings)
+
+
+def compile_analyses(declarations: tuple[RunDeclaration, ...],
+                     yml_paths: dict[str, dict[str, Path]], tools: Tools,
+                     settings: compiler.CompileSettings) -> tuple[Analysis, ...]:
+    """Read each declaration, and compile its analysis once, as a one-step workflow.
+
+    Raises:
+        SophiosError: `wic044` as `read` raises it; or at the declaration, carrying each of the analysis's own
             diagnostics, when an analysis does not compile.
     """
     analyses: list[Analysis] = []
     taken: set[str] = set()
-    for declaration in declarations:
+    for declaration in read(declarations):
         name = declaration.document
         suffix = 2
         while name in taken:
@@ -144,7 +311,7 @@ def write(analyses: tuple[Analysis, ...], basepath: Path, workflow_name: str, ro
             wrote is looked for, as the main run stages its own inputs.
 
     Returns:
-        The plan of each analysis, which `run_local` is given to run them.
+        The plan of each analysis, which `watch` is given to run them.
     """
     manifest = manifest_path(basepath, workflow_name)
     if not analyses:
@@ -172,6 +339,69 @@ def write(analyses: tuple[Analysis, ...], basepath: Path, workflow_name: str, ro
     return tuple(plans)
 
 
+@dataclass(frozen=True, slots=True)
+class Beside:
+    """What runs beside the workflow: the run it needs, and the context the runner is started and ended in."""
+
+    run: RunSettings
+    context: AbstractContextManager[None]
+
+
+def prepare(analyses: tuple[Analysis, ...], basepath: Path, workflow_name: str, settings: setup.Settings,
+            env: Mapping[str, str]) -> Beside:
+    """Write `analyses` beside the workflow `workflow_name` under `basepath`, make their images ready, and say what
+    runs beside it, with `env` on top of this process's environment.
+
+    A check (`settings.check`) writes them into a temporary directory instead, removed when the check ends, and
+    nothing runs beside it.
+
+    Raises:
+        SophiosError: What the pre-flight found in the way of the analyses, before their images are pulled; the
+            workflow's own images are ready by then.
+    """
+    if not settings.check:
+        return watch(_ready(analyses, basepath, workflow_name, settings), settings.run, env)
+    with tempfile.TemporaryDirectory(prefix='sophios-check-') as scratch:
+        _ready(analyses, Path(scratch), workflow_name, settings)
+    return Beside(settings.run, nullcontext())
+
+
+def _ready(analyses: tuple[Analysis, ...], basepath: Path, workflow_name: str,
+           settings: setup.Settings) -> tuple[Plan, ...]:
+    """`prepare`, writing under `basepath`: the plans of what it wrote."""
+    write_here = partial(write, basepath=basepath, workflow_name=workflow_name, root_dir=settings.root_dir)
+    plans = write_here(analyses)
+    if not analyses:
+        return plans
+    written = documents(analyses, basepath)
+    preflight.ready(written, settings.run, containers=lambda: cwl_containers(written),
+                    pulling=settings.pull and not settings.check)
+    if settings.check or not settings.run.runner.remove_entrypoints:
+        return plans
+    plugins.remove_entrypoints(settings.run.runner.container_engine, tuple(analysis.artifact for analysis in analyses))
+    # The images are built from the ones the pre-flight pulled, so the rewrite is written over the first write.
+    rewritten = tuple(replace(analysis, artifact=plugins.dockerPull_append_noentrypoint_artifact(analysis.artifact))
+                      for analysis in analyses)
+    return write_here(rewritten)
+
+
+def watch(plans: tuple[Plan, ...], run: RunSettings, env: Mapping[str, str]) -> Beside:
+    """A `watching` of `plans` for `run`, with `env` on top of this process's environment: cwltool then caches, in
+    `cachedir/` unless told where, and a line says so. A run script runs none, and a line on stderr says so."""
+    if not plans:
+        return Beside(run, nullcontext())
+    if run.generate_run_script:
+        print('Real-time analysis runs only with --run_local; run.sh runs the workflow without it.', file=sys.stderr)
+        return Beside(run, nullcontext())
+    runner = run.runner
+    if not runner.cachedir:
+        runner = runner.evolve(cachedir='cachedir')
+        print(f"Real-time analysis watches the runner's cache, so cwltool caches in {runner.cachedir}/")
+    context = watching(plans, Path(runner.cachedir).absolute(), cwltool_command(runner.container_engine),
+                       env={**os.environ, **env})
+    return Beside(replace(run, runner=runner), context)
+
+
 #: The argv that runs an analysis: (its CWL, its job file, the output dir, its own cachedir) -> argv.
 Command = Callable[[Path, Path, Path, Path], list[str]]
 
@@ -180,6 +410,20 @@ _JOB_KEY: Final = re.compile(r'[0-9a-f]{32}')
 
 #: The stem of an analysis run's output directory, job file and log.
 _RUN: Final = re.compile(r'run-(\d+)')
+
+
+def cwltool_command(container_engine: str) -> Command:
+    """cwltool in a subprocess, with the run's container engine `container_engine`.
+
+    Its images were pulled with the workflow's, so it does not pull; it keeps no provenance.
+    This interpreter's cwltool, and not `python -m cwltool`, which exits 0 whatever happened.
+    """
+    def argv(cwl: Path, job: Path, outdir: Path, cachedir: Path) -> list[str]:
+        return [sys.executable, '-c', 'import sys, cwltool.main; sys.exit(cwltool.main.run())',
+                '--disable-pull', '--skip-schemas', '--relax-path-checks', '--enable-ext',
+                *container_flags(container_engine), '--cachedir', str(cachedir), '--outdir', str(outdir),
+                str(cwl), str(job)]
+    return argv
 
 
 @contextmanager

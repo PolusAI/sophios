@@ -26,7 +26,7 @@ from typing import IO, Final
 
 from ..wic_types import Json
 from .. import auto_gen_header, targets
-from . import preflight, realtime
+from . import preflight
 from .backends import Backend, Launch, RunRequest
 from .status import RunResult, RunState, RunStatus, StepStatus, WorkflowRunError
 
@@ -170,35 +170,29 @@ class RunHandle:  # pylint: disable=too-many-instance-attributes
     may be called from any thread.
     """
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def __init__(self, request: RunRequest, backend: Backend, launched: Launch,
-                 plans: tuple[realtime.Plan, ...], analysis: realtime.Command | None) -> None:
+    def __init__(self, request: RunRequest, backend: Backend, launched: Launch) -> None:
         """Start the run; ``Workflow.start()`` does this, so a script never calls the class itself."""
         self._request = request
         self._backend = backend
         self._launch = launched
-        self._plans = plans
-        self._analysis = analysis
         self._log = log_path(request).absolute()
         self._status = RunStatus(RunState.QUEUED)
         self._process: sub.Popen[bytes] | None = None
         self._watcher: sub.Popen[bytes] | None = None
         self._streams: _Streams | None = None
         self._readers: list[threading.Thread] = []
-        self._watching: AbstractContextManager[None] | None = None
+        self._beside: AbstractContextManager[None] | None = None
         self._settle_lock = threading.Lock()
         self._start()
 
     def _start(self) -> None:
-        """Start the runner, and the real-time analyses beside it.
+        """Start the runner, and what the request runs beside it.
 
         A runner that cannot be started is a FAILED run, its traceback in `error_<workflow>.txt`.
         """
         print('Running ' + shlex.join(self._launch.argv), flush=True)
-        if self._analysis is not None:
-            self._watching = realtime.watching(self._plans, Path(self._request.run.runner.cachedir), self._analysis,
-                                               env=self._launch.env)
-            self._watching.__enter__()  # pylint: disable=unnecessary-dunder-call
+        self._beside = self._request.beside
+        self._beside.__enter__()  # pylint: disable=unnecessary-dunder-call
         started_at = datetime.now()
         try:
             self._log.parent.mkdir(parents=True, exist_ok=True)
@@ -234,7 +228,7 @@ class RunHandle:  # pylint: disable=too-many-instance-attributes
 
     def _end_with_interpreter(self) -> None:
         """As the interpreter exits, cancel the run if its runner is still going, so nothing outlives it;
-        report on a runner that has exited, so its analyses end and its log is closed."""
+        report on a runner that has exited, so what runs beside it ends and its log is closed."""
         if self._process is not None and self._process.poll() is None:
             print('Python is exiting before the run ended, so it is cancelled.', file=sys.stderr)
         self.cancel()
@@ -250,15 +244,16 @@ class RunHandle:  # pylint: disable=too-many-instance-attributes
             traceback.print_exception(error, file=f)
 
     def _stop_watching(self, *, cancelled: bool) -> None:
-        """End the real-time analyses: with their final runs, or at once when the run was cancelled."""
-        watching, self._watching = self._watching, None
-        if watching is None:
+        """Leave what runs beside the runner: as it ends, or at once when the run was cancelled."""
+        beside = self._beside
+        self._beside = None
+        if beside is None:
             return
         if cancelled:
             interrupt = KeyboardInterrupt()
-            watching.__exit__(KeyboardInterrupt, interrupt, None)
+            beside.__exit__(KeyboardInterrupt, interrupt, None)
         else:
-            watching.__exit__(None, None, None)
+            beside.__exit__(None, None, None)
 
     def _join_readers(self, deadline: float | None = None) -> None:
         """Wait until the runner's streams are read to their end.
@@ -344,7 +339,7 @@ class RunHandle:  # pylint: disable=too-many-instance-attributes
         return self.status().outputs
 
     def cancel(self) -> bool:
-        """Stop the runner and the analyses beside it, and mark the run CANCELLED.
+        """Stop the runner and what runs beside it, and mark the run CANCELLED.
 
         A runner that has already exited is reported on as it ended, COMPLETED or FAILED, as `wait` does.
         On POSIX the runner is sent SIGTERM, on which cwltool stops the containers it started,
@@ -407,7 +402,7 @@ class RunHandle:  # pylint: disable=too-many-instance-attributes
             pass   # nothing is left in it
 
     def _settle(self) -> RunStatus:
-        """Report on a runner that has exited, once: its outcome, the analyses' final runs, the summary lines."""
+        """Report on a runner that has exited, once: its outcome, the end of what runs beside it, the summary lines."""
         with self._settle_lock:
             return self._settle_locked()
 
@@ -467,26 +462,6 @@ def _slice(deadline: float | None) -> float:
     return min(0.2, left)
 
 
-def _realtime(request: RunRequest, backend: Backend) -> tuple[RunRequest, realtime.Command | None]:
-    """`request` ready to run its real-time analyses, and how each is run; or, when it cannot, a line saying
-    why and no analyses. With analyses and no cachedir, cwltool caches in `cachedir/`."""
-    if not request.realtime_plans:
-        return request, None
-    if request.run.generate_run_script:
-        print('Real-time analysis runs only with --run_local; run.sh runs the workflow without it.',
-              file=sys.stderr)
-        return replace(request, realtime_plans=()), None
-    command = backend.realtime_command(request)
-    if isinstance(command, str):
-        print(command, file=sys.stderr)
-        return replace(request, realtime_plans=()), None
-    if not request.run.runner.cachedir:
-        runner = request.run.runner.evolve(cachedir='cachedir')
-        request = replace(request, run=replace(request.run, runner=runner))
-        print(f"Real-time analysis watches the runner's cache, so cwltool caches in {runner.cachedir}/")
-    return request, command
-
-
 def launch(request: RunRequest, backend: Backend) -> Launch:
     """How this machine starts the run `request` describes: `backend`'s launch of it, its paths read as this machine
     reads them, its output directory named when it names none, and this process's environment under the run's.
@@ -516,8 +491,7 @@ def start(request: RunRequest) -> RunHandle:
     if request.run.generate_run_script:
         raise ValueError('a run script is written by run(), not started')
     backend = targets.backend(request.run.runner)
-    request, analysis = _realtime(request, backend)
-    return RunHandle(request, backend, launch(request, backend), request.realtime_plans, analysis)
+    return RunHandle(request, backend, launch(request, backend))
 
 
 def run(request: RunRequest) -> int:
@@ -531,7 +505,6 @@ def run(request: RunRequest) -> int:
     """
     backend = targets.backend(request.run.runner)
     if request.run.generate_run_script:
-        _realtime(request, backend)
         generate_run_script(shlex.join(launch(request, backend).argv))
         return 0  # Do not actually run
     status = start(request).wait()

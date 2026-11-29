@@ -259,7 +259,7 @@ def test_a_request_is_refused_or_sent_as_the_vendored_schema_says() -> None:
     line, all at once with the problems of the outputs folder and `relative_to`, naming what the user wrote and what
     the field is in the schema's words, a folder or a `relative_to` that is not a string among them, and a time of 0,
     which the service refuses as it takes the run, in the words of the field's own description; a workflow with a
-    real-time analysis is refused before sending, naming the analysis, rather than dropped. The six rows that send
+    real-time analysis is refused before sending, naming its step, rather than dropped. The six rows that send
     `SlurmSettings` reach every property of the schema's Leader and Steps, each from exactly one field, in the order
     the class declares its fields; a RunConfig given every setting reaches exactly the schema's top-level properties
     but id, engine, workflow and inputs, which the workflow and its target give; its log levels are the schema's.
@@ -298,7 +298,7 @@ def test_a_request_is_refused_or_sent_as_the_vendored_schema_says() -> None:
             compute.request_for('r1', workflow, {}, config)
         ((line,),) = [refused.value.messages]
         assert line.startswith(said), line
-    with pytest.raises(compute.RequestRefused, match="real-time analysis 'touch', which the compute service never"):
+    with pytest.raises(compute.RequestRefused, match='cwl_subinterpreter'):
         compute.build_request(live_workflow('live'))
     properties, defs = compute.SCHEMA['properties'], compute.SCHEMA['$defs']
     assert sorted(compute.SLURM_FIELDS.values()) == sorted(

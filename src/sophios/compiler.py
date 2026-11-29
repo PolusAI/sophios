@@ -17,7 +17,7 @@ from .ir.link import link
 from .ir.namespaces import declare_namespaces
 from .frontdoor import SourceBundle
 from .ir.pipeline import front_end
-from .ir.realtime import extract
+from .ir.declared import extract
 from .ir.resolve import RegistrySnapshot, ToolCheck, ToolDefinition, version_pins
 from .ir.names import NAMESPACE_SEPARATOR, Names
 from .ir.policy import RunPolicy
@@ -61,7 +61,7 @@ def compile_source(bundle: SourceBundle,
     if not front.graph.steps:
         raise SophiosError.error(SophiosErrorCode.SUBWORKFLOW_INVALID,
                                  'workflows must define at least one step')
-    authored, realtime = extract(front.graph)
+    authored, declarations = extract(front.graph)
     _check_unresolved_names(authored, settings.allow_raw_cwl)
 
     prepared = complete(authored)
@@ -81,7 +81,7 @@ def compile_source(bundle: SourceBundle,
         *dict.fromkeys(_when_notes(graph, names)),
     ])
     step_tools = dict(_tools(graph, _Descriptions(bundle.registry)))
-    return CompilationResult(graph, step_tools, selected_version, diagnostics, realtime, policy=settings.policy)
+    return CompilationResult(graph, step_tools, selected_version, diagnostics, declarations, policy=settings.policy)
 
 
 def _tools_version(selected: str, settings: CompileSettings, bundle: SourceBundle, graph: WorkflowGraph) -> str:

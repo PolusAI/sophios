@@ -303,7 +303,7 @@ def _prepared(result: CompilationResult, root: Path, base: Path, run: RunSetting
     row, view = targets.target(run.runner.target), resolved_view(result)
     lowered = row.lower(targets.for_run(row, view, root))
     return lowered, targets.backend(run.runner).prepare(
-        lowered, (), base, setup.Settings(run, root, row.run_values(view), **settings))
+        lowered, base, setup.Settings(run, root, row.run_values(view), **settings))
 
 
 @pytest.mark.fast
@@ -333,7 +333,7 @@ def test_a_cwl_runner_writes_the_files_it_prepares(tmp_path: Path, runner: Runne
                       'job.yml': 'write-into~source: {class: File, location: other.txt}'})
     run = RunSettings(runner, inputs_file=str(root / 'job.yml'))
     lowered, prepared = _prepared(_write_into(), root, tmp_path / 'prepared', run, pull=False)
-    written = targets.backend(runner).write(lowered, (), tmp_path / 'written', run=run, root_dir=root)
+    written = targets.backend(runner).write(lowered, tmp_path / 'written', run=run)
     assert [path.name for path in written.documents] == [path.name for path in prepared.documents]
     files = [{path.name: path.read_text(encoding='utf-8') for path in (tmp_path / side).iterdir()}
              for side in ('written', 'prepared')]

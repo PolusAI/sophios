@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 from sophios import compiler
 from sophios.frontdoor import SourceBundle, bundle_from_disk
+from sophios.ir.declared import ADAPTER
 from sophios.ir.lower import output_step
 from sophios.ir.resolve import RegistrySnapshot, ResolvedDocument, ResolvedStep, resolve
 from sophios.lang import (InputRecord, Diagnostic, Document, EdgeRef, InlineLiteral, InputValue, PassthroughRef,
@@ -19,6 +20,7 @@ from sophios.lang import (InputRecord, Diagnostic, Document, EdgeRef, InlineLite
 from sophios.cwl.lowering import process_of
 from sophios.lang.values import write_value
 from sophios.lang.diagnostics import report
+from sophios.runtime import realtime
 from sophios.wic_types import StepId, Tool, Tools
 
 from ._ports import OutputParameter, _validate_namespace_name
@@ -349,9 +351,13 @@ def _build_process(resolved: ResolvedStep, registry: RegistrySnapshot) -> "Step 
     if resolved.process.child is not None:
         return _build_workflow(resolved.process.child, registry)
     assert resolved.process.node is not None  # a tool; Resolve checked it
+    # A declaration step runs no tool: it is the document `Step(ADAPTER)` loads.
+    if resolved.process.run_path == ADAPTER:
+        document = realtime.declaration_document()
+    else:
+        document = process_of(resolved.process.node)
     with authored_at(resolved.source.span):
-        step = Step.from_cwl_document(process_of(resolved.process.node), process_name=resolved.source.id,
-                                      run_path=resolved.process.run_path)
+        step = Step.from_cwl_document(document, process_name=resolved.source.id, run_path=resolved.process.run_path)
     tool = registry.tool(resolved.process.key)
     if tool is not None:  # the tool's own document, which a compile is held to the version of
         assert isinstance(tool.source, Tool)
