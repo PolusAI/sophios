@@ -56,7 +56,8 @@ class Diagnostic:
     Parse-phase diagnostics always carry a span; compile-phase diagnostics
     may not, since a failure found on the AST often knows which workflow it
     came from but not which line. `span` and `locator` are independent —
-    either, both, or neither may be present.
+    either, both, or neither may be present. `fix` refines the code's own fix
+    for this one problem.
     """
 
     severity: Severity
@@ -64,23 +65,27 @@ class Diagnostic:
     message: str
     span: SourceSpan | None = None
     locator: 'Locator | None' = None
+    fix: str | None = None
 
     def __str__(self) -> str:
         prefix = f'{self.span}: ' if self.span is not None else ''
         shown = self.locator is not None and self.code not in _NAMES_ITS_PORT
         suffix = f' ({self.locator})' if shown else ''
-        return f'{prefix}{self.severity} [{self.code}] {self.message}{suffix}'
+        text = f'{prefix}{self.severity} [{self.code}] {self.message}{suffix}'
+        if self.fix is None:
+            return text
+        return f'{text}\n  fix: {self.fix}'
 
     def to_json(self) -> dict[str, str | int | None]:
         """This diagnostic as the object `--diagnostics json` prints.
 
         Every key is always present, None where Sophios does not know the value, so a reader
-        never tests for a key. `kind` and `fix` are the code's explanation.
+        never tests for a key. `kind` is the code's explanation; `fix` is this diagnostic's own, else the code's.
         """
         span, locator, explanation = self.span, self.locator, self.code.explanation
         return {
             'severity': str(self.severity), 'code': str(self.code), 'kind': str(explanation.kind),
-            'message': self.message, 'fix': explanation.fix,
+            'message': self.message, 'fix': self.fix or explanation.fix,
             'file': span.file if span else None,
             'line': span.start_line if span else None,
             'column': span.start_column if span else None,

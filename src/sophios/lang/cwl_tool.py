@@ -19,6 +19,7 @@ from .cwl import (
 )
 from .cwl_fields import OUTPUT_EVAL_REFUSALS, invalid_section, refused_class, unread
 from .diagnostics import SophiosError
+from .error_codes import SophiosErrorCode
 from .needs import FEATURES, Inherited
 from .nodes import Value
 from .ports import named_entries, port_declaration
@@ -28,7 +29,7 @@ from .tools import (
     Other, Part, Placement, Reference, Resources, Staged, Staging, Stream, Text, ToolBody, ToolInput, ToolNode,
     ToolOutput, ToolPort, Variable, Variables, Word,
 )
-from .unread import UnreadField
+from .unread import ForeignKind, UnreadField
 from .types import read_type
 from .values import read_value
 
@@ -210,7 +211,10 @@ def _body_of(each: Any) -> Any:
 def _need(place: str, hint: bool, each: Any) -> Need:
     """The need one requirement or hint of the loader is, `place` being where it is written."""
     if not isinstance(each, standard.ProcessRequirement):
-        return Need(place, str(each.get('class') if isinstance(each, dict) else each), hint, NeedKind.OTHER, False)
+        name = str(each.get('class') if isinstance(each, dict) else each)
+        ignored = UnreadField(name, 'CommandLineTool', SophiosErrorCode.NF_REQUIREMENT,
+                              f'{name} is a hint no class of the standard reads', ForeignKind.INERT)
+        return Need(place, name, hint, NeedKind.OTHER, False, refusal=ignored)
     name = type(each).__name__
     return Need(place, name, hint, _KINDS.get(name, NeedKind.OTHER), True, _unread(each, name), _body_of(each),
                 refused_class(name))
@@ -250,7 +254,9 @@ def command(process: Process, written: Written) -> ToolBody:
     inputs = tuple(_input(name, port) for name, port in ports_named(process.inputs).items())
     needs = _needs(process, written)
     if not isinstance(process, standard.CommandLineTool):
-        return ToolBody(BodyKind.OTHER, process.class_, (), None, (), None, None, None, inputs, (), needs)
+        whole = UnreadField('class', process.class_, SophiosErrorCode.NF_NOT_A_COMMAND_LINE_TOOL,
+                            f'a {process.class_} is not a command line', ForeignKind.PROCESS)
+        return ToolBody(BodyKind.OTHER, process.class_, (whole,), None, (), None, None, None, inputs, (), needs)
     outputs = tuple(_output(name, port) for name, port in ports_named(process.outputs).items())
     stdin, stdout, stderr = (None if stream is None else read_text(stream)
                              for stream in (process.stdin, process.stdout, process.stderr))

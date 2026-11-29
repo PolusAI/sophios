@@ -392,7 +392,8 @@ def _at_step(finding: _Finding, step: _Step) -> _Finding:
 
 def _not_lowered(findings: Iterable[_Finding], view: ResolvedWorkflow) -> NotLowered:
     """What the target refuses of the view: the refusal of each finding."""
-    return NotLowered(tuple(_refusal(finding, view) for finding in findings))
+    refusals = tuple(_refusal(finding, view) for finding in findings)
+    return NotLowered((refusal.diagnostic for refusal in refusals), refusals)
 
 
 def _analysis(lowering: _Lowering) -> tuple[ExecutableNextflowWorkflow, tuple[Diagnostic, ...]]:
@@ -406,8 +407,9 @@ def _analysis(lowering: _Lowering) -> tuple[ExecutableNextflowWorkflow, tuple[Di
     """
     view, steps = lowering.view, lowering.steps
     if view.policy.partial_failure:
-        raise NotLowered((Refusal(SophiosErrorCode.NF_PARTIAL_FAILURE, Construct.POLICY, "partial failure",
-                                  view.name, None, view.span, "partial failure is a policy of the CWL target"),))
+        policy = Refusal(SophiosErrorCode.NF_PARTIAL_FAILURE, Construct.POLICY, "partial failure",
+                         view.name, None, view.span, "partial failure is a policy of the CWL target")
+        raise NotLowered((policy.diagnostic,), (policy,))
     findings = _call_findings(view)
     notes: list[Diagnostic] = []
     processes: list[NfProcess] = []
