@@ -252,6 +252,7 @@ once, and prints nothing, not even the compile's warning lines. For
 
 ```text
 when.py:16:1: error [nf-s014] workflow input loud has no value
+  fix: Give the input a value: `!ii` in the `.wic` file, or `flow.inputs.<name> = ...` in Python.
 ```
 
 Bind one with `flow.inputs.loud = True` and the check passes. A workflow

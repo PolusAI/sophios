@@ -71,9 +71,47 @@ Codes in parentheses are the codes Sophios prints with each diagnostic.
   its copy there (a second file of one name lands at `<name>_2`), its `basename` the file's own name. The
   `sophios-output` lines are printed once, when the run has finished, not as each output completes. Read the
   outputs from `RunResult.outputs` or the folder, not from `work/`, which `-resume` still uses.
-- A pipeline with workflow outputs that 0.7.0 compiled no longer imports (wic047): compile it again.
-- `NfProcess(condition=...)` takes a `sophios.lang.subset` tree (`Number`, `Text`, `Boolean`, `Null`, `Ref` or `Op`) in
-  place of `Expr(kind, value, args)`: build a hand-written condition from those, or read one with `parse`.
+- The compile writes three files, `main.nf`, `nextflow.config` and `params.json`, in place of `workflow.nf`,
+  `nextflow.config`, `nextflow_params.json` and `nextflow_workflow.json`, which nothing read back. Point your own
+  `nextflow run` lines at `main.nf` and `params.json`. A Sophios run writes the same three into
+  `nextflow_<workflow>/`.
+- `compile(target='nextflow')` returns a `CompiledNextflowWorkflow` whose `pipeline` holds the files by name and
+  what a run reads of them; its `nextflow_workflow`, the `ExecutableNextflowWorkflow` model, is gone, and so are the
+  `Nf*` types, `Construct`, `Refusal` and `import_nextflow`, which this release does not have. `NotLowered` stays in
+  `sophios.api.python.nextflow`: read its `diagnostics`, each with its code and its fix, in place of `refusals`.
+- Refusals are renumbered, and each prints its fix (`sophios --explain <code>`). nf-s009, nf-s014, nf-s026 and nf-s053
+  keep their meaning; nf-s003 also covers, under partial failure, a scatter that may gather an empty list inside a
+  call that may be skipped; nf-s010 also a `when` that reads an input the step does not bind or is not boolean;
+  nf-s013 now covers only an array output of a conditional step; nf-s015 a workflow input's value or a step input's
+  default not of its type, a File or Directory there the parameters cannot hold as one path, a float whose text has an
+  exponent, or an `Any` source reaching an input of a stated type; nf-s016 also a call input that may be none where
+  the workflow it calls requires it; nf-s017 a tool input's default that is not a JSON value of its type or holds such
+  a float, or a list default of an input a step binds; nf-s018 a join or pick the target does not form or whose shape
+  is not the input's; nf-s020 only an optional list workflow input with no value; nf-s035 only a `stdout` or `stderr`
+  written through the link an entry stages its input under; and nf-s055 a scatter CWL does not define, or over an
+  input the step does not bind or that is not typed as a list. nf-s056 (an expression, a step input's `valueFrom`
+  among them), nf-s057 (a field that changes how a tool runs), nf-s058 (a tool that is no command line), nf-s059 (two
+  port names that become one), nf-s060 (a tool part the target does not lower), nf-s061 (tool text cwltool does not
+  run either, such as a stream named by an input's path), nf-s062 (a workflow output of a type the pipeline does not
+  publish as cwltool does, or that its source does not give) and nf-s063 (under partial failure, an output taken by
+  `$(self[0])` or its contents) are new; every other nf-s code, nf-s019 among them, and wic047 to wic054, the
+  import's, are retired. Match on the new codes.
+- Inputs are staged in a folder of their own, as CWL stages them, so a command that writes a file named like an
+  input makes a new file, where the target refused it; a stream written at a linked entry's name, each written
+  alike in the tool, is still refused, and one at the name of an entry named by its input's basename writes through
+  the link into the input, as under cwltool.
+- A glob that is an optional input whole is refused unless the input has a `default` (nf-s060): cwltool matches no
+  file by its null.
+- A tool input fed a null takes the tool's `default`, as CWL gives it; the pipeline passed the null. One with no
+  default that the tool requires stops the run, naming the step and the input, as cwltool fails the job, where the
+  target refused the workflow.
+- Partial failure compiles and runs on Nextflow: `compile(target='nextflow', policy=RunPolicy(partial_failure=True,
+  ...))` and `run(...)` with the same policy, where they raised `NotLowered`; an output taken by `$(self[0])` or its
+  contents is refused (nf-s063). The command line still takes `--partial_failure_enable` under `--target cwl`
+  only.
+- The pipeline no longer checks the type of each input value when it starts: the compile checks the values it is
+  given (nf-s015), so check the values you write into `params.json` yourself. A File or Directory must still
+  exist.
 
 ### Configuration and the command line
 

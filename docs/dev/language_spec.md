@@ -65,10 +65,9 @@ declared in one place, `sophios.lang.SUPPORT_MATRIX`
 
 `support.py` is the source and `tests/core/test_support_matrix.py` the
 check: it reads the fields of each class from `cwl_utils.parser.cwl_v1_2`,
-so a field the schema has and the matrix lacks fails the build. The field-by-field
-support is rendered in the "Sophios" column of [Nextflow](../nextflow.md). A field outside these five classes on a
-step's tool is passthrough wholesale: Sophios does not classify
-`CommandLineTool` fields.
+so a field the schema has and the matrix lacks fails the build. A field
+outside these five classes on a step's tool is passthrough wholesale: Sophios
+does not classify `CommandLineTool` fields.
 
 A tool written in `.wic` is the one place Sophios owns a command line: its
 `command:`, `script:`, `docker:`, `needs:`, port lines and output lines are
@@ -297,9 +296,10 @@ code, or reads it out of a log, while message wording is free to improve. The
 enum is `sophios.lang.error_codes.SophiosErrorCode`, in three ranges: `wic0NN` for a
 document, or for what running it needs from the machine; `api0NN` for the Python
 API, where the document is fine and the call was not; and `nf-sNNN` for Nextflow
-support, where the workflow is fine and the target cannot run it yet. A code
-is never renumbered, and a code that shipped in a release is never reused;
-`wic040`, `wic041` and `wic042` are unassigned. `wic043` is a note, an
+support, where the workflow is fine and the target cannot run it yet. A
+release may renumber or retire a code, and its changelog says which; each
+refusal keeps a code and a fix. A retired code is not reused: `wic040` to
+`wic042` and `wic047` to `wic054` are unassigned. `wic043` is a note, an
 error under `--inference_strict`.
 
 Every member is provoked: a fixture case under `tests/core/data` states it and
