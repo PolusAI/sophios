@@ -77,8 +77,10 @@ command line, and `0` always counts. A range is
 `success_codes=tuple(range(2, 5))`. `compile(policy=...)` returns the CWL the
 flags write for the same workflow, and `run(policy=...)` runs that. Under
 `target="nextflow"` the pipeline does the same: a task that exits with one of
-the codes succeeds, and each output it wrote no file for is `null`. The
-command line takes the flags under `--target cwl` only.
+the codes succeeds, and each output it wrote no file for is `null`; an output
+taken by `outputEval: $(self[0])` or `$(self[0].contents)`, for which cwltool
+fails the run, is refused (`nf-s063`). The command line takes the flags under
+`--target cwl` only.
 
 ## What the flag changes in the compiled CWL
 

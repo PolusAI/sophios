@@ -193,6 +193,65 @@ the tool as written. Lower writes a relative `location` in a `.wic` `default:`
 absolute against the `.wic`'s directory, and the Python adapter does the same
 for a `StepInput` default against the working directory.
 
+## Back doors
+
+The Nextflow target lowers the resolved view through its back door's table,
+in three steps that each take the previous step's type:
+
+```text
+ResolvedWorkflow ──apply(view, NEXTFLOW)──► AppliedView[Piece] | NotLowered
+AppliedView[Piece] ──assemble(applied, engine)──► NextflowPipeline   (main.nf, nextflow.config, params.json)
+                   ──service(applied)──────────► ServiceParts        (one file, for a compute service)
+```
+
+- `BackDoor` (`sophios.ir.backdoor`) is a frozen dataclass with one required
+  field per construct of the view: the root's inputs and outputs, a call, a
+  tool step, an edge (a step input), a scatter, a `when`, `tolerate` under a
+  partial-failure policy, a tool's command, each need a tool runs with
+  (container, environment, staging, resources, accelerator, network, shell),
+  and each `ForeignKind` of what a node holds unread (inert, expression, tool
+  feature, process). A field holds `Lower`, a function from the node to its
+  pieces or its `Refusals`, which never raises, or `Refuse(code, fix)`.
+  `scatter` alone may also hold `Expand`, a rewrite of a scattered step into
+  steps that are not scattered.
+- `apply(view, backdoor)` runs the scatter's `Expand`, if the table holds one,
+  then walks the whole view once and asks each node's field, collecting every
+  refusal. Any refusal
+  makes it return one `NotLowered` that holds them all, each a `Diagnostic`
+  with its code, its step and its `fix`; otherwise an `AppliedView`, the view
+  as expanded with the pieces of each node by its `Key` (construct, step,
+  name). Nothing in `ir` knows a target.
+- A back door's assembly reads only the `AppliedView`, so it cannot fail:
+  everything that could be refused was refused by `apply`. What the run
+  layer, sites, the command line and the compute client read of a pipeline
+  is on `NextflowPipeline` (`files`, `process_to_step`, `output_names`,
+  `containers`, `output_folders`, `params`) and `ServiceParts`; none of them
+  reads the pipeline's text.
+
+`nextflow/backdoor/` imports only `sophios.ir` and `sophios.lang`, and writes
+only Nextflow: `table.py` is the table, `NEXTFLOW`; `process.py` lowers a
+command into a process; `workflow.py` wires the entry workflow; `outputs.py`
+copies and records the outputs; `settings.py` writes the configuration and
+the parameters; `groovy.py` holds the helpers every pipeline defines. The CWL
+target emits its documents from the view (`cwl.emit.artifact_tree`).
+
+### Adding a construct
+
+1. Add one required field to `BackDoor`, typed with the node it answers, and
+   have `apply` ask it where the node is in the view. Every `BackDoor(...)`
+   now fails to build until it answers the field, so no back door can miss it.
+2. Answer it in each back door's table: `Lower` it into pieces its assembly
+   writes, or `Refuse` it with a code from `sophios.lang.error_codes` and a
+   fix the author can act on. A `Lower` that cannot run one shape of the node returns
+   `Refusals` for that shape, each with its code and fix.
+3. Add a folder to `tests/core/data/examples`, the workflow and an
+   `expected.yaml` that states its outputs, or the codes a target refuses it
+   by; `tests/core/test_fixtures.py` runs every folder on every target. The
+   properties of `apply` itself are in `tests/core/test_backdoor.py`.
+
+The table on [the Nextflow page](../nextflow.md#what-the-target-refuses) is
+rendered from `NEXTFLOW` when the docs are built.
+
 ## Around the compiler
 
 - `sophios.main` is the command-line adapter: it parses arguments once,

@@ -288,8 +288,7 @@ line, before anything is sent. What differs:
   `--container_engine singularity` writes it, without what only a local run
   reads ([On a compute service](nextflow.md#on-a-compute-service)). A workflow
   the Nextflow target cannot run raises `NotLowered`, a `ValueError`, as
-  `compile(target='nextflow')` and a local run do, and so does an input
-  given as a URL, which the target does not take.
+  `compile(target='nextflow')` and a local run do.
 - **Containers** run under Singularity (Apptainer) on the cluster, each
   task's command after the image's runscript, so the image's `ENTRYPOINT`
   runs first, as through CWL; a step that asks for a GPU gets one, bound into
