@@ -211,8 +211,8 @@ folder, which the run's result names as its `outdir`. The object is also
 written to `output_<workflow>.json` in the base path, as for a CWL run. Each
 file also stays where Nextflow made it, in the work directory, which `-resume`
 reads. When the run fails, each process Nextflow names as failing is reported
-by its step name with its exit status. A [real-time analysis](realtime-analysis.md) does not run beside
-Nextflow, and a line on stderr says so.
+by its step name with its exit status. Nextflow runs no
+[real-time analysis](realtime-analysis.md#where-it-runs).
 
 Every option of `nextflow run`, an executor among them, is yours to pass,
 unchecked, as a CWL runner's options are. On the command line add

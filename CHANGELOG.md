@@ -52,9 +52,6 @@ Codes in parentheses are the codes Sophios prints with each diagnostic.
   `RunRequest` and `runtime.setup.Settings` carry; `preflight.RunSettings` is gone. A `wic021` for the outputs
   folder says `give the outputs folder (--outdir, or RunConfig(folder) in Python) a directory you can write to` from
   both doors.
-- Configuration loading (`get_config`, `read_config_from_disk`, `generate_config`, `default_config_file`) moved from
-  `sophios.input_output` to `sophios.config`. Update `from sophios import input_output` to
-  `from sophios import config` and call `config.get_config(...)`.
 
 ### The compute client
 
@@ -78,8 +75,49 @@ Codes in parentheses are the codes Sophios prints with each diagnostic.
 - `NfProcess(condition=...)` takes a `sophios.lang.subset` tree (`Number`, `Text`, `Boolean`, `Null`, `Ref` or `Op`) in
   place of `Expr(kind, value, args)`: build a hand-written condition from those, or read one with `parse`.
 
+### Configuration and the command line
+
+- `sophios.toml` replaces `~/wic/global_config.json`. The command line reads
+  the first `sophios.toml` walking up from the workflow's directory, else from
+  the working directory, and reads a relative path in it from the file's own
+  directory. Without one, the search paths and format rules are empty and the
+  renamings are the three Sophios ships; nothing is written under your home
+  directory. Move your search paths, `renaming_conventions` and
+  `inference_rules` into a `sophios.toml` at your project's root
+  ([Configuration](docs/configuration.md)).
+- `--generate_config`, `--config_file` and `--homedir` are gone, with the
+  copies of tools and examples under `~/wic/`: a project names its own tool
+  directories in its `sophios.toml`. `--parallel`, `--graph_show_inputs` and
+  `--graph_show_outputs`, which did nothing, are gone too; drop them from your
+  scripts. `Cwltool('--parallel')` still passes the flag to cwltool.
+- In Python, the configuration functions 0.7.0 kept in `sophios.input_output`
+  (`get_config`, `generate_config`, `default_config_file`,
+  `write_config_to_disk`, `move_adapters_and_examples`) are gone.
+  `sophios.config.load_config(path)` finds and reads the `sophios.toml` the
+  command line would for `path`, and `sophios.config.read_config_from_disk(file)`
+  reads one; pass what either returns to `plugins.get_tools_cwl` and
+  `plugins.get_yml_paths` as before.
+- `--ignore_validation_errors`, `--no_skip_dollar_schemas`, `--custom_net` and
+  the `cwltool_filterlog_pf` entry point are gone; drop them from your scripts,
+  and from `run_args_dict`. `sophios.ir` re-exports nothing: import a name from
+  the module that defines it.
+
+### Real-time analysis
+
+- A real-time analysis runs, and its declaration is read, only where
+  [Real-time analysis](docs/realtime-analysis.md#where-it-runs) says: the CWL
+  target run by cwltool. Under Toil or Nextflow, and in `Workflow.from_wic()`,
+  a malformed declaration is no longer reported.
+- No `cwl_subinterpreter.cwl` is needed on a search path.
+
 ### Packaging
 
+- `setup.py` is gone: install with pip, which builds from `pyproject.toml`.
+- No `.cwl` file is packaged. The example tools live in the repository under
+  `cwl_adapters/`, and a project names its tool directories in
+  its `sophios.toml`.
+- pylint and its style ratchet are not part of the repository; mypy,
+  lint-imports, autopep8 and pytest are its checks.
 - The `cyto` extra is gone, with `ipycytoscape.ipynb`, the notebook it served,
   which no longer ran. Drop `[cyto]` from your install lines; `Workflow.draw()`
   and `--graphviz` draw a workflow.
@@ -87,13 +125,6 @@ Codes in parentheses are the codes Sophios prints with each diagnostic.
   `pydantic`) moved out of core into the `contrib` extra, and `docker`/`podman`
   Python SDKs are no longer installed. Install `pip install 'sophios[contrib]'`
   when using `sophios.contrib`.
-
-### Command line
-
-- `--ignore_validation_errors`, `--no_skip_dollar_schemas`, `--custom_net` and
-  the `cwltool_filterlog_pf` entry point are gone; drop them from your scripts,
-  and from `run_args_dict`. `sophios.ir` re-exports nothing: import a name from
-  the module that defines it.
 
 ## [0.7.0](https://github.com/PolusAI/sophios/compare/v0.6.0...v0.7.0) (2026-11-04)
 

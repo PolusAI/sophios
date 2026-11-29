@@ -37,11 +37,13 @@ output as it reads a step's:
 ```
 
 A step whose id ends in `.wic` runs that file, and Sophios finds it the way
-it finds a tool: on a search path, this time `search_paths_wic` in
-`~/wic/global_config.json`. Add your project directory to that list:
+it finds a tool: on a search path, this time `[search_paths_wic]` in
+`sophios.toml`. Add the tutorial's own directory to the `sophios.toml` that
+[Edge inference](edge-inference.md) gave it:
 
-```json
-"search_paths_wic": {"global": ["/home/you/wic/examples", "/home/you/sophios-tutorial"]}
+```toml
+[search_paths_wic]
+global = ["."]
 ```
 
 Alternatively, `run: make_greeting.wic` on the step names the file by path,

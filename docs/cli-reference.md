@@ -7,7 +7,7 @@ error unless `--passthrough_flags yes` sends it to the runner.
 
 ```text
 sophios --yaml WORKFLOW (--generate_cwl_workflow | --check | --run_local | --generate_run_script) [options]
-sophios --generate_config | --generate_schemas | --explain CODE | --version | --help
+sophios --generate_schemas | --explain CODE | --version | --help
 ```
 
 ## What to do
@@ -15,7 +15,7 @@ sophios --generate_config | --generate_schemas | --explain CODE | --version | --
 With `--yaml`, exactly one of `--generate_cwl_workflow`, `--check`, `--run_local` and `--generate_run_script`.
 Without one of them the command compiles and then asks for one. Under `--target nextflow` the modes are `--check`,
 `--run_local` and `--generate_run_script`, and with none of them the command writes the four
-[Nextflow](nextflow.md) files. `--generate_config`, `--generate_schemas`, `--explain` and `--version` take no `--yaml`.
+[Nextflow](nextflow.md) files. `--generate_schemas`, `--explain` and `--version` take no `--yaml`.
 
 ## Flags
 

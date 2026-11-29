@@ -269,8 +269,8 @@ which send jobs to another cluster, where no runner follows its step jobs,
 each `wic067`. It returns every problem at once, with every note the
 compile made, and under Toil, or on Slurm under Nextflow, a note, `wic066`,
 at each step whose tool declares no memory; it writes nothing, here or
-there. A workflow with real-time analyses is refused, `api008`: they watch
-cwltool's job folders here.
+there. A workflow that declares a
+[real-time analysis](realtime-analysis.md#where-it-runs) is refused, `api008`.
 
 `submit(workflow, config)` makes every check of `check`, raises its errors
 as a `SophiosError` with nothing written, and otherwise prints the lines
@@ -742,7 +742,7 @@ site is a code of kind `machine`, which `sophios --explain` explains:
 - `wic015`, `wic016`, `wic021`: the container engine, an input or an output
   folder of the workflow, or a folder Sophios writes, as for a local run,
   each message naming the site.
-- `api008`: a workflow with real-time analyses, which no site runs.
+- `api008`: a workflow that declares a real-time analysis.
 
 A run that fails raises nothing, as a local one started with `start()`
 does: `wait()` returns its status, `FAILED`, whose `reason` and `steps`
@@ -753,4 +753,4 @@ say why, and `run.logs()` holds the rest.
 - It copies no data and fetches no outputs: `rsync` does both.
 - It resumes nothing: a run that failed is submitted again from the start.
 - It deletes no run's folder, and finds no runner: `bin` names them.
-- It runs no real-time analysis, and no Windows computer is a site.
+- It runs no [real-time analysis](realtime-analysis.md#where-it-runs), and no Windows computer is a site.

@@ -1,49 +1,55 @@
 # Configuration
 
-Sophios's configuration is one JSON file, `~/wic/global_config.json`. It
-says where `.wic` steps find their tools and the `.wic` files they call, and
-holds two settings for [edge inference](edge-inference.md). This page shows
-you how to add a directory of your own tools, how Sophios searches, and what
-the Python API takes from the configuration and what it is given directly.
-[Configuration reference](configuration-reference.md) lists every key.
+A project's configuration is one TOML file, `sophios.toml`, at the root of
+the project. It says where `.wic` steps find their tools and the `.wic`
+files they call, and holds two settings for
+[edge inference](edge-inference.md). This page shows you how to name a
+directory of your own tools, how Sophios finds the file and searches, and
+what the Python API takes from the configuration and what it is given
+directly. [Configuration reference](configuration-reference.md) lists every
+key.
 
 ## The file
 
-```{literalinclude} ../src/sophios/config_basic.json
-:language: json
+This is the `sophios.toml` of the Sophios repository, which names the
+example tools and workflows these pages run:
+
+```{literalinclude} ../sophios.toml
+:language: toml
 ```
 
-This is the file Sophios ships. `sophios --generate_config` writes it with the two search paths under your home
-directory, and so does the first `sophios` command when the file does not exist yet, after copying the tools and
-example workflows that ship with Sophios to `~/wic/cwl_adapters` and
-`~/wic/examples`. From a source checkout the copies come from the checkout's
-`cwl_adapters/` and `docs/tutorials/`. An existing file is never overwritten;
-`--generate_config` says so and exits.
+A relative path is read from the directory that holds the file, so the file
+works wherever the project is checked out.
 
-`--config_file <file>` names another file to read, which must exist; it is
-only ever read, never generated. `--homedir <dir>` moves the default to
-`<dir>/wic/global_config.json`. Relative paths in a configuration file are
-resolved from the working directory, so write absolute ones.
+## Where Sophios looks for it
+
+The command line walks up from the directory of the workflow it is given,
+`--yaml`, and uses the first `sophios.toml` it meets; failing that, it walks
+up from the working directory. One file is read: the nearest replaces any
+further up, and nothing is merged.
+
+Without a `sophios.toml`, the search paths and the format rules are empty
+and the renamings are the three Sophios ships. A step can still name its
+tool or subworkflow by path, with `run:`. Sophios never writes a
+configuration, and writes nothing under your home directory.
 
 ## Search paths
 
-`search_paths_cwl` is where `.wic` steps find their tools, and
-`search_paths_wic` where they find the `.wic` files they call. Each is a
-mapping of namespaces to lists of directories.
+`[search_paths_cwl]` is where `.wic` steps find their tools, and
+`[search_paths_wic]` where they find the `.wic` files they call. Each is a
+table of namespaces, each a list of directories.
 
 ## Add a directory of your own tools
 
-1. Put your tool files in a directory of their own, for example
-   `~/my-tools/`, with `word_count.cwl` from
+1. Put your tool files in a directory of their own in the project, for
+   example `tools/`, with `word_count.cwl` from
    [Steps and tools](steps-and-tools.md) in it.
-2. Open `~/wic/global_config.json` and add the directory, as an absolute
-   path, to the `global` list of `search_paths_cwl`:
+2. Name the directory in the `global` list of `[search_paths_cwl]` in the
+   project's `sophios.toml`, creating the file if there is none:
 
-   ```json
-   "search_paths_cwl": {
-       "global": ["/home/you/wic/cwl_adapters", "/home/you/my-tools"],
-       "gpu": []
-   }
+   ```toml
+   [search_paths_cwl]
+   global = ["tools"]
    ```
 
 3. Check: a `.wic` step can now name the tool by its stem, `- id: word_count`,
@@ -51,8 +57,8 @@ mapping of namespaces to lists of directories.
    `sophios --yaml <workflow>.wic --generate_cwl_workflow`; a stem Sophios
    cannot find is `wic013`.
 
-A directory of `.wic` workflows goes under `search_paths_wic` the same way,
-which is how [Subworkflows](subworkflows.md) finds `make_greeting.wic`.
+A directory of `.wic` workflows goes under `[search_paths_wic]` the same
+way, which is how [Subworkflows](subworkflows.md) finds `make_greeting.wic`.
 
 ## How Sophios searches
 
@@ -74,7 +80,7 @@ which is how [Subworkflows](subworkflows.md) finds `make_greeting.wic`.
   usually means a wrong path:
 
   ```text
-  Warning! No cwl files found in /home/you/empty-tools.
+  Warning! No cwl files found in /home/you/project/empty-tools.
   Check 'search_paths_cwl' in your config file
   This almost certainly means you are not in the correct directory.
   ```
@@ -94,14 +100,12 @@ wic:
         namespace: alternate
 ```
 
-with `"alternate": ["/home/you/workflows/collaborator"]` under
-`search_paths_wic`. Within one namespace, stems should still be unique. The
-`gpu` namespace is listed by the configuration Sophios writes, empty, for
-tool collections that keep GPU variants apart.
+with `alternate = ["workflows/collaborator"]` under `[search_paths_wic]`.
+Within one namespace, stems should still be unique.
 
 ## Inference settings
 
-`renaming_conventions` and `inference_rules` refine edge inference on the
+`renaming_conventions` and `[inference_rules]` refine edge inference on the
 command line. The first is a list of `[before, after]` renamings that
 the naming conventions, on unless `--no_inference_naming_conventions` is given,
 apply to an input's name when no output pairs with it as written (a configuration
@@ -109,15 +113,15 @@ without the key gets the shipped renamings, one with `[]` gets none); [Edge infe
 at work. The second maps a file format to `break` or `continue`, the
 default, for the converter steps `--insert_steps_automatically` adds, and
 stops the backwards search at them. A step you wrote carries its own
-`inference:` rules in its `wic:` block. The values Sophios writes are GROMACS
-conventions, for the molecular-modelling tools of its own collections;
-replace them for your tools.
+`inference:` rules in its `wic:` block. The values in the repository's file
+are GROMACS conventions, for the molecular-modelling tools of its own
+collections; write your own for your tools.
 
 ## The Python API and the configuration
 
 The Python API reads no configuration file. `Step(clt_path=...)` reads the
-tool at that path, which is why the Python examples name the shipped tools
-as `Path.home() / 'wic' / 'cwl_adapters' / <tool>`. The inference settings are arguments instead:
+tool at that path, which is why the Python examples name each tool by its
+path, `ADAPTERS / '<tool>.cwl'`. The inference settings are arguments instead:
 `Workflow.compile()` and `Workflow.run()` take
 `inference=Inference(...)`, where `renamings=` holds the renamings and
 `format_rules=` the format rules, as [Edge inference](edge-inference.md)
@@ -127,8 +131,9 @@ unless you pass them, where the command line takes both from the
 configuration file. `format_rules=` needs
 `insert_steps=True`, as the rules are read only for an inserted step.
 
-To name tools by stem in Python, as `.wic` does, build a registry from the
-configuration and pass it:
+To name tools by stem in Python, as `.wic` does, load the configuration
+the command line would find for a file, build a registry from it, and pass
+it:
 
 ```python
 from pathlib import Path
@@ -136,8 +141,8 @@ from pathlib import Path
 from sophios import config, plugins
 from sophios.api.python.workflow import Step, Workflow
 
-global_config = config.get_config(None, Path.home())    # ~/wic/global_config.json
-tools = plugins.get_tools_cwl(global_config)
+project = config.load_config(Path(__file__))    # the nearest sophios.toml
+tools = plugins.get_tools_cwl(project)
 touch = Step(clt_path='touch.cwl', tool_registry=tools)   # found by stem
 ```
 
@@ -152,7 +157,7 @@ from sophios.api.python.workflow import Inference
 workflow.compile(tool_registry=tools, inference=Inference(insert_steps=True))
 ```
 
-`Workflow.from_wic(path, tool_registry=tools, workflow_paths=plugins.get_yml_paths(global_config))`
+`Workflow.from_wic(path, tool_registry=tools, workflow_paths=plugins.get_yml_paths(project))`
 reads a `.wic` file with the same tools and workflows the command line would
 find.
 
@@ -171,9 +176,10 @@ mistakes and admits everything else.
 
 ## Recap
 
-`~/wic/global_config.json` lists the directories `.wic` steps search for
-tools and workflows, by namespace, and two inference settings. Add a
-directory to `search_paths_cwl` or `search_paths_wic` to name its files by
-stem. The Python API reads no configuration: it names tools by path, or by
-stem through a registry you build, and takes inference settings as
-`Inference(...)`.
+The nearest `sophios.toml` above a workflow lists the directories its `.wic`
+steps search for tools and workflows, by namespace, and two inference
+settings; without one, the search paths are empty. Add a directory to
+`[search_paths_cwl]` or `[search_paths_wic]` to name its files by stem. The
+Python API reads no configuration: it names tools by path, or by stem
+through a registry you build with `config.load_config`, and takes inference
+settings as `Inference(...)`.

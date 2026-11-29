@@ -446,10 +446,9 @@ images, the task ends at once and nothing is run, but the thread finishes
 its work first, since a thread cannot be stopped from outside:
 `asyncio.run` returns only after it. A failed run raises
 `WorkflowRunError`, as from `run()`.
-`run_async()` never runs [real-time analyses](realtime-analysis.md): a
-workflow that declares one is refused with `api008`, before anything is
-written or run. Use `run()` or `start()` for it; from a coroutine,
-`await asyncio.to_thread(flow.run)` keeps the event loop free.
+`run_async()` refuses a workflow that declares a
+[real-time analysis](realtime-analysis.md#where-it-runs), `api008`, which
+says where one runs.
 
 ## Code that still passes `run_args_dict`
 

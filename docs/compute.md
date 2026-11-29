@@ -382,7 +382,8 @@ codes belong to the compute client alone: a `ComputeError` is never a
 - `cmp001`, `RequestRefused`: Sophios or the service refused the request: a
   path, a name, an output folder, a partition or a time the cluster cannot
   use, a folder that is not empty or that a run going on uses, a disk too
-  full for a new run, or a real-time analysis; on Nextflow, too, an output
+  full for a new run, or a
+  [real-time analysis](realtime-analysis.md#where-it-runs); on Nextflow, too, an output
   folder given an absolute path, or a service of contract 3.0.0, which runs
   no Nextflow; or a cancel of a run another
   account submitted; or there is no such run, as when the service has

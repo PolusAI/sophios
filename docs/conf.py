@@ -209,8 +209,6 @@ def cli_flag_markdown() -> str:
             return 'off'
         if value in ('', None):
             return ''
-        if value == str(Path.home()):
-            return 'your home directory'
         if value == sys.maxsize:
             return 'unlimited'
         return f"`{' '.join(map(str, value)) if isinstance(value, list) else value}`"

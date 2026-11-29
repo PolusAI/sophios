@@ -1,6 +1,6 @@
 # Steps and tools
 
-Most steps so far have run one of the tools that ship with Sophios, named by
+Most steps so far have run one of the example tools, named by
 its file name; the last chapters also used a few small tool files beside the
 workflow, named with `run:`. Your own pipelines will run programs Sophios has
 never heard of, and some will run one program twice. In this chapter you will
@@ -12,8 +12,9 @@ beside your workflow, such as the word counter, is written and named.
 
 A `.wic` step names its tool by file name without the extension: `touch`
 means `touch.cwl`. Sophios looks for it in the directories listed under
-`search_paths_cwl` in its configuration, `~/wic/global_config.json`, which
-[Install](install.md) wrote with one directory, `~/wic/cwl_adapters/`.
+`[search_paths_cwl]` in the nearest `sophios.toml` above the workflow:
+here the tutorial's from [Edge inference](edge-inference.md), which lists
+the checkout's `cwl_adapters/`.
 Every directory is searched recursively, and every `.cwl` file found there
 can be named by its stem, as can a `.wic` tool document (below) that has no `.cwl` of the same stem. To use tools of your own by name, add their
 directory to that list; [Configuration](configuration.md) shows how.
@@ -37,8 +38,8 @@ in use when it lies inside one.
 
 The Python API reads no configuration. `Step(clt_path=...)` loads the file
 at that path, which is why the Python examples keep the directory of the
-shipped tools in a constant, `ADAPTERS = Path.home() / 'wic' / 'cwl_adapters'`,
-and add a file name to it for each step. A relative path is read from the
+example tools in a constant, `ADAPTERS`, and add a file name to it for each
+step. A relative path is read from the
 current directory.
 
 ## Use one tool twice
