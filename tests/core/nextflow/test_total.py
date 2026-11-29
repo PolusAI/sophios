@@ -1,6 +1,7 @@
-"""The Nextflow back door is total: whatever a drawn workflow says, `apply` with its table either refuses it, every
-refusal with a code and a fix, or gives a view `assemble` writes a pipeline of. It never raises; the compile may
-refuse the workflow first, with its own error."""
+"""The Nextflow back door is total: whatever a drawn workflow says, under partial failure or not, `apply` with its
+table either refuses it, every refusal with a code and a fix, or gives a view `assemble` writes a pipeline of and
+`service` the one file of a compute service. It never raises; the compile may refuse the workflow first, with its own
+error."""
 from typing import Any
 
 import pytest
@@ -8,10 +9,11 @@ from hypothesis import example, given, strategies as st
 
 from sophios.compiler import resolved_view
 from sophios.ir.backdoor import apply
+from sophios.ir.policy import RunPolicy
 from sophios.ir.refusals import NotLowered
 from sophios.ir.resolved import bind
 from sophios.lang.diagnostics import SophiosError
-from sophios.nextflow.backdoor import NEXTFLOW, NextflowPipeline, assemble
+from sophios.nextflow.backdoor import NEXTFLOW, NextflowPipeline, ServiceParts, assemble, service
 
 from ..budgets import budget
 from .testkit import compiled_case
@@ -137,17 +139,20 @@ def _workflows(draw: st.DrawFn) -> dict[str, Any]:
 
 @pytest.mark.fast
 @budget(60)
-@given(_cases() | _workflows())
+@given(_cases() | _workflows(), st.booleans())
 # A valueFrom YAML reads as a boolean, a requirement that is not a mapping, and a list input given one value.
-@example({'tool': {'id': 'T', 'inputs': {}, 'outputs': {}, 'arguments': [{'valueFrom': True}]}, 'out': [], 'job': {}})
+@example({'tool': {'id': 'T', 'inputs': {}, 'outputs': {}, 'arguments': [{'valueFrom': True}]}, 'out': [], 'job': {}},
+         False)
 @example({'tool': {'id': 'T', 'inputs': {}, 'outputs': {}, 'requirements': {'DockerRequirement': 'ubuntu'}},
-          'out': [], 'job': {}})
+          'out': [], 'job': {}}, False)
 @example({'tool': {'id': 'T', 'inputs': {'xs': {'type': 'string[]', 'inputBinding': {'position': 1}}}, 'outputs': {}},
-          'out': [], 'job': {'xs': 'a'}})
-def test_the_back_door_lowers_a_workflow_or_refuses_it_with_a_code_and_a_fix(case: dict[str, Any]) -> None:
-    """A workflow that compiles is assembled into a pipeline, or refused with a code and a fix for each problem."""
+          'out': [], 'job': {'xs': 'a'}}, False)
+def test_the_back_door_lowers_a_workflow_or_refuses_it_with_a_code_and_a_fix(case: dict[str, Any],
+                                                                             tolerating: bool) -> None:
+    """A workflow that compiles is assembled into a pipeline and a service's, or refused with a code and a fix for
+    each problem."""
     try:
-        compiled = compiled_case(case)
+        compiled = compiled_case(case, RunPolicy(partial_failure=tolerating))
     except SophiosError:
         return
     kept = case['out'] if 'tool' in case else list(case['workflow']['outputs'])
@@ -158,3 +163,4 @@ def test_the_back_door_lowers_a_workflow_or_refuses_it_with_a_code_and_a_fix(cas
         assert all(each.code is not None and each.fix for each in applied.diagnostics)
     else:
         assert isinstance(assemble(applied, 'docker'), NextflowPipeline)
+        assert isinstance(service(applied), ServiceParts)

@@ -1,0 +1,48 @@
+policy: {partial_failure: true, success_codes: [1, 2]}
+outputs:
+  each~made:
+  - {class: File, basename: made.txt, contents: "kept\n"}
+  - {class: File, basename: made.txt, contents: "failed\n"}
+  - null
+  read_each~read:
+  - {class: File, basename: read.txt, contents: "kept\n"}
+  - {class: File, basename: read.txt, contents: "failed\n"}
+  - null
+  one~made: null
+  read_one~read: null
+  two~made: {class: File, basename: made.txt, contents: "failed\n"}
+  split_two~parts: null
+  join_two~joined: null
+  split_one~parts: null
+  kept~made: {class: File, basename: made.txt, contents: "kept\n"}
+  split_kept~parts:
+  - {class: File, basename: part_1.txt, contents: "kept\n"}
+  join_kept~joined: {class: File, basename: joined.txt, contents: "kept\n"}
+  called~made: null
+  called~read~read: null
+  called~make~made: null
+  called~each~made: null
+  join_called~joined: null
+refused:
+  nextflow: [nf-s001]
+# The CWL workflow.wic compiles to under its policy: its requirements, and of each step, in order, what it reads
+# from another step or from a workflow input, and its scatter and when; a literal an input is given is left out.
+compiled:
+  requirements:
+    exact: {InlineJavascriptRequirement: {}, ScatterFeatureRequirement: {}, SubworkflowFeatureRequirement: {}}
+  steps:
+    each: {scatter: [word], scatterMethod: dotproduct, when: '$(inputs["word"] != null)'}
+    read_each: {in: {file: each/made}, scatter: [file], scatterMethod: dotproduct, when: '$(inputs["file"] != null)'}
+    one: {when: '$(inputs["word"] != null)'}
+    read_one: {in: {file: one/made}, when: '$(inputs["file"] != null)'}
+    two: {when: '$(inputs["word"] != null)'}
+    split_two: {in: {file: two/made}, when: '$(inputs["file"] != null)'}
+    join_two: {in: {files: split_two/parts}, when: '$(inputs["files"] != null)'}
+    split_one: {in: {file: one/made}, when: '$(inputs["file"] != null)'}
+    kept: {when: '$(inputs["word"] != null)'}
+    split_kept: {in: {file: kept/made}, when: '$(inputs["file"] != null)'}
+    join_kept: {in: {files: split_kept/parts}, when: '$(inputs["files"] != null)'}
+    called:
+      in: {file: one/made}
+      when: '$(inputs["file"] != null && inputs["make~word"] != null && inputs["each~word"] != null)'
+    join_called: {in: {files: called/made}, when: '$(inputs["files"] != null)'}

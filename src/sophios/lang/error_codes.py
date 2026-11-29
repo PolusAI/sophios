@@ -477,6 +477,11 @@ class SophiosErrorCode(StrEnum):
         'nf-s003',
         'A `scatter` on a step that calls a nested workflow.',
         'Scatter the tool steps inside the nested workflow, or compile with `--target cwl`.')
+    NF_TOLERATED_OUTPUT = _explained(
+        'nf-s063',
+        'Under partial failure, a tool output taken by `outputEval: $(self[0])` or `$(self[0].contents)`: cwltool '
+        'fails the run when a tolerated exit wrote no file for it, which the pipeline would take for none.',
+        'Collect the file without `outputEval`, run without partial failure, or compile with `--target cwl`.')
     NF_SCATTER_OF_ARRAYS = _explained(
         'nf-s004',
         'A scatter over an input whose elements are arrays.',

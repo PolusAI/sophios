@@ -1,5 +1,5 @@
 """What the Nextflow back door's table lowers each construct into, for `assemble` to put together."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TypeAlias
 
@@ -20,12 +20,20 @@ class Taken(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Output:
-    """A process output: the arguments of its `path(...)`, its emit, and how its value is taken of its files."""
+    """A process output: the glob of its `path(...)`, a GString, and how many files it takes, its emit, and how its
+    value is taken of its files."""
 
     name: str
-    path: str
+    glob: str
+    arity: str
     emit: str
     taken: Taken | None = None
+
+    def tolerant(self) -> 'Output':
+        """This output of a task that may exit with a code tolerated before it wrote its files: one file, or none."""
+        if self.taken is None and self.arity == '1':
+            return replace(self, arity='0..*', taken=Taken.ONE)
+        return self
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +51,8 @@ class Command:
     line: str
     #: The inputs that are output folders: a Directory staged writable that an output's glob names.
     folders: frozenset[str] = frozenset()
+    #: The exit codes but 0 that count as success under partial failure, which the line then runs tolerating.
+    tolerated: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

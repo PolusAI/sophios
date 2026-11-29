@@ -13,7 +13,7 @@ from ...ir.resolved import (
 from ...lang.diagnostics import Diagnostic, Severity
 from ...lang.error_codes import SophiosErrorCode
 from ...lang.nodes import Value
-from ...lang.tools import Accelerator, Computed, Container, Need, Resources as Asked
+from ...lang.tools import Accelerator, Computed, Container, Need, Resources as Asked, ToolNode
 from ...lang.types import Array, Atom, Type, Unknown, lists, optional, without_null
 from ...lang.values import FileValue
 from .pieces import Carried, Gpus, Image, Note, Param, Piece, Publish, Resources
@@ -183,6 +183,25 @@ def _none_reaches(call: ResolvedStep, port: StepInput) -> bool:
     return port.name in call.required_inputs and any(optional(type_) for type_ in port.source_types)
 
 
+def _tolerate(step: ResolvedStep) -> Pieces[Piece] | Refusals:
+    """A tool step under partial failure, whose task may exit tolerated before it writes its files: an output that
+    takes the first file or its text is refused, as cwltool fails the run where there is none."""
+    assert isinstance(step.run, ToolNode)  # apply asks only of a tool step
+    body = step.run.own
+    outputs = body.outputs if body is not None else ()
+    refused: list[Diagnostic] = []
+    code = SophiosErrorCode.NF_TOLERATED_OUTPUT
+    for port in outputs:
+        if port.capture is None or port.capture.output_eval is None:
+            continue
+        refused.append(Diagnostic(Severity.ERROR, code, f'output {port.name} takes the {port.capture.output_eval} of '
+                                  'the files its glob matches, of which a tolerated exit may have written none',
+                                  fix=code.explanation.fix))
+    if refused:
+        return Refusals(tuple(refused))
+    return ()
+
+
 def _container(need: Need) -> Pieces[Piece] | Refusals:
     image = None
     if isinstance(need.body, Container):
@@ -248,7 +267,7 @@ NEXTFLOW: Final[BackDoor[Piece]] = BackDoor(
     edge=_edge,
     scatter=_scatter,
     when=_when,
-    tolerate=Refuse(SophiosErrorCode.NF_PARTIAL_FAILURE, 'Compile without partial failure, or with `--target cwl`.'),
+    tolerate=_tolerate,
     command=command,
     container=_container,
     environment=_nothing,

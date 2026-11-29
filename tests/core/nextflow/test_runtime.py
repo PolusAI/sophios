@@ -13,17 +13,20 @@ from hypothesis import example, given, strategies as st
 import pytest
 
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
-from sophios.targets import service_pipeline
+from sophios.ir.backdoor import AppliedView
+from sophios.nextflow.backdoor import assemble, service
 from sophios.api.python.workflow import Step, Workflow
 from sophios.nextflow.symbols import NEXTFLOW_SCRIPT_NAMES
 
 from ..budgets import budget
 from ..cases import DATA
-from ..helpers import cwltool_outputs, python_process, run_service, search_config
+from ..helpers import (
+    cwltool_outputs, python_process, run_pipeline, run_service, search_config, through_new_door,
+)
 from .test_executable_ir import NAMES
 from .test_public_api import supported_workflow
 from .test_reference_differential import _run_nextflow
-from .testkit import assert_succeeded, execute_nextflow
+from .testkit import assert_succeeded
 
 
 @pytest.mark.nextflow
@@ -86,8 +89,10 @@ def test_a_containerized_command_runs_after_its_images_entrypoint(tmp_path: Path
     for step in steps[:3]:
         setattr(workflow.outputs, step.process_name, step.outputs.out)
     workflow.outputs.on_host = steps[3].outputs.place
-    result = execute_nextflow(workflow.compile(target="nextflow").write(tmp_path / "pipeline"))
-    assert_succeeded(result)
+    applied = through_new_door(workflow, tmp_path)
+    assert isinstance(applied, AppliedView), applied
+    result = run_pipeline(assemble(applied, "docker"), tmp_path / "pipeline")
+    assert result.returncode == 0, result.stdout + result.stderr
     work = tmp_path / "pipeline" / "work"
     assert sorted(path.read_text(encoding="utf-8") for path in work.rglob("out.txt")) == [
         "an argument\n", "from the entrypoint an argument\n", "from the entrypoint printf an argument\n",
@@ -118,8 +123,10 @@ def test_a_service_task_runs_its_command_after_the_images_runscript(tmp_path: Pa
     step.inputs.word = word
     workflow = Workflow([step], "service_words")
     workflow.outputs.out = step.outputs.out
-    result = run_service(service_pipeline(workflow), tmp_path / "pipeline")
-    assert_succeeded(result)
+    applied = through_new_door(workflow, tmp_path)
+    assert isinstance(applied, AppliedView), applied
+    result = run_service(service(applied), tmp_path / "pipeline")
+    assert result.returncode == 0, result.stdout + result.stderr
     assert (tmp_path / "pipeline" / "out" / "out.txt").read_text(encoding="utf-8") == f"{word}|"
 
     image = tmp_path / "image"

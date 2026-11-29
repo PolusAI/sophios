@@ -7,7 +7,7 @@ unless `shellQuote: false` under `ShellCommandRequirement` leaves it as written.
 """
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Final, Literal
 
 from ...ir.backdoor import Pieces, Refusals
@@ -490,27 +490,27 @@ def _output(lowering: _Body, port: ToolOutput) -> Output:
         pattern = capture.glob
     if capture is None or pattern is None:
         lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where} has no glob or stream')
-        return Output(port.name, '', name)
+        return Output(port.name, '', '', name)
     if capture.unread_eval is not None:
         lowering.refuse(SophiosErrorCode.NF_FOREIGN_EXPRESSION, f'{where}: outputEval `{capture.unread_eval}`')
     glob = '"' + lowering.gstring(pattern, where) + '"'
     inner, optional = without_null(port.type)
     if capture.output_eval is Collect.TEXT and inner is Atom.STRING and capture.load_contents:
         if optional:
-            return Output(port.name, f"{glob}, arity: '0..*'", name, Taken.TEXT_OR_NONE)
-        return Output(port.name, f"{glob}, arity: '1'", name, Taken.TEXT)
+            return Output(port.name, glob, '0..*', name, Taken.TEXT_OR_NONE)
+        return Output(port.name, glob, '1', name, Taken.TEXT)
     if capture.output_eval is Collect.FIRST and _is_path(inner):
         if optional:
-            return Output(port.name, f"{glob}, arity: '0..*'", name, Taken.FIRST_OR_NONE)
-        return Output(port.name, f"{glob}, arity: '1..*'", name, Taken.FIRST)
+            return Output(port.name, glob, '0..*', name, Taken.FIRST_OR_NONE)
+        return Output(port.name, glob, '1..*', name, Taken.FIRST)
     if capture.output_eval is None and _is_path(inner):
         if optional:
-            return Output(port.name, f"{glob}, arity: '0..*'", name, Taken.ONE)
-        return Output(port.name, f"{glob}, arity: '1'", name)
+            return Output(port.name, glob, '0..*', name, Taken.ONE)
+        return Output(port.name, glob, '1', name)
     if capture.output_eval is None and _is_paths(inner):
-        return Output(port.name, f"{glob}, arity: '0..*'", name)
+        return Output(port.name, glob, '0..*', name)
     lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where}: a {inner!s} output is not what its glob collects')
-    return Output(port.name, '', name)
+    return Output(port.name, '', '', name)
 
 
 def _folders(body: ToolBody, entries: dict[str, _Entry]) -> frozenset[str]:
@@ -521,6 +521,22 @@ def _folders(body: ToolBody, entries: dict[str, _Entry]) -> frozenset[str]:
                      and port.name in entries and entries[port.name].writable)
 
 
+def tolerated(lowered: Command, codes: tuple[int, ...]) -> Command:
+    """`lowered` under partial failure, as CWL runs a tool given `codes` as its success codes: an exit with one of
+    them is a success, and each output the task wrote none of its files for is none."""
+    outputs = tuple(output.tolerant() for output in lowered.outputs)
+    return replace(lowered, outputs=outputs, tolerated=tuple(code for code in codes if code != 0))
+
+
+def _tolerating(line: str, codes: tuple[int, ...]) -> str:
+    """The task's line that runs `line`, then ends it as a success when it exits with one of `codes`."""
+    if not codes:
+        return line
+    cases = '|'.join(str(code) for code in codes)
+    status = groovy.fragment(f'sophios_status=$?; case $sophios_status in {cases}) ;; *) exit $sophios_status ;; esac')
+    return f'{line} || {{ {status}; }}'
+
+
 def render(name: str, lowered: Command, image: Image | None, resources: Resources | None, gpus: Gpus | None,
            engine: Engine) -> str:
     """The process `name` of a tool step's pieces, for `engine` to run its container. Its first input is the index of
@@ -529,7 +545,8 @@ def render(name: str, lowered: Command, image: Image | None, resources: Resource
     sections = [[f'    {directive}' for directive in _directives(image, resources, gpus, engine)]]
     sections.append(['    input:', f'    val {INDEX}', *(f'    {declaration}' for declaration in lowered.declarations)])
     if lowered.outputs:
-        emitted = [f'    tuple val({INDEX}), path({output.path}), emit: {output.emit}' for output in lowered.outputs]
+        emitted = [f"    tuple val({INDEX}), path({output.glob}, arity: '{output.arity}'), emit: {output.emit}"
+                   for output in lowered.outputs]
         sections.append(['    output:', *emitted])
     script = list(lowered.setup)
     command_line = lowered.line
@@ -538,7 +555,7 @@ def render(name: str, lowered: Command, image: Image | None, resources: Resource
             script.insert(0, groovy.fragment(_TASK_HOME))
         script.append(groovy.fragment(_RUNSCRIPT_READ if engine == 'singularity' else _ENTRYPOINT_READ))
         command_line = groovy.fragment(_ENTRYPOINT_WORDS) + command_line
-    script.append(command_line)
+    script.append(_tolerating(command_line, lowered.tolerated))
     sections.append(['    script:', *(f'    {line}' for line in lowered.groovy), '    """', *script, '    """'])
     body = '\n\n'.join('\n'.join(section) for section in sections if section)
     return f'process {name} {{\n{body}\n}}'

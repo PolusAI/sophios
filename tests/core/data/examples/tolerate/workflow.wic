@@ -1,0 +1,52 @@
+# Partial failure, its success codes 1 and 2: a task that exits with one succeeds, keeping the file it wrote, or
+# giving null where it wrote none; a step whose required input is null is skipped, and gives null in turn.
+steps:
+- id: each                # kept, failed after it wrote, lost before it wrote
+  run: make
+  scatter: [word]
+  scatterMethod: dotproduct
+  in: {word: !ii [kept, failed, lost]}
+  out: [made: !& made]
+- id: read_each           # the task given lost's null is skipped
+  run: read
+  scatter: [file]
+  scatterMethod: dotproduct
+  in: {file: !* made}
+- id: one                 # lost, not scattered
+  run: make
+  in: {word: !ii lost}
+  out: [made: !& one_made]
+- id: read_one            # skipped
+  run: read
+  in: {file: !* one_made}
+- id: two                 # failed, after it wrote
+  run: make
+  in: {word: !ii failed}
+  out: [made: !& two_made]
+- id: split_two           # exits 1 before it writes a part: its list is null
+  run: split
+  in: {file: !* two_made}
+  out: [parts: !& two_parts]
+- id: join_two            # skipped, for its list is null
+  run: join
+  in: {files: !* two_parts}
+- id: split_one           # skipped: a step with a list output gives null for it
+  run: split
+  in: {file: !* one_made}
+- id: kept                # kept, not scattered
+  run: make
+  in: {word: !ii kept}
+  out: [made: !& kept_made]
+- id: split_kept          # its list holds the one part it wrote
+  run: split
+  in: {file: !* kept_made}
+  out: [parts: !& kept_parts]
+- id: join_kept
+  run: join
+  in: {files: !* kept_parts}
+- id: called.wic          # skipped whole, as one_made is null, also the steps that do not read it
+  in: {file: !* one_made}
+  out: [made: !& called_made]
+- id: join_called         # skipped, for the skipped call's list is null
+  run: join
+  in: {files: !* called_made}

@@ -25,7 +25,14 @@ import sophios
 import sophios.plugins
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl as types
 from sophios.runtime import preflight
-from sophios.targets import ServicePipeline
+from sophios.ir.backdoor import AppliedView, apply
+from sophios.ir.locations import absolute_paths
+from sophios.ir.policy import RunPolicy
+from sophios.ir.refusals import NotLowered
+from sophios.ir.resolved import bind
+from sophios.nextflow.backdoor import CONFIG, MAIN, NEXTFLOW, PARAMS, NextflowPipeline, ServiceParts
+from sophios.nextflow.backdoor.pieces import Piece
+from sophios.targets import compile_workflow_view
 from sophios.api.python.workflow import Step, Workflow
 from sophios.main import main
 from sophios.wic_types import Tools
@@ -163,6 +170,11 @@ def stated(folder: Path) -> Any:
     return yaml.safe_load((folder / 'expected.yaml').read_text(encoding='utf-8'))
 
 
+def stated_policy(folder: Path) -> RunPolicy:
+    """The run policy the example `folder`'s expected.yaml states, else the default."""
+    return RunPolicy(**stated(folder).get('policy', {}))
+
+
 def example_workflow(folder: Path, directory: Path) -> Workflow:
     """A copy of the example `folder` at `directory`, and the workflow its `workflow.wic` is: read with the tools and
     child workflows beside it and the tools Sophios ships, its inputs given the values of `job.yml`. A relative path in
@@ -206,11 +218,12 @@ def files_beside(directory: Path) -> dict[str, Any]:
     return {path.name: tree(path) for path in directory.iterdir()}
 
 
-def cwltool_run(cwltool_main: Callable[..., int], workflow: Workflow, directory: Path) -> tuple[int, str, str]:
-    """cwltool's exit code, output object and messages for the CWL `workflow` compiles to, written in `directory`.
-    Each output stays where its step left it: moved into one directory, two steps' out.txt could not both keep
-    the name."""
-    compiled = workflow.compile()
+def cwltool_run(cwltool_main: Callable[..., int], workflow: Workflow, directory: Path,
+                policy: RunPolicy = RunPolicy()) -> tuple[int, str, str]:
+    """cwltool's exit code, output object and messages for the CWL `workflow` compiles to under `policy`, written in
+    `directory`. Each output stays where its step left it: moved into one directory, two steps' out.txt could not
+    both keep the name."""
+    compiled = workflow.compile(policy=policy)
     document, job = compiled.write_cwl(directory), compiled.write_job_inputs(directory)
     stdout, stderr = io.StringIO(), io.StringIO()
     code = cwltool_main(
@@ -228,14 +241,47 @@ def cwltool_outputs(cwltool_main: Callable[..., int], workflow: Workflow, direct
     return dict(json.loads(outputs))
 
 
-def run_service(pipeline: ServicePipeline, directory: Path) -> subprocess.CompletedProcess[str]:
+def through_new_door(workflow: Workflow, directory: Path,
+                     policy: RunPolicy = RunPolicy()) -> AppliedView[Piece] | NotLowered:
+    """`workflow` compiled under `policy` and applied by the rebuilt Nextflow back door, each relative path read
+    against `directory`, as a run reads it."""
+    _, view = compile_workflow_view(workflow, policy=policy)
+    return apply(bind(view, values=absolute_paths(view.values, directory)), NEXTFLOW)
+
+
+def run_pipeline(pipeline: NextflowPipeline, run: Path) -> subprocess.CompletedProcess[str]:
+    """`pipeline` written to `run`, its output folders made, and run there, once `nextflow lint` passes it."""
+    run.mkdir()
+    for file_name, text in pipeline.files.items():
+        (run / file_name).write_text(text, encoding='utf-8')
+    for folder in pipeline.output_folders:
+        Path(str(pipeline.params[folder])).mkdir(parents=True)
+    linted = run_nextflow(run, 'lint', MAIN, CONFIG)
+    assert linted.returncode == 0, linted.stdout + linted.stderr
+    return run_nextflow(run, '-C', CONFIG, '-q', 'run', MAIN, '-params-file', PARAMS, '-work-dir', 'work',
+                        '-output-dir', 'out')
+
+
+def _driven(value: Any) -> Any:
+    """A parameter as a compute service gives it to the pipeline: each File and Directory the path it names."""
+    if isinstance(value, list):
+        return [_driven(item) for item in value]
+    if isinstance(value, dict) and value.get('class') in ('File', 'Directory'):
+        return value['path']
+    if isinstance(value, dict):
+        return {key: _driven(item) for key, item in value.items()}
+    return value
+
+
+def run_service(pipeline: ServiceParts, directory: Path) -> subprocess.CompletedProcess[str]:
     """Run the single-file `pipeline` in `directory` as a compute service runs it: its one configuration copies each
-    output into `out`, and Nextflow prints the outputs object on stdout."""
+    output into `out`, each path is given as written, and Nextflow prints the outputs object on stdout."""
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / 'main.nf').write_text(pipeline.script, encoding='utf-8')
-    (directory / 'params.json').write_text(json.dumps(pipeline.params), encoding='utf-8')
+    (directory / MAIN).write_text(pipeline.script, encoding='utf-8')
+    params = {name: _driven(value) for name, value in pipeline.params.items()}
+    (directory / PARAMS).write_text(json.dumps(params), encoding='utf-8')
     (directory / 'service.config').write_text("workflow.output.mode = 'copy'\n", encoding='utf-8')
-    return run_nextflow(directory, '-C', 'service.config', '-q', 'run', 'main.nf', '-params-file', 'params.json',
+    return run_nextflow(directory, '-C', 'service.config', '-q', 'run', MAIN, '-params-file', PARAMS,
                         '-work-dir', 'work', '-output-dir', str(directory / 'out'), '-output-format', 'json')
 
 

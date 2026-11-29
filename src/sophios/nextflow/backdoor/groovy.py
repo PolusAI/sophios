@@ -179,26 +179,46 @@ def sophiosGathered(List rows, List shape) {
     return shape ? sophiosNest(values, shape) : values[0]
 }
 
-def sophiosRecorded(value, int depth, Path target) {
-    if( depth > 0 && value instanceof List )
-        return value.withIndex().collect { item, index -> sophiosRecorded(item, depth - 1, target.resolve("${index}")) }
-    if( value == [] )
-        return null
-    if( !(value instanceof Path) )
-        return value
-    def copy = target.resolve(value.name)
-    if( java.nio.file.Files.isDirectory(copy, java.nio.file.LinkOption.NOFOLLOW_LINKS) )
-        copy.deleteDir()
-    else
-        java.nio.file.Files.deleteIfExists(copy)
-    copy.parent.mkdirs()
-    value.copyTo(copy)
-    return ['class': value.isDirectory() ? 'Directory' : 'File', 'path': copy.toString(), 'basename': value.name]
+def sophiosPaths(value) {
+    if( value instanceof List )
+        return value.collectMany { item -> sophiosPaths(item) }
+    return value instanceof Path ? [value] : []
 }
 
-def sophiosPublished(List values, List names, List depths) {
+def sophiosCopy(Path path, Map copies) {
+    def taken = copies.values().collect { made -> made.name }
+    def name = (1..taken.size() + 1).collect { copy -> copy == 1 ? path.name : path.name + '_' + copy }
+        .find { candidate -> !(candidate in taken) }
+    def target = workflow.outputDir.resolve(name)
+    if( java.nio.file.Files.isDirectory(target, java.nio.file.LinkOption.NOFOLLOW_LINKS) )
+        target.deleteDir()
+    else
+        java.nio.file.Files.deleteIfExists(target)
+    target.parent.mkdirs()
+    copies[path] = path.copyTo(target)
+}
+
+def sophiosPlaced(value, int depth, int none, Map copies, boolean named) {
+    if( value == [] && none <= 0 )
+        return null
+    if( depth > 0 && value instanceof List )
+        return value.collect { item -> sophiosPlaced(item, depth - 1, none - 1, copies, named) }
+    if( !(value instanceof Path) )
+        return value
+    def holder = copies.keySet().find { path -> value.startsWith(path) }
+    def placed = ['class': value.isDirectory() ? 'Directory' : 'File',
+                  'path': copies[holder].resolve(holder.relativize(value).toString()).toString()]
+    return named ? placed + ['basename': value.name] : placed
+}
+
+def sophiosPublished(List values, List names, List depths, List nones, boolean named) {
+    def copies = [:]
+    def order = (0..<names.size()).sort(false) { index -> names[index] }
+    def paths = order.collectMany { index -> sophiosPaths(values[index]) }
+    paths.findAll { path -> !paths.any { held -> path.parent.startsWith(held) } }
+        .each { path -> if( !copies.containsKey(path) ) sophiosCopy(path, copies) }
     return (0..<names.size()).collect { index ->
-        [names[index], sophiosRecorded(values[index], depths[index], workflow.outputDir.resolve(names[index]))]
+        [names[index], sophiosPlaced(values[index], depths[index], nones[index], copies, named)]
     }
 }
 '''
