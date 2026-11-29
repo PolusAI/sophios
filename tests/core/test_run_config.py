@@ -12,10 +12,10 @@ from hypothesis import given, strategies as st
 from jsonschema import Draft202012Validator
 
 import sophios.api.python.workflow as api
-from sophios import compute, sites
+from sophios import compute, runners, sites
 from sophios.lang.diagnostics import SophiosError
-from sophios.runtime import preflight, runners
-from sophios.runtime.runners import RunConfig, SlurmSettings
+from sophios.runtime import preflight
+from sophios.runners import RunConfig, SlurmSettings
 
 from .budgets import FAST
 from .cases import cases

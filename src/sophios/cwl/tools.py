@@ -16,7 +16,8 @@ from schema_salad.fetcher import DefaultFetcher
 
 from ..lang.cwl import tool_process
 from ..utils import strip_terminal_codes
-from ..wic_types import Cwl, Yaml
+from .artifacts import Cwl
+from ..lang.aliases import Yaml
 from .io import dump_wic_yaml
 
 

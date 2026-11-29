@@ -15,12 +15,13 @@ import pytest
 import sophios.cli
 import sophios.compiler
 from sophios.cwl import io as cwl_io, post_compile
-from sophios.runtime import backends, local, realtime, runners, setup
+from sophios import runners
+from sophios.runtime import backends, local, realtime, setup
 import sophios.utils
 from sophios import frontdoor
 from sophios import plugins, targets
 from sophios.cli import get_args
-from sophios.runtime.runners import RunSettings
+from sophios.runners import RunSettings
 from sophios.utils_yaml import Key
 from sophios.cwl.post_compile import apply_inline_options, inline_artifact_runs
 from sophios.lang import ParseResult, parse
@@ -31,7 +32,7 @@ from sophios.cwl.artifacts import CompilationArtifact
 from sophios.ir.names import Names
 from sophios.ir.resolve import ResolvedDocument, resolve
 from sophios.ir.types import WorkflowGraph
-from sophios.wic_types import Json
+from sophios.lang.aliases import Json
 
 # pylint: disable-next=unused-import  # `corpus_registry` is a pytest fixture
 from .test_setup import CorpusRegistry, corpus_config, corpus_registry, workflow_paths
@@ -242,7 +243,7 @@ def run_workflows(
     Path(basepath).mkdir(parents=True, exist_ok=True)
     compilation = _compiled(yml_path, args, registry)
     run = sophios.cli.run_settings_from_args(argparse.Namespace(**vars(args) | {'cwl_runner': cwl_runner}), [])
-    backend = targets.backend(run.runner)
+    backend = backends.backend(run.runner)
     # As the CLI prepares it: a relative path is read beside the workflow. The pull lane pulls; the run
     # lanes run on the images it pulled.
     # The view is read from the compiled tree, before the inline flags reshape it.

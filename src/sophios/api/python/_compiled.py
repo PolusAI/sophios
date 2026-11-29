@@ -7,7 +7,7 @@ from sophios.cwl.io import dump_wic_yaml
 from sophios.nextflow.render import write_nextflow_artifacts
 from sophios.lang.diagnostics import Diagnostic
 from sophios.nextflow.model import ExecutableNextflowWorkflow
-from sophios.wic_types import Json
+from sophios.lang.aliases import Json
 
 
 def _artifact_path(

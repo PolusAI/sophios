@@ -14,7 +14,8 @@ from sophios.lang.types import read_type
 from sophios.lang.types import TypeRelation, relation
 from sophios.lang.diagnostics import SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
-from sophios.wic_types import StepId, Tool, Tools, Yaml
+from sophios.lang.aliases import Yaml
+from sophios.wic_types import StepId, Tool, Tools
 
 from .synthetic_tools import clt
 

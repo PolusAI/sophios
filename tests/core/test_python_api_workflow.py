@@ -31,7 +31,7 @@ from sophios.api.python.workflow import (Cwltool, InvalidCLTError, InvalidInputV
                                          InvalidStepError, Nextflow, RunConfig, RunPolicy, RunResult, RunState,
                                          RunStatus, SophiosError, Step, StepInput, Toil, Workflow, WorkflowRunError)
 from sophios.lang.diagnostics import lines as printed_lines
-from sophios.runtime.runners import RunSettings
+from sophios.runners import RunSettings
 
 from .budgets import budget
 from .cases import DATA

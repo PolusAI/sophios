@@ -11,7 +11,7 @@ from networkx.algorithms import isomorphism
 
 from sophios.cwl.artifacts import CompilationArtifact
 from sophios.utils import recursively_delete_dict_key
-from sophios.wic_types import Yaml
+from sophios.lang.aliases import Yaml
 
 
 class Strength(IntEnum):

@@ -70,7 +70,7 @@ autodoc_default_options = {
 
 # See https://www.sphinx-doc.org/en/master/usage/extensions/autodoc.html#confval-autodoc_type_aliases
 # See https://www.sphinx-doc.org/en/master/usage/extensions/napoleon.html#confval-napoleon_type_aliases
-# The sphinx autodoc documentation claims type aliases defined in wic_types.py
+# The sphinx autodoc documentation claims type aliases defined in lang/aliases.py
 # can be added to autodoc_type_aliases instead of showing their expansions.
 # The automatic alias expansion is disabled until it works reliably.
 autodoc_type_aliases: Dict[str, str] = {

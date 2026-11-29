@@ -6,7 +6,8 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from sophios.cwl.artifacts import CompilationArtifact
-from sophios.wic_types import Tools, Yaml
+from sophios.lang.aliases import Yaml
+from sophios.wic_types import Tools
 
 from .hermetic import ORACLE, compile_hermetic, cwl_tree, subworkflow_step
 from .synthetic_tools import clt, registered

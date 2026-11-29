@@ -14,9 +14,10 @@ from sophios.frontdoor import bundle_from_disk
 from sophios.ir.refusals import NotLowered
 from sophios.ir.resolved import bind
 from sophios.lang.diagnostics import SophiosError
-from sophios.runtime.inputs import output_target_inputs
+from sophios.ir.inputs import output_target_inputs
 from sophios.nextflow.lower import NEXTFLOW
-from sophios.wic_types import StepId, Tool, Tools, Yaml
+from sophios.lang.aliases import Yaml
+from sophios.wic_types import StepId, Tool, Tools
 
 from .cases import DATA, diagnostic, match
 from .helpers import cwltool_outputs, example_workflow, examples, files_beside, observed, stated

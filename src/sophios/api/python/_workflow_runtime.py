@@ -33,7 +33,7 @@ from sophios.lang.types import SCATTER_METHODS
 from sophios.lang.diagnostics import report
 from sophios.lang import Step as LangStep
 from sophios.lang.error_codes import SophiosErrorCode
-from sophios.lowering import (
+from sophios.targets import (
     WorkflowSourceInput,
     bind_workflow_view,
     compile_settings,
@@ -41,14 +41,16 @@ from sophios.lowering import (
 )
 from sophios.runtime import backends, local, preflight, realtime, setup
 from sophios.runtime.realtime import declaration_document
-from sophios.runtime.inputs import output_target_inputs, runner_job_inputs
+from sophios.cwl.inputs import runner_job_inputs
+from sophios.ir.inputs import output_target_inputs
 from sophios.runtime.local import RunHandle
 # Re-exported by `workflow`, which reaches the run settings only through this adapter.
-from sophios.runtime.runners import (  # pylint: disable=unused-import  # workflow.py re-exports them
+from sophios.runners import (  # pylint: disable=unused-import  # workflow.py re-exports them
     Cwltool, Nextflow, RunConfig, Runner, RunSettings, SlurmSettings, Toil, read_config)
 from sophios.runtime.status import RunResult
 from sophios.settings import Inference
-from sophios.wic_types import DEFAULT_BASEPATH, GraphSettings, StepId, Tool, Tools, Yaml
+from sophios.lang.aliases import Yaml
+from sophios.wic_types import DEFAULT_BASEPATH, GraphSettings, StepId, Tool, Tools
 
 from ._errors import InvalidCLTError, InvalidStepError
 from ._compiled import CompiledNextflowWorkflow, CompiledWorkflow, _artifact_path
@@ -561,7 +563,7 @@ def _compiled_for_run(workflow: "Workflow", options: RunOptions, *, refuse_realt
 
 
 def _lowered_for_run(row: targets.Target[Any], workflow: "Workflow", result: CompilationResult,
-                     relative_to: str) -> tuple[setup.Lowered[Any], Yaml]:
+                     relative_to: str) -> tuple[targets.Lowered[Any], Yaml]:
     """`result` lowered by `row` for a runner, which does not run where the workflow's relative paths are read (from
     `relative_to`, or the working directory), and the values bound in the workflow as the author wrote their paths."""
     view = _view(workflow, result)
@@ -570,7 +572,7 @@ def _lowered_for_run(row: targets.Target[Any], workflow: "Workflow", result: Com
 
 # pylint: disable-next=too-many-arguments
 def _prepared(workflow: "Workflow", options: RunOptions, *,
-              lowered: setup.Lowered[Any], bound: Yaml, analyses: tuple[realtime.Analysis, ...],
+              lowered: targets.Lowered[Any], bound: Yaml, analyses: tuple[realtime.Analysis, ...],
               check: bool) -> backends.RunRequest:
     """Write what `options.run`'s runner reads and make the machine ready for it: the run's request.
 
@@ -585,7 +587,7 @@ def _prepared(workflow: "Workflow", options: RunOptions, *,
                               check=check)
     basepath = Path(options.basepath)
     env = dict(options.user_env_vars or {})
-    prepared = targets.backend(run.runner).prepare(lowered, basepath, settings)
+    prepared = backends.backend(run.runner).prepare(lowered, basepath, settings)
     beside = realtime.prepare(analyses, basepath, prepared.name, settings, env)
     return backends.RunRequest(workflow.process_name, basepath, beside.run, env=env, beside=beside.context)
 

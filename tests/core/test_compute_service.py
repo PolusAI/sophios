@@ -21,9 +21,9 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
-from sophios import compute
+from sophios import compute, settings
 from sophios.compute import RunConfig
-from sophios.runtime import runners
+from sophios import runners
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
 from sophios.api.python.workflow import Step, Workflow
 from sophios.runtime.status import RunState, RunStatus
@@ -269,14 +269,14 @@ def test_the_client_refuses_an_output_folder_and_relative_to_exactly_as_the_driv
 
 def test_the_client_refuses_a_time_of_0_exactly_as_the_driver_does(cluster: Cluster) -> None:
     """A time of 0, which Slurm reads as no limit, in each form the schema takes, and the nearest times above 0, sent
-    as the run's and as the steps' time: the client refuses each (`compute.slurm_problems`, which a Slurm site shares)
+    as the run's and as the steps' time: the client refuses each (`settings.slurm_problems`, which a Slurm site shares)
     exactly when the driver, sent it unchecked, refuses it as no time at all, so the client never refuses a time the
     service takes, nor sends one it refuses. Each request also names a missing input, so the driver refuses every one
     and starts no run."""
     client = compute._Client(cluster.url)  # pylint: disable=protected-access  # the request, sent unchecked
     for limit in ('0', '00', '0:0', '0:00', '00:00:00', '0-0', '0-00', '0-0:0', '0-0:0:0', '000-00:00:00',
                   '1', '01', '10', '0:1', '1:0', '0:0:1', '0-1', '1-0', '0-0:1', '0-0:0:1', '0-00:00:01'):
-        ours = compute.slurm_problems(compute.SlurmSettings(time=limit, steps_time=limit))
+        ours = settings.slurm_problems(compute.SlurmSettings(time=limit, steps_time=limit))
         request = compute.build_request(_workflow(cluster, location=str(cluster.shared / 'missing.txt')))
         request |= {'leader': {'time': limit}, 'steps': {'time': limit}}
         theirs = [error['message'] for error in client.call('POST', '/runs', body=request).json()['errors']]

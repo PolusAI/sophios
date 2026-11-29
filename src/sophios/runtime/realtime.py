@@ -28,7 +28,7 @@ from typing import Any, Final
 
 import yaml
 
-from .. import compiler, frontdoor, plugins
+from .. import compiler, frontdoor
 from ..cwl import emit, io
 from ..cwl.artifacts import CompilationArtifact
 from ..cwl.containers import cwl_containers
@@ -39,11 +39,12 @@ from ..lang.nodes import InlineLiteral, Value
 from ..lang.spans import SourceSpan
 from ..lang.values import FileValue, write_value
 from ..utils_yaml import Key
-from ..wic_types import Tools, Yaml
-from . import preflight, setup
+from ..lang.aliases import Yaml
+from ..wic_types import Tools
+from . import entrypoints, preflight, setup
 from .backends import container_flags
-from .inputs import output_target_inputs
-from .runners import Cwltool, RunSettings
+from ..ir.inputs import output_target_inputs
+from ..runners import Cwltool, RunSettings
 
 #: The directory, under the base path and under the cachedir, that holds each analysis's files.
 DIRECTORY: Final = 'realtime'
@@ -378,9 +379,10 @@ def _ready(analyses: tuple[Analysis, ...], basepath: Path, workflow_name: str,
                     pulling=settings.pull and not settings.check)
     if settings.check or not settings.run.runner.remove_entrypoints:
         return plans
-    plugins.remove_entrypoints(settings.run.runner.container_engine, tuple(analysis.artifact for analysis in analyses))
+    artifacts = tuple(analysis.artifact for analysis in analyses)
+    entrypoints.remove_entrypoints(settings.run.runner.container_engine, artifacts)
     # The images are built from the ones the pre-flight pulled, so the rewrite is written over the first write.
-    rewritten = tuple(replace(analysis, artifact=plugins.dockerPull_append_noentrypoint_artifact(analysis.artifact))
+    rewritten = tuple(replace(analysis, artifact=entrypoints.dockerPull_append_noentrypoint_artifact(analysis.artifact))
                       for analysis in analyses)
     return write_here(rewritten)
 

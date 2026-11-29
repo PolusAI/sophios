@@ -14,8 +14,8 @@ from ..ir.locations import absolute_paths
 from ..lang.values import read_value, write_value
 from ..lang.diagnostics import SophiosError
 from ..lang.error_codes import SophiosErrorCode
-from ..runtime.inputs import EmptyDirectory, directory_literal, runner_job_inputs
-from ..wic_types import Json, Yaml
+from .inputs import EmptyDirectory, directory_literal, runner_job_inputs
+from ..lang.aliases import Json, Yaml
 
 
 # snakeyaml (a cromwell dependency) refuses to parse yaml files with more than
@@ -95,7 +95,7 @@ def write_artifacts_to_disk(artifact: CompilationArtifact, path: Path, inputs_fi
     Only the root has a job: a runner reads no other. A relative `location` or `path` of a File or
     Directory in `inputs_file`, at any depth, is resolved against the inputs file's own directory
     (CWL v1.2 section 5.1.5: the base IRI of the document) and written absolute. Each of `output_targets`
-    (`runtime.inputs.output_target_inputs`) is a name for the run to create, so it is read as one first and
+    (`ir.inputs.output_target_inputs`) is a name for the run to create, so it is read as one first and
     written as the empty directory the runner creates, in the form `empty_directory` gives.
     """
     inputs = write_value(absolute_paths(read_value(runner_job_inputs(read_inputs_file(inputs_file), output_targets)),

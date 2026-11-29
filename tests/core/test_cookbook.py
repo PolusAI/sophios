@@ -19,8 +19,9 @@ from sophios.lang.diagnostics import Diagnostic, SophiosError, lines
 from sophios.ir.artifacts import CompilationResult
 from sophios.frontdoor import bundle_from_disk
 from sophios.cwl.post_compile import inline_artifact_runs
-from sophios.runtime.inputs import output_target_inputs, runner_job_inputs
-from sophios.wic_types import Json
+from sophios.cwl.inputs import runner_job_inputs
+from sophios.ir.inputs import output_target_inputs
+from sophios.lang.aliases import Json
 
 from .cases import DATA, diagnostic, match
 from .helpers import REPO_ROOT, import_python_file, shipped_tools

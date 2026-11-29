@@ -1,9 +1,12 @@
 """The CWL target's model of one emitted workflow or tool: the CWL it writes, the job inputs, and the artifacts of the
 workflows it calls."""
 from dataclasses import dataclass
+from typing import Any, TypeAlias
 
 from ..lang.spans import SourceSpan
-from ..wic_types import Cwl
+
+#: A CWL document or job, as a plain mapping.
+Cwl: TypeAlias = dict[str, Any]
 
 
 @dataclass(frozen=True, slots=True)

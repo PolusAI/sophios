@@ -32,7 +32,6 @@ that writes them in place returns them alone, and plain values, and names no out
 request's shape is `run-request.schema.json`, a copy of the service's own: Sophios checks every request against it
 before sending, and the service again on arrival.
 """
-import json
 import os
 import re
 import secrets
@@ -46,7 +45,6 @@ import time
 import weakref
 from collections.abc import Mapping
 from datetime import datetime, timezone
-from importlib import resources
 from typing import Any, ClassVar, Final
 from urllib.parse import quote, urlsplit
 
@@ -55,14 +53,15 @@ import urllib3
 from jsonschema import Draft202012Validator
 
 from . import targets
-from .lowering import CompilableWorkflow, ServicePipeline, service_document, service_pipeline
+from .targets import CompilableWorkflow, ServicePipeline, service_document, service_pipeline
 from .runtime import realtime
 from .runtime.backends import cwl_objects
-from .runtime.runners import (  # pylint: disable=unused-import  # SlurmSettings is re-exported
+from .runners import (  # pylint: disable=unused-import  # SlurmSettings is re-exported
     RunConfig, SlurmSettings, read_config)
 from .runtime.status import RunState, RunStatus, StepStatus
-from .settings import Inference
-from .wic_types import Json, TargetName, Tools
+from .settings import SCHEMA, Inference, request_field, schema_problem, slurm_jobs, slurm_problems
+from .lang.aliases import Json
+from .wic_types import TargetName, Tools
 
 #: The major version of the service's contract (its openapi.json's `info.version`) this Sophios speaks.
 CONTRACT: Final = 3
@@ -83,8 +82,6 @@ SOCKET: Final = '/run/slurm-driver/api.sock'
 #: The host every call names, in its URL and its Host header: the calls go over the socket alone.
 _HOST: Final = 'slurm-driver'
 
-#: The schema every request is checked against: the service's own, as Sophios was released with.
-SCHEMA: Final[Json] = json.loads(resources.files('sophios').joinpath('run-request.schema.json').read_text('utf-8'))
 _VALIDATOR: Final = Draft202012Validator(SCHEMA)
 
 #: What a run id may not hold, made "-": the service's id rule is letters, digits, ".", "_" and "-".
@@ -118,18 +115,6 @@ class ServiceUnavailable(ComputeError):
     stayed busy, failed, speaks another contract, or something else answered in its place."""
 
     code = 'cmp002'
-
-
-#: Where the request holds each field of `SlurmSettings`: the leader's job, or each step's.
-SLURM_FIELDS: Final = {'partition': ('leader', 'partition'), 'time': ('leader', 'time'),
-                       'memory': ('leader', 'memory'), 'steps_partition': ('steps', 'partition'),
-                       'steps_time': ('steps', 'time'), 'gpu_partition': ('steps', 'gpuPartition')}
-#: What the user wrote, by where the request holds it: `SLURM_FIELDS` read backwards, and the rest of a RunConfig.
-_WRITTEN: Final = {**{f'{job}.{key}': f'SlurmSettings({name}=...)' for name, (job, key) in SLURM_FIELDS.items()},
-                   'basepath': 'relative_to(...)', 'workflowOutDir': 'RunConfig(...)', 'logLevel': 'log_level(...)'}
-#: The schema's judge of the request's `leader` and `steps` alone, which hold the Slurm settings.
-_SLURM_VALIDATOR: Final = Draft202012Validator({'$defs': SCHEMA['$defs'], 'properties': {
-    job: SCHEMA['properties'][job] for job in ('leader', 'steps')}})
 
 
 def new_run_id(name: str, now: datetime | None = None) -> str:
@@ -195,7 +180,7 @@ def request_for(run_id: str, workflow: Json, inputs: Json, config: RunConfig | N
     read = read_config(config, local=False)
     given = {'workflowOutDir': read.out_dir, 'basepath': read.relative_to, 'logLevel': read.log_level}
     request: Json = {'id': run_id, **engine, 'workflow': workflow, 'inputs': inputs,
-                     **{field: value for field, value in given.items() if value is not None}, **_jobs(read.slurm)}
+                     **{field: value for field, value in given.items() if value is not None}, **slurm_jobs(read.slurm)}
     # The folder's and relative_to's problems are read_config's lines, which the schema would say again: with them,
     # the schema judges the rest, and `slurm_problems` the Slurm settings, its lines where the schema's own lines of
     # `leader` and `steps` are, else last; every problem is one line of one refusal.
@@ -205,33 +190,11 @@ def request_for(run_id: str, workflow: Json, inputs: Json, config: RunConfig | N
         if list(error.absolute_path)[:1] in (['leader'], ['steps']):
             problems, slurm = [*problems, *slurm], []
         else:
-            problems.append(_schema_problem(error))
+            problems.append(schema_problem(error))
     problems += slurm
     if problems:
         raise RequestRefused(*problems)
     return request
-
-
-def slurm_problems(settings: SlurmSettings) -> list[str]:
-    """The lines the compute client refuses `settings` with, each naming the field as the user wrote it: a value in a
-    form the vendored schema does not take, and a time of 0, which the service refuses as it takes the run, since
-    Slurm reads 0 as no limit. A Slurm site (`sophios.sites.Slurm`) refuses the same, in the same words."""
-    jobs = _jobs(settings)
-    errors = list(_SLURM_VALIDATOR.iter_errors(jobs))
-    refused = {tuple(error.absolute_path) for error in errors}
-    return [*map(_schema_problem, errors), *(
-        _refused(_WRITTEN[f'{job}.time'], limit, SCHEMA['$defs'][job.capitalize()]['properties']['time']['description'])
-        for job, fields in jobs.items() if isinstance(limit := fields.get('time'), str)
-        and (job, 'time') not in refused and set(limit) <= set('0:-'))]
-
-
-def _jobs(settings: SlurmSettings) -> Json:
-    """`settings` as the request holds them (`SLURM_FIELDS`), each job only when one of its fields is given."""
-    jobs: Json = {}
-    for name, (job, key) in SLURM_FIELDS.items():
-        if (value := getattr(settings, name)) is not None:
-            jobs.setdefault(job, {})[key] = value
-    return jobs
 
 
 def _params(pipeline: ServicePipeline) -> Json:
@@ -263,30 +226,6 @@ def _params(pipeline: ServicePipeline) -> Json:
     if in_place:
         raise RequestRefused(*in_place)
     return params
-
-
-def _schema_problem(error: Any) -> str:
-    """One line for a value the schema refuses: where it is, as the user wrote it, and what the field is, in the
-    schema's words."""
-    where = _named(''.join('/' + str(part).replace('~', '~0').replace('/', '~1') for part in error.absolute_path))
-    where = _WRITTEN.get(where, where)
-    what = error.schema.get('description') if isinstance(error.schema, dict) else None
-    if what and error.validator in ('type', 'enum', 'pattern'):
-        return _refused(where, error.instance, what)
-    return f'{where}: {error.message}'
-
-
-def _refused(where: str, value: Any, what: str) -> str:
-    """The line for `value` at `where`, which is not `what`, in the schema's words."""
-    return f'{where}: {value!r} is not {what}'
-
-
-def _named(pointer: str) -> str:
-    """Where `pointer` (RFC 6901, into a request) is, as the author wrote it: an input by its name, or a field."""
-    parts = [part.replace('~1', '/').replace('~0', '~') for part in pointer.split('/')[1:]]
-    if len(parts) > 1 and parts[0] == 'inputs':
-        return f'input {parts[1]}'
-    return '.'.join(parts) or 'the request'
 
 
 def _forward(url: str) -> tuple['subprocess.Popen[bytes]', str]:
@@ -475,7 +414,7 @@ class _Client:
         if response.status_code not in (400, 403, 404, 409):
             raise ServiceUnavailable(f'the compute service at {self.url} answered {response.status_code}: '
                                      f'{_said(response)}')
-        raise RequestRefused(*(f'{_named(problem["pointer"])}: {problem["message"]}' if problem.get('pointer')
+        raise RequestRefused(*(f'{request_field(problem["pointer"])}: {problem["message"]}' if problem.get('pointer')
                                else str(problem.get('message')) for problem in _problems(response)))
 
     def speaks(self) -> None:
@@ -738,6 +677,6 @@ def _said(response: requests.Response) -> str:
 
 def _line(warning: Any) -> str:
     if isinstance(warning, dict):
-        return f'{_named(warning["pointer"])}: {warning.get("message")}' if warning.get('pointer') \
+        return f'{request_field(warning["pointer"])}: {warning.get("message")}' if warning.get('pointer') \
             else str(warning.get('message'))
     return str(warning)

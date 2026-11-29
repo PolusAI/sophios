@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from sophios.runtime import local
-from sophios.runtime.runners import build
+from sophios.runners import build
 from sophios.api.python.workflow import Step, Workflow
 
 from .cases import DATA

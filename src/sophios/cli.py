@@ -7,8 +7,8 @@ from .compiler import CompileSettings
 from .ir.policy import RunPolicy
 from .lang.error_codes import SophiosErrorCode
 from .nextflow.render import NF_ENGINE_CONFIG
-from .runtime import runners
-from .runtime.runners import Cwltool, RunSettings, runners_of
+from . import runners
+from .runners import Cwltool, RunSettings, runners_of
 from .wic_types import DEFAULT_BASEPATH, TARGET_NAMES, GraphSettings
 
 

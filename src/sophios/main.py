@@ -23,10 +23,11 @@ from sophios.ir.refusals import NotLowered
 from . import cli, compiler, config, drawing, plugins, targets
 from .cwl import post_compile as pc
 from .runtime import backends, local, preflight, realtime, setup
-from .runtime.runners import RunSettings
+from .runners import RunSettings
 from . import frontdoor
 from .frontdoor import SourceBundle
-from .wic_types import Json, Tools
+from .lang.aliases import Json
+from .wic_types import Tools
 
 
 def _write_schema(path: Path) -> None:
@@ -366,7 +367,7 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
 
     if _is_local_run(args):
         settings_here = setup.Settings(run, root_dir, bound, check=args.check)
-        prepared = targets.backend(run.runner).prepare(lowered, basepath, settings_here)
+        prepared = backends.backend(run.runner).prepare(lowered, basepath, settings_here)
         beside = realtime.prepare(analyses, basepath, prepared.name, settings_here, {})
         draw_after_write()
         if args.check:

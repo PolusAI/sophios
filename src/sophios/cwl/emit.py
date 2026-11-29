@@ -7,7 +7,7 @@ here, once, and nothing else reads it. Opaque CWL is copied, never inspected.
 """
 from copy import deepcopy
 
-from .artifacts import CompilationArtifact, Inlining
+from .artifacts import CompilationArtifact, Cwl, Inlining
 from ..ir.names import NAMESPACE_SEPARATOR
 from ..ir.namespaces import EDAM_NAMESPACE
 from ..ir.policy import RunPolicy
@@ -21,7 +21,6 @@ from ..lang.subset import written_text
 from ..lang.tools import ToolNode
 from ..lang.types import PortDeclaration
 from ..lang.values import write_value
-from ..wic_types import Cwl
 from .lowering import process_of
 from .policy import effective_when, tolerant_tool
 from .spelling import written_type

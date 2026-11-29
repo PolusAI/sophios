@@ -7,7 +7,8 @@ import json
 from jsonschema import Draft202012Validator
 from sophios.utils_yaml import Key
 
-from sophios.wic_types import Json, Cwl
+from sophios.cwl.artifacts import Cwl
+from sophios.lang.aliases import Json
 from sophios.contrib.ict.ict_spec.model import ICT
 from sophios.contrib.ict.ict_spec.cast import cast_to_ict
 from sophios.contrib.wfb_util import PluginNodeConfig, get_node_config

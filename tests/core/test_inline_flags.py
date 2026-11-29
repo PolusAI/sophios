@@ -16,7 +16,7 @@ from sophios.cwl.artifacts import CompilationArtifact
 from sophios.frontdoor import bundle_from_disk
 from sophios.lang.diagnostics import SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
-from sophios.wic_types import Yaml
+from sophios.lang.aliases import Yaml
 
 from .cases import DATA, diagnostic, match
 from .helpers import stated
