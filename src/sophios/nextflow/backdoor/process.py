@@ -20,13 +20,15 @@ from ...lang.tools import (
 from ...lang.types import Array, Atom, Type, Union, without_null
 from . import groovy
 from .names import clashes, identifier
-from .pieces import Command, Gpus, Image, Output, Piece, Resources
+from .pieces import Command, Gpus, Image, Output, Piece, Resources, Taken
 
 #: What runs a process's containers.
 Engine = Literal['docker', 'singularity']
 
 _PATHS: Final = frozenset({Atom.FILE, Atom.DIRECTORY})
 _SHELL_NAME: Final = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+#: The input that holds a task's index among its step's tasks.
+INDEX: Final = 'sophios_index'
 _WORDS: Final = 'sophios_words'
 _COMMAND: Final = 'sophios_command'
 _ENTRYPOINT_FILE: Final = '.sophios_entrypoint'
@@ -247,7 +249,7 @@ def _inputs(lowering: _Body, entries: dict[str, _Entry]) -> tuple[str, ...]:
             declarations.append(f'val {name}')
         lowering.values[port.name] = name
         if _is_path(inner) and optional and port.name not in entries:
-            lowering.values[port.name] = f'sophiosOne({name}, {groovy.string(port.name)})'
+            lowering.values[port.name] = f'sophiosOne({name}, {groovy.string(f"input {port.name}")})'
         if contained and _of_directories(inner):
             lowering.values[port.name] = f'sophiosTarget({lowering.values[port.name]})'
     for port_name, entry in entries.items():
@@ -493,22 +495,20 @@ def _output(lowering: _Body, port: ToolOutput) -> Output:
         lowering.refuse(SophiosErrorCode.NF_FOREIGN_EXPRESSION, f'{where}: outputEval `{capture.unread_eval}`')
     glob = '"' + lowering.gstring(pattern, where) + '"'
     inner, optional = without_null(port.type)
-    named = groovy.string(port.name)
     if capture.output_eval is Collect.TEXT and inner is Atom.STRING and capture.load_contents:
         if optional:
-            return Output(port.name, f"path {glob}, arity: '0..*'", name,
-                          f'{{ files -> files ? sophiosContents(sophiosOne(files, {named})) : [] }}')
-        return Output(port.name, f"path {glob}, arity: '1'", name, '{ file -> sophiosContents(file) }')
+            return Output(port.name, f"{glob}, arity: '0..*'", name, Taken.TEXT_OR_NONE)
+        return Output(port.name, f"{glob}, arity: '1'", name, Taken.TEXT)
     if capture.output_eval is Collect.FIRST and _is_path(inner):
         if optional:
-            return Output(port.name, f"path {glob}, arity: '0..*'", name, '{ files -> files ? files[0] : [] }')
-        return Output(port.name, f"path {glob}, arity: '1..*'", name, '{ files -> files[0] }')
+            return Output(port.name, f"{glob}, arity: '0..*'", name, Taken.FIRST_OR_NONE)
+        return Output(port.name, f"{glob}, arity: '1..*'", name, Taken.FIRST)
     if capture.output_eval is None and _is_path(inner):
         if optional:
-            return Output(port.name, f"path {glob}, arity: '0..*'", name, f'{{ files -> sophiosOne(files, {named}) }}')
-        return Output(port.name, f"path {glob}, arity: '1'", name)
+            return Output(port.name, f"{glob}, arity: '0..*'", name, Taken.ONE)
+        return Output(port.name, f"{glob}, arity: '1'", name)
     if capture.output_eval is None and _is_paths(inner):
-        return Output(port.name, f"path {glob}, arity: '0..*'", name)
+        return Output(port.name, f"{glob}, arity: '0..*'", name)
     lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where}: a {inner!s} output is not what its glob collects')
     return Output(port.name, '', name)
 
@@ -523,12 +523,13 @@ def _folders(body: ToolBody, entries: dict[str, _Entry]) -> frozenset[str]:
 
 def render(name: str, lowered: Command, image: Image | None, resources: Resources | None, gpus: Gpus | None,
            engine: Engine) -> str:
-    """The process `name` of a tool step's pieces, for `engine` to run its container."""
+    """The process `name` of a tool step's pieces, for `engine` to run its container. Its first input is the index of
+    its task among the step's, and each output emits it beside what the task made, for a scatter to gather in
+    order."""
     sections = [[f'    {directive}' for directive in _directives(image, resources, gpus, engine)]]
-    if lowered.declarations:
-        sections.append(['    input:', *(f'    {declaration}' for declaration in lowered.declarations)])
+    sections.append(['    input:', f'    val {INDEX}', *(f'    {declaration}' for declaration in lowered.declarations)])
     if lowered.outputs:
-        emitted = [f'    {output.declaration}, emit: {output.emit}' for output in lowered.outputs]
+        emitted = [f'    tuple val({INDEX}), path({output.path}), emit: {output.emit}' for output in lowered.outputs]
         sections.append(['    output:', *emitted])
     script = list(lowered.setup)
     command_line = lowered.line

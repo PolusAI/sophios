@@ -82,15 +82,15 @@ def sophiosBasename(value) {
     return value.toString().tokenize('/')[-1]
 }
 
-def sophiosContents(path) {
+def sophiosContents(path, String output) {
     if( path.size() > 65536 )
-        error("Sophios: ${path.name} is ${path.size()} bytes; an output's text must be 65536 bytes or less")
+        error("Sophios: ${output}: ${path.name} is ${path.size()} bytes; an output's text must be 65536 bytes or less")
     return path.text
 }
 
-def sophiosOne(files, String output) {
+def sophiosOne(files, String what) {
     if( files.size() > 1 )
-        error("Sophios: output ${output} matched ${files.size()} files; it takes at most one")
+        error("Sophios: ${what} matched ${files.size()} files; it takes at most one")
     return files ? files[0] : []
 }
 
@@ -100,11 +100,105 @@ def sophiosNumber(value) {
     return value instanceof String ? new BigDecimal(value) : value
 }
 
-def sophiosObject(value) {
-    if( value instanceof Path )
-        return ['class': value.isDirectory() ? 'Directory' : 'File', 'path': value, 'basename': value.name]
-    if( value instanceof List )
-        return value.collect { item -> sophiosObject(item) }
-    return value
+def sophiosStop(String message) {
+    // An operator's failure is reported without its message: the log holds it.
+    log.error(message)
+    throw new IllegalStateException(message)
+}
+
+def sophiosFinite(double value, String where, String part, Map inputs) {
+    if( Double.isNaN(value) || Double.isInfinite(value) )
+        sophiosStop("Sophios: ${where}: ${part} is ${value} with inputs ${inputs}")
+    // + 0.0d makes -0.0 0.0: JavaScript never tells them apart, Groovy's == does.
+    return value + 0.0d
+}
+
+def sophiosRound(double value) {
+    double floor = Math.floor(value)
+    return value - floor >= 0.5d ? floor + 1.0d : floor
+}
+
+def sophiosStepInput(String name, List values, List arrays, merge, pick, boolean defaulted) {
+    def sources = defaulted ? values.subList(0, values.size() - 1) : values
+    def joined = sources
+    if( merge == 'merge_flattened' )
+        joined = [sources, arrays].transpose().collectMany { pair -> pair[1] ? pair[0] : [pair[0]] }
+    else if( merge == null && sources.size() == 1 )
+        joined = sources[0]
+    def value = joined
+    if( pick != null ) {
+        def present = joined.findAll { item -> item != [] }
+        if( pick == 'all_non_null' )
+            value = present
+        else if( pick == 'first_non_null' && present || pick == 'the_only_non_null' && present.size() == 1 )
+            value = present[0]
+        else
+            sophiosStop("Sophios: step input ${name}: ${pick} finds ${present.size()} values that are not null")
+    }
+    return defaulted && value == [] ? values[-1] : value
+}
+
+def sophiosCombinations(List lists, String method, String step) {
+    if( method != 'dotproduct' )
+        return lists.inject([[]]) { made, list -> made.collectMany { prefix -> list.collect { item -> prefix + [item] } } }
+    def sizes = lists.collect { list -> list.size() }
+    if( sizes.unique(false).size() > 1 )
+        sophiosStop("Sophios: step ${step}: the inputs of its dotproduct scatter have the lengths ${sizes}")
+    return (0..<sizes[0]).collect { index -> lists.collect { list -> list[index] } }
+}
+
+def sophiosJobs(List row, List scattered, String method, String step) {
+    if( !scattered )
+        return [[0] + row]
+    def combinations = sophiosCombinations(scattered.collect { position -> row[position] }, method, step)
+    return combinations.withIndex().collect { combination, index ->
+        def job = [index] + row
+        scattered.eachWithIndex { position, at -> job[position + 1] = combination[at] }
+        return job
+    }
+}
+
+def sophiosShape(List row, List scattered, String method) {
+    def sizes = scattered.collect { position -> row[position].size() }
+    if( !scattered || method == 'nested_crossproduct' )
+        return sizes
+    return [sizes.inject(1) { product, size -> product * size }]
+}
+
+def sophiosNest(List flat, List shape) {
+    if( shape.size() == 1 )
+        return flat
+    def inner = shape.drop(1).inject(1) { product, size -> product * size }
+    return (0..<shape[0]).collect { position ->
+        sophiosNest(flat.subList(position * inner, (position + 1) * inner), shape.drop(1))
+    }
+}
+
+def sophiosGathered(List rows, List shape) {
+    def values = rows.sort(false) { row -> row[0] }.collect { row -> row[1] }
+    return shape ? sophiosNest(values, shape) : values[0]
+}
+
+def sophiosRecorded(value, int depth, Path target) {
+    if( depth > 0 && value instanceof List )
+        return value.withIndex().collect { item, index -> sophiosRecorded(item, depth - 1, target.resolve("${index}")) }
+    if( value == [] )
+        return null
+    if( !(value instanceof Path) )
+        return value
+    def copy = target.resolve(value.name)
+    if( java.nio.file.Files.isDirectory(copy, java.nio.file.LinkOption.NOFOLLOW_LINKS) )
+        copy.deleteDir()
+    else
+        java.nio.file.Files.deleteIfExists(copy)
+    copy.parent.mkdirs()
+    value.copyTo(copy)
+    return ['class': value.isDirectory() ? 'Directory' : 'File', 'path': copy.toString(), 'basename': value.name]
+}
+
+def sophiosPublished(List values, List names, List depths) {
+    return (0..<names.size()).collect { index ->
+        [names[index], sophiosRecorded(values[index], depths[index], workflow.outputDir.resolve(names[index]))]
+    }
 }
 '''

@@ -3,8 +3,10 @@ why: The Nextflow target does not publish a workflow input as a workflow output.
 outputs:
   ratio_out: 1.5
   ratios_out: [0.25, 1.0e+15]
+  share_out: 0.5
+  shares_out: [0.5, 1.5]
 refused:
-  nextflow: [nf-s025, nf-s025]
+  nextflow: [nf-s048, nf-s015, nf-s048, nf-s015, nf-s048, nf-s048, nf-s025, nf-s025, nf-s025, nf-s025]
 # The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
 # step or from a workflow input, and its scatter and when; a literal an input is given is left out.
 compiled:

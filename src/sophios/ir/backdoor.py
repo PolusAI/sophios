@@ -56,8 +56,10 @@ class Refuse:
 class BackDoor(Generic[P]):
     """A target's answer for every construct of the view: the closed list, each field required."""
 
+    #: Each input and output of the root workflow.
     workflow_input: Lower[WorkflowInput, P] | Refuse
     workflow_output: Lower[WorkflowOutput, P] | Refuse
+    #: A step that calls a workflow, which holds that workflow's own inputs and outputs.
     call: Lower[ResolvedStep, P] | Refuse
     tool_step: Lower[ResolvedStep, P] | Refuse
     #: Each step input: its sources, `merge`, `pick` and `default`.
@@ -160,16 +162,20 @@ def _named(construct: str, name: str | None) -> str:
 
 
 def _workflow(workflow: ResolvedWorkflow, owner: str | None, backdoor: BackDoor[P], found: _Found[P]) -> None:
+    """Ask about `workflow`, the root when `owner` is None; a called workflow's own inputs and outputs are its call's,
+    which the `call` entry reads, and only their foreign items are asked about here, under `run` of the call."""
     place = 'workflow'
     if owner is not None:
         place = 'run'
     for given in workflow.inputs:
-        key = Key('workflow_input', owner, given.name)
-        _ask(backdoor.workflow_input, given, key, _named(key.construct, given.name), given.span, found)
+        if owner is None:
+            key = Key('workflow_input', owner, given.name)
+            _ask(backdoor.workflow_input, given, key, _named(key.construct, given.name), given.span, found)
         _foreign(_declared(f'{place}.inputs.{given.name}', given.declaration), owner, given.span, backdoor, found)
     for output in workflow.outputs:
-        key = Key('workflow_output', owner, output.name)
-        _ask(backdoor.workflow_output, output, key, _named(key.construct, output.name), output.span, found)
+        if owner is None:
+            key = Key('workflow_output', owner, output.name)
+            _ask(backdoor.workflow_output, output, key, _named(key.construct, output.name), output.span, found)
         _foreign(_declared(f'{place}.outputs.{output.name}', output.declaration), owner, output.span, backdoor, found)
     _foreign(_own(place, workflow.unread, workflow.needs), owner, workflow.span, backdoor, found)
     for step in workflow.steps:

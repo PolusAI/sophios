@@ -38,3 +38,7 @@ steps:
   run: mark
   in: {s: !ii it"s}
   when: $(inputs.s === 'it"s')
+- id: half_is_half            # runs: a float input equals its number, not its text
+  run: mark
+  in: {f: !ii 0.5}
+  when: $(inputs.f == 0.5)

@@ -18,6 +18,8 @@ from typing import Any, Final, TypeAlias
 from cwl_utils.errors import SubstitutionError
 from cwl_utils.expression import scanner
 
+from .types import read_type, written_type
+
 NUMBER = "number"
 BOOLEAN = "boolean"
 STRING = "string"
@@ -300,7 +302,8 @@ def check(node: Expr, input_types: Mapping[str, object]) -> str:
             if _optional_scalar(declared) is not None:
                 raise ValueError(f"optional inputs.{name} may only be compared with null")
             if not isinstance(declared, str) or declared not in _SCALAR_TYPES:
-                raise ValueError(f"inputs.{name} has type {declared!r}; only scalar inputs are admitted")
+                raise ValueError(f"inputs.{name} has type {_written(declared)}; only inputs of type "
+                                 "int, float, boolean or string are admitted")
             return _SCALAR_TYPES[declared]
         case Op(op="==" | "!=" | "===" | "!==" as op, args=args):
             left, right = (_equality_operand(child, input_types) for child in args)
@@ -321,6 +324,13 @@ def check(node: Expr, input_types: Mapping[str, object]) -> str:
             return result
         case Op(op=op):
             raise ValueError(f"unsupported construct {op!r}")
+
+
+def _written(declared: object) -> str:
+    """`declared`, a CWL type as written, named as an author writes it."""
+    if isinstance(declared, (str, list, dict)):
+        return written_type(read_type(declared))
+    return str(declared)
 
 
 def _optional_scalar(declared: object) -> str | None:

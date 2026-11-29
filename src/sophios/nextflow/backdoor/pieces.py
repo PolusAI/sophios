@@ -3,20 +3,29 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TypeAlias
 
-from ...ir.resolved import InputRef, OutputRef
 from ...lang.diagnostics import Diagnostic
 from ...lang.nodes import Value
 
 
+class Taken(StrEnum):
+    """How an output's value is taken of the files a task emits for it, where the files alone are not it: the one
+    file or none, the first, the first or none, the text of the one file, or of the one file or none."""
+
+    ONE = 'one'
+    FIRST = 'first'
+    FIRST_OR_NONE = 'first or none'
+    TEXT = 'text'
+    TEXT_OR_NONE = 'text or none'
+
+
 @dataclass(frozen=True, slots=True)
 class Output:
-    """A process output: its declaration without its emit, its emit, and the closure that makes what a task emits
-    into its value, `{ files -> ... }`, where the declaration alone does not."""
+    """A process output: the arguments of its `path(...)`, its emit, and how its value is taken of its files."""
 
     name: str
-    declaration: str
+    path: str
     emit: str
-    transform: str | None = None
+    taken: Taken | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,30 +84,21 @@ class Carried(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Param:
-    """A workflow input: its value as the parameters file holds it, None for none, and how a process takes it."""
+    """A workflow input, or a step input's default: its value as the parameters file holds it, None for none, and
+    how a process takes it."""
 
     value: Value
     carried: Carried
 
 
 @dataclass(frozen=True, slots=True)
-class Feed:
-    """What a step input takes: a workflow input, a step's output, or a value (its default) when it has no source."""
-
-    source: InputRef | OutputRef | None
-    value: Value = None
-
-
-@dataclass(frozen=True, slots=True)
 class Publish:
-    """A workflow output, what it publishes, and whether its value is a list, which may be empty: for any other
-    value, the empty list stands for none."""
+    """A workflow output: the list levels of its type, inside which `[]` is an empty list and not none."""
 
-    source: InputRef | OutputRef
-    listed: bool
+    depth: int
     #: Whether it publishes floats of the parameters file, which holds each as its text.
     floats: bool = False
 
 
 #: Every piece the table lowers into.
-Piece: TypeAlias = Command | Image | Resources | Gpus | Note | Param | Feed | Publish
+Piece: TypeAlias = Command | Image | Resources | Gpus | Note | Param | Publish

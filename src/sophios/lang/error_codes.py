@@ -518,10 +518,10 @@ class SophiosErrorCode(StrEnum):
         'Give the step an input to decide on, such as a step-only input from a workflow input.')
     NF_SKIPPED_OUTPUT = _explained(
         'nf-s013',
-        'The output of a conditional step read where the value a skipped step gives, `[]` in Nextflow, cannot '
-        'stand for `null`: an array output outside a scatter, or an array, File, Directory or required input that'
-        ' reads it.',
-        'Read it into an optional value input or a workflow output, or compile with `--target cwl`.')
+        'The output of a conditional step where the value a skipped step gives, `[]` in Nextflow, cannot stand for '
+        '`null`: an array output, or an array, File, Directory or required input that reads one.',
+        'Give the conditional step outputs that are not arrays and read them into optional value inputs, or '
+        'compile with `--target cwl`.')
     NF_INPUT_WITHOUT_VALUE = _explained(
         'nf-s014',
         "A required workflow input with no value: the pipeline's parameters are written when it compiles.",
@@ -553,8 +553,8 @@ class SophiosErrorCode(StrEnum):
         'Compute the value in a tool step, or compile with `--target cwl`.')
     NF_ABSENT_OPTIONAL = _explained(
         'nf-s020',
-        'An optional input with no value whose absence changes the command, or an absent optional File or '
-        'Directory workflow input.',
+        'An optional input with no value whose absence changes the command, or an absent optional File, '
+        'Directory or array workflow input.',
         'Give the input a value, or bind it so that its absence leaves the command as it is (docs/nextflow.md, '
         'Absent optional values).')
     NF_WORKFLOW_INPUT_BINDING = _explained(

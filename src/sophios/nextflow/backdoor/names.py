@@ -52,17 +52,17 @@ def clashes(names: Iterable[str]) -> list[tuple[str, ...]]:
     return [tuple(group) for group in taken.values() if len(group) > 1]
 
 
-def distinct(names: Iterable[str], reserved: frozenset[str] = RESERVED) -> dict[str, str]:
-    """Each of `names`, all different, its own identifier past `reserved`: the first to take an identifier keeps it,
-    and a later one takes the first of it suffixed `_2`, `_3`, ... that is free."""
+def distinct(names: Iterable[str], taken: Iterable[str] = (), reserved: frozenset[str] = RESERVED) -> dict[str, str]:
+    """Each of `names`, all different, its own identifier past `reserved`, none of `taken`: the first to take an
+    identifier keeps it, and a later one takes the first of it suffixed `_2`, `_3`, ... that is free."""
     given: dict[str, str] = {}
-    taken: set[str] = set()
+    used = set(taken)
     for name in names:
         word = identifier(name, reserved)
         count = 1
-        while word in taken:
+        while word in used:
             count += 1
             word = f'{identifier(name, reserved)}_{count}'
-        taken.add(word)
+        used.add(word)
         given[name] = word
     return given

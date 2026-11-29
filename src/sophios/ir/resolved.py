@@ -22,8 +22,8 @@ from ..lang.nodes import Value
 from ..lang.spans import SourceSpan
 from ..lang.subset import Expr, check, written_text
 from ..lang.types import (
-    Array, Atom, Merge, Pick, PortDeclaration, ScatterMethod, Type, Unknown, delivered, layered, nullable, spell,
-    without_null,
+    Array, Atom, Merge, Other, Pick, PortDeclaration, ScatterMethod, Type, Unknown, delivered, layered, nullable,
+    spell, without_null,
 )
 from ..lang.unread import UnreadField
 from .declarations import output_rank, required as needs_value, written_order
@@ -88,6 +88,8 @@ class WorkflowOutput:
     name: str
     declaration: PortDeclaration
     output_source: OutputSource
+    #: The type of what its source gives, as a step input's `source_types` are read; `Other()` for no source.
+    source_type: Type
     span: SourceSpan | None
 
     @property
@@ -152,6 +154,8 @@ class StepInput:
     value: StepValue
     #: The type of the value the step input delivers.
     type: Type
+    #: The type of each of its sources, in order: what `type` is delivered from.
+    source_types: tuple[Type, ...]
     span: SourceSpan | None
 
     @property
@@ -360,7 +364,7 @@ def _workflow(graph: WorkflowGraph, outer: '_Level', given: Mapping[str, Type] |
     ins = step_inputs(graph)
     steps = tuple(_step(step, graph.child(step.id), ins[step.id], level) for step in graph.steps)
     outputs = tuple(WorkflowOutput(names.port(port.name), port.declaration, _output_source(port, level.inputs, names),
-                                   port.span or graph.span)
+                                   _output_type(port, level), port.span or graph.span)
                     for port in graph.workflow_outputs)
     return ResolvedWorkflow(graph.name, inputs, outputs, steps, graph.namespaces, graph.passthrough, graph.needs,
                             graph.unread, level.policy, graph.inlineable, graph.span)
@@ -384,6 +388,18 @@ def _output_source(port: WorkflowPort, inputs: Collection[str], names: Names) ->
         case str() as text if text in inputs:
             return InputRef(text)
     return Verbatim(port.output_source)
+
+
+def _output_type(port: WorkflowPort, level: '_Level') -> Type:
+    """The type of what an output's source gives: a step output's or a workflow input's as a step input reads it."""
+    if not port.has_output_source:
+        return Other()
+    match port.output_source:
+        case StepOutputRef() as ref:
+            return _source_type(ref, level)
+        case str() as text if text in level.inputs:
+            return level.inputs[text]
+    return Other()
 
 
 @dataclass(frozen=True, slots=True)
@@ -464,8 +480,9 @@ def _step_input(name: PortName, value: EmittedValue, step: StepNode, called: Map
         case Expression(text=text):
             refs = ()
             form = Raw(text)
-    return StepInput(spelled_name, declared, form,
-                     _delivered_type([_source_type(ref, level) for ref in refs], record, declared), span)
+    source_types = tuple(_source_type(ref, level) for ref in refs)
+    return StepInput(spelled_name, declared, form, _delivered_type(source_types, record, declared),
+                     source_types, span)
 
 
 def _ref(ref: PortName | StepOutputRef, names: Names) -> Ref:
@@ -501,7 +518,7 @@ def _may_skip(producer: StepNode, port: PortName, level: _Level) -> bool:
     return any(level.everything[step].guard is not None for step in on_the_way)
 
 
-def _delivered_type(produced: list[Type], record: Record | None, declared: PortDeclaration | None) -> Type:
+def _delivered_type(produced: tuple[Type, ...], record: Record | None, declared: PortDeclaration | None) -> Type:
     """What a step input holds after its sources, its merge, its pick and its `default`: `Any` after a `valueFrom`;
     the declared type where no source says more; sources of different types merge as `Any`."""
     if record is not None and record.computed:
