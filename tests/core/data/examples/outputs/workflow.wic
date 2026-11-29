@@ -7,6 +7,17 @@ steps:
   in: {name: !ii report}
 - id: first_of_braces     # out{1,2}.txt: $(self[0]) of a glob that can match only one file
   in: {message: !ii one match only}
+# A value in a glob is matched as CWL matches it too.
+- id: named_by_braces     # a{b,c}.txt, the name given, not the decoy ab.txt
+  in: {name: !ii 'a{b,c}.txt'}
+
+# Several matches are each in byte order of their file URIs, as cwltool orders them, each byte a URI encodes as %XX,
+# and $(self[0]) is the first; a hidden file matches only a pattern that starts with a dot.
+- id: many_matches        # é.txt, 10.txt, 9.txt, C.txt, a b.txt, a*b.txt, a=1.txt, a.txt, a~b.txt, b.txt
+  in: {names: !ii [b.txt, C.txt, 10.txt, a.txt, 9.txt, a=1.txt, é.txt, a b.txt, a~b.txt, a*b.txt]}
+- id: hidden_and_shown    # .h* is .hidden.txt; * and ./shown.txt are shown.txt
+# The first match's text; loadContents false gives the File alone; a pattern collects folders.
+- id: collected           # first, o.txt twice, [d1, d2]
 
 # File? is null for no match and the file for one, whether the glob is a name or a pattern.
 - id: named_absent        # null

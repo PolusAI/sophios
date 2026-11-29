@@ -16,7 +16,6 @@ from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Outp
 from sophios.config import SHIPPED_RENAMINGS
 from sophios.api.python.workflow import (Inference, InvalidInferenceError, RunResult, RunState, SophiosError,
                                          SophiosErrorCode, Step, Workflow)
-from sophios.nextflow.model import NfProcessConnection
 from sophios.lang.aliases import Json
 
 from .budgets import budget
@@ -130,7 +129,7 @@ _RENAMINGS = (("data", "file"), ("data", "other"), ("summary", "file"))
 @budget(8)
 def test_each_door_connects_the_input_the_docs_say(consumer: str, enabled: bool, strict: bool,
                                                    renamings: list[tuple[str, str]], naming: bool) -> None:
-    """`compile()`, its Nextflow target, `run()` and the command line with the matching flags connect what
+    """`compile()`, `run()` and the command line with the matching flags connect what
     `_documented` says, a tie noted as `wic043`, or refused as it in every door when strict. The naming conventions
     are on unless switched off."""
     inference = (Inference(enabled=enabled, strict=strict, renamings=renamings) if naming
@@ -159,13 +158,6 @@ def test_each_door_connects_the_input_the_docs_say(consumer: str, enabled: bool,
     wired = [{consumer: f"emit/{feed}"} if feed else {}]
     assert _feeds(compiled.cwl_workflow) == _feeds(ran) == _feeds(from_cli) == wired
     assert ("wic043" in "".join(map(str, compiled.diagnostics))) == tie
-    if feed is None:  # an input left unconnected the Nextflow target refuses
-        with pytest.raises(ValueError, match=f"consume.{consumer} is not connected"):
-            _workflow(consumer).compile(target="nextflow", inference=inference)
-        return
-    lowered = _workflow(consumer).compile(target="nextflow", inference=inference).nextflow_workflow
-    assert [f"{edge.from_process}/{edge.from_port}" for edge in lowered.connections
-            if isinstance(edge, NfProcessConnection)] == [f"emit/{feed}"]
 
 
 _PAIR = st.tuples(st.text(), st.text()) | st.lists(st.text(), min_size=2, max_size=2)

@@ -1,0 +1,3 @@
+# The tool's optional output is the text of the first match of its glob, and nothing matches: the step fails.
+steps:
+- id: quiet

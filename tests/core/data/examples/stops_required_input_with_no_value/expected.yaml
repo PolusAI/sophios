@@ -1,0 +1,11 @@
+why: A skipped step gives none, and a step whose tool requires the value cannot be given one.
+fails:
+  cwl: {}
+  nextflow: {step: needs_text, log: has no value}
+# The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
+# step or from a workflow input, and its scatter and when; a literal an input is given is left out.
+compiled:
+  requirements: {exact: {InlineJavascriptRequirement: {}}}
+  steps:
+    maybe_text: {when: $(inputs.n > 0)}
+    needs_text: {in: {word: maybe_text/text}}

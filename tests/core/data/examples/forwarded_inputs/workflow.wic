@@ -1,0 +1,27 @@
+# A workflow output that is a workflow input: a File, a Directory and a list of files copied into the outputs, a
+# value as it is, and an optional input with no value null.
+inputs:
+  word: string
+  f: File
+  s: string
+  b: boolean
+  n: int
+  none: 'string?'
+  nofile: 'File?'
+  fs: 'File[]'
+  d: Directory
+  nodir: 'Directory?'
+outputs:
+  f_out: {type: File, outputSource: f}
+  s_out: {type: string, outputSource: s}
+  b_out: {type: boolean, outputSource: b}
+  n_out: {type: int, outputSource: n}
+  none_out: {type: 'string?', outputSource: none}
+  nofile_out: {type: 'File?', outputSource: nofile}
+  fs_out: {type: 'File[]', outputSource: fs}
+  d_out: {type: Directory, outputSource: d}
+  nodir_out: {type: 'Directory?', outputSource: nodir}
+steps:
+- id: say
+  in:
+    word: !cwl {source: word}

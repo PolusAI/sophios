@@ -162,8 +162,6 @@ def named(names: 'type[_Name]', written: 'Value') -> '_Name | Unknown | None':
 
 #: The names of the methods above, which a document spells them with.
 SCATTER_METHODS: Final = frozenset(method.value for method in ScatterMethod)
-LINK_MERGES: Final = frozenset(way.value for way in Merge)
-PICK_VALUES: Final = frozenset(way.value for way in Pick)
 #: The two picks that give one value where `all_non_null` gives a list.
 PICKS_ONE: Final = frozenset({Pick.FIRST.value, Pick.ONLY.value})
 
@@ -252,18 +250,6 @@ def optional(type_: Type) -> bool:
 def lists(type_: Type) -> bool:
     """Whether a value of `type_` is a list, `null` aside."""
     return isinstance(without_null(type_)[0], Array)
-
-
-def atoms(type_: Type) -> frozenset[Atom]:
-    """Every atom `type_` names, through the items of an array and the members of a union."""
-    match type_:
-        case Atom():
-            return frozenset({type_})
-        case Array(items=items) if items is not None:
-            return atoms(items)
-        case Union(members=members):
-            return frozenset().union(*map(atoms, members))
-    return frozenset()
 
 
 def typed(type_: Type) -> bool:

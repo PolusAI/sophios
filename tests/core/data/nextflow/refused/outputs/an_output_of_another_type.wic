@@ -1,0 +1,6 @@
+# A workflow output of type string whose source gives a File, which cwltool rejects too.
+outputs:
+  o: {type: string, outputSource: read_text/result}
+steps:
+- id: read_text
+  in: {text: !ii hi}

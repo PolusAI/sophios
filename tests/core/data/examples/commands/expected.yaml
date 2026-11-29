@@ -15,6 +15,14 @@ outputs:
   three_commands~errors: {class: File, basename: err.txt, contents: "third\n"}
   print_bindings~result: {class: File, basename: bindings.txt,
     contents: "hello  there\n-v\n--ratio\n0.5\n1.25\n--tag\na b\n--label=x\n2.5\n--again\n"}
+  value_from_bindings~result: {class: File, basename: value_from.txt,
+    contents: "first\nsecond\n--aliased\n--literal\ntrue\n--words\na\nb\n--none\nlit\n--empty\n>>\nmode-fast\n"}
+  unquoted_words~result: {class: File, basename: unquoted.txt, contents: "hi\nthere [] substituted\na\nb\n"}
+  prefix_words~result: {class: File, basename: prefixes.txt,
+    contents: "[][S][ ][T][A1][A2][ ][B1][ ][J][][O][-a][A1][A2][-n=][1][2][-w][A1][A2]"}
+  environment~result: {class: File, basename: environment.txt, contents: "greeting.txt|pre-5-post|slow|b=false\n"}
+  unknown_hint~result: {class: File, basename: hinted.txt, contents: "ran\n"}
+  cat_apart~result: {class: File, basename: apart.txt, contents: "first line\nfirst line\n"}
   produce~result: {class: File, basename: data.txt, contents: fanout}
   read_once~result: {class: File, basename: read.txt, contents: fanout}
   read_again~result: {class: File, basename: read.txt, contents: fanout}
@@ -35,6 +43,12 @@ compiled:
     shell_redirect: {}
     three_commands: {}
     print_bindings: {}
+    value_from_bindings: {}
+    unquoted_words: {}
+    prefix_words: {}
+    environment: {}
+    unknown_hint: {}
+    cat_apart: {}
     produce: {}
     read_once: {in: {source: produce/result}}
     read_again: {in: {source: produce/result}}

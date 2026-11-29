@@ -1,8 +1,6 @@
-why: The Nextflow target does not lower an input read on standard input.
+why: An input read on standard input is the file it names.
 outputs:
   read~out: {class: File, basename: out.txt, contents: "from the file\n"}
-refused:
-  nextflow: [nf-s048]
 # The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
 # step or from a workflow input, and its scatter and when; a literal an input is given is left out.
 compiled:

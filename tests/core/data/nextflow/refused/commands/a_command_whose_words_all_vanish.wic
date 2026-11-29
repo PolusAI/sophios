@@ -1,0 +1,4 @@
+# A containerized command whose arguments and bindings can each give no word.
+steps:
+- id: vanishing_words
+  in: {flag: !ii false, words: !ii [], x: !ii given}

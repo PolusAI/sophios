@@ -1,0 +1,7 @@
+# A workflow input whose default is not of its type, which cwltool rejects too.
+inputs:
+  word: {type: string, default: [not, one]}
+steps:
+- id: says_word
+  run: say
+  in: {word: word}

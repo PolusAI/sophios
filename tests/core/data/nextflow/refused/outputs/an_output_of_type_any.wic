@@ -1,0 +1,9 @@
+# A workflow output typed Any, which the pipeline would publish otherwise than cwltool: a File given it as the text
+# of its path, an empty list as none.
+inputs:
+  anything: {type: Any, default: hi}
+outputs:
+  o: {type: Any, outputSource: anything}
+steps:
+- id: read_text
+  in: {text: !ii hi}

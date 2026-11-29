@@ -26,10 +26,9 @@ from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Outp
 from sophios.api.python.workflow import Step, Workflow
 from sophios.lang import cwl_tool
 from sophios.lang.cwl import load_process
-from sophios.lang.diagnostics import SophiosError
+from sophios.lang.diagnostics import Locator, SophiosError
 from sophios.lang.error_codes import SophiosErrorCode as Code
 from sophios.lang.needs import Inherited
-from sophios.nextflow.expr import GROOVY_LITERAL, groovy_unescape
 from sophios import runners
 from sophios.runtime.backends import RunRequest
 from sophios.runners import Cwltool, Nextflow, Runner, RunSettings, SlurmSettings, Toil
@@ -39,6 +38,7 @@ from sophios.sites._states import ENDED_GRACE, Decision, Folder, Job, decide, re
 
 from . import fake_slurm
 from .budgets import budget
+from .helpers import adapter_step
 
 #: Spaces, both quotes, a command substitution and a newline: a name a shell reads as many words, or runs.
 _HOSTILE = 'a b\'c"d$(touch PWNED)e\nf'
@@ -313,6 +313,18 @@ def test_no_setting_is_taken_that_a_site_cannot_read(kind: type[sites.Machine | 
 
 
 @pytest.mark.fast
+def test_each_step_in_a_container_is_refused_by_name_where_nextflow_runs_no_container(tmp_path: Path) -> None:
+    """On a site whose engine Nextflow's pipeline does not run its containers with, `wic065` is at each step that
+    runs in one."""
+    workflow = Workflow([adapter_step('touch', name, filename=f'{name}.txt') for name in ('first', 'second')], 'two')
+    with _local(tmp_path):
+        machine = sites.Machine('ssh://h', runs=str(tmp_path), bin=str(tmp_path), container_engine='podman')
+        found = machine.check(workflow, target='nextflow')
+    assert [diagnostic.locator for diagnostic in found if diagnostic.code is Code.SITE_NEXTFLOW_CONTAINER] == [
+        Locator(step='first'), Locator(step='second')]
+
+
+@pytest.mark.fast
 @pytest.mark.parametrize(('runner', 'engine', 'passed', 'read'), [
     (Toil(), 'docker', (), {'max_parallel': ('64', "Sophios's default"), 'clean': ('always', "Sophios's default")}),
     (Toil('--logLevel', 'DEBUG', '--maxJobs=8', '--clean', 'never', '--maxJobs', '9', '--targetTime', '1'), 'docker',
@@ -429,10 +441,25 @@ def test_each_value_of_nextflows_block_on_slurm_is_one_groovy_string(partition: 
             **({'gpu_partition': gpu} if gpu is not None else {})}
     process = _runners.nextflow_on_slurm(f'/r/{run_id}', read)['process']
     options = f'--comment=sophios:{run_id} --account={account}'
-    assert {name: [groovy_unescape(found[1:-1]) for found in GROOVY_LITERAL.findall(value)]
-            for name, value in process.items()} == {
+    assert {name: _groovy_strings(value) for name, value in process.items()} == {
         'executor': ['slurm'], 'queue': [partition] if gpu is None else [gpu, partition], 'time': ['60s'],
         'memory': ['4 GB'], 'clusterOptions': [options] if gpu is None else [options, ' --gres=gpu:', '']}
+
+
+#: A single-quoted Groovy string, its text inside; and one escape in it, `\uXXXX` or a backslash and a character.
+_GROOVY_STRING = re.compile(r"'((?:[^'\\]|\\.)*)'")
+_GROOVY_ESCAPE = re.compile(r'\\(u[0-9a-fA-F]{4}|.)', re.DOTALL)
+
+
+def _unescaped(escape: re.Match[str]) -> str:
+    if len(escape[1]) == 5:
+        return chr(int(escape[1][1:], 16))
+    return escape[1]
+
+
+def _groovy_strings(text: str) -> list[str]:
+    """The value Groovy reads from each single-quoted string in `text`."""
+    return [_GROOVY_ESCAPE.sub(_unescaped, found) for found in _GROOVY_STRING.findall(text)]
 
 
 #: A partition a setting names, which `sinfo` lists or not; a time a setting or your `SBATCH_TIMELIMIT` gives.

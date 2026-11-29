@@ -1,0 +1,8 @@
+# An optional input its call does not bind, relayed as an output and read by a step: none, null, count 0.
+inputs:
+  src: {type: 'File?'}
+outputs:
+  relay: {type: 'File?', outputSource: src}
+steps:
+- id: cat_maybe
+  in: {f: src}

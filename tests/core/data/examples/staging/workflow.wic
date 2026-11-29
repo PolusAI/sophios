@@ -19,6 +19,10 @@ steps:
   in: {source: !* captured}
 - id: capture_renamed_entry     # a pattern captures the entry under its entryname: renamed.txt
   in: {source: !* written}
+- id: stage_as_backup           # an entryname of the input's own basename and more: [lines.txt.bak]
+  in: {source: !* written}
+- id: read_entry_streams        # stdin is the entry's path, and stderr is named after it: lines.txt.log
+  in: {source: !* written}
 
 - id: plugin                    # a writable Directory entry is the tool's own copy, captured by its basename
   in: {outDir: !ii plugin_out}

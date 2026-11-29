@@ -40,6 +40,25 @@ steps:
 - id: print_bindings
   in: {verbose: !ii true, quiet: !ii false, ratios: !ii [0.5, 1.25], tag: !ii a b, label: !ii x, scale: !ii 2.5,
        silent: !ii unread}
+# A valueFrom gives a flag another input's value or a literal, nothing for an input with none, and a list its prefix
+# even when it is empty; an empty prefix adds no word for a flag; shellQuote is read under ShellCommandRequirement only;
+# an enum is its symbol inside text.
+- id: value_from_bindings
+  in: {other: !ii true, aliased: !ii false, literal: !ii false, quiet: !ii true, words: !ii [a, b], none: !ii [],
+       empty: !ii [], mode: !ii fast}
+- id: unquoted_words      # the message's ; and the prefix's run as shell syntax, $UNSET expands to nothing
+  in: {message: !ii 'hi; echo there', more: !ii 'a; echo b'}
+# An empty prefix is an empty word before a value and none before a list, a blank one a word; separate: false joins a
+# prefix to a value, not to a list.
+- id: prefix_words
+  in: {s: !ii S, t: !ii T, a: !ii [A1, A2], b: !ii [B1], f: !ii true, j: !ii J, o: !ii O, sa: !ii [A1, A2], n: !ii [1, 2]}
+# A variable takes a File's basename, a number, an enum and a boolean as CWL writes them inside text.
+- id: environment
+  in: {f: !ii greeting.txt, n: !ii 5, e: !ii slow, b: !ii false}
+# A hint of a class nothing reads is ignored, and a fraction of a core is asked for.
+- id: unknown_hint
+- id: cat_apart           # an input named like the folder of another's first item is staged apart from it
+  in: {source: !ii [{class: File, path: greeting.txt}], source_1: !ii {class: File, path: greeting.txt}}
 
 # One output read by two steps, from a tool that asks for 2 cores and 64 MiB.
 - id: produce

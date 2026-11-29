@@ -23,13 +23,21 @@ outputs:
   called~make~made: null
   called~each~made: null
   join_called~joined: null
-refused:
-  nextflow: [nf-s001]
+  pick_first~read: {class: File, basename: read.txt, contents: "kept\n"}
+  pick_only~read: {class: File, basename: read.txt, contents: "kept\n"}
+  pick_all~joined: {class: File, basename: joined.txt, contents: "kept\n"}
+  gated~made: null
+  read_gated~read: null
+  pick_after_gate~read: {class: File, basename: read.txt, contents: "kept\n"}
+  after_lost~made: null
+  split_each~parts: [[{class: File, basename: part_1.txt, contents: "kept\n"}], null, null]
+  join_each~joined: [{class: File, basename: joined.txt, contents: "kept\n"}, null, null]
 # The CWL workflow.wic compiles to under its policy: its requirements, and of each step, in order, what it reads
 # from another step or from a workflow input, and its scatter and when; a literal an input is given is left out.
 compiled:
   requirements:
-    exact: {InlineJavascriptRequirement: {}, ScatterFeatureRequirement: {}, SubworkflowFeatureRequirement: {}}
+    exact: {InlineJavascriptRequirement: {}, MultipleInputFeatureRequirement: {}, ScatterFeatureRequirement: {},
+      SubworkflowFeatureRequirement: {}}
   steps:
     each: {scatter: [word], scatterMethod: dotproduct, when: '$(inputs["word"] != null)'}
     read_each: {in: {file: each/made}, scatter: [file], scatterMethod: dotproduct, when: '$(inputs["file"] != null)'}
@@ -46,3 +54,24 @@ compiled:
       in: {file: one/made}
       when: '$(inputs["file"] != null && inputs["make~word"] != null && inputs["each~word"] != null)'
     join_called: {in: {files: called/made}, when: '$(inputs["files"] != null)'}
+    pick_first:
+      in: {file: {source: [one/made, kept/made], pickValue: first_non_null}}
+      when: '$(inputs["file"] != null)'
+    pick_only:
+      in: {file: {source: [one/made, kept/made], pickValue: the_only_non_null}}
+      when: '$(inputs["file"] != null)'
+    pick_all:
+      in: {files: {source: [one/made, kept/made], pickValue: all_non_null}}
+      when: '$(inputs["files"] != null)'
+    gated: {in: {go: gate}, when: '$(inputs["word"] != null && inputs["go"] != null && (inputs.go))'}
+    read_gated: {in: {file: gated/made}, when: '$(inputs["file"] != null)'}
+    pick_after_gate:
+      in: {file: {source: [gated/made, kept/made], pickValue: first_non_null}}
+      when: '$(inputs["file"] != null)'
+    after_lost: {in: {after: one/made}, when: '$(inputs["word"] != null && inputs["after"] != null)'}
+    split_each: {in: {file: each/made}, scatter: [file], scatterMethod: dotproduct, when: '$(inputs["file"] != null)'}
+    join_each:
+      in: {files: split_each/parts}
+      scatter: [files]
+      scatterMethod: dotproduct
+      when: '$(inputs["files"] != null)'

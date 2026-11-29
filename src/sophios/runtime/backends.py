@@ -28,14 +28,12 @@ from . import preflight, setup
 from ..cwl.artifacts import CompilationArtifact
 from ..cwl.containers import cwl_containers
 from ..lang.diagnostics import Diagnostic, SophiosError
-from ..lang.tools import ContainerImage
+from ..ir.backdoor import AppliedView
 from ..lang.values import FileKind, FileValue, Location
-from ..nextflow import render as io_nf
-from ..nextflow.lower import nextflow_names
-from ..nextflow.model import ExecutableNextflowWorkflow
-from ..nextflow.reader import read_nextflow
+from ..nextflow.backdoor.pieces import Piece
 from ..runners import Cwltool, Nextflow, Runner, RunSettings, Toil
-from ..targets import Lowered
+from ..targets import (NEXTFLOW_CONFIG, NEXTFLOW_MAIN, NEXTFLOW_OUTPUT_MARKER, NEXTFLOW_PARAMS, Lowered,
+                       nextflow_pipeline, write_pipeline)
 from ..cwl.inputs import directory_literal
 from ..ir.inputs import output_target_inputs
 from ..utils import strip_terminal_codes
@@ -136,8 +134,8 @@ class Backend(Protocol):
         `run.inputs_file` holds values that win over the workflow's.
         What the runner's machine must still do before the run starts is in what it returns."""
 
-    def needs(self, documents: Sequence[Path], jobs: Sequence[preflight.Job]) -> preflight.Needs:
-        """What running `documents` with `jobs` asks of its machine: the paths the jobs name and the images."""
+    def needs(self, written: setup.Prepared, jobs: Sequence[preflight.Job]) -> preflight.Needs:
+        """What running what `write` wrote with `jobs` asks of its machine: the paths the jobs name and the images."""
 
     def prepare(self, lowered: Lowered[Any], basepath: Path, settings: setup.Settings) -> setup.Prepared:
         """`write` under `basepath`, then make this machine ready to run it."""
@@ -210,9 +208,9 @@ class _Cwl:
                            output_targets=output_target_inputs(lowered.view),
                            empty_directory=self.empty_directory)
 
-    def needs(self, documents: Sequence[Path], jobs: Sequence[preflight.Job]) -> preflight.Needs:
+    def needs(self, written: setup.Prepared, jobs: Sequence[preflight.Job]) -> preflight.Needs:
         """Every DockerRequirement of the documents, as cwl-docker-extract reads them."""
-        return preflight.Needs(tuple(documents), cwl_containers(documents), tuple(jobs))
+        return preflight.Needs(written.documents, cwl_containers(written.documents), tuple(jobs))
 
     def prepare(self, lowered: Lowered[CompilationArtifact], basepath: Path,
                 settings: setup.Settings) -> setup.Prepared:
@@ -303,7 +301,7 @@ def _last_json_object(text: str) -> Json | None:
 
 
 def nextflow_directory(basepath: Path, workflow_name: str) -> Path:
-    """Where `NextflowBackend` writes and runs `workflow_name`'s pipeline: the four artifacts, `nextflow_names.json`
+    """Where `NextflowBackend` writes and runs `workflow_name`'s pipeline: its three files, `nextflow_names.json`
     with the Sophios name of each process and workflow output by its Nextflow name, the work directory `work`, and
     Nextflow's own log and cache; the outputs are published into the run's outputs folder.
 
@@ -343,12 +341,12 @@ def nextflow_failed_steps(lines: Iterable[str]) -> dict[str, int | None]:
 
 
 def recorded_outputs(stdout: str) -> Iterator[tuple[str, Json]]:
-    """Each workflow output the pipeline printed, by its Nextflow name, as `nextflow.render` renders the record.
+    """Each workflow output the pipeline printed, by its Nextflow name, as the pipeline records it.
 
     A record may follow other text on its line: the launcher's download notice has no newline.
     """
     for line in stdout.splitlines():
-        _, found, record = line.partition(f'{io_nf.NF_OUTPUT_MARKER} ')
+        _, found, record = line.partition(f'{NEXTFLOW_OUTPUT_MARKER} ')
         if found:
             name, value = json.loads(record)
             yield name, value
@@ -372,13 +370,9 @@ class NextflowBackend:
 
     writes_summary: Final = False
 
-    def needs(self, documents: Sequence[Path], jobs: Sequence[preflight.Job]) -> preflight.Needs:
-        """The image of each process that has one, read from the pipeline `write` wrote into the directory of
-        `documents`, as the import reads it."""
-        workflow, _ = read_nextflow(documents[0].parent)
-        containers = tuple(ContainerImage(pull=process.container)
-                           for process in workflow.processes if process.container is not None)
-        return preflight.Needs(tuple(documents), containers, tuple(jobs))
+    def needs(self, written: setup.Prepared, jobs: Sequence[preflight.Job]) -> preflight.Needs:
+        """The image of each process that has one, as the pipeline `write` wrote names it."""
+        return preflight.Needs(written.documents, written.containers, tuple(jobs))
 
     def check(self, needs: preflight.Needs, settings: RunSettings) -> None:
         """The paths the jobs name, the outputs folder, `nextflow`, starting with a Java it can run, and the container
@@ -390,9 +384,9 @@ class NextflowBackend:
         if problems:
             raise SophiosError(problems)
 
-    def write(self, lowered: Lowered[ExecutableNextflowWorkflow], basepath: Path, *,
+    def write(self, lowered: Lowered[AppliedView[Piece]], basepath: Path, *,
               run: RunSettings) -> setup.Prepared:
-        """The four artifacts, the pipeline written for `run`'s container engine, and `nextflow_names.json` in the
+        """The pipeline, written for `run`'s container engine, and `nextflow_names.json` in the
         workflow's `nextflow_directory`; the folders are each output-target Directory input, which the pipeline
         stages, so it must exist, where a CWL runner makes it.
 
@@ -402,20 +396,20 @@ class NextflowBackend:
         Raises:
             ValueError: An engine other than Docker or Singularity.
         """
-        view, workflow = lowered.view, lowered.model
+        view = lowered.view
+        pipeline = nextflow_pipeline(lowered, run.runner.container_engine)
         directory = nextflow_directory(basepath, view.name)
-        io_nf.remove_nextflow_artifacts(directory)
-        documents = io_nf.write_nextflow_artifacts(workflow, directory, run.runner.container_engine)
-        (directory / _NEXTFLOW_NAMES).write_text(json.dumps(nextflow_names(view), indent=2) + '\n',
-                                                 encoding='utf-8')
+        documents = write_pipeline(pipeline, directory)
+        names = {'processes': dict(pipeline.process_to_step), 'outputs': dict(pipeline.output_names)}
+        (directory / _NEXTFLOW_NAMES).write_text(json.dumps(names, indent=2) + '\n', encoding='utf-8')
         folders = []
         for name in sorted(output_target_inputs(view)):
             match view.values.get(name):
                 case FileValue(kind=FileKind.DIRECTORY, location=Location(text=path, uri=False)):
                     folders.append(path)
-        return setup.Prepared(view.name, documents, tuple(folders))
+        return setup.Prepared(view.name, documents, tuple(folders), pipeline.containers)
 
-    def prepare(self, lowered: Lowered[ExecutableNextflowWorkflow], basepath: Path,
+    def prepare(self, lowered: Lowered[AppliedView[Piece]], basepath: Path,
                 settings: setup.Settings) -> setup.Prepared:
         """`write`, the check, and each of its folders that names nothing yet made.
 
@@ -430,7 +424,7 @@ class NextflowBackend:
         with tempfile.TemporaryDirectory(prefix='sophios-check-') as scratch:
             return self._prepare(lowered, Path(scratch), settings)
 
-    def _prepare(self, lowered: Lowered[ExecutableNextflowWorkflow], basepath: Path,
+    def _prepare(self, lowered: Lowered[AppliedView[Piece]], basepath: Path,
                  settings: setup.Settings) -> setup.Prepared:
         """`prepare`, writing under `basepath`."""
         written = self.write(lowered, basepath, run=settings.run)
@@ -438,7 +432,7 @@ class NextflowBackend:
         # A folder need not exist yet: it is made below.
         job = preflight.Job({name: value for name, value in settings.bound.items() if name not in targets},
                             settings.root_dir, 'the workflow')
-        self.check(self.needs(written.documents, (job,)), settings.run)
+        self.check(self.needs(written, (job,)), settings.run)
         if not settings.check:
             for folder in written.folders:
                 if not Path(folder).exists():
@@ -454,8 +448,8 @@ class NextflowBackend:
         """
         directory = nextflow_directory(request.basepath, request.workflow_name)
         runner, outdir = request.run.runner, request.run.outdir
-        argv = [runner.program, '-C', str(directory / io_nf.NEXTFLOW_CONFIG), 'run',
-                str(directory / io_nf.NEXTFLOW_SCRIPT), '-params-file', str(directory / io_nf.NEXTFLOW_PARAMS),
+        argv = [runner.program, '-C', str(directory / NEXTFLOW_CONFIG), 'run',
+                str(directory / NEXTFLOW_MAIN), '-params-file', str(directory / NEXTFLOW_PARAMS),
                 '-work-dir', str(directory / 'work'), '-output-dir', outdir, '-ansi-log', 'false', *runner.flags]
         return Launch(tuple(argv), {**request.env, 'NXF_SYNTAX_PARSER': 'v2'}, directory, outdir)
 

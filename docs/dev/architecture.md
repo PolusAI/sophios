@@ -270,8 +270,8 @@ for a `StepInput` default against the working directory.
   slurm driver. It compiles through `targets`' `service_document`,
   which is `compile()` without the local run's Directory literals for output
   folders, or, for a Nextflow submission, its `service_pipeline`, the
-  pipeline written for Singularity without the record of its outputs
-  (`render_nextflow(model, engine='singularity', record=False)`), reads the
+  back door's single-file pipeline, written for Singularity, each output
+  published by its `output {}` block (`nextflow.backdoor.service`), reads the
   `RunConfig` with `read_config` and maps it onto the request (`SLURM_FIELDS`
   for its `SlurmSettings`), checks the request against its copy of the
   service's `run-request.schema.json`, its `SlurmSettings` through

@@ -1,0 +1,7 @@
+# A step input's default File written by its path, which cwltool reads in a job but not in a workflow.
+inputs:
+  maybe_file: File?
+steps:
+- id: shows_file
+  run: show
+  in: {file: !cwl {source: maybe_file, default: {class: File, path: show.cwl}}}

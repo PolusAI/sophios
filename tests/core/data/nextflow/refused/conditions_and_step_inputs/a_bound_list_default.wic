@@ -1,0 +1,7 @@
+# A tool input with a list default that a step binds: the pipeline would take its default for an empty list.
+inputs:
+  xs: {type: 'string[]', default: []}
+steps:
+- id: says_all
+  run: say_all_default
+  in: {words: xs}

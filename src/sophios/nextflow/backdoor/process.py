@@ -5,6 +5,7 @@ The command line is built as CWL builds it: the base command, then each argument
 position, an argument before an input at one position, inputs by name; a value is its words, each one shell word
 unless `shellQuote: false` under `ShellCommandRequirement` leaves it as written.
 """
+import posixpath
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
@@ -17,7 +18,7 @@ from ...lang.tools import (
     Arg, Collect, Computed, Dirent, Generated, NeedKind, Part, Placement, Reference, Staged, Staging, Stream, Text,
     ToolBody, ToolInput, ToolOutput, Variables, Word,
 )
-from ...lang.types import Array, Atom, Type, Union, without_null
+from ...lang.types import Array, Atom, Enum, Record, Type, Union, without_null, written_type
 from . import groovy
 from .names import clashes, identifier
 from .pieces import Command, Gpus, Image, Output, Piece, Resources, Taken
@@ -26,12 +27,19 @@ from .pieces import Command, Gpus, Image, Output, Piece, Resources, Taken
 Engine = Literal['docker', 'singularity']
 
 _PATHS: Final = frozenset({Atom.FILE, Atom.DIRECTORY})
+#: What a value of an input is, inside text, as CWL writes it there too.
+_IN_TEXT: Final = frozenset({Atom.STRING, Atom.BOOLEAN, Atom.INT, Atom.LONG, Atom.FLOAT, Atom.DOUBLE})
+#: What a bound value or each item of a bound list is, as one command-line word.
+_WORD: Final = frozenset({Atom.STRING, Atom.INT, Atom.LONG, Atom.FLOAT, Atom.DOUBLE, Atom.FILE, Atom.DIRECTORY})
+#: What the names of the pipeline's own files in a task directory start with: each input's stage folder and the
+#: entrypoint file.
+_OWN_PREFIX: Final = '.sophios'
 _SHELL_NAME: Final = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 #: The input that holds a task's index among its step's tasks.
 INDEX: Final = 'sophios_index'
 _WORDS: Final = 'sophios_words'
 _COMMAND: Final = 'sophios_command'
-_ENTRYPOINT_FILE: Final = '.sophios_entrypoint'
+_ENTRYPOINT_FILE: Final = '.sophios-entrypoint'
 #: The task reads its image's ENTRYPOINT words, which `beforeScript` wrote NUL-separated, and runs the command
 #: after them, as CWL gives the command to the container as its arguments.
 _ENTRYPOINT_READ: Final = (f"sophios_entrypoint=(); while IFS= read -r -d '' word; do "
@@ -59,12 +67,26 @@ class _Body:
     body: ToolBody
     values: dict[str, str] = field(default_factory=dict)
     refused: list[Diagnostic] = field(default_factory=list)
+    #: The inputs staged under a name of their own, which no text may read: cwltool reads the input's own name in
+    #: the listing, which it evaluates before it stages, and the staged one elsewhere.
+    renamed: dict[str, Text] = field(default_factory=dict)
 
     def refuse(self, code: SophiosErrorCode, message: str) -> None:
-        self.refused.append(Diagnostic(Severity.ERROR, code, message, fix=code.explanation.fix))
+        """Refuse what `message` names, once however often it is met."""
+        diagnostic = Diagnostic(Severity.ERROR, code, message, fix=code.explanation.fix)
+        if diagnostic not in self.refused:
+            self.refused.append(diagnostic)
 
     def port(self, name: str) -> ToolInput | None:
         return next((each for each in self.body.inputs if each.name == name), None)
+
+    def value(self, name: str, where: str) -> str:
+        """The Groovy value of input `name`; one staged under a name of its own is refused."""
+        if name in self.renamed:
+            self.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                        f'{where} reads input {name}, which is staged as {_spelled(self.renamed[name])}: name the entry '
+                        'by its entryname')
+        return self.values[name]
 
     def text(self, text: Text, where: str) -> str:
         """`text` as a Groovy string expression; an expression or a name no input has is refused."""
@@ -81,8 +103,9 @@ class _Body:
         return '(' + ' + '.join(parts) + ')' if parts else "''"
 
     def gstring(self, text: Text, where: str) -> str:
-        """`text` as the inside of a GString, its literal parts glob-escaped for a brace, which a CWL glob does not
-        expand."""
+        """`text` as the inside of a GString, a glob that matches what CWL's matches: each part, a value at run time
+        among them, with a backslash and a brace escaped, which a CWL glob takes as they are, and `**` as one `*`,
+        which a CWL glob does not take across folders."""
         if isinstance(text, Computed):
             self.refuse(SophiosErrorCode.NF_FOREIGN_EXPRESSION, f'{where}: `{text.text}` is an expression')
             return ''
@@ -90,9 +113,9 @@ class _Body:
         parts: list[str] = []
         for part in text.parts:
             if isinstance(part, str):
-                parts.append(groovy.fragment(part.replace('{', '\\{').replace('}', '\\}')))
+                parts.append(groovy.fragment(groovy.glob(part)))
             else:
-                parts.append('${' + self.reference(part, whole, where) + '}')
+                parts.append('${sophiosGlob(' + self.reference(part, whole, where) + ')}')
         return ''.join(parts)
 
     def reference(self, reference: Reference, whole: bool, where: str) -> str:
@@ -102,15 +125,36 @@ class _Body:
         if port is None:
             self.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where}: no input is named {reference.name}')
             return "''"
-        value = self.values[port.name]
         inner, optional = without_null(port.type)
-        if optional and not isinstance(inner, Array):
+        if reference.part is not Part.VALUE and not _is_path(inner):
+            described = written_type(inner)
+            self.refuse(SophiosErrorCode.NF_TOOL_TEXT,
+                        f'{where}: input {port.name} is of type {described}, which has no {reference.part.value}')
+            return "''"
+        if reference.part is Part.VALUE and not (inner in _IN_TEXT or isinstance(inner, Enum)):
+            self.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                        f'{where}: input {port.name} is of type {written_type(inner)}, which CWL writes in text as JSON')
+            return "''"
+        value = self.value(port.name, where)
+        if optional:
             if reference.part is Part.VALUE and not whole:
                 return f'sophiosText({value})'
             value = f'sophiosGiven({value}, {groovy.string(port.name)})'
         if reference.part is Part.BASENAME:
             return f'sophiosBasename({value})'
         return f'{value}.toString()'
+
+    def require_string(self, text: Text, where: str) -> None:
+        """Refuse `text` where CWL takes a string, as a stream's, a glob's, an entry's or a variable's, when it is a
+        whole reference to a number or a boolean, as cwltool refuses it."""
+        reference = _whole(text)
+        port = self.port(reference.name) if reference is not None and reference.part is Part.VALUE else None
+        if port is None:
+            return
+        inner = without_null(port.type)[0]
+        if inner in _IN_TEXT and inner is not Atom.STRING:
+            self.refuse(SophiosErrorCode.NF_TOOL_TEXT,
+                        f'{where}: input {port.name} is of type {written_type(inner)}, not a string')
 
 
 def _whole(text: Text | None) -> Reference | None:
@@ -132,14 +176,20 @@ def command(body: ToolBody) -> Pieces[Piece] | Refusals:
         lowering.refuse(SophiosErrorCode.NF_PORT_NAMES, f'outputs {", ".join(group)} become one identifier')
     if lowering.refused:
         return Refusals(tuple(lowering.refused))
-    if body.need(NeedKind.CONTAINER) is not None and not _always_words(body):
+    container = body.need(NeedKind.CONTAINER)
+    shell = body.need(NeedKind.SHELL)
+    if container is not None and not _always_words(lowering):
         lowering.refuse(SophiosErrorCode.NF_EMPTY_COMMAND, "the command can be empty, which runs the image's CMD")
+    if container is not None and shell is not None:
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{shell.name} beside {container.name}: cwltool gives the '
+                        "image's ENTRYPOINT the command's shell text, which it quotes otherwise than the pipeline")
     entries = _entries(lowering)
+    _refuse_linked_streams(lowering, entries)
     declarations = _inputs(lowering, entries)
     setup = (*_staged(lowering, entries), *_environment(lowering))
     groovy_lines = (f'def {_WORDS} = []', *_command_line(lowering),
                     f'def {_COMMAND} = {_launched(body)}')
-    line = '${' + _COMMAND + '}' + _redirects(lowering)
+    line = '${' + _COMMAND + '}' + _redirects(lowering, entries)
     outputs = tuple(_output(lowering, port) for port in body.outputs)
     defaults = tuple(_default(lowering, port) for port in body.inputs)
     if lowering.refused:
@@ -148,34 +198,61 @@ def command(body: ToolBody) -> Pieces[Piece] | Refusals:
     return (Command(ports, declarations, defaults, outputs, groovy_lines, setup, line, _folders(body, entries)),)
 
 
-def _always_words(body: ToolBody) -> bool:
-    """Whether the command line has a word whatever the inputs: a base command, an argument, or a required single
-    value bound."""
-    if body.base or body.arguments:
+def _always_words(lowering: _Body) -> bool:
+    """Whether the command line has a word whatever the inputs: a base command, or an argument or a bound input that
+    always gives one."""
+    body = lowering.body
+    if body.base:
         return True
+    for argument in body.arguments:
+        text = argument.value_from if isinstance(argument, Placement) else argument
+        if text is not None and _always_word(lowering, text):
+            return True
     for port in body.inputs:
-        inner, optional = without_null(port.type)
-        if port.placement is not None and not optional and isinstance(inner, Atom) and inner is not Atom.BOOLEAN:
+        placement = port.placement
+        if placement is None or not _one_word(port):
+            continue
+        if placement.value_from is None or _always_word(lowering, placement.value_from):
             return True
     return False
 
 
+def _always_word(lowering: _Body, text: Text) -> bool:
+    """Whether a value gives a word whatever the inputs: text that is not one reference whole, or one to a required
+    input of one word."""
+    reference = _whole(text)
+    if reference is None:
+        return True
+    port = lowering.port(reference.name)
+    return port is not None and _one_word(port)
+
+
+def _one_word(port: ToolInput) -> bool:
+    """Whether a value of `port` is always one word: it is required and neither a flag nor a list."""
+    inner, optional = without_null(port.type)
+    return not optional and isinstance(inner, Atom) and inner is not Atom.BOOLEAN
+
+
 def _default(lowering: _Body, port: ToolInput) -> str:
     """The value a process input takes when no edge feeds it: its default, else none, `[]`. A default that is not
-    a JSON value, such as a File, is refused."""
+    a JSON value the pipeline writes as cwltool does, such as a File, is refused."""
     if port.default is None:
         return '[]'
     if not _plain(port.default):
-        lowering.refuse(SophiosErrorCode.NF_DEFAULT, f'input {port.name}: its default is not a JSON value')
+        lowering.refuse(SophiosErrorCode.NF_DEFAULT,
+                        f'input {port.name}: its default is not a JSON value the pipeline writes as cwltool does')
         return '[]'
     return groovy.literal(port.default)
 
 
 def _plain(value: object) -> bool:
-    """Whether `value` is JSON: a scalar, or a list or mapping of them."""
+    """Whether `value` is JSON the pipeline writes as cwltool does: a scalar, each float in the text both write, or a
+    list or mapping of them."""
     match value:
-        case None | bool() | int() | float() | str():
+        case None | bool() | int() | str():
             return True
+        case float():
+            return groovy.written_alike(value)
         case list():
             return all(_plain(item) for item in value)
         case dict():
@@ -201,6 +278,8 @@ def _entries(lowering: _Body) -> dict[str, _Entry]:
         port = _staged_input(lowering, entry)
         if port is None:
             continue
+        if port.name in found:
+            lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{need.name} stages input {port.name} twice')
         if isinstance(entry, Dirent):
             found[port.name] = _Entry(entry.entryname, bool(entry.writable))
         else:
@@ -229,6 +308,37 @@ def _held(entry: Staged) -> Text | None:
     return None
 
 
+def _path_key(text: Text) -> str | None:
+    """`text` as a normalised path, each reference a mark no literal holds; None for an expression."""
+    if not isinstance(text, Word):
+        return None
+    spelled = []
+    for part in text.parts:
+        if isinstance(part, str):
+            spelled.append(part)
+        else:
+            spelled.append(f'\x00{part.name}\x00{part.part}\x00')
+    return posixpath.normpath(''.join(spelled))
+
+
+def _refuse_linked_streams(lowering: _Body, entries: dict[str, _Entry]) -> None:
+    """Refuse a stdout or stderr at or inside the name an entry links its input under: the task would write
+    through the link into what the input names."""
+    for stream in Stream:
+        written = _stream_file(lowering.body, stream)
+        path = _path_key(written) if written is not None else None
+        if path is None:
+            continue
+        for port_name, entry in entries.items():
+            if entry.writable:
+                continue
+            name = entry.name if entry.name is not None else Word((Reference(port_name, Part.BASENAME),))
+            linked = _path_key(name)
+            if linked is not None and (path == linked or path.startswith(f'{linked}/')):
+                lowering.refuse(SophiosErrorCode.NF_WRITE_THROUGH_STAGED,
+                                f'{stream.value} writes through the link input {port_name} is staged under')
+
+
 def _inputs(lowering: _Body, entries: dict[str, _Entry]) -> tuple[str, ...]:
     """Each input's declaration, a File or Directory staged in a folder of its own, apart from the files the command
     writes, as CWL stages it; each input's Groovy value is set on `lowering`. In a container a Directory is the
@@ -244,19 +354,26 @@ def _inputs(lowering: _Body, entries: dict[str, _Entry]) -> tuple[str, ...]:
         elif _is_path(inner):
             declarations.append(f"path {name}, arity: '0..*', stageAs: '.sophios_{name}/*'")
         elif _is_paths(inner):
-            declarations.append(f"path {name}, arity: '0..*', stageAs: '.sophios_{name}_*/*'")
+            declarations.append(f"path {name}, arity: '0..*', stageAs: '.sophios_{name}-*/*'")
         else:
+            unstaged = _unstaged(inner)
+            if unstaged is not None:
+                lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'input {port.name} {unstaged}')
             declarations.append(f'val {name}')
         lowering.values[port.name] = name
         if _is_path(inner) and optional and port.name not in entries:
             lowering.values[port.name] = f'sophiosOne({name}, {groovy.string(f"input {port.name}")})'
         if contained and _of_directories(inner):
             lowering.values[port.name] = f'sophiosTarget({lowering.values[port.name]})'
+    renamed = {port_name: entry.name for port_name, entry in entries.items()
+               if entry.name is not None and _whole(entry.name) != Reference(port_name, Part.BASENAME)}
     for port_name, entry in entries.items():
+        lowering.renamed = {name: text for name, text in renamed.items() if name != port_name}
         if entry.name is not None:
-            lowering.values[port_name] = lowering.text(entry.name, f'the entry name of {port_name}')
+            lowering.values[port_name] = _task_name(lowering, entry.name, f'the entry name of {port_name}')
         else:
             lowering.values[port_name] = f'sophiosBasename({identifier(port_name)})'
+    lowering.renamed = renamed
     return tuple(declarations)
 
 
@@ -265,6 +382,59 @@ def _of_directories(type_: Type) -> bool:
     if isinstance(type_, Array) and type_.items is not None:
         return without_null(type_.items)[0] is Atom.DIRECTORY
     return type_ is Atom.DIRECTORY
+
+
+def _unstaged(type_: Type) -> str | None:
+    """Why a task given a value of `type_` as it is would not run as under CWL; None when it would."""
+    match type_:
+        case Atom.ANY:
+            return 'is Any, which may be a File the task would not have staged'
+        case Atom.FILE | Atom.DIRECTORY:
+            return 'holds a File or Directory where the task would not have it staged'
+        case Record():
+            return 'is a record, whose fields the target does not bind or stage'
+        case Array(items=items) if items is not None:
+            return _unstaged(items)
+        case Union(members=members):
+            return next((reason for reason in map(_unstaged, members) if reason is not None), None)
+        case Atom() | Enum() | Array():
+            return None
+    return f'is of type {written_type(type_)}'
+
+
+def _task_name(lowering: _Body, text: Text, where: str) -> str:
+    """`text` as the name of a file the task makes in its directory, a stream's or an entry's, as a Groovy
+    expression. A name outside the directory or holding an input's path, which is absolute, is refused, as cwltool
+    refuses it; so is one in a folder, which the task does not make, or among the pipeline's own names. A name that
+    holds an input's value is judged so at run time, when the task stops on it."""
+    if isinstance(text, Word):
+        paths = _paths(text)
+        spelled = _marked(text)
+        segments = spelled.split('/')
+        named = [segment for segment in segments if segment not in ('', '.')]
+        if paths:
+            lowering.refuse(SophiosErrorCode.NF_TOOL_TEXT,
+                            f'{where} holds the path of input {paths[0]}, which is absolute')
+        elif spelled.startswith('/') or '..' in segments or not named:
+            lowering.refuse(SophiosErrorCode.NF_TOOL_TEXT,
+                            f'{where} {_spelled(text)} is no name inside the task directory')
+        elif len(named) > 1:
+            lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where} {_spelled(text)} is in a folder')
+        elif named[0].startswith(_OWN_PREFIX):
+            lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                            f'{where} {_spelled(text)} starts with {_OWN_PREFIX}, as the pipeline\'s own names do')
+    lowering.require_string(text, where)
+    name = lowering.text(text, where)
+    if isinstance(text, Word) and text.names:
+        return f'sophiosTaskName({name}, {groovy.string(where)})'
+    return name
+
+
+def _paths(text: Text) -> list[str]:
+    """The inputs whose path `text` holds."""
+    if not isinstance(text, Word):
+        return []
+    return [part.name for part in text.parts if isinstance(part, Reference) and part.part is Part.PATH]
 
 
 def _staged(lowering: _Body, entries: dict[str, _Entry]) -> Iterator[str]:
@@ -276,12 +446,19 @@ def _staged(lowering: _Body, entries: dict[str, _Entry]) -> Iterator[str]:
     if need.body.entries is None:
         lowering.refuse(SophiosErrorCode.NF_FOREIGN_EXPRESSION, f'{need.name} listing is an expression')
         return
+    names: set[str] = set()
     for entry in need.body.entries:
         match entry:
             case Generated(name=name, text=text):
-                yield _unless_taken(groovy.string(name))
-                yield _written(groovy.string(name), groovy.string(text))
+                _refuse_nul(lowering, name, f'{need.name} entry name')
+                _refuse_nul(lowering, text, f'{need.name} entry {name}')
+                _refuse_named_twice(lowering, names, Word.literal(name), need.name)
+                target = _task_name(lowering, Word.literal(name), f'{need.name} entry name')
+                yield _unless_taken(target)
+                yield _written(target, groovy.string(text))
             case Dirent() | Word() if (port := _staged_input(lowering, entry)) is not None:
+                if isinstance(entry, Dirent) and entry.entryname is not None:
+                    _refuse_named_twice(lowering, names, entry.entryname, need.name)
                 operator = 'cp -RL' if entries[port.name].writable else 'ln -s'
                 source = identifier(port.name)
                 target = lowering.values[port.name]
@@ -290,12 +467,18 @@ def _staged(lowering: _Body, entries: dict[str, _Entry]) -> Iterator[str]:
             case Dirent(entry=held) if _of_files(lowering, held):
                 lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
                                 f'{need.name} entry {_spelled(held)} is an optional input or a list of files')
+            case Dirent(entry=held) if _of_optional(lowering, held):
+                lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                                f'{need.name} entry {_spelled(held)} is an optional input, whose none cwltool leaves '
+                                'out and the task stops at')
             case Dirent(entry=held, entryname=None):
                 lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{need.name} entry {_spelled(held)} has no name')
             case Dirent(entry=held, entryname=named):
                 assert named is not None
+                _refuse_named_twice(lowering, names, named, need.name)
                 where = f'{need.name} entry {_spelled(named)}'
-                target = lowering.text(named, where)
+                _refuse_relative_paths(lowering, held, where)
+                target = _task_name(lowering, named, f'{need.name} entry name')
                 yield _unless_taken(target)
                 yield _written(target, lowering.text(held, where))
             case Computed():
@@ -304,12 +487,32 @@ def _staged(lowering: _Body, entries: dict[str, _Entry]) -> Iterator[str]:
                 lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{need.name} entry {_spelled(entry)} is no file')
 
 
+def _refuse_named_twice(lowering: _Body, names: set[str], name: Text, listing: str) -> None:
+    """Refuse an entry named as one before it, when both names are literal, as cwltool refuses it; `names` holds
+    each literal name met so far."""
+    if not isinstance(name, Word) or name.names:
+        return
+    key = posixpath.normpath(_marked(name))
+    if key in names:
+        lowering.refuse(SophiosErrorCode.NF_TOOL_TEXT, f'{listing} lists two entries named {_spelled(name)}')
+    names.add(key)
+
+
 def _of_files(lowering: _Body, text: Text) -> bool:
     """Whether `text` is a whole reference to an input of files that is not one File or Directory."""
     reference = _whole(text)
     port = lowering.port(reference.name) if reference is not None else None
     return port is not None and not _is_path(port.type) and (
         _is_path(without_null(port.type)[0]) or _is_paths(without_null(port.type)[0]))
+
+
+def _of_optional(lowering: _Body, text: Text) -> bool:
+    """Whether `text` is a whole reference to the value of an optional input."""
+    reference = _whole(text)
+    if reference is None or reference.part is not Part.VALUE:
+        return False
+    port = lowering.port(reference.name)
+    return port is not None and without_null(port.type)[1]
 
 
 def _spelled(text: object) -> str:
@@ -334,6 +537,16 @@ def _written(name: str, text: str) -> str:
     return f"printf '%s' ${{sophiosQuote({text})}} > ${{sophiosQuote({name})}}"
 
 
+def _refuse_relative_paths(lowering: _Body, text: Text, where: str) -> None:
+    """Refuse text that holds the path of a File or Directory input, which the pipeline gives relative to the task
+    directory and cwltool absolute."""
+    for name in _paths(text):
+        port = lowering.port(name)
+        if port is not None and _is_path(without_null(port.type)[0]):
+            lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where} holds the path of input {name}, which the '
+                            'pipeline gives relative to the task directory and cwltool absolute')
+
+
 def _environment(lowering: _Body) -> Iterator[str]:
     """The task's line that exports each variable the tool sets."""
     need = lowering.body.need(NeedKind.ENVIRONMENT)
@@ -343,7 +556,10 @@ def _environment(lowering: _Body) -> Iterator[str]:
         if not _SHELL_NAME.fullmatch(variable.name):
             lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{need.name} names `{variable.name}`, no shell name')
             continue
-        value = lowering.text(variable.value, f'{need.name} {variable.name}')
+        where = f'{need.name} {variable.name}'
+        lowering.require_string(variable.value, where)
+        _refuse_relative_paths(lowering, variable.value, where)
+        value = lowering.text(variable.value, where)
         yield f'export {variable.name}=${{sophiosQuote({value})}}'
 
 
@@ -357,7 +573,10 @@ def _command_line(lowering: _Body) -> Iterator[str]:
     body = lowering.body
     shell = body.need(NeedKind.SHELL) is not None
     base = (body.base,) if isinstance(body.base, str) else body.base or ()
+    if base and base[0] == '':
+        lowering.refuse(SophiosErrorCode.NF_TOOL_TEXT, 'baseCommand is empty')
     for word in base:
+        _refuse_nul(lowering, word, 'baseCommand')
         yield f'{_WORDS} << sophiosQuote({groovy.string(word)})'
     placed: list[tuple[_Order, list[str]]] = []
     for index, argument in enumerate(body.arguments):
@@ -381,6 +600,7 @@ def _argument(lowering: _Body, index: int, argument: Arg, shell: bool) -> tuple[
     if not isinstance(argument, Placement):
         return (0, 0, index), _value_from(lowering, Placement(), argument, shell, where)
     order: _Order = (_position(lowering, argument, where), 0, index)
+    _refuse_separate_alone(lowering, argument, where)
     if argument.value_from is None:
         lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where} has no value')
         return order, []
@@ -391,25 +611,76 @@ def _bound(lowering: _Body, port: ToolInput, placement: Placement, shell: bool) 
     """An input's binding: nothing when it has no value, else its words."""
     where = f'input {port.name}'
     order: _Order = (_position(lowering, placement, where), 1, port.name)
-    value = lowering.values[port.name]
+    _refuse_separate_alone(lowering, placement, where)
+    value = lowering.value(port.name, where)
+    given = f'{value} != [] && {value} != null'
     if placement.value_from is None:
         words = _words(lowering, value, port.type, placement, shell, where)
+    elif isinstance(without_null(port.type)[0], Array):
+        _refuse_optional_list(lowering, port, where)
+        given = f'{value} != null'
+        words = _value_from(lowering, placement, placement.value_from, shell, where)
     else:
         words = _value_from(lowering, placement, placement.value_from, shell, where)
     if not words:
         return order, []
-    return order, [f'if( {value} != [] && {value} != null ) {{', *(f'    {line}' for line in words), '}']
+    return order, [f'if( {given} ) {{', *(f'    {line}' for line in words), '}']
+
+
+def _refuse_separate_alone(lowering: _Body, placement: Placement, where: str) -> None:
+    """Refuse `separate: false` with no prefix, as cwltool refuses it, and a prefix with a NUL byte."""
+    if placement.separate is False and placement.prefix is None:
+        lowering.refuse(SophiosErrorCode.NF_TOOL_TEXT, f'{where}: separate is false and there is no prefix')
+    if placement.prefix is not None:
+        _refuse_nul(lowering, placement.prefix, f'{where}: its prefix')
+
+
+def _refuse_nul(lowering: _Body, text: str, where: str) -> None:
+    """Refuse literal text with a NUL byte, which the task's script cannot hold."""
+    if '\x00' in text:
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where} holds a NUL byte')
+
+
+def _refuse_optional_list(lowering: _Body, port: ToolInput, where: str) -> None:
+    """Refuse an optional list a valueFrom reads, which CWL tells from an empty one and the pipeline does not."""
+    if without_null(port.type)[1]:
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                        f'{where}: a valueFrom reads the optional list {port.name}, whose none is an empty list here')
 
 
 def _value_from(lowering: _Body, placement: Placement, text: Text, shell: bool, where: str) -> list[str]:
     """The words of a `valueFrom`: a whole reference is the input's value, of its type; other text is one string."""
     reference = _whole(text)
     port = lowering.port(reference.name) if reference is not None and reference.part is Part.VALUE else None
+    if port is not None and isinstance(without_null(port.type)[0], Array):
+        return _listed(lowering, port, placement, shell, where)
     if port is not None:
-        value = lowering.values[port.name]
+        value = lowering.value(port.name, where)
         words = _words(lowering, value, port.type, placement, shell, where)
         return [f'if( {value} != [] && {value} != null ) {{', *(f'    {line}' for line in words), '}'] if words else []
     return _words(lowering, lowering.text(text, where), Atom.STRING, placement, shell, where)
+
+
+def _listed(lowering: _Body, port: ToolInput, placement: Placement, shell: bool, where: str) -> list[str]:
+    """The words of a valueFrom that is a whole list, as cwltool writes them: the prefix, even before an empty list,
+    then each item."""
+    _refuse_optional_list(lowering, port, where)
+    inner = without_null(port.type)[0]
+    if not isinstance(inner, Array) or inner.items not in _WORD:
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                        f'{where}: a list of {_items(inner)} is not a list of command-line words')
+        return []
+    quoted = not (shell and placement.shell_quote is False)
+    lines = [_append(groovy.string(placement.prefix), quoted)] if placement.prefix else []
+    item = _append('sophiosItem.toString()', quoted)
+    return [*lines, f'{lowering.values[port.name]}.each {{ sophiosItem -> {item} }}']
+
+
+def _items(type_: Type) -> str:
+    """What a list of `type_` holds, named in a message."""
+    if isinstance(type_, Array) and type_.items is not None:
+        return written_type(type_.items)
+    return 'no type'
 
 
 def _words(lowering: _Body, value: str, type_: Type, placement: Placement, shell: bool, where: str) -> list[str]:
@@ -418,17 +689,26 @@ def _words(lowering: _Body, value: str, type_: Type, placement: Placement, shell
     quoted = not (shell and placement.shell_quote is False)
     prefix = placement.prefix
     if inner is Atom.BOOLEAN:
-        if prefix is None:
+        if not prefix:
             return []
         return [f'if( {value} == true ) {_append(groovy.string(prefix), quoted)}']
-    if isinstance(inner, Array):
+    if isinstance(inner, Array) and inner.items in _WORD and not quoted:
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                        f'{where}: shellQuote is false on a list, whose items cwltool quotes and the pipeline would not')
+        return []
+    if isinstance(inner, Array) and inner.items in _WORD:
         lines = [f'if( {value} ) {{']
-        if prefix is not None:
+        if prefix:
             lines.append(f'    {_append(groovy.string(prefix), quoted)}')
         lines.append(f'    {value}.each {{ sophiosItem -> {_append("sophiosItem.toString()", quoted)} }}')
         return [*lines, '}']
-    if isinstance(inner, Union) or not isinstance(inner, Atom):
-        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where}: a value of this type is not a command-line word')
+    if isinstance(inner, Array):
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                        f'{where}: a list of {_items(inner)} is not a list of command-line words')
+        return []
+    if inner not in _WORD:
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                        f'{where}: a value of type {written_type(inner)} is not a command-line word')
         return []
     return _scalar(f'{value}.toString()', placement, quoted)
 
@@ -463,19 +743,42 @@ def _stream_file(body: ToolBody, stream: Stream) -> Text | None:
     return named
 
 
-def _redirects(lowering: _Body) -> str:
+def _redirects(lowering: _Body, entries: dict[str, _Entry]) -> str:
     """The command's redirects, as task script text."""
     body = lowering.body
-    stdin = body.stdin
-    read = next((port for port in body.inputs if port.stdin), None)
-    if stdin is None and read is not None:
-        stdin = Word((Reference(read.name, Part.PATH),))
     redirects = ''
-    for operator, text in (('<', stdin), ('>', _stream_file(body, Stream.STDOUT)),
-                           ('2>', _stream_file(body, Stream.STDERR))):
+    stdin = _stdin(lowering, entries)
+    if stdin is not None:
+        redirects += f' < ${{sophiosQuote({stdin})}}'
+    for operator, stream in (('>', Stream.STDOUT), ('2>', Stream.STDERR)):
+        text = _stream_file(body, stream)
         if text is not None:
-            redirects += f' {operator} ${{sophiosQuote({lowering.text(text, operator)})}}'
+            redirects += f' {operator} ${{sophiosQuote({_task_name(lowering, text, stream.value)})}}'
     return redirects
+
+
+def _stdin(lowering: _Body, entries: dict[str, _Entry]) -> str | None:
+    """The file the command reads on stdin, as a Groovy expression: the path of a File input, which CWL stages; any
+    other text is refused, as cwltool finds no staged file of it, and so is an input staged writable, as cwltool
+    gives the command the input and the pipeline its copy."""
+    body = lowering.body
+    text = body.stdin
+    read = next((port for port in body.inputs if port.stdin), None)
+    if text is None and read is not None:
+        text = Word((Reference(read.name, Part.PATH),))
+    if text is None:
+        return None
+    if isinstance(text, Computed):
+        return lowering.text(text, 'stdin')
+    reference = _whole(text)
+    port = lowering.port(reference.name) if reference is not None and reference.part is Part.PATH else None
+    if port is None or without_null(port.type)[0] is not Atom.FILE:
+        lowering.refuse(SophiosErrorCode.NF_TOOL_TEXT, f'stdin {_spelled(text)} is not the path of a File input')
+        return "''"
+    if port.name in entries and entries[port.name].writable:
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                        f'stdin {_spelled(text)} reads input {port.name}, which is staged writable')
+    return lowering.text(text, 'stdin')
 
 
 def _output(lowering: _Body, port: ToolOutput) -> Output:
@@ -486,8 +789,11 @@ def _output(lowering: _Body, port: ToolOutput) -> Output:
     pattern: Text | None = None
     if capture is not None and capture.stream is not None:
         pattern = _stream_file(lowering.body, capture.stream)
-    elif capture is not None:
+    elif capture is not None and capture.glob is not None:
         pattern = capture.glob
+        _refuse_absolute_glob(lowering, pattern, where)
+        _refuse_unmatched_glob(lowering, pattern, where)
+        lowering.require_string(pattern, where)
     if capture is None or pattern is None:
         lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where} has no glob or stream')
         return Output(port.name, '', '', name)
@@ -496,21 +802,96 @@ def _output(lowering: _Body, port: ToolOutput) -> Output:
     glob = '"' + lowering.gstring(pattern, where) + '"'
     inner, optional = without_null(port.type)
     if capture.output_eval is Collect.TEXT and inner is Atom.STRING and capture.load_contents:
-        if optional:
-            return Output(port.name, glob, '0..*', name, Taken.TEXT_OR_NONE)
-        return Output(port.name, glob, '1', name, Taken.TEXT)
+        _refuse_collecting_glob(lowering, pattern, where)
+        return Output(port.name, glob, '1..*', name, Taken.TEXT)
+    if capture.load_contents:
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                        f'{where}: loadContents gives a File its contents, which the pipeline does not')
+        return Output(port.name, '', '', name)
+    directory = inner is Atom.DIRECTORY or (isinstance(inner, Array) and inner.items is Atom.DIRECTORY)
     if capture.output_eval is Collect.FIRST and _is_path(inner):
-        if optional:
-            return Output(port.name, glob, '0..*', name, Taken.FIRST_OR_NONE)
-        return Output(port.name, glob, '1..*', name, Taken.FIRST)
+        _refuse_collecting_glob(lowering, pattern, where)
+        return Output(port.name, glob, '1..*', name, Taken.FIRST, directory)
     if capture.output_eval is None and _is_path(inner):
         if optional:
-            return Output(port.name, glob, '0..*', name, Taken.ONE)
-        return Output(port.name, glob, '1', name)
+            return Output(port.name, glob, '0..*', name, Taken.ONE, directory)
+        return Output(port.name, glob, '1', name, directory=directory)
     if capture.output_eval is None and _is_paths(inner):
-        return Output(port.name, glob, '0..*', name)
-    lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where}: a {inner!s} output is not what its glob collects')
+        if optional:
+            lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where}: an optional list of files, which cwltool gives as '
+                            'null where its glob matches nothing, and the pipeline as an empty list')
+        _refuse_collecting_glob(lowering, pattern, where)
+        return Output(port.name, glob, '0..*', name, directory=directory)
+    lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                    f'{where}: a {written_type(port.type)} output is not what its glob collects')
     return Output(port.name, '', '', name)
+
+
+def _refuse_absolute_glob(lowering: _Body, glob: Text, where: str) -> None:
+    """Refuse a glob that starts with `/` or holds an input's path, which is absolute, as cwltool refuses it."""
+    if _paths(glob):
+        lowering.refuse(SophiosErrorCode.NF_TOOL_TEXT, f'{where}: the glob holds an input\'s path, which is absolute')
+    if isinstance(glob, Word) and _marked(glob).startswith('/'):
+        lowering.refuse(SophiosErrorCode.NF_TOOL_TEXT, f'{where}: the glob {_spelled(glob)} is absolute')
+
+
+def _marked(text: Word) -> str:
+    """`text` as written, each reference a NUL byte, which no literal holds."""
+    return ''.join(part if isinstance(part, str) else '\x00' for part in text.parts)
+
+
+#: What the names of the files Nextflow and the pipeline keep in a task directory start with.
+_TASK_FILES: Final = ('.command.', '.exitcode', _OWN_PREFIX)
+
+
+def _refuse_collecting_glob(lowering: _Body, glob: Text, where: str) -> None:
+    """Refuse the glob of an output that takes several files, or the first, where the pipeline would match other
+    files than cwltool: through a `.` or `..` segment or a trailing `/`; through a folder that is a pattern, which
+    matches hidden folders, the pipeline's own among them; a pattern in a folder whose glob has a hidden part, which
+    the pipeline matches otherwise; or among the files Nextflow and the pipeline keep in the task directory, which a
+    glob starting with a dot or an input's value may match."""
+    if not isinstance(glob, Word):
+        return
+    marked = _marked(glob)
+    if marked.startswith('/'):
+        return
+    segments = marked.split('/')
+    if any(segment in ('', '.', '..') for segment in segments):
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                        f'{where}: the glob {_spelled(glob)} has a `.` or `..` segment or a trailing `/`')
+        return
+    if any(_wild(segment) for segment in segments[:-1]):
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                        f'{where}: a folder of the glob {_spelled(glob)} is a pattern, which may match hidden folders')
+        return
+    hidden = any(segment.startswith(('.', '\x00')) for segment in segments)
+    if len(segments) > 1 and _wild(segments[-1]) and hidden:
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
+                        f'{where}: the glob {_spelled(glob)} is a pattern in a folder with a hidden part')
+        return
+    head = re.split(r'[*?[\x00]', segments[0])[0]
+    if segments[0].startswith('\x00') or (head.startswith('.') and any(
+            name.startswith(head) or head.startswith(name) for name in _TASK_FILES)):
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f"{where}: the glob {_spelled(glob)} may match the files "
+                        "Nextflow and the pipeline keep in the task directory")
+
+
+def _wild(segment: str) -> bool:
+    """Whether a segment of a glob, as `_marked` spells it, is a pattern: a wildcard, or an input's value, which may
+    hold one."""
+    return re.search(r'[*?[\x00]', segment) is not None
+
+
+def _refuse_unmatched_glob(lowering: _Body, glob: Text, where: str) -> None:
+    """Refuse a glob the pipeline would not match as cwltool does: the task directory itself, which holds the
+    pipeline's own files, or an optional input with no default whole, whose none cwltool matches no file by and the
+    task stops at."""
+    if _path_key(glob) == '.':
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where}: the glob is the task directory')
+    reference = _whole(glob)
+    port = lowering.port(reference.name) if reference is not None else None
+    if port is not None and port.default is None and without_null(port.type)[1]:
+        lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE, f'{where}: the glob is the optional input {port.name}')
 
 
 def _folders(body: ToolBody, entries: dict[str, _Entry]) -> frozenset[str]:

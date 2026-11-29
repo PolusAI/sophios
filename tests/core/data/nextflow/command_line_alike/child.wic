@@ -1,0 +1,3 @@
+# A called workflow that writes no requirement: its step inherits the caller's.
+steps:
+- id: plain

@@ -6,3 +6,9 @@ steps:
     xs: !ii [0.5, -2.5, 0.0001, 0.1, 123456789.12345679, 1.0e+15, -0.0]
     one: !ii 1.25
     name: !ii 0.25
+# Longs past what a double holds exactly, and plain doubles, reach the command with the digits written.
+- id: show_wide
+  in:
+    a_long: !ii 9223372036854775807
+    longs: !ii [1, 9007199254740993]
+    doubles: !ii [0.1, 3.0]

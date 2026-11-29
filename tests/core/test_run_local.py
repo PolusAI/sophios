@@ -28,9 +28,8 @@ from sophios.lang.aliases import Yaml
 
 from .cases import cases
 from .fake_runner import POSIX_ONLY, FakeRunner, install
-from .helpers import ADAPTERS, HELLOWORLD, REPO_ROOT, echo_workflow, live_workflow, no_preflight, \
-    python_process, run_cli, write_tree
-from .nextflow.test_public_api import CUDA_NOTES, gpu_workflow
+from .helpers import ADAPTERS, CUDA_NOTES, HELLOWORLD, REPO_ROOT, echo_workflow, gpu_workflow, live_workflow, \
+    no_preflight, python_process, run_cli, write_tree
 from .test_backends import _Frozen
 
 pytestmark = POSIX_ONLY
@@ -582,8 +581,8 @@ def _nextflow_argv(base: Path, *passthrough: str, name: str = 'wf') -> list[str]
     """The arguments Nextflow is started with for the workflow `name` in `base`, after its program, at the time the
     stand-in clock gives (`_Frozen`), which names the default outputs folder."""
     run = base.resolve() / f'nextflow_{name}'
-    return ['-C', f'{run}/nextflow.config', 'run', f'{run}/workflow.nf', '-params-file',
-            f'{run}/nextflow_params.json', '-work-dir', f'{run}/work',
+    return ['-C', f'{run}/nextflow.config', 'run', f'{run}/main.nf', '-params-file',
+            f'{run}/params.json', '-work-dir', f'{run}/work',
             '-output-dir', f'{base.resolve()}/outdir_nextflow_{name}_2026_10_09_12.02.16', '-ansi-log', 'false',
             *passthrough]
 

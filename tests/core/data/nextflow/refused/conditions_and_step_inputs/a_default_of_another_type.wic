@@ -1,0 +1,5 @@
+# A step input's default that is not of the type its tool takes, which cwltool rejects too.
+steps:
+- id: says_number
+  run: say
+  in: {word: !cwl {default: 1}}

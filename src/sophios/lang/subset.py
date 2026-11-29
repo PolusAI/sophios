@@ -1,11 +1,10 @@
 """The safe JavaScript subset: parse, type, and serialize.
 
-The locked design (design_docs/sophios_nextflow_backend.md §6, Expressions)
-admits one closed subset of CWL ``$( … )`` JavaScript. Every admitted
+Sophios admits one closed subset of CWL ``$( … )`` JavaScript. Every admitted
 expression means the same under JavaScript and under each target that
 renders it; nothing here evaluates JavaScript. Text outside the grammar or
 the typing rules is rejected with a ValueError naming the construct. The
-Nextflow target's Groovy rendering and reading are ``sophios.nextflow.expr``.
+Nextflow back door renders it in Groovy.
 """
 
 from collections.abc import Iterator, Mapping
@@ -39,7 +38,6 @@ _BINARY_LEVELS: tuple[frozenset[str], ...] = (
     frozenset({"+", "-"}),
     frozenset({"*", "/", "%"}),
 )
-_BINARY = frozenset(op for level in _BINARY_LEVELS for op in level)
 CALLS = {
     "Math.abs": 1, "Math.sqrt": 1, "Math.floor": 1, "Math.ceil": 1, "Math.round": 1,
     "Math.pow": 2, "Math.min": -2, "Math.max": -2,
@@ -347,76 +345,6 @@ def _equality_operand(node: Expr, input_types: Mapping[str, object]) -> str:
     if isinstance(node, Ref) and _optional_scalar(input_types.get(node.name)) is not None:
         return "optional"
     return check(node, input_types)
-
-
-def validate(node: Expr) -> None:
-    """Reject a tree the closed grammar would not have built.
-
-    A tree can be built without parsing, as the reader builds one from its
-    Groovy, and the renderer writes a call's ``op`` into the script, so a
-    process re-checks each operator against the closed set, each arity, and
-    each literal.
-    """
-    match node:
-        case Number(text=text):
-            _number_literal(text)
-        case Text(value=value):
-            if not re.fullmatch(r"[ -~]*", value) or "\\" in value:
-                raise ValueError(f"string literal {value!r} is outside the admitted alphabet")
-        case Boolean(value=bool()) | Null():
-            pass
-        case Boolean(value=value):
-            raise ValueError(f"a boolean literal must be true or false, not {value!r}")
-        case Ref(name=name):
-            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
-                raise ValueError(f"input reference {name!r} is not an identifier")
-        case Op(op="u!" | "u-" | "u+" as op, args=args):
-            if len(args) != 1:
-                raise ValueError(f"{op[1]} takes one operand")
-        case Op(op=op, args=args) if op in _BINARY:
-            if len(args) != 2:
-                raise ValueError(f"{op} takes two operands")
-        case Op(op=call, args=args) if call in CALLS:
-            _call_arity(call, args)
-        case Op(op=op):
-            raise ValueError(f"unsupported construct {op!r}")
-    if isinstance(node, Op):
-        for arg in node.args:
-            validate(arg)
-
-
-def references(node: Expr) -> set[str]:
-    """Every input name the tree reads."""
-    match node:
-        case Ref(name=name):
-            return {name}
-        case Op(args=args):
-            return {name for arg in args for name in references(arg)}
-    return set()
-
-
-_SPELLINGS = {"===": "==", "!==": "!="}
-
-
-def canonical(node: Expr) -> Expr:
-    """The one tree among those the Groovy rendering writes alike (design §5.2).
-
-    With operands typed as the subset types them, ``===`` and ``!==`` mean
-    ``==`` and ``!=``, a unary ``+`` changes no number, ``null`` sits on the
-    right of an equality, and ``!(x == null)`` is ``x != null``.
-    """
-    match node:
-        case Op(op=named, args=children):
-            args = tuple(canonical(arg) for arg in children)
-            op = _SPELLINGS.get(named, named)
-            if op == "u+":
-                return args[0]
-            if op in ("==", "!=") and isinstance(args[0], Null):
-                args = (args[1], args[0])
-            if op == "u!" and isinstance(args[0], Op) and args[0].op == "==" and isinstance(args[0].args[1], Null):
-                return Op("!=", args[0].args)
-            return Op(op, args)
-    return node
 
 
 def source_text(node: Expr) -> str:

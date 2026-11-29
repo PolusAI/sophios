@@ -19,12 +19,12 @@ from .names import distinct
 from .outputs import OUTPUT_MARKER, copied, declared, recorded
 from .pieces import Gpus, Image, Note, Piece, Resources
 from .process import Engine, render
-from .settings import CONFIG, MAIN, NF_ENGINE_CONFIG, PARAMS, config, params, service_params
+from .settings import CONFIG, MAIN, NF_ENGINE_CONFIG, PARAMS, config, local_paths, params, service_params
 from .table import NEXTFLOW
 from .workflow import Wiring
 
 __all__ = ['CONFIG', 'MAIN', 'NEXTFLOW', 'NF_ENGINE_CONFIG', 'OUTPUT_MARKER', 'PARAMS', 'Engine', 'NextflowPipeline',
-           'ServiceParts', 'assemble', 'groovy_literal', 'service']
+           'ServiceParts', 'assemble', 'groovy_literal', 'local_paths', 'notes', 'service']
 
 T = TypeVar('T')
 
@@ -42,7 +42,6 @@ class NextflowPipeline:
     #: The parameters that are output folders, which a run makes empty and the pipeline fills.
     output_folders: frozenset[str]
     params: Mapping[str, Value]
-    notes: tuple[Diagnostic, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,19 +97,22 @@ def _entry(lines: list[str]) -> str:
     return '\n'.join(['workflow {', '    main:', *lines, '}'])
 
 
+def notes(applied: AppliedView[Piece]) -> tuple[Diagnostic, ...]:
+    """The notes the table made of `applied`, each at its step."""
+    return tuple(replace(piece.diagnostic, locator=Locator(step=key.step))
+                 for key, pieces in applied.pieces.items() for piece in pieces if isinstance(piece, Note))
+
+
 def assemble(applied: AppliedView[Piece], engine: Engine) -> NextflowPipeline:
     """The pipeline `applied` is, its containers run by `engine`, each output recorded on standard output."""
     written = _written(applied, engine)
     lines = [*written.wiring.lines, *copied(applied, written.outputs, written.wiring, True), *recorded(written.outputs)]
     main = '\n\n'.join([*written.sections, _entry(lines)]) + '\n'
     values = params(written.wiring)
-    notes = tuple(replace(piece.diagnostic, locator=Locator(step=key.step))
-                  for key, pieces in applied.pieces.items() for piece in pieces if isinstance(piece, Note))
     files = {MAIN: main, CONFIG: config(engine, bool(written.images)), PARAMS: json.dumps(values, indent=2) + '\n'}
     return NextflowPipeline(files, {name: step for step, name in written.wiring.processes.items()},
                             {name: output for output, name in written.outputs.items()},
-                            tuple(ContainerImage(pull=image) for image in written.images), written.folders, values,
-                            notes)
+                            tuple(ContainerImage(pull=image) for image in written.images), written.folders, values)
 
 
 def service(applied: AppliedView[Piece]) -> ServiceParts:

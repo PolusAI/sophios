@@ -80,7 +80,7 @@ _PLAIN_VALUE = st.one_of(st.sampled_from(["a", "a.txt", "dir"]), st.integers(0, 
 
 @st.composite
 def _cases(draw: st.DrawFn) -> dict[str, Any]:
-    """A one-step case (testkit.one_step), its tool drawn from the shapes CWL takes and from shapes it does not."""
+    """A one-step case, its tool drawn from the shapes CWL takes and from shapes it does not."""
     odd = draw(st.booleans())
     inputs = draw(st.dictionaries(st.sampled_from(["x", "y", "xs"]), _INPUT if odd else _PLAIN_INPUT, max_size=3))
     outputs = draw(st.dictionaries(st.sampled_from(["o", "p"]), _OUTPUT if odd else _PLAIN_OUTPUT, max_size=2))

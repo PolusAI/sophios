@@ -260,51 +260,6 @@ class SophiosErrorCode(StrEnum):
         '`cudaComputeCapability`, which the generated pipeline does not check; it asks only for a number of GPUs.',
         'Run the pipeline where the GPUs and the container image provide that CUDA version and compute '
         'capability, or remove the field.')
-    IMPORT_EDITED_HELPER = _explained(
-        'wic047',
-        'Importing Nextflow: a `def` in `workflow.nf` that is not a helper Sophios generates, byte for byte; '
-        'among them the outputs helper of a pipeline with workflow outputs that release 0.7.0 wrote, which this '
-        'release no longer reads.',
-        'Restore the helper as Sophios wrote it, or remove the `def`: the import reads only what Sophios writes. A '
-        'pipeline release 0.7.0 wrote with outputs is compiled again with this release.')
-    IMPORT_FOREIGN_STATEMENT = _explained(
-        'wic048',
-        'Importing Nextflow: a statement, directive or channel operator Sophios does not write, such as an '
-        '`include`, an `errorStrategy` directive or a `.view()` call.',
-        'Remove the construct the message names: the import reads only the pipelines Sophios writes '
-        '(docs/nextflow.md).')
-    IMPORT_FOREIGN_DECLARATION = _explained(
-        'wic049',
-        'Importing Nextflow: a process input or output declaration Sophios does not write, such as '
-        '`tuple val(id), path(reads)`.',
-        'Write the process as a Sophios tool and compile it to Nextflow; the import reads only what Sophios writes.')
-    IMPORT_FOREIGN_SCRIPT = _explained(
-        'wic050',
-        'Importing Nextflow: a process script or stub that is not the command or stub Sophios writes, such as a '
-        'hand-written shell script.',
-        'Write the command as a Sophios tool and compile it to Nextflow; the import reads only what Sophios writes.')
-    IMPORT_PARAMS = _explained(
-        'wic051',
-        'Importing Nextflow: a `nextflow_params.json` that does not hold the values of the parameters the pipeline '
-        'checks, as Sophios writes them.',
-        'Give each parameter the entry workflow checks one value, and no other key, in the form Sophios writes.')
-    IMPORT_CONFIG = _explained(
-        'wic052',
-        'Importing Nextflow: a `nextflow.config` other than the one Sophios writes for the pipeline.',
-        'Restore the line Sophios wrote, the engine the pipeline was written for (`docker.enabled`, or '
-        '`singularity { ... }`), enabled exactly when a process has a container.')
-    IMPORT_MISMATCH = _explained(
-        'wic053',
-        'Importing Nextflow: text in the forms Sophios writes that is not what it writes for the workflow the '
-        'text describes, such as a derived form that disagrees with the rest.',
-        'Restore the line the message names as Sophios wrote it, or regenerate the pipeline from its workflow.')
-    IMPORT_UNWRITABLE = _explained(
-        'wic054',
-        'Importing Nextflow: a pipeline no workflow built through the Python API compiles to as it is written, '
-        'such as one with a capitalized process name, which the compile would give a leading `_`, or with a port '
-        'of a CWL tool named like an attribute of the tool builder\'s `Inputs` or `Outputs`, such as `keys`.',
-        'Rename what the message names in the workflow the pipeline was compiled from, to a name the compile keeps, '
-        'and compile it again.')
     INFERENCE_DUPLICATE = _explained(
         'wic055',
         'Inference would give two inputs of one step the same output, and nothing says that is meant: the inputs '
@@ -463,46 +418,25 @@ class SophiosErrorCode(StrEnum):
         '`await asyncio.to_thread(workflow.run)` keeps the event loop free.')
 
     # --- Nextflow support. The workflow is valid; the Nextflow target cannot run it yet. ---
-    NF_PARTIAL_FAILURE = _explained(
-        'nf-s001',
-        'Partial failure (`--partial_failure_enable`, `RunPolicy(partial_failure=True)`), a policy of the CWL '
-        'target.',
-        'Compile without the policy, or compile with `--target cwl`.')
-    NF_NAME = _explained(
-        'nf-s002',
-        'Two names that become one Nextflow identifier, or a name with none: steps, tool inputs or outputs, '
-        'workflow inputs or outputs, or a parameter Sophios makes for a default.',
-        'Rename one of the names the message lists.')
     NF_SCATTERED_CALL = _explained(
         'nf-s003',
-        'A `scatter` on a step that calls a nested workflow.',
-        'Scatter the tool steps inside the nested workflow, or compile with `--target cwl`.')
+        'A `scatter` on a step that calls a nested workflow; or, under partial failure, a scatter inside a call that '
+        "may be skipped over a list that may be empty, whose empty list could not be told from the skipped call's none.",
+        'Scatter the tool steps inside the nested workflow, scatter outside a call partial failure may skip, or compile '
+        'with `--target cwl`.')
     NF_TOLERATED_OUTPUT = _explained(
         'nf-s063',
         'Under partial failure, a tool output taken by `outputEval: $(self[0])` or `$(self[0].contents)`: cwltool '
         'fails the run when a tolerated exit wrote no file for it, which the pipeline would take for none.',
         'Collect the file without `outputEval`, run without partial failure, or compile with `--target cwl`.')
-    NF_SCATTER_OF_ARRAYS = _explained(
-        'nf-s004',
-        'A scatter over an input whose elements are arrays.',
-        'Scatter over an array of values, Files or Directories, or compile with `--target cwl`.')
-    NF_SCATTERED_STEP_ONLY_INPUT = _explained(
-        'nf-s005',
-        'A scatter over a step-only input, which no process port receives.',
-        "Scatter over an input the step's tool declares.")
-    NF_SCATTER_SOURCE = _explained(
-        'nf-s006',
-        'A scattered input fed by anything but one source as it is: several sources, `linkMerge`, `pickValue` or '
-        '`default`, or a workflow input that is not an array.',
-        "Feed the scattered input from one array, a workflow input or an earlier step's output.")
-    NF_NESTED_RESULT = _explained(
-        'nf-s007',
-        'A `nested_crossproduct` result read by a later step.',
-        'Read it from a workflow output only, or scatter with `dotproduct` or `flat_crossproduct`.')
-    NF_SCATTER_METHOD_ALONE = _explained(
-        'nf-s008',
-        'A `scatterMethod` on a step with no `scatter`, which cwltool ignores.',
-        'Remove the `scatterMethod`, or give the step its `scatter`.')
+    NF_SCATTER_SHAPE = _explained(
+        'nf-s055',
+        'A scatter CWL does not define, which cwltool does not run either: over no input, over two or more with no '
+        '`scatterMethod`, with a `scatterMethod` CWL does not have, or over an input the step does not bind or that '
+        'is not typed a list, such as `Any`.',
+        'Name the inputs to scatter over, each a list, and, for two or more, a `scatterMethod`: `dotproduct`, '
+        '`flat_crossproduct` or `nested_crossproduct`.',
+        kind=Kind.DOCUMENT)
     NF_CONDITIONAL_CALL = _explained(
         'nf-s009',
         'A `when` on a step that calls a nested workflow.',
@@ -510,231 +444,72 @@ class SophiosErrorCode(StrEnum):
     NF_WHEN_SUBSET = _explained(
         'nf-s010',
         'A `when` outside the safe JavaScript subset: a `${...}` body, an operator or function the subset does '
-        'not have, or an ordered comparison of anything but numbers.',
+        'not have, an ordered comparison of anything but numbers, an input the step does not bind, or a condition '
+        'that is not boolean.',
         'Write the condition in the subset (docs/nextflow.md, Conditional steps), or compile with `--target cwl`.')
-    NF_WHEN_UNBOUND = _explained(
-        'nf-s011',
-        'A `when` that reads an input its step does not bind, which cwltool reads as `undefined`.',
-        'Bind the input on the step, as a step-only input if its tool does not take it.')
-    NF_WHEN_WITHOUT_INPUTS = _explained(
-        'nf-s012',
-        "A `when` on a step whose tool has no inputs: Nextflow decides a condition each time the step's inputs "
-        'arrive.',
-        'Give the step an input to decide on, such as a step-only input from a workflow input.')
     NF_SKIPPED_OUTPUT = _explained(
         'nf-s013',
-        'The output of a conditional step where the value a skipped step gives, `[]` in Nextflow, cannot stand for '
-        '`null`: an array output, or an array, File, Directory or required input that reads one.',
-        'Give the conditional step outputs that are not arrays and read them into optional value inputs, or '
-        'compile with `--target cwl`.')
+        'An array output of a conditional step: the none a skipped task gives is an empty list in the pipeline, '
+        'which could not be told from one.',
+        'Give the conditional step outputs that are not arrays, or compile with `--target cwl`.')
     NF_INPUT_WITHOUT_VALUE = _explained(
         'nf-s014',
         "A required workflow input with no value: the pipeline's parameters are written when it compiles.",
         'Give the input a value: `!ii` in the `.wic` file, or `flow.inputs.<name> = ...` in Python.')
     NF_INPUT_VALUE = _explained(
         'nf-s015',
-        "A workflow input's value the pipeline's parameters cannot hold, such as a File or Directory with "
-        '`secondaryFiles`.',
-        "Give a plain value of the input's type.")
+        "A workflow input's value or a step input's default that is not of its input's type, which cwltool "
+        "rejects too; a File or Directory there that the pipeline's parameters cannot hold as one path: one that "
+        'names no path or location, such as a File literal of its `contents`, a File with `secondaryFiles`, one '
+        'named otherwise than its path or with a field the task would not have, one at a URI of a scheme other than '
+        '`file`, or a step default written by its `path`, which cwltool does not read there; or a float whose text has an exponent or is not finite, which '
+        'cwltool writes otherwise; or a File or Directory in a value of another type, such as `Any` or a list of '
+        'lists, which the parameters hold as text; or a source of a type that states nothing, such as `Any`, that '
+        'reaches an input of a stated type, whose value the pipeline does not check as cwltool does.',
+        "Give a value of the input's type, and each workflow input the type of the inputs it reaches; give the File "
+        'or Directory a `location`, its own name and each secondary file as an input of its own; give each float a '
+        'value from 0.0001 up to 1e16; or compile with `--target cwl`.')
     NF_CALL_INPUT = _explained(
         'nf-s016',
         "A nested workflow's input bound by anything but one source as it is (several sources, `linkMerge`, "
-        '`pickValue`, `default`, `valueFrom`), or with a `default` of its own.',
+        '`pickValue`, `default`, `valueFrom`), or with a `default` of its own; or one the nested workflow requires '
+        'bound to a source that may be none, of which cwltool makes no job.',
         'Merge, pick or default on a step inside the nested workflow, or bind the input on the calling step.')
     NF_DEFAULT = _explained(
         'nf-s017',
-        "A `default` the pipeline cannot hold: one that is not a JSON scalar of its input's type, a File or "
-        'Directory on a step input, or one on a step-only input with no source of a scalar type.',
-        "Give a scalar default of the input's type, or the path as a workflow input.")
+        "A tool input's `default` that is not a JSON value of its type, such as a File or Directory, or that holds a "
+        'float whose text has an exponent or is not finite, which cwltool writes otherwise; or a list default of an '
+        'input a step binds, which the pipeline would take for an empty list it is given.',
+        "Give a JSON default of the input's type, each float from 0.0001 up to 1e16, or pass the value as a "
+        'workflow input.')
     NF_JOIN = _explained(
         'nf-s018',
-        'A step input that joins its sources in a way the target does not form: `merge_nested` over an array, '
-        '`pickValue` over an array or over one source, a `null` element, a `default` beside them, or a join that '
-        'gives a list to an input that takes one value, or the reverse.',
+        'A step input that joins its sources in a way the target does not form: `pickValue` over one source or over '
+        'a source that is or may be a list, `merge_flattened` over a source that may or may not be one, a join with '
+        'no `pickValue` of a source that may be none, a `default` beside a join, a pick or a source that is or may '
+        'be a list; or a join or pick that gives a list to an input that takes one value, or the reverse, which '
+        'cwltool rejects too.',
         'Join the values in a tool step, or compile with `--target cwl`.')
-    NF_STEP_INPUT_VALUE_FROM = _explained(
-        'nf-s019',
-        '`valueFrom` on a step input.',
-        'Compute the value in a tool step, or compile with `--target cwl`.')
     NF_ABSENT_OPTIONAL = _explained(
         'nf-s020',
-        'An optional input with no value whose absence changes the command, or an absent optional File, '
-        'Directory or array workflow input.',
-        'Give the input a value, or bind it so that its absence leaves the command as it is (docs/nextflow.md, '
-        'Absent optional values).')
-    NF_WORKFLOW_INPUT_BINDING = _explained(
-        'nf-s021',
-        '`inputBinding` on a workflow input.',
-        'Remove it: the steps that read the input bind it.')
-    NF_LOAD_CONTENTS = _explained(
-        'nf-s022',
-        '`loadContents` on an input, a binding, a step input or a workflow input.',
-        "Read the file in the tool's command.")
-    NF_LOAD_LISTING = _explained(
-        'nf-s023',
-        '`loadListing`, or `LoadListingRequirement`: a Directory is staged whole.',
-        'Remove it.')
-    NF_SECONDARY_FILES = _explained(
-        'nf-s024',
-        '`secondaryFiles`.',
-        'Stage each file as its own input.')
-    NF_FORWARDED_INPUT = _explained(
-        'nf-s025',
-        'A workflow output that forwards a workflow input.',
-        "Output a step's output.")
+        'An optional list workflow input with no value: the pipeline holds its none as an empty list, which '
+        'could not be told from one.',
+        'Give the input a value, `[]` where an empty list is meant, or compile with `--target cwl`.')
     NF_OUTPUT_WITHOUT_SOURCE = _explained(
         'nf-s026',
         'A workflow output with no `outputSource`.',
         'Name the step output it comes from.')
-    NF_SOURCE_AS_TEXT = _explained(
-        'nf-s027',
-        "A source written as `step/port` text that names a nested workflow's step, which Sophios keeps as written"
-        ' and the target does not follow.',
-        "Read the nested workflow's output through an edge (`!&` and `!*`), or compile with `--target cwl`.")
-    NF_SOURCE_NAMES_NO_STEP = _explained(
-        'nf-s028',
-        'A source written as `step/port` text whose step is no step of its workflow, or whose port is no output of'
-        ' that step.',
-        'Name a step of the workflow, as the compiled CWL spells it, or read the output through an edge (`!&` and'
-        ' `!*`).',
-        kind=Kind.DOCUMENT)
-    NF_CAPTURED_TEXT_READ = _explained(
-        'nf-s029',
-        'File text captured by `outputEval: $(self[0].contents)` read by another step.',
-        'Read the captured text from a workflow output only, or pass the File to the next step.')
-    NF_OPTIONAL_OUTPUT = _explained(
-        'nf-s030',
-        'An optional File or Directory output read by another step, or one whose glob may match more than one '
-        'file and reaches no workflow output.',
-        'Make the output required, or read it from a workflow output only.')
     NF_OUTPUT_TYPE = _explained(
-        'nf-s031',
-        'A tool output that is not one File or Directory found by its glob, or one string captured as text: an '
-        'array output among them.',
-        'Collect one File or Directory, or capture a `string` with `loadContents` and `outputEval: '
-        '$(self[0].contents)`.')
-    NF_GLOB = _explained(
-        'nf-s032',
-        'An output whose glob is not one non-empty string: a list of globs, an empty glob, or none.',
-        'Write one glob.')
-    NF_OUTPUT_EVAL = _explained(
-        'nf-s033',
-        'An `outputEval` other than `$(self[0])` and `$(self[0].contents)`.',
-        'Write one of those two, or compute the value in a later tool step.')
-    NF_CAPTURE = _explained(
-        'nf-s034',
-        '`$(self[0])` or `$(self[0].contents)` without what makes it a projection: `loadContents: true` beside '
-        'the capture, a `string` output for captured text, one File or Directory output and one literal glob with'
-        ' no wildcard or input reference for `$(self[0])`.',
-        'Add what the message names.')
-    NF_WRITE_THROUGH_STAGED = _explained(
-        'nf-s035',
-        'An output glob, `stdout` or `stderr` that writes through the name a staged input is linked under.',
-        'Derive a new name from the input, or make it a writable InitialWorkDirRequirement entry.')
-    NF_REQUIREMENT = _explained(
-        'nf-s036',
-        'A requirement or hint class the target does not lower, such as `SoftwareRequirement` or `ToolTimeLimit`,'
-        ' or a workflow feature class written on a tool.',
-        'Use `DockerRequirement` for software, declare a feature on the workflow, or remove the class.')
-    NF_NETWORK_ACCESS = _explained(
-        'nf-s037',
-        '`NetworkAccess` other than the literal `true`: a Nextflow task has network access.',
-        'Remove it, or write `networkAccess: true`.')
-    NF_SHELL_IN_CONTAINER = _explained(
-        'nf-s038',
-        '`ShellCommandRequirement` beside `DockerRequirement`: CWL runs the command as `/bin/sh -c` after the '
-        "image's entrypoint, which a Nextflow task does not.",
-        'Drop one of the two, or compile with `--target cwl`.')
-    NF_DOCKER = _explained(
-        'nf-s039',
-        'A `DockerRequirement` with `dockerFile`, `dockerImport`, `dockerLoad` or `dockerOutputDirectory`.',
-        'Use `dockerPull` or `dockerImageId`.')
-    NF_RESOURCE = _explained(
-        'nf-s040',
-        'A resource request the target cannot make: `outdirMin`, `outdirMax`, `tmpdirMin`, `tmpdirMax`, '
-        'fractional cores, or a value computed by an expression, a CUDA device count among them.',
-        'Request literal whole cores and literal memory and devices, or remove the field.')
-    NF_ENVIRONMENT = _explained(
-        'nf-s041',
-        'An environment variable the task cannot set: a name that is not a shell variable name, or an `envValue` '
-        'other than literal text or exactly `$(inputs.<name>)` of a string input.',
-        'Name the variable with letters, digits and `_`, and set it to text or a string input.')
-    NF_EXIT_CODES = _explained(
-        'nf-s042',
-        '`successCodes`, `permanentFailCodes` or `temporaryFailCodes`: a nonzero exit fails a Nextflow task.',
-        'Make the command exit 0 on success, or compile with `--target cwl`.')
-    NF_STAGING = _explained(
-        'nf-s043',
-        'An InitialWorkDirRequirement listing entry other than a bare `$(inputs.<name>)` or a Dirent of one File '
-        'or Directory input: inline content, a listing that is not a list, a computed `entryname` or `writable`, '
-        "an array or value input, an undeclared input, or an `entryname` with a path separator or Sophios's "
-        'reserved prefix.',
-        'Stage each File or Directory input as its own entry, under a literal name or its own basename '
-        '(docs/nextflow.md, Staging with InitialWorkDirRequirement).')
-    NF_STAGED_NAMES = _explained(
-        'nf-s044',
-        'Staged names that collide: an input listed twice, two inputs under one literal name, or an input staged '
-        'under a literal name and also referenced in the command.',
-        'Give each staged input one entry and one name, and name it by its literal in the command.')
-    NF_EXPRESSION = _explained(
-        'nf-s045',
-        'A CWL expression the target does not lower: anything but `$(inputs.<name>)`, and on a File or Directory '
-        'input `$(inputs.<name>.path)` and `$(inputs.<name>.basename)`; `expressionLib` among them.',
-        'Write one of those references, or compute the value in a tool step.')
-    NF_PATH_REFERENCE = _explained(
-        'nf-s046',
-        'A File or Directory reference whose CWL value is not the text it stands for: `.path` or `.basename` of '
-        'an input that is not a File or Directory, a File object inside other text (cwltool writes it as JSON), '
-        'an object where CWL takes a name, an absolute path where it takes a relative one, or a `stdin` that is '
-        "not one file's whole path.",
-        'Write the reference the message names.',
-        kind=Kind.DOCUMENT)
-    NF_NOT_A_COMMAND_LINE_TOOL = _explained(
-        'nf-s047',
-        'A step that runs something other than a `CommandLineTool`, such as an `ExpressionTool`.',
-        'Write the step as a CommandLineTool, or compile with `--target cwl`.')
-    NF_TYPE = _explained(
-        'nf-s048',
-        'A type the target does not lower: `long`, `double`, `enum`, a record, `Any`, a union other than one type'
-        ' and `null`, nested arrays, or an array schema with fields beyond `type` and `items`.',
-        'Declare `int`, `float`, `string`, `boolean`, `File`, `Directory`, or one array of them.')
-    NF_BOOLEAN_BINDING = _explained(
-        'nf-s049',
-        "A boolean binding the target cannot render: a boolean array's binding, a `valueFrom` other than the "
-        "input's own value, or a `valueFrom` on an optional boolean.",
-        'Bind the boolean as a flag with a `prefix` (docs/nextflow.md, Boolean flags).')
-    NF_ARRAY_BINDING = _explained(
-        'nf-s050',
-        'An array binding the target cannot render: `valueFrom`, `separate: false`, `itemSeparator`, or a binding'
-        ' on each item; or an array input read outside its own binding, as in a glob.',
-        'Bind the array as a whole, each element its own word (docs/nextflow.md, Array-typed inputs).')
-    NF_SHELL_QUOTE = _explained(
-        'nf-s051',
-        '`shellQuote: false` on anything but literal text with no input reference, `prefix` or `$`, beside '
-        '`ShellCommandRequirement`.',
-        'Write the unquoted text as a literal `valueFrom` (docs/nextflow.md, Shell mode).')
-    NF_EMPTY_PREFIX = _explained(
-        'nf-s052',
-        'A binding with an empty or blank `prefix`, which cwltool skips.',
-        'Remove the `prefix`, or write one.')
+        'nf-s062',
+        'A workflow output of a type the pipeline does not publish as cwltool does: `Any`, a record, or a union of '
+        'a float and a string; or a type its source does not give, such as `string` of a File, which cwltool '
+        'rejects too.',
+        'Give the output the type of what its source gives, or compile with `--target cwl`.')
     NF_EMPTY_COMMAND = _explained(
         'nf-s053',
         "A containerized tool whose command can render empty: CWL then runs the image's `CMD`, which the Nextflow"
         ' task does not.',
         'Give the tool a `baseCommand`, or an argument that is always there.')
-    NF_FIELD = _explained(
-        'nf-s054',
-        'A field the target does not lower and the field table does not list.',
-        'Remove the field, or compile with `--target cwl`.')
-    NF_INVALID_CWL = _explained(
-        'nf-s055',
-        'CWL v1.2 that cwltool would not run either: a multi-input scatter with no `scatterMethod`; a '
-        '`scatterMethod`, `linkMerge` or `pickValue` CWL does not have; a workflow\'s or a step\'s `requirements` or '
-        '`hints` that is not a mapping or a list; `separate` without `prefix`; a `position` that is not an integer; '
-        'an argument with no `valueFrom`; an empty `baseCommand`; a `DockerRequirement` that names no image; a '
-        '`when` that is not a string; a resource or CUDA field that is not a positive number.',
-        'Correct what the message names; `cwltool --validate` on the tool reports the same.',
-        kind=Kind.DOCUMENT)
     NF_FOREIGN_EXPRESSION = _explained(
         'nf-s056',
         'An expression written in another language, which a Nextflow pipeline does not evaluate: a CWL `$(...)` '
@@ -753,13 +528,41 @@ class SophiosErrorCode(StrEnum):
         'nf-s059',
         'Two inputs, or two outputs, of one tool whose names become one Nextflow identifier.',
         'Rename one of the ports the message names.')
+    NF_WRITE_THROUGH_STAGED = _explained(
+        'nf-s035',
+        '`stdout` or `stderr` at or inside the name a staged entry links its input under, which would write into '
+        'what the input names.',
+        'Write the stream under a name of its own, or make the entry `writable: true`.')
     NF_TOOL_SHAPE = _explained(
         'nf-s060',
-        'A part of a tool the Nextflow target does not lower: a record or a union bound on the command line, an '
-        'argument with no value, an output with no glob or stream, a glob that is a list, a value output that '
-        'is not the text of a file, a staged entry with no name or of no file, an environment variable the shell '
-        'cannot name, a container with no image, or a resource that is not a positive number.',
+        'A part of a tool the Nextflow target does not lower: an input of type `Any`, a record, or a File in a '
+        'list of lists or a union; an enum, a record, a union, or a list of anything but strings, numbers, Files '
+        'and Directories bound on the command line, or a list bound with `shellQuote: false`; a File, Directory, '
+        'list or record inside text, which CWL writes as JSON; a `valueFrom` of an optional list; a NUL byte in a '
+        'base command, a prefix or a written file; `ShellCommandRequirement` beside a `DockerRequirement`; an '
+        'argument with no value, an output with no glob or stream, a glob that is a list, the task directory or an '
+        'optional input with no default whole, an optional list output, a glob an output takes several files or the '
+        'first of through a `.` or `..` segment, a trailing `/`, a folder that is a pattern or a value, a pattern in a '
+        'folder with a part starting with a dot or a value, or that starts with a value or may match the files '
+        'Nextflow keeps in the task directory, a value output that is not the text of a file, `loadContents` on any output but a `string` of '
+        '`$(self[0].contents)`; a staged entry with no name, of no file, staging an input twice, or whose text is an '
+        'optional input whole; a reference to an input staged under a name of its own, a `stdin` of one staged '
+        'writable; a stream or entry name in a folder or starting with `.sophios`; an environment variable the '
+        "shell cannot name, or a variable or an entry's text holding an input's path, a container with no image or named by both `dockerPull` "
+        'and `dockerImageId`, `networkAccess: false`, as every task has the network, or a resource that is not a '
+        'positive number or whose minimum is above its maximum.',
         'Change what the message names, or compile with `--target cwl`.')
+    NF_TOOL_TEXT = _explained(
+        'nf-s061',
+        'Text of a tool CWL does not define, which cwltool does not run either: the `.path` or `.basename` of an '
+        'input that is no File or Directory; a number or a boolean where a stream, glob, entry name or variable '
+        "takes a string; a stream, entry name or glob holding an input's path, which is absolute; an absolute "
+        'glob; a stream or entry name outside the task directory; two entries of one literal name; a `stdin` that '
+        'is not the path of a File input; an empty `baseCommand`; or `separate: false` with no `prefix`.',
+        "Write what the message names as CWL takes it: a File's or Directory's `.path` or `.basename`, a string "
+        "where a name is taken, a name inside the task directory, the File input's `.path` as `stdin`, and a "
+        '`prefix` beside `separate`.',
+        kind=Kind.DOCUMENT)
 
     @property
     def is_language(self) -> bool:

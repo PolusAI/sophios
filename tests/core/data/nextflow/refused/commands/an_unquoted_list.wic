@@ -1,0 +1,4 @@
+# A list bound with shellQuote false.
+steps:
+- id: unquoted_list
+  in: {a: !ii ['x; echo injected', 'y']}

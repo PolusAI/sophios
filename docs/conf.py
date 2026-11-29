@@ -144,13 +144,8 @@ def _table(head: str, rows: list[tuple[str, ...]]) -> list[str]:
     return [f'| {head} |', '|' + '---|' * len(columns), *(f"| {' | '.join(row)} |" for row in rows)]
 
 
-def _noted(row: Any) -> str:
-    """A row's note, and for a rejected field the code a refusal of it carries (docs/error_codes.md)."""
-    return row.note if row.code is None else f'{row.note} (`{row.code}`)'
-
-
 def nf_support_markdown() -> str:
-    """The support table as Markdown: a summary line, then one table per class."""
+    """The table of CWL fields as Markdown: a summary line, then one table per class."""
     from collections import Counter
     from sophios.lang import SUPPORT_MATRIX, Support
     from sophios.lang.cwl_fields import FIELDS, REQUIREMENT_CLASSES, State
@@ -158,9 +153,9 @@ def nf_support_markdown() -> str:
     native = Counter(FIELDS[cwl_class][name].state for cwl_class, rows in SUPPORT_MATRIX.items()
                      for name, support in rows.items() if support is Support.NATIVE)
     lines = [
-        f'Of the {native.total()} fields Sophios supports natively, the Nextflow target lowers '
-        f'{native[State.LOWERED]}, uses {native[State.COMPILE_TIME]} at compile time only, and rejects '
-        f'{native[State.REJECTED]}.',
+        f'Of the {native.total()} fields Sophios supports natively, a node holds {native[State.LOWERED]}, '
+        f'{native[State.COMPILE_TIME]} are used at compile time only, and {native[State.REJECTED]} are foreign items '
+        'the Nextflow target refuses.',
     ]
     requirements = {name for classes in REQUIREMENT_CLASSES.values() for name in classes}
     for cwl_class, rows in FIELDS.items():
@@ -169,24 +164,24 @@ def nf_support_markdown() -> str:
         place = _NF_SUPPORT_PLACES.get(cwl_class)
         lines += ['', f'### `{cwl_class}`' + (f', {place}' if place else ''), '']
         if (sophios := SUPPORT_MATRIX.get(cwl_class)) is None:
-            lines += _table('Field | Nextflow | Note', [
-                (f'`{name}`', row.state, _noted(row)) for name, row in rows.items()])
+            lines += _table('Field | State | Note', [
+                (f'`{name}`', row.state, row.note) for name, row in rows.items()])
         else:
-            lines += _table('Field | Sophios | Nextflow | Note', [
-                (f'`{name}`', sophios[name], row.state, _noted(row)) for name, row in rows.items()])
+            lines += _table('Field | Sophios | State | Note', [
+                (f'`{name}`', sophios[name], row.state, row.note) for name, row in rows.items()])
     for level, classes in REQUIREMENT_CLASSES.items():
         tool = level == 'CommandLineTool'
         lines += ['', f'### Requirement and hint classes of a `{level}`' + ('' if tool else ' or a step'), '']
-        lines += _table('Class | Nextflow | Note', [
-            (f'`{name}`', row.state, _noted(row)) for name, row in classes.items()])
+        lines += _table('Class | State | Note', [
+            (f'`{name}`', row.state, row.note) for name, row in classes.items()])
         lines += ['', 'Any other class is rejected.' if tool else
                   'Any other class is inherited by each tool step inside, and lowered or rejected as the same '
                   'entry written on its tool.']
     for cwl_class, rows in FIELDS.items():
         if cwl_class in requirements:
             lines += ['', f'### `{cwl_class}` fields', '']
-            lines += _table('Field | Nextflow | Note', [
-                (f'`{name}`', row.state, _noted(row)) for name, row in rows.items()])
+            lines += _table('Field | State | Note', [
+                (f'`{name}`', row.state, row.note) for name, row in rows.items()])
     return '\n'.join(lines) + '\n'
 
 

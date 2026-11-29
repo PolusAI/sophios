@@ -1,0 +1,13 @@
+# A tool input fed a null takes the tool's default, as CWL gives it one.
+inputs:
+  word: string?
+steps:
+- id: say
+  in: {word: word}
+# A glob that is such an input is its default too.
+- id: touch_named
+  in: {name: word}
+# A tool input no step binds takes its default, a list among them; one the step gives takes what it is given, whatever
+# its default.
+- id: print_defaults
+  in: {word: !ii given}

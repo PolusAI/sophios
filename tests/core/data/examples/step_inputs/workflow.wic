@@ -5,6 +5,9 @@ inputs:
   y: string
   unset: string?   # no value is given for it
   given: string?   # the job gives "g"
+  xs: string[]
+  ys: string[]
+  nofile: File?    # no value is given for it
 
 steps:
 # Sources: two files from a scattered step, one from each of two lone steps.
@@ -69,6 +72,32 @@ steps:
 - id: default_after_skip  # d4
   run: say_word
   in: {words: !cwl {source: !* skipped_said, default: d4}}
+- id: default_list        # d e f: a list, for an input that takes one
+  run: say_words
+  in: {words: !cwl {default: [d, e f]}}
+- id: default_file        # from the default: a File named by its location
+  run: cat_file
+  in: {source: !cwl {default: {class: File, location: default.txt}}}
+- id: default_file_absent # from the default: and where its source is null
+  run: cat_file
+  in: {source: !cwl {source: nofile, default: {class: File, location: default.txt}}}
+
+# A join scattered: a task for each value it joins.
+- id: scatter_joined      # x, then y z
+  run: say_word
+  scatter: [words]
+  scatterMethod: dotproduct
+  in: {words: !cwl {source: [x, y], linkMerge: merge_flattened}}
+- id: scatter_nested      # a b, then c: the default merge of two lists is a list of them
+  run: say_words
+  scatter: [words]
+  scatterMethod: dotproduct
+  in: {words: !cwl {source: [xs, ys]}}
+- id: scatter_picked      # g: a task for each value that is not null
+  run: say_word
+  scatter: [words]
+  scatterMethod: dotproduct
+  in: {words: !cwl {source: [given, unset], pickValue: all_non_null}}
 
 # pickValue: choose among the joined sources, skipping nulls.
 - id: pick_first          # g: the first of the two that are not null

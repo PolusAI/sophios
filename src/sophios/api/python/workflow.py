@@ -1009,13 +1009,12 @@ class Workflow(_ProcessBase):
                 converters among ``tool_registry``. See :class:`Inference`
                 for each option and its flag.
             policy (RunPolicy): How the workflow runs: the CWL the command line's
-                partial-failure flags write, as :class:`RunPolicy` maps them. The
-                Nextflow target refuses partial failure.
+                partial-failure flags write, as :class:`RunPolicy` maps them.
 
         Returns:
             CompiledWorkflow | CompiledNextflowWorkflow: The CWL workflow and its job
-            inputs, or the Nextflow IR, ``nextflow_workflow``, that ``write()`` writes
-            the four files from. Either keeps every note the compile made in
+            inputs, or the Nextflow ``pipeline``, whose files ``write()`` writes.
+            Either keeps every note the compile made in
             ``diagnostics`` as ``Diagnostic`` objects. Compiling prints each on
             stderr, as the command line does, and warns with none of them.
 

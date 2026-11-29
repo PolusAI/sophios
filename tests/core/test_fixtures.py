@@ -1,9 +1,8 @@
 """Each folder of tests/core/data/examples, run on every target under the run policy its expected.yaml states, does
 what it states: a target its `refused` names refuses it by those codes, each with a fix; one its `fails` names fails,
 its log holding the entry's `log`, and an error line or that line naming its `step`; any other gives the `outputs`
-stated by class, basename and contents. No run changes the files beside the workflow. The folders of `NEW_DOOR` also
-do what they state through the rebuilt Nextflow back door, its pipeline linted and run by `nextflow` itself, and
-those of `NEW_DOOR_REFUSES` are refused by it."""
+stated by class, basename and contents. No run changes the files beside the workflow. Each root of
+tests/core/data/nextflow/refused is refused by the codes its folder states, each with a fix."""
 import json
 from pathlib import Path
 from typing import Any
@@ -14,31 +13,15 @@ from sophios.api.python.workflow import Workflow
 from sophios.ir.backdoor import AppliedView
 from sophios.ir.policy import RunPolicy
 from sophios.ir.refusals import NotLowered
-from sophios.runtime.backends import cwl_objects, recorded_outputs
-from sophios.nextflow.backdoor import assemble, service
-from sophios.nextflow.backdoor.pieces import Piece
+from sophios.nextflow.backdoor import service
 from sophios.targets import TARGETS
 from sophios.wic_types import TargetName
 
+from .cases import case_dirs
 from .helpers import (
-    EXAMPLES, cwltool_run, example_workflow, examples, files_beside, observed, run_pipeline, run_service, stated,
-    stated_policy, through_new_door,
+    EXAMPLES, cwltool_run, example_workflow, examples, files_beside, nextflow_applied, nextflow_root, observed, run_service,
+    stated, stated_policy,
 )
-
-#: The examples the rebuilt Nextflow back door runs so far.
-NEW_DOOR = ['absent_text', 'captured_text', 'captured_text_over_the_limit', 'commands', 'conditions_and_scatter',
-            'echo_stdout', 'empty_list', 'entry_text', 'float_output', 'float_text', 'names_as_written', 'nested',
-            'null_output', 'outputs', 'publishing', 'resources', 'scatter_methods', 'staged_names', 'staged_paths', 'staging',
-            'stdin_input', 'step_inputs', 'step_only_inputs', 'stops_absent_variable', 'stops_optional_output_two_matches',
-            'stops_pick_first_of_none', 'stops_pick_only_of_none', 'stops_pick_only_of_two',
-            'stops_required_output_no_match', 'stops_single_output_several_matches', 'stops_two_entries_share_a_name',
-            'stops_when_is_not_finite', 'tolerate', 'when_null_and_bool', 'written_tools']
-# stops_entry_and_staged_input_share_a_name states the stop of the Nextflow door a run takes today; the rebuilt one
-# stages each input apart, as cwltool does, and gives cwltool's outputs, which the folder states once runs take it.
-# tolerate states the refusal of partial failure by the door a run takes today, which the rebuilt one runs.
-#: The examples the rebuilt Nextflow back door refuses so far, by codes their expected.yaml states.
-NEW_DOOR_REFUSES = ['required_input_without_value', 'container_command_can_be_empty', 'file_default',
-                    'file_literal']
 
 #: What a target's runs need of the machine.
 _MARKS = {'cwl': [pytest.mark.needs_cwltool], 'nextflow': [pytest.mark.nextflow, pytest.mark.serial]}
@@ -86,6 +69,7 @@ def test_an_example_does_on_each_target_what_it_states(folder: Path, target: Tar
     workflow = example_workflow(folder, directory)
     monkeypatch.chdir(directory)
     monkeypatch.setenv('NXF_OFFLINE', 'true')
+    monkeypatch.setenv('NXF_AGENT_MODE', 'true')  # a run reads its records whatever mode Nextflow is in
     before = files_beside(directory)
     refused = statement.get('refused', {})
     if target in refused:
@@ -109,6 +93,25 @@ def test_an_example_does_on_each_target_what_it_states(folder: Path, target: Tar
     assert {name: text for name, text in files_beside(directory).items() if name in before} == before
 
 
+def _refused_roots() -> list[Any]:
+    """Each root a folder of tests/core/data/nextflow/refused states, with the codes it states."""
+    roots = []
+    for family in case_dirs('nextflow/refused', 'roots'):
+        directory, expected = family.values
+        for name, codes in expected['roots'].items():
+            roots.append(pytest.param(directory / name, codes, id=f'{family.id}-{Path(name).stem}'))
+    return roots
+
+
+@pytest.mark.parametrize('root, codes', _refused_roots())
+def test_a_root_the_nextflow_back_door_refuses_is_refused_by_the_codes_it_states(root: Path, codes: list[str]) -> None:
+    """The Nextflow back door refuses the root by the codes its folder states, each refusal with a fix."""
+    refused = nextflow_root(root)
+    assert isinstance(refused, NotLowered), root
+    assert sorted({str(diagnostic.code) for diagnostic in refused.diagnostics}) == codes
+    assert all(diagnostic.to_json()['fix'] for diagnostic in refused.diagnostics)
+
+
 @pytest.mark.nextflow
 @pytest.mark.serial
 @pytest.mark.parametrize('name', ['publishing', 'null_output'])
@@ -120,7 +123,7 @@ def test_a_service_pipeline_publishes_what_a_run_returns(name: str, tmp_path: Pa
     directory = tmp_path / 'example'
     workflow = example_workflow(folder, directory)
     monkeypatch.chdir(directory)
-    applied = through_new_door(workflow, directory)
+    applied = nextflow_applied(workflow, directory)
     assert isinstance(applied, AppliedView), applied
     parts = service(applied)
     result = run_service(parts, directory)
@@ -140,51 +143,3 @@ def _files(values: Any) -> list[Any]:
         elif isinstance(value, dict):
             objects.append(value)
     return objects
-
-
-def _example_through_new_door(name: str, directory: Path,
-                              monkeypatch: pytest.MonkeyPatch) -> AppliedView[Piece] | NotLowered:
-    """The example `name`, copied to `directory`, as the rebuilt back door applies it under its policy."""
-    workflow = example_workflow(EXAMPLES / name, directory)
-    monkeypatch.chdir(directory)
-    return through_new_door(workflow, directory, stated_policy(EXAMPLES / name))
-
-
-@pytest.mark.parametrize('name', NEW_DOOR_REFUSES)
-def test_an_example_the_new_door_refuses_is_refused_by_codes_it_states(name: str, tmp_path: Path,
-                                                                       monkeypatch: pytest.MonkeyPatch) -> None:
-    """The rebuilt back door refuses the example by codes its expected.yaml states for Nextflow, each with a fix."""
-    refused = _example_through_new_door(name, tmp_path / 'example', monkeypatch)
-    assert isinstance(refused, NotLowered), refused
-    codes = {diagnostic.to_json()['code'] for diagnostic in refused.diagnostics}
-    assert codes <= set(stated(EXAMPLES / name)['refused']['nextflow'])
-    assert all(diagnostic.fix for diagnostic in refused.diagnostics)
-
-
-@pytest.mark.nextflow
-@pytest.mark.serial
-@pytest.mark.parametrize('name', NEW_DOOR)
-def test_an_example_through_the_new_door_does_what_it_states(name: str, tmp_path: Path,
-                                                             monkeypatch: pytest.MonkeyPatch) -> None:
-    """The pipeline the rebuilt back door assembles for the example passes `nextflow lint`, and its run records the
-    outputs the example states, by their Sophios names, as a run reads them, or fails as it states; no run changes
-    the files beside the workflow."""
-    directory = tmp_path / 'example'
-    applied = _example_through_new_door(name, directory, monkeypatch)
-    before = files_beside(directory)
-    assert isinstance(applied, AppliedView), applied
-    pipeline = assemble(applied, 'docker')
-    result = run_pipeline(pipeline, tmp_path / 'pipeline')
-    messages = result.stdout + result.stderr
-    failure = stated(EXAMPLES / name).get('fails', {}).get('nextflow')
-    if failure is None:
-        assert result.returncode == 0, messages
-        published = {pipeline.output_names[output]: observed(cwl_objects(value))
-                     for output, value in recorded_outputs(result.stdout)}
-        assert published == stated(EXAMPLES / name)['outputs']
-    else:
-        assert result.returncode != 0, messages
-        assert failure['log'] in messages, messages
-        assert any(failure['step'] in line for line in messages.splitlines()
-                   if 'ERROR' in line or failure['log'] in line), messages
-    assert {entry: text for entry, text in files_beside(directory).items() if entry in before} == before

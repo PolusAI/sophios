@@ -16,21 +16,21 @@ workflow.wic:
   - {code: WHEN_NOT_BOOLEAN, severity: note, step: a_template, message: {contains: [not one $(...)]}}
   - {code: WHEN_NOT_BOOLEAN, severity: note, step: child, message: {contains: [not a number]}}
   nextflow:
-  - {step: child, says: {contains: [a when on a nested-workflow step]}}
-  - {step: maker@15, says: {contains: [a when on a nested-workflow step]}}
-  - {step: maker@16, says: {contains: [a when on a nested-workflow step]}}
-  - {step: a_number, says: {contains: [not a number]}}
-  - {step: a_string, says: {contains: [not a string]}}
-  - {step: a_null, says: {contains: [not a null]}}
-  - {step: an_element, says: {contains: [not a number]}}
-  - {step: text, says: {contains: [not one $(...)]}}
-  - {step: a_template, says: {contains: [not one $(...)]}}
-  - {step: outside_the_subset, says: {contains: [outside the safe JavaScript subset, "'**'"]}}
-  - {step: a_body, says: {contains: ["safe JavaScript subset $( … ) expression"]}}
-  - {step: not_a_string, says: {contains: ["safe JavaScript subset $( … ) expression"]}}
-  - {step: dotted_absent, says: {contains: [inputs.nope, does not bind]}}
-  - {step: bracketed_absent, says: {contains: [outside the safe JavaScript subset]}}
-  - {step: minus, says: {contains: [number operands]}}
+  - {step: a_number, code: NF_WHEN_SUBSET}
+  - {step: a_string, code: NF_WHEN_SUBSET}
+  - {step: a_null, code: NF_WHEN_SUBSET}
+  - {step: an_element, code: NF_WHEN_SUBSET}
+  - {step: text, code: NF_WHEN_SUBSET}
+  - {step: a_template, code: NF_WHEN_SUBSET}
+  - {step: child, code: NF_CONDITIONAL_CALL}
+  - {step: outside_the_subset, code: NF_WHEN_SUBSET}
+  - {step: a_body, code: NF_WHEN_SUBSET}
+  - {step: not_a_string, code: NF_WHEN_SUBSET}
+  - {step: dotted_absent, code: NF_WHEN_SUBSET}
+  - {step: bracketed_absent, code: NF_WHEN_SUBSET}
+  - {step: minus, code: NF_WHEN_SUBSET}
+  - {step: maker@15, code: NF_CONDITIONAL_CALL}
+  - {step: maker@16, code: NF_CONDITIONAL_CALL}
   written:
     workflow.cwl:
       steps:

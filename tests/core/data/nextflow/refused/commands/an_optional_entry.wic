@@ -1,0 +1,3 @@
+# An entry whose text is an optional input with no value: cwltool leaves the entry out, the task would stop.
+steps:
+- id: optional_entry

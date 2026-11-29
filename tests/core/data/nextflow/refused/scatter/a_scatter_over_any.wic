@@ -1,0 +1,9 @@
+# A scatter over an input not typed as a list, whose value the scatter would take apart however it is.
+inputs:
+  anything: {type: Any, default: a}
+steps:
+- id: over_anything
+  run: say
+  scatter: [word]
+  scatterMethod: dotproduct
+  in: {word: anything}

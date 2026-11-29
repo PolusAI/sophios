@@ -1,0 +1,13 @@
+why: CWL gives a tool input its default where the value it is fed is null, or where no step binds it.
+# Every output of workflow.wic, by step and port.
+outputs:
+  say~said: {class: File, basename: said.txt, contents: "fallback\n"}
+  touch_named~made: {class: File, basename: made.txt, contents: ""}
+  print_defaults~printed: {class: File, basename: printed.txt, contents: "[a][b][-n][1][2][0.5][-f][2][given]"}
+# The CWL workflow.wic compiles to: its requirements, and of each step what it reads; a literal is left out.
+compiled:
+  requirements: {exact: {}}
+  steps:
+    say: {in: {word: word}}
+    touch_named: {in: {name: word}}
+    print_defaults: {}

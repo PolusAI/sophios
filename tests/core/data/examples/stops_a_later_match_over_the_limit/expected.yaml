@@ -1,0 +1,10 @@
+why: CWL v1.2 loadContents loads every file the glob matches, each at most 65536 bytes, though outputEval reads one.
+fails:
+  cwl: {}
+  nextflow: {step: capture, log: 65536 bytes or less}
+# The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
+# step or from a workflow input, and its scatter and when; a literal an input is given is left out.
+compiled:
+  requirements: {exact: {}}
+  steps:
+    capture: {}

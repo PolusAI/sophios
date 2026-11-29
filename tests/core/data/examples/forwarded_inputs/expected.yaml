@@ -1,0 +1,19 @@
+why: A workflow input published as a workflow output is what it was given; a File, a Directory and a list of files
+  are copied, and an optional input with no value is null.
+# Every output of workflow.wic, by its name.
+outputs:
+  f_out: {class: File, basename: one.txt, contents: "one\n"}
+  s_out: text
+  b_out: false
+  n_out: 0
+  none_out: null
+  nofile_out: null
+  fs_out: [{class: File, basename: two.txt, contents: "two\n"}, {class: File, basename: one.txt, contents: "one\n"}]
+  d_out: {class: Directory, basename: folder, contents: {inner.txt: "inside\n"}}
+  nodir_out: null
+# The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
+# step or from a workflow input, and its scatter and when; a literal an input is given is left out.
+compiled:
+  requirements: {exact: {}}
+  steps:
+    say: {in: {word: word}}

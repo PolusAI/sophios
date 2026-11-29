@@ -1,0 +1,8 @@
+# A call input that may be none, bound to an input the workflow it calls requires: cwltool refuses to make the call's
+# job, and the steps inside would run on the none.
+inputs:
+  maybe: File?
+steps:
+- id: copied
+  run: copy_source.wic
+  in: {source: maybe}

@@ -10,3 +10,10 @@ steps:
 - id: bare
   run: capture
   in: {source: !ii bare.txt}
+# Captured text is one word on a later step's command line, its spaces and its newline kept.
+- id: words
+  run: capture
+  in: {source: !ii words.txt}
+  out: [text: !& said]
+- id: show_word
+  in: {word: !* said}

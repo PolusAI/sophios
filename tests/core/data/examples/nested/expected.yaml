@@ -11,6 +11,8 @@ outputs:
   count_lines~count: {class: File, basename: count.txt, contents: "1\n"}
   sibling~copy_file~result: {class: File, basename: copy.txt, contents: "nested composition\n"}
   touch_n~out: {class: File, basename: n.txt, contents: ""}
+  relay~relay: null
+  relay~cat_maybe~counted: {class: File, basename: count.txt, contents: "count 0\n"}
 # The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
 # step or from a workflow input, and its scatter and when; a literal an input is given is left out.
 compiled:
@@ -21,3 +23,4 @@ compiled:
     count_lines: {in: {source: child/copy}}
     sibling: {in: {source: write_source/result}}
     touch_n: {}
+    relay: {}

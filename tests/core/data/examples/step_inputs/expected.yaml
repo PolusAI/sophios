@@ -16,6 +16,16 @@ outputs:
   default_for_absent~line: {class: File, basename: out.txt, contents: "d2\n"}
   default_not_taken~line: {class: File, basename: out.txt, contents: "g\n"}
   default_after_skip~line: {class: File, basename: out.txt, contents: "d4\n"}
+  default_list~line: {class: File, basename: out.txt, contents: "d e f\n"}
+  default_file~line: {class: File, basename: out.txt, contents: "from the default\n"}
+  default_file_absent~line: {class: File, basename: out.txt, contents: "from the default\n"}
+  scatter_joined~line:
+  - {class: File, basename: out.txt, contents: "x\n"}
+  - {class: File, basename: out.txt, contents: "y z\n"}
+  scatter_nested~line:
+  - {class: File, basename: out.txt, contents: "a b\n"}
+  - {class: File, basename: out.txt, contents: "c\n"}
+  scatter_picked~line: [{class: File, basename: out.txt, contents: "g\n"}]
   pick_first~line: {class: File, basename: out.txt, contents: "g\n"}
   pick_only~line: {class: File, basename: out.txt, contents: "only\n"}
   pick_all~line: {class: File, basename: out.txt, contents: "g only\n"}
@@ -38,6 +48,14 @@ compiled:
     default_for_absent: {in: {words: {source: unset, default: d2}}}
     default_not_taken: {in: {words: {source: given, default: d3}}}
     default_after_skip: {in: {words: {source: skipped/said, default: d4}}}
+    default_list: {in: {words: {default: [d, e f]}}}
+    default_file: {in: {source: {default: {class: File, location: {re: /default\.txt$}}}}}
+    default_file_absent: {in: {source: {source: nofile, default: {class: File,
+      location: {re: /default\.txt$}}}}}
+    scatter_joined: {in: {words: {source: [x, y], linkMerge: merge_flattened}}, scatter: [words], scatterMethod: dotproduct}
+    scatter_nested: {in: {words: {source: [xs, ys]}}, scatter: [words], scatterMethod: dotproduct}
+    scatter_picked: {in: {words: {source: [given, unset], pickValue: all_non_null}}, scatter: [words],
+      scatterMethod: dotproduct}
     pick_first: {in: {words: {source: [unset, skipped/said, given, x], pickValue: first_non_null}}}
     pick_only: {in: {words: {source: [skipped/said, ran/said], pickValue: the_only_non_null}}}
     pick_all: {in: {words: {source: [given, skipped/said, ran/said, unset], pickValue: all_non_null}}}

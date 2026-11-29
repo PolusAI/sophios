@@ -1,0 +1,3 @@
+# The text of a glob's first match: cwltool loads every match, so a later one over 65536 bytes fails the step.
+steps:
+- id: capture

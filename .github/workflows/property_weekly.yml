@@ -127,13 +127,13 @@ jobs:
           tests/contrib/test_rest_api.py::test_wfb_to_wic_keeps_settings_as_sent
           --hypothesis-seed="$HYPOTHESIS_SEED" --junitxml=property-reports/api-runtime.xml
 
-      # The Nextflow target's compile-side properties: lowering, the executable
-      # model, rendering and reading a pipeline back. Runs under Nextflow are
-      # Lint And Test's, which installs it.
+      # The Nextflow target's compile-side properties: the construct table and
+      # the back door, which lowers a workflow or refuses it, and its names.
+      # Runs under Nextflow are Lint And Test's, which installs it.
       - name: PyTest Nextflow Target Properties
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 30
-        run: pytest tests/core/nextflow/test_properties.py tests/core/nextflow/test_executable_ir.py tests/core/nextflow/test_lowering.py tests/core/nextflow/test_import.py --hypothesis-seed="$HYPOTHESIS_SEED" --junitxml=property-reports/nextflow.xml
+        run: pytest tests/core/test_backdoor.py tests/core/nextflow/test_total.py tests/core/nextflow/test_names.py --hypothesis-seed="$HYPOTHESIS_SEED" --junitxml=property-reports/nextflow.xml
 
       - name: Upload pytest reports
         if: failure()

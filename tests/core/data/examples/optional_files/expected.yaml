@@ -1,0 +1,35 @@
+why: An optional File input that gets none is no argument; a File? output is null where its glob matches nothing,
+  for a step that reads it, of one task or scattered.
+# Every output of workflow.wic, by step and port, in the order of its steps.
+outputs:
+  not_wired~counted: {class: File, basename: count.txt, contents: "count 0\n"}
+  from_unset~counted: {class: File, basename: count.txt, contents: "count 0\n"}
+  skipped~o: null
+  from_skipped~counted: {class: File, basename: count.txt, contents: "count 0\n"}
+  absent~o: null
+  read_absent~counted: {class: File, basename: count.txt, contents: "count 0\n"}
+  present~o: {class: File, basename: maybe.txt, contents: ""}
+  read_present~counted: {class: File, basename: count.txt, contents: "count 2\n"}
+  absent_or_default~line: {class: File, basename: out.txt, contents: "the default\n"}
+  each~o: [null, {class: File, basename: maybe.txt, contents: ""}]
+  read_each~counted:
+  - {class: File, basename: count.txt, contents: "count 0\n"}
+  - {class: File, basename: count.txt, contents: "count 2\n"}
+  nested~o: [[null], [{class: File, basename: maybe.txt, contents: ""}]]
+# The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
+# step or from a workflow input, and its scatter and when; a literal an input is given is left out.
+compiled:
+  requirements: {InlineJavascriptRequirement: {}, ScatterFeatureRequirement: {}}
+  steps:
+    not_wired: {}
+    from_unset: {in: {f: nofile}}
+    skipped: {in: {go: gate}, when: $(inputs.go)}
+    from_skipped: {in: {f: skipped/o}}
+    absent: {}
+    read_absent: {in: {f: absent/o}}
+    present: {}
+    read_present: {in: {f: present/o}}
+    absent_or_default: {in: {source: {source: absent/o, default: {class: File, location: {re: /default\.txt$}}}}}
+    each: {scatter: [names], scatterMethod: dotproduct}
+    read_each: {in: {f: each/o}, scatter: [f], scatterMethod: dotproduct}
+    nested: {scatter: [names, tag], scatterMethod: nested_crossproduct}
