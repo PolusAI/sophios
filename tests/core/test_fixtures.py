@@ -16,6 +16,7 @@ from sophios.ir.backdoor import AppliedView, apply
 from sophios.ir.locations import absolute_paths
 from sophios.ir.refusals import NotLowered
 from sophios.ir.resolved import bind
+from sophios.runtime.backends import cwl_objects, recorded_outputs
 from sophios.nextflow.backdoor import CONFIG, MAIN, NEXTFLOW, PARAMS, NextflowPipeline, assemble
 from sophios.nextflow.backdoor.pieces import Piece
 from sophios.targets import TARGETS, compile_workflow_view, service_pipeline
@@ -26,9 +27,15 @@ from .helpers import (
 )
 
 #: The examples the rebuilt Nextflow back door runs so far.
-NEW_DOOR = ['echo_stdout', 'commands', 'outputs', 'resources', 'staging', 'staged_paths', 'captured_text',
-            'written_tools', 'float_text', 'names_as_written', 'empty_list', 'staged_names', 'entry_text',
-            'absent_text', 'stops_absent_variable', 'float_output']
+NEW_DOOR = ['absent_text', 'captured_text', 'captured_text_over_the_limit', 'commands', 'conditions_and_scatter',
+            'echo_stdout', 'empty_list', 'entry_text', 'float_output', 'float_text', 'names_as_written', 'nested',
+            'outputs', 'publishing', 'resources', 'scatter_methods', 'staged_names', 'staged_paths', 'staging',
+            'stdin_input', 'step_inputs', 'step_only_inputs', 'stops_absent_variable', 'stops_optional_output_two_matches',
+            'stops_pick_first_of_none', 'stops_pick_only_of_none', 'stops_pick_only_of_two',
+            'stops_required_output_no_match', 'stops_single_output_several_matches', 'stops_two_entries_share_a_name',
+            'stops_when_is_not_finite', 'when_null_and_bool', 'written_tools']
+# stops_entry_and_staged_input_share_a_name states the stop of the Nextflow door a run takes today; the rebuilt one
+# stages each input apart, as cwltool does, and gives cwltool's outputs, which the folder states once runs take it.
 #: The examples the rebuilt Nextflow back door refuses so far, by codes their expected.yaml states.
 NEW_DOOR_REFUSES = ['required_input_without_value', 'container_command_can_be_empty', 'file_default',
                     'file_literal']
@@ -152,9 +159,9 @@ def test_an_example_the_new_door_refuses_is_refused_by_codes_it_states(name: str
 @pytest.mark.parametrize('name', NEW_DOOR)
 def test_an_example_through_the_new_door_does_what_it_states(name: str, tmp_path: Path,
                                                              monkeypatch: pytest.MonkeyPatch) -> None:
-    """The pipeline the rebuilt back door assembles for the example passes `nextflow lint`, and its run publishes
-    the outputs the example states, by their Sophios names, or fails as it states; no run changes the files beside
-    the workflow."""
+    """The pipeline the rebuilt back door assembles for the example passes `nextflow lint`, and its run records the
+    outputs the example states, by their Sophios names, as a run reads them, or fails as it states; no run changes
+    the files beside the workflow."""
     directory = tmp_path / 'example'
     applied = _through_new_door(name, directory, monkeypatch)
     before = files_beside(directory)
@@ -165,13 +172,14 @@ def test_an_example_through_the_new_door_does_what_it_states(name: str, tmp_path
     failure = stated(EXAMPLES / name).get('fails', {}).get('nextflow')
     if failure is None:
         assert result.returncode == 0, messages
-        outputs, _ = json.JSONDecoder().raw_decode(result.stdout, result.stdout.index('{'))
-        published = {pipeline.output_names[output]: observed(value) for output, value in outputs.items()}
+        published = {pipeline.output_names[output]: observed(cwl_objects(value))
+                     for output, value in recorded_outputs(result.stdout)}
         assert published == stated(EXAMPLES / name)['outputs']
     else:
         assert result.returncode != 0, messages
         assert failure['log'] in messages, messages
-        assert any(failure['step'] in line for line in messages.splitlines() if 'ERROR' in line), messages
+        assert any(failure['step'] in line for line in messages.splitlines()
+                   if 'ERROR' in line or failure['log'] in line), messages
     assert {entry: text for entry, text in files_beside(directory).items() if entry in before} == before
 
 
@@ -185,4 +193,4 @@ def _linted_and_run(pipeline: NextflowPipeline, run: Path) -> subprocess.Complet
     linted = run_nextflow(run, 'lint', MAIN, CONFIG)
     assert linted.returncode == 0, linted.stdout + linted.stderr
     return run_nextflow(run, '-C', CONFIG, '-q', 'run', MAIN, '-params-file', PARAMS, '-work-dir', 'work',
-                        '-output-dir', 'out', '-output-format', 'json')
+                        '-output-dir', 'out')

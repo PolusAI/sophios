@@ -18,7 +18,7 @@ from sophios.lang import Grammar
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.lang.needs import Inherited
 from sophios.lang.tools import ToolNode
-from sophios.lang.types import Atom, PortDeclaration, ScatterMethod
+from sophios.lang.types import Atom, Other, PortDeclaration, ScatterMethod
 from sophios.lang.unread import ForeignKind, UnreadField
 from sophios.wic_types import Tool
 
@@ -346,9 +346,10 @@ def _workflow(draw: st.DrawFn, owner: str | None, policy: RunPolicy,
     """A workflow whose steps are named under `owner`, appending to `held` each construct it holds and its step."""
     inputs = tuple(WorkflowInput(name, _declaration(draw, owner, held))
                    for name in draw(st.lists(identifiers, max_size=2, unique=True)))
-    outputs = tuple(WorkflowOutput(name, _declaration(draw, owner, held), None, None)
+    outputs = tuple(WorkflowOutput(name, _declaration(draw, owner, held), None, Other(), None)
                     for name in draw(st.lists(identifiers, max_size=2, unique=True)))
-    held += [('workflow_input', owner)] * len(inputs) + [('workflow_output', owner)] * len(outputs)
+    if owner is None:
+        held += [('workflow_input', owner)] * len(inputs) + [('workflow_output', owner)] * len(outputs)
     needs = (Inherited('EnvVarRequirement', {}, False, unread=_foreign(draw, owner, held)),)
     unread = _foreign(draw, owner, held)
     steps = tuple(draw(_step(owner, f's{index}', policy, held)) for index in range(draw(st.integers(1, 3))))
@@ -362,7 +363,7 @@ def _step(draw: st.DrawFn, owner: str | None, local: str, policy: RunPolicy,
     name = local if owner is None else f'{owner}~{local}'
     ports = draw(st.lists(identifiers, max_size=2, unique=True))
     edges = tuple(StepInput(port, None, Entry((InputRef('x'),), (), unread=_foreign(draw, name, held)), Atom.STRING,
-                            None) for port in ports)
+                            (Atom.STRING,), None) for port in ports)
     held += [('edge', name)] * len(edges)
     method = draw(st.none() | st.sampled_from(ScatterMethod))
     scatter = draw(st.none() | st.just(Scatter(tuple(ports), method)))

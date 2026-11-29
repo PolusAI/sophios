@@ -163,11 +163,11 @@ def test_a_hand_built_view_emits_without_a_compiler_adapter() -> None:
     message = PortDeclaration(read_type('string'))
     file = PortDeclaration(read_type('File'))
     step = ResolvedStep('write', 'write', Tool('write.cwl', {'class': 'CommandLineTool'}).node,
-                        (StepInput('message', None, Entry((InputRef('message'),), ()), Atom.STRING, None),),
+                        (StepInput('message', None, Entry((InputRef('message'),), ()), Atom.STRING, (Atom.STRING,), None),),
                         ('file',), None, None, (), ('message',), None)
     view = ResolvedWorkflow(
         'handmade', (WorkflowInput('message', message, 'hello', True),),
-        (WorkflowOutput('file', file, OutputRef('write', 'file'), None),), (step,),
+        (WorkflowOutput('file', file, OutputRef('write', 'file'), file.type, None),), (step,),
         (), (), (), (), RunPolicy(), True, None)
     artifact = artifact_tree(view)
     assert artifact.cwl == {

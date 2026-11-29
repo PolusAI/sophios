@@ -6,6 +6,7 @@ inputs:
   flag: {type: boolean, default: true}
   n: {type: int, default: 0}
   s: {type: string, default: ''}
+  f: {type: float, default: 0.0}
   maybe: int?
 stdout: ran.txt
 outputs:

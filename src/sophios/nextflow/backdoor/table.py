@@ -7,14 +7,16 @@ import math
 from typing import Final
 
 from ...ir.backdoor import BackDoor, Pieces, Refuse, Refusals
-from ...ir.resolved import Entry, InputRef, OutputRef, StepInput, WorkflowInput, WorkflowOutput
+from ...ir.resolved import (
+    Entry, InputRef, OutputRef, ResolvedStep, ResolvedWorkflow, StepInput, WorkflowInput, WorkflowOutput,
+)
 from ...lang.diagnostics import Diagnostic, Severity
 from ...lang.error_codes import SophiosErrorCode
 from ...lang.nodes import Value
 from ...lang.tools import Accelerator, Computed, Container, Need, Resources as Asked
-from ...lang.types import Array, Atom, optional, without_null
+from ...lang.types import Array, Atom, Type, Unknown, lists, optional, without_null
 from ...lang.values import FileValue
-from .pieces import Carried, Feed, Gpus, Image, Note, Param, Piece, Publish, Resources
+from .pieces import Carried, Gpus, Image, Note, Param, Piece, Publish, Resources
 from .process import command
 
 
@@ -39,44 +41,146 @@ def _unplaced(value: Value) -> bool:
     return False
 
 
+def _carried(type_: Type) -> Carried:
+    """How a value of `type_` reaches a process: a File or Directory as one path, a list of them as paths."""
+    inner = without_null(type_)[0]
+    if inner in (Atom.FILE, Atom.DIRECTORY):
+        return Carried.PATH
+    if isinstance(inner, Array) and without_null(inner.items or Atom.ANY)[0] in (Atom.FILE, Atom.DIRECTORY):
+        return Carried.PATHS
+    return Carried.VALUE
+
+
 def _workflow_input(given: WorkflowInput) -> Pieces[Piece] | Refusals:
     """The parameter of a workflow input: its value, else its default; a required one with neither is refused."""
-    inner = without_null(given.declaration.type)[0]
-    carried = Carried.VALUE
-    if inner in (Atom.FILE, Atom.DIRECTORY):
-        carried = Carried.PATH
-    elif isinstance(inner, Array) and without_null(inner.items or Atom.ANY)[0] in (Atom.FILE, Atom.DIRECTORY):
-        carried = Carried.PATHS
     value = given.value if given.has_value else None
     if value is None and given.declaration.has_default:
         value = given.declaration.default
     if value is None and not optional(given.declaration.type):
         return _refused(SophiosErrorCode.NF_INPUT_WITHOUT_VALUE, f'workflow input {given.name} has no value')
+    if value is None and lists(given.declaration.type):
+        return _refused(SophiosErrorCode.NF_ABSENT_OPTIONAL,
+                        f'workflow input {given.name} is a list with no value, which the pipeline holds as an empty one')
     if _unplaced(value):
         return _refused(SophiosErrorCode.NF_INPUT_VALUE, f'workflow input {given.name}: a File or Directory is nowhere')
-    return (Param(value, carried),)
+    return (Param(value, _carried(given.declaration.type)),)
+
+
+def _depth(type_: Type) -> int:
+    """The list levels of `type_`, outermost first, through each `null` it allows."""
+    inner = without_null(type_)[0]
+    if isinstance(inner, Array):
+        return 1 + _depth(inner.items or Atom.ANY)
+    return 0
 
 
 def _workflow_output(output: WorkflowOutput) -> Pieces[Piece] | Refusals:
+    """What a workflow output publishes: its source's value, its floats and doubles numbers again where a parameter,
+    which holds each as its text, gives them."""
     source = output.output_source
-    inner, is_optional = without_null(output.declaration.type)
-    if isinstance(source, (InputRef, OutputRef)):
-        listed = isinstance(inner, Array) and not is_optional
-        items = without_null(inner.items or Atom.ANY)[0] if isinstance(inner, Array) else inner
-        return (Publish(source, listed, isinstance(source, InputRef) and items is Atom.FLOAT),)
-    return _refused(SophiosErrorCode.NF_TOOL_SHAPE, f'workflow output {output.name} names no source')
+    if not isinstance(source, (InputRef, OutputRef)):
+        return _refused(SophiosErrorCode.NF_OUTPUT_WITHOUT_SOURCE, f'workflow output {output.name} names no source')
+    inner = without_null(output.declaration.type)[0]
+    items = without_null(inner.items or Atom.ANY)[0] if isinstance(inner, Array) else inner
+    floats = items in (Atom.FLOAT, Atom.DOUBLE)
+    return (Publish(_depth(output.declaration.type), floats),)
 
 
 def _edge(port: StepInput) -> Pieces[Piece] | Refusals:
+    """A step input: its sources, merged and picked at run time, then its default, a parameter, where none is
+    given."""
     if not isinstance(port.value, Entry):
         return _refused(SophiosErrorCode.NF_FOREIGN_EXPRESSION, f'step input {port.name}: {port.expression!r}')
-    if len(port.sources) > 1 or port.merge is not None or port.pick is not None:
-        return _refused(SophiosErrorCode.NF_JOIN, f'step input {port.name} joins its sources')
-    if port.sources:
-        return (Feed(port.sources[0]),)
+    if isinstance(port.merge, Unknown) or isinstance(port.pick, Unknown):
+        return _refused(SophiosErrorCode.NF_JOIN, f'step input {port.name} joins its sources in no way CWL names')
+    ambiguous = _ambiguous(port)
+    if ambiguous is not None:
+        return _refused(SophiosErrorCode.NF_JOIN, f'step input {port.name}: {ambiguous}')
+    if not port.has_default:
+        return ()
     if _unplaced(port.default):
         return _refused(SophiosErrorCode.NF_INPUT_VALUE, f'step input {port.name}: a File or Directory is nowhere')
-    return (Feed(None, port.default),)
+    declared = port.declared.type if port.declared is not None else port.type
+    return (Param(port.default, _carried(declared)),)
+
+
+def _ambiguous(port: StepInput) -> str | None:
+    """Why a step input's join, pick or default would read `[]`, the pipeline's none, where the value may be an empty
+    list, or none itself where it must be a value; None when it would not."""
+    joined = len(port.sources) > 1 or port.merge is not None
+    listed = any(lists(type_) for type_ in port.source_types)
+    if port.pick is not None and not joined:
+        return 'pickValue picks from a list, and one source with no linkMerge is not one'
+    if port.pick is not None and listed:
+        return 'a source is a list, and pickValue would take an empty one for none'
+    if port.has_default and port.sources and (joined or port.pick is not None or listed):
+        return 'a default applies only to one source that is not a list, where none means no value'
+    if joined and port.pick is None and any(optional(type_) for type_ in port.source_types):
+        return 'a source may be none, which a joined list cannot hold; pick from it with pickValue'
+    return None
+
+
+def _scatter(step: ResolvedStep) -> Pieces[Piece] | Refusals:
+    """A scatter: its jobs are made at run time from its inputs' values, each scattered input a list."""
+    assert step.scatter is not None  # apply asks only of a scattered step
+    if isinstance(step.scatter.method, Unknown):
+        return _refused(SophiosErrorCode.NF_SCATTER_SOURCE, f'scatterMethod {step.scatter.method.value!r}')
+    if isinstance(step.run, ResolvedWorkflow):
+        return _refused(SophiosErrorCode.NF_SCATTERED_CALL, 'a scatter on a step that calls a workflow')
+    return ()
+
+
+def _when(step: ResolvedStep) -> Pieces[Piece] | Refusals:
+    """A `when` in the safe subset, typed boolean over the step's inputs, which each task decides; a skipped task's
+    none of a list output would be an empty list, so a step with one is refused."""
+    condition = step.condition
+    assert condition is not None  # apply asks only of a conditional step
+    if isinstance(step.run, ResolvedWorkflow):
+        return _refused(SophiosErrorCode.NF_CONDITIONAL_CALL, 'a when on a step that calls a workflow')
+    listed = [output.name for output in step.run.outputs
+              if output.name in step.outputs and lists(output.declaration.type)]
+    if listed:
+        return _refused(SophiosErrorCode.NF_SKIPPED_OUTPUT,
+                        f'step {step.name}: a skipped task gives none of {", ".join(listed)}, '
+                        'which the pipeline holds as an empty list')
+    if condition.expr is None or condition.type != 'boolean':
+        return _refused(SophiosErrorCode.NF_WHEN_SUBSET, f'when {step.quoted_when!r}: {condition.problem}')
+    return ()
+
+
+def _call(step: ResolvedStep) -> Pieces[Piece] | Refusals:
+    """A call, whose workflow's steps run as the caller's: each input it binds passes one source as it is, and its
+    workflow's inputs have no default and its outputs a source."""
+    assert isinstance(step.run, ResolvedWorkflow)  # apply asks only of a call
+    refused: list[Diagnostic] = []
+    code = SophiosErrorCode.NF_CALL_INPUT
+    for port in step.inputs:
+        plain = (len(port.sources) == 1 and port.expression is None and port.merge is None and port.pick is None
+                 and not port.has_default and not port.computes)
+        if not plain:
+            refused.append(Diagnostic(Severity.ERROR, code, f'call input {port.name} is not one source as it is',
+                                      fix=code.explanation.fix))
+        elif not step.run.policy.partial_failure and _none_reaches(step, port):
+            refused.append(Diagnostic(Severity.ERROR, code, f'call input {port.name} may be none, and the workflow '
+                                      'it calls requires it', fix=code.explanation.fix))
+    for given in step.run.inputs:
+        if given.declaration.has_default and not given.declaration.shorthand:
+            refused.append(Diagnostic(Severity.ERROR, code, f'workflow input {given.name} has a default',
+                                      fix=code.explanation.fix))
+    for output in step.run.outputs:
+        if not isinstance(output.output_source, (InputRef, OutputRef)):
+            missing = SophiosErrorCode.NF_OUTPUT_WITHOUT_SOURCE
+            refused.append(Diagnostic(Severity.ERROR, missing, f'workflow output {output.name} names no source',
+                                      fix=missing.explanation.fix))
+    if refused:
+        return Refusals(tuple(refused))
+    return ()
+
+
+def _none_reaches(call: ResolvedStep, port: StepInput) -> bool:
+    """Whether a none may reach an input `call` requires, where cwltool refuses to make the call's job and its
+    workflow's steps would run on the none; partial failure skips the call instead, in CWL and the pipeline alike."""
+    return port.name in call.required_inputs and any(optional(type_) for type_ in port.source_types)
 
 
 def _container(need: Need) -> Pieces[Piece] | Refusals:
@@ -135,18 +239,15 @@ def _accelerator(need: Need) -> Pieces[Piece] | Refusals:
     return (Gpus(count), *notes)
 
 
-#: What the table answers a construct it does not lower yet.
-_NOT_YET: Final = Refuse(SophiosErrorCode.NF_FIELD, 'Compile with `--target cwl`.')
-
 #: The Nextflow target's answer for every construct.
 NEXTFLOW: Final[BackDoor[Piece]] = BackDoor(
     workflow_input=_workflow_input,
     workflow_output=_workflow_output,
-    call=_NOT_YET,
+    call=_call,
     tool_step=_nothing,
     edge=_edge,
-    scatter=_NOT_YET,
-    when=_NOT_YET,
+    scatter=_scatter,
+    when=_when,
     tolerate=Refuse(SophiosErrorCode.NF_PARTIAL_FAILURE, 'Compile without partial failure, or with `--target cwl`.'),
     command=command,
     container=_container,

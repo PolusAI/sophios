@@ -130,7 +130,7 @@ def test_a_call_and_its_workflow_key_their_foreign_items_apart() -> None:
     item = UnreadField('loadContents', 'Owner', _CODE, 'unread', ForeignKind.TOOL_FEATURE)
     called = ResolvedWorkflow('call', (WorkflowInput('file', PortDeclaration(Atom.STRING, refused=(item,))),), (), (),
                               (), (), (), (), RunPolicy(), True, None)
-    edge = StepInput('file', None, Entry((InputRef('x'),), (), unread=(item,)), Atom.STRING, None)
+    edge = StepInput('file', None, Entry((InputRef('x'),), (), unread=(item,)), Atom.STRING, (Atom.STRING,), None)
     call = ResolvedStep('call', 'call', called, (edge,), (), None, None, (), (), None)
     root = ResolvedWorkflow('root', (), (), (call,), (), (), (), (), RunPolicy(), True, None)
     backdoor: BackDoor[str] = BackDoor(**{construct: _lowering(construct) for construct in _CONSTRUCTS})
