@@ -24,8 +24,9 @@ from sophios.cwl.io import NoAliasDumper
 from sophios.runtime.realtime import Declaration
 from sophios.lang.diagnostics import SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
-from sophios.runtime.runners import Cwltool, RunSettings, Toil
-from sophios.wic_types import Tools, Yaml
+from sophios.runners import Cwltool, RunSettings, Toil
+from sophios.lang.aliases import Yaml
+from sophios.wic_types import Tools
 
 from .budgets import budget
 from .cases import DATA, match, printed

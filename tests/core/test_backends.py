@@ -22,7 +22,7 @@ from sophios.runtime.backends import RunRequest
 from sophios.nextflow.render import write_nextflow_artifacts
 from sophios.lang.diagnostics import Diagnostic, Severity, SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
-from sophios.runtime.runners import RUNNERS, Cwltool, Nextflow, Runner, RunSettings, Toil, build
+from sophios.runners import RUNNERS, Cwltool, Nextflow, Runner, RunSettings, Toil, build
 
 from .budgets import budget
 from .cases import DATA
@@ -93,7 +93,7 @@ def test_each_cwl_runner_reads_its_command_line_as_the_request_says(
                     if key in fields}
         run = RunSettings(build('cwl', runner, arguments, **settings), fields.get('outdir', ''))
         request = RunRequest(name, Path(basepath), run, fields.get('documents'), fields.get('env', {}))
-        launch = local.launch(request, targets.backend(run.runner))
+        launch = local.launch(request, backends.backend(run.runner))
         assert launch.env == {**os.environ, **fields.get('env', {})}
     argv = list(launch.argv)
     import cwltool.argparser  # pylint: disable=import-outside-toplevel  # it and Toil import `pwd`
@@ -130,7 +130,7 @@ def test_a_backend_launches_from_the_request_alone(monkeypatch: pytest.MonkeyPat
     (tmp_path / 'link').symlink_to(tmp_path / 'real')
     monkeypatch.chdir(tmp_path)
     request = RunRequest('wf', Path('link'), RunSettings(runner(), 'link/out'))
-    backend = targets.backend(request.run.runner)
+    backend = backends.backend(request.run.runner)
     launched = backend.launch(request)
     monkeypatch.chdir(tmp_path / 'real')
     monkeypatch.setenv('SOPHIOS_TEST_ELSEWHERE', 'here')
@@ -214,7 +214,7 @@ def test_toil_reports_the_output_object_it_printed_last_and_no_other(printed: li
     stdout = ''.join(f'{line}\n' for line, _ in printed)
     expected = printed[-1][1] if printed and exit_code == 0 else None
     request = RunRequest('wf', Path('/nonexistent'), RunSettings(Toil()))
-    assert targets.backend(Toil()).outcome(request, exit_code, stdout, '', _nothing).outputs == expected
+    assert backends.backend(Toil()).outcome(request, exit_code, stdout, '', _nothing).outputs == expected
 
 
 @pytest.mark.fast
@@ -222,7 +222,7 @@ def test_cwltool_reports_the_output_object_of_the_summary_it_wrote_and_none_for_
     """cwltool writes the output object to the summary it is given, named relative to the run's folder."""
     left = {'output_wf.json': json.dumps(_ECHOED)}.get
     request = RunRequest('wf', Path('/nonexistent'), RunSettings(Cwltool()))
-    outcome = targets.backend(Cwltool()).outcome
+    outcome = backends.backend(Cwltool()).outcome
     assert [outcome(request, code, '', '', left).outputs for code in (0, 1)] == [_ECHOED, None]
 
 
@@ -298,11 +298,11 @@ def _write_into(source: Any = Path('source.txt')) -> Any:
 
 
 def _prepared(result: CompilationResult, root: Path, base: Path, run: RunSettings = RunSettings(Nextflow()),
-              **settings: Any) -> tuple[setup.Lowered[Any], setup.Prepared]:
+              **settings: Any) -> tuple[targets.Lowered[Any], setup.Prepared]:
     """`result` lowered, and prepared for `run` under `base`, as a run does: each relative path read against `root`."""
     row, view = targets.target(run.runner.target), resolved_view(result)
     lowered = row.lower(targets.for_run(row, view, root))
-    return lowered, targets.backend(run.runner).prepare(
+    return lowered, backends.backend(run.runner).prepare(
         lowered, base, setup.Settings(run, root, row.run_values(view), **settings))
 
 
@@ -333,7 +333,7 @@ def test_a_cwl_runner_writes_the_files_it_prepares(tmp_path: Path, runner: Runne
                       'job.yml': 'write-into~source: {class: File, location: other.txt}'})
     run = RunSettings(runner, inputs_file=str(root / 'job.yml'))
     lowered, prepared = _prepared(_write_into(), root, tmp_path / 'prepared', run, pull=False)
-    written = targets.backend(runner).write(lowered, tmp_path / 'written', run=run)
+    written = backends.backend(runner).write(lowered, tmp_path / 'written', run=run)
     assert [path.name for path in written.documents] == [path.name for path in prepared.documents]
     files = [{path.name: path.read_text(encoding='utf-8') for path in (tmp_path / side).iterdir()}
              for side in ('written', 'prepared')]

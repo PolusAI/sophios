@@ -17,9 +17,9 @@ from core.helpers import ADAPTERS, search_config
 from sophios.runtime import backends, preflight
 from sophios.contrib.converter import update_payload_missing_inputs_outputs, wfb_to_wic
 from sophios.contrib.rest import api
-from sophios.runtime.runners import Cwltool, RunSettings
+from sophios.runners import Cwltool, RunSettings
 from sophios.utils_yaml import Key
-from sophios.wic_types import Json
+from sophios.lang.aliases import Json
 
 try:
     import cwltool.main

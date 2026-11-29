@@ -8,7 +8,7 @@ from ..ir.policy import RunPolicy
 from ..lang.nodes import Value
 from ..lang.subset import one_expression
 from ..lang.types import optional, read_type
-from ..wic_types import Cwl
+from .artifacts import Cwl
 
 #: A tool's own shorthand for an output that captures one of its streams.
 _STREAMS = ('stdout', 'stderr')

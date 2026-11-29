@@ -1,7 +1,7 @@
 """One way to compile an in-memory workflow with the real registry."""
 import sophios.compiler
 from sophios.ir.artifacts import CompilationResult
-from sophios.wic_types import Yaml
+from sophios.lang.aliases import Yaml
 
 from .hermetic import bundle
 from .test_setup import load_test_registry

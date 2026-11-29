@@ -4,7 +4,8 @@ import pytest
 from hypothesis import given, strategies as st
 
 from sophios.lang.diagnostics import Diagnostic, SophiosError
-from sophios.wic_types import Tools, Yaml
+from sophios.lang.aliases import Yaml
+from sophios.wic_types import Tools
 
 from .budgets import budget
 from .cases import cases

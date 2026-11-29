@@ -11,7 +11,7 @@ from sophios.lang import (InputRecord, Document, EdgeDef, EdgeRef, Grammar, Inli
                           parse, render, to_json)
 from sophios.lang.types import SCATTER_METHODS
 from sophios.lang.spans import SourceSpan
-from sophios.wic_types import Yaml
+from sophios.lang.aliases import Yaml
 
 from .reference_model import may_reference
 from .synthetic_tools import SCHEMA_TYPES, STEMS, inputs_of, outputs_of, required_inputs_of

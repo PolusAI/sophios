@@ -8,21 +8,15 @@ when asked.
 from dataclasses import dataclass
 from collections.abc import Callable, Collection, Sequence
 from functools import partial
-from typing import Generic, TypeVar
 from pathlib import Path
 import tempfile
 
-from .. import plugins
 from ..cwl import io as cwl_io
-from . import preflight
+from . import entrypoints, preflight
 from ..cwl.artifacts import CompilationArtifact
-from ..ir.resolved import ResolvedWorkflow
-from ..lang.diagnostics import Diagnostic
-from .runners import RunSettings
-from .inputs import EmptyDirectory, directory_literal, runner_job_inputs
-from ..wic_types import Yaml
-
-ModelT = TypeVar('ModelT')
+from ..runners import RunSettings
+from ..cwl.inputs import EmptyDirectory, directory_literal, runner_job_inputs
+from ..lang.aliases import Yaml
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,16 +43,6 @@ class Settings:
 
 
 @dataclass(frozen=True, slots=True)
-class Lowered(Generic[ModelT]):
-    """What a target made of one compilation (`sophios.targets`): its model, the notes it made, and the resolved
-    view it read, with this run's values and the outputs it keeps."""
-
-    model: ModelT
-    notes: tuple[Diagnostic, ...]
-    view: ResolvedWorkflow
-
-
-@dataclass(frozen=True, slots=True)
 class Prepared:
     """A run's files, written: the name of the workflow the runner gets, the documents written for it, and the
     folders its machine makes before it starts."""
@@ -74,7 +58,7 @@ def write(artifact: CompilationArtifact, basepath: Path, *, inputs_file: str, ou
 
     `artifact` is written as it is: a tree from the command line, one document under
     `--cwl_inline_runtag` and from Python. Its job is the values bound in the workflow, as `targets.for_run` made
-    them for the runner, under the inputs file's. Each of `output_targets` (`runtime.inputs.output_target_inputs`)
+    them for the runner, under the inputs file's. Each of `output_targets` (`ir.inputs.output_target_inputs`)
     is a name for the run to create, written in the job as `empty_directory` gives the runner an empty directory.
     """
     cwl_io.write_artifacts_to_disk(artifact, basepath, inputs_file, output_targets=output_targets,
@@ -134,6 +118,6 @@ def _prepare(artifact: CompilationArtifact, basepath: Path, settings: Settings, 
                     pulling=settings.pull and not settings.check)
     if settings.check or not settings.run.runner.remove_entrypoints:
         return written
-    plugins.remove_entrypoints(settings.run.runner.container_engine, (artifact,))
+    entrypoints.remove_entrypoints(settings.run.runner.container_engine, (artifact,))
     # The images are built from the ones the pre-flight pulled, so the rewrite is written over the first write.
-    return write_here(plugins.dockerPull_append_noentrypoint_artifact(artifact))
+    return write_here(entrypoints.dockerPull_append_noentrypoint_artifact(artifact))

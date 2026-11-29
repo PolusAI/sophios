@@ -23,7 +23,7 @@ A `Machine` is a computer of your own, macOS or Linux: a workstation or a cloud 
 `Slurm` site is a cluster's login node: each run is one Slurm job, and under Toil each step, under Nextflow each
 task, a job of its own, placed as the config's `SlurmSettings` say.
 """
-from ..runtime.runners import RunConfig, SlurmSettings
+from ..runners import RunConfig, SlurmSettings
 from ._run import Run
 from ._site import Machine
 from ._slurm import Slurm

@@ -25,16 +25,16 @@ from ..lang.names import WRITTEN_NAME
 from ..lang.needs import Inherited
 from ..lang.tools import NeedKind, Resources, ToolNode
 from ..lang.values import FileKind, FileValue, Location
-from ..lowering import CompilableWorkflow, compile_workflow_view
-from ..runtime import preflight, realtime
+from ..runtime import backends, preflight, realtime
 from ..runtime.backends import RunRequest, nextflow_directory
-from ..runtime.inputs import output_target_inputs
-from ..runtime.runners import (SHELL_PATH, URL_SCHEME, Cwltool, LogLevel, Nextflow, RunConfig, Runner, RunSettings,
-                               SlurmSettings, Toil, build, read_config)
-from ..runtime.setup import Lowered
+from ..ir.inputs import output_target_inputs
+from ..runners import (SHELL_PATH, URL_SCHEME, Cwltool, LogLevel, Nextflow, RunConfig, Runner, RunSettings,
+                       SlurmSettings, Toil, build, read_config)
 from ..settings import Inference
-from ..targets import NEXTFLOW_CONFIG, NF_ENGINE_CONFIG, inline_cwl_artifact, nextflow_names
-from ..wic_types import Json, TargetName, Tools
+from ..targets import (NEXTFLOW_CONFIG, NF_ENGINE_CONFIG, CompilableWorkflow, Lowered, compile_workflow_view,
+                       inline_cwl_artifact, nextflow_names)
+from ..lang.aliases import Json
+from ..wic_types import TargetName, Tools
 
 from ._run import Run, _run_folder
 from ._runners import (DEFAULT_MEMORY_GIB, DEFAULT_RUNNER, OLDEST, ON_A_MACHINE, SAMPLE, argv, nextflow_block,
@@ -273,7 +273,7 @@ class _Site:
         # A CWL run's files as cwltool's backend writes them for either CWL runner: an output folder given a name is
         # an empty Directory as CWL writes one, which Toil reads under `--bypass-file-store`, as a site runs it, where
         # it cannot read its own form (`ToilBackend.empty_directory`), which needs its file store.
-        backend = targets.backend(build(row.name, Cwltool.name if row.name == 'cwl' else runner.name, ()))
+        backend = backends.backend(build(row.name, Cwltool.name if row.name == 'cwl' else runner.name, ()))
         with tempfile.TemporaryDirectory(prefix='sophios-site-') as staging:
             written = backend.write(lowered, Path(staging), run=settings)
             needs = backend.needs(written.documents, ())
@@ -521,7 +521,7 @@ class _Site:
         and the runner's launch run from `bin`. Toil's `--clean`, `read`'s `clean`, says when its scratch is removed; a
         runner that leaves none has none."""
         runner, run, outdir, clean = request.run.runner, str(request.basepath), request.run.outdir, read.get('clean')
-        launch = targets.backend(runner).launch(request)
+        launch = backends.backend(runner).launch(request)
         if runner.name == Toil.name:
             folders = (*folders, f'{run}/toil/work', f'{run}/toil/tmp')
         leader, images = _q(f'{run}/leader'), f'{self.runs}/.images'

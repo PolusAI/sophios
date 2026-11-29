@@ -211,7 +211,7 @@ for a `StepInput` default against the working directory.
 - `sophios.runtime.preflight` answers what a local run needs from this machine, with
   one diagnostic per problem, and pulls images; it is called by both
   adapters and never by a compute submission.
-- `sophios.runtime.runners` is the one value of a local run: `Cwltool`, `Toil` and
+- `sophios.runners` is the one value of a local run: `Cwltool`, `Toil` and
   `Nextflow` hold the flags their program is given and the settings Sophios
   reads for it (`quiet` and `cachedir` are cwltool's alone; Nextflow's one
   setting is its `container_engine`, which the pipeline is written for), and a
@@ -226,7 +226,7 @@ for a `StepInput` default against the working directory.
   Python API resolves a config's folder into `RunSettings.outdir` once.
 - `sophios.runtime.backends` describes a run once, as a `RunRequest` that carries the
   `RunSettings`, which the command line, the Python API and the CI harness
-  each build. The backend of its runner (`targets.backend`) describes the
+  each build. The backend of its runner (`runtime.backends.backend`) describes the
   run and starts nothing; only `prepare` acts, on this machine: `write` (the
   runner's files under a folder, and the folders its machine must make),
   `needs` (the paths the jobs name and the images, which the pre-flight

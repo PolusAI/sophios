@@ -41,7 +41,7 @@ def _provoke_workflow_run_failed() -> None:
 def _provoke_nextflow_output_renamed() -> None:
     """A workflow for a compute service on Nextflow with an output named `Made`, which Nextflow publishes as `_Made`."""
     # pylint: disable=import-outside-toplevel
-    from sophios.lowering import service_pipeline
+    from sophios.targets import service_pipeline
     from sophios.api.python.tool_builder import CommandLineTool, Inputs, Output, Outputs, cwl
     from sophios.api.python.workflow import Step, Workflow
 

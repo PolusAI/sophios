@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Final, Protocol
 
 from . import preflight, setup
@@ -33,10 +34,12 @@ from ..nextflow import render as io_nf
 from ..nextflow.lower import nextflow_names
 from ..nextflow.model import ExecutableNextflowWorkflow
 from ..nextflow.reader import read_nextflow
-from .runners import RunSettings
-from .inputs import directory_literal, output_target_inputs
+from ..runners import Cwltool, Nextflow, Runner, RunSettings, Toil
+from ..targets import Lowered
+from ..cwl.inputs import directory_literal
+from ..ir.inputs import output_target_inputs
 from ..utils import strip_terminal_codes
-from ..wic_types import Json
+from ..lang.aliases import Json
 
 _ENV_VAR_NAME: Final = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 
@@ -128,7 +131,7 @@ class Backend(Protocol):
         """Whether the runner writes the run's summary, `output_<name>.json`, itself; else the caller writes there
         the output object `outcome` returns."""
 
-    def write(self, lowered: setup.Lowered[Any], basepath: Path, *, run: RunSettings) -> setup.Prepared:
+    def write(self, lowered: Lowered[Any], basepath: Path, *, run: RunSettings) -> setup.Prepared:
         """Write what `run`'s runner reads of the model its target `lowered` under `basepath`, and nothing elsewhere:
         `run.inputs_file` holds values that win over the workflow's.
         What the runner's machine must still do before the run starts is in what it returns."""
@@ -136,7 +139,7 @@ class Backend(Protocol):
     def needs(self, documents: Sequence[Path], jobs: Sequence[preflight.Job]) -> preflight.Needs:
         """What running `documents` with `jobs` asks of its machine: the paths the jobs name and the images."""
 
-    def prepare(self, lowered: setup.Lowered[Any], basepath: Path, settings: setup.Settings) -> setup.Prepared:
+    def prepare(self, lowered: Lowered[Any], basepath: Path, settings: setup.Settings) -> setup.Prepared:
         """`write` under `basepath`, then make this machine ready to run it."""
 
     def launch(self, request: RunRequest) -> Launch:
@@ -201,7 +204,7 @@ class _Cwl:
     #: An empty output directory, as this runner takes one in its job.
     empty_directory = staticmethod(directory_literal)
 
-    def write(self, lowered: setup.Lowered[CompilationArtifact], basepath: Path, *,
+    def write(self, lowered: Lowered[CompilationArtifact], basepath: Path, *,
               run: RunSettings) -> setup.Prepared:
         """The workflow and its job under `basepath`; the runner makes every folder."""
         return setup.write(lowered.model, basepath, inputs_file=run.inputs_file,
@@ -212,7 +215,7 @@ class _Cwl:
         """Every DockerRequirement of the documents, as cwl-docker-extract reads them."""
         return preflight.Needs(tuple(documents), cwl_containers(documents), tuple(jobs))
 
-    def prepare(self, lowered: setup.Lowered[CompilationArtifact], basepath: Path,
+    def prepare(self, lowered: Lowered[CompilationArtifact], basepath: Path,
                 settings: setup.Settings) -> setup.Prepared:
         """The workflow and its job under `basepath`, and its images pulled.
 
@@ -390,7 +393,7 @@ class NextflowBackend:
         if problems:
             raise SophiosError(problems)
 
-    def write(self, lowered: setup.Lowered[ExecutableNextflowWorkflow], basepath: Path, *,
+    def write(self, lowered: Lowered[ExecutableNextflowWorkflow], basepath: Path, *,
               run: RunSettings) -> setup.Prepared:
         """The four artifacts, the pipeline written for `run`'s container engine, and `nextflow_names.json` in the
         workflow's `nextflow_directory`; the folders are each output-target Directory input, which the pipeline
@@ -415,7 +418,7 @@ class NextflowBackend:
                     folders.append(path)
         return setup.Prepared(view.name, documents, tuple(folders))
 
-    def prepare(self, lowered: setup.Lowered[ExecutableNextflowWorkflow], basepath: Path,
+    def prepare(self, lowered: Lowered[ExecutableNextflowWorkflow], basepath: Path,
                 settings: setup.Settings) -> setup.Prepared:
         """`write`, the check, and each of its folders that names nothing yet made.
 
@@ -430,7 +433,7 @@ class NextflowBackend:
         with tempfile.TemporaryDirectory(prefix='sophios-check-') as scratch:
             return self._prepare(lowered, Path(scratch), settings)
 
-    def _prepare(self, lowered: setup.Lowered[ExecutableNextflowWorkflow], basepath: Path,
+    def _prepare(self, lowered: Lowered[ExecutableNextflowWorkflow], basepath: Path,
                  settings: setup.Settings) -> setup.Prepared:
         """`prepare`, writing under `basepath`."""
         written = self.write(lowered, basepath, run=settings.run)
@@ -472,3 +475,13 @@ class NextflowBackend:
             return Outcome(None, failed)
         return Outcome({names['outputs'][name]: cwl_objects(value) for name, value in recorded_outputs(stdout)},
                        failed)
+
+
+#: The backend of each runner, by its name.
+_BACKENDS: Final[Mapping[str, Backend]] = MappingProxyType({
+    Cwltool.name: CwltoolBackend(), Toil.name: ToilBackend(), Nextflow.name: NextflowBackend()})
+
+
+def backend(runner: Runner) -> Backend:
+    """The backend that runs a workflow with `runner`."""
+    return _BACKENDS[runner.name]

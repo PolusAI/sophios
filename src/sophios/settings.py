@@ -1,14 +1,20 @@
-"""Shared compile and run settings below ``api``, ``cli``, ``sites``, and ``compute``."""
+"""Shared compile and run settings below ``api``, ``cli``, ``sites``, and ``compute``, and the compute service's
+request schema, which judges the Slurm settings of both ``compute`` and a Slurm site."""
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from importlib import resources
+import json
 from types import MappingProxyType
 from typing import Any, ClassVar, Final
+
+from jsonschema import Draft202012Validator
 
 from .lang.diagnostics import Diagnostic, Severity, SophiosError
 from .lang.error_codes import SophiosErrorCode
 from .lang.spans import SourceSpan
-from .runtime import runners
-from .runtime.runners import Cwltool, RunSettings
+from . import runners
+from .runners import Cwltool, RunSettings, SlurmSettings
+from .lang.aliases import Json
 
 _FORMAT_RULES: Final = ('continue', 'break')
 
@@ -150,3 +156,64 @@ def from_run_args_dict(target: str, run_args_dict: Mapping[str, Any], given: Run
         quiet=values['quiet'],
     )
     return RunSettings(runner, values['outdir'], values['inputs_file'], values['generate_run_script'])
+
+
+#: The schema every request is checked against: the service's own, as Sophios was released with.
+SCHEMA: Final[Json] = json.loads(resources.files('sophios').joinpath('run-request.schema.json').read_text('utf-8'))
+#: Where the request holds each field of `SlurmSettings`: the leader's job, or each step's.
+SLURM_FIELDS: Final = {'partition': ('leader', 'partition'), 'time': ('leader', 'time'),
+                       'memory': ('leader', 'memory'), 'steps_partition': ('steps', 'partition'),
+                       'steps_time': ('steps', 'time'), 'gpu_partition': ('steps', 'gpuPartition')}
+#: What the user wrote, by where the request holds it: `SLURM_FIELDS` read backwards, and the rest of a RunConfig.
+_WRITTEN: Final = {**{f'{job}.{key}': f'SlurmSettings({name}=...)' for name, (job, key) in SLURM_FIELDS.items()},
+                   'basepath': 'relative_to(...)', 'workflowOutDir': 'RunConfig(...)', 'logLevel': 'log_level(...)'}
+#: The schema's judge of the request's `leader` and `steps` alone, which hold the Slurm settings.
+_SLURM_VALIDATOR: Final = Draft202012Validator({'$defs': SCHEMA['$defs'], 'properties': {
+    job: SCHEMA['properties'][job] for job in ('leader', 'steps')}})
+
+
+def slurm_problems(settings: SlurmSettings) -> list[str]:
+    """The lines the compute client refuses `settings` with, each naming the field as the user wrote it: a value in a
+    form the vendored schema does not take, and a time of 0, which the service refuses as it takes the run, since
+    Slurm reads 0 as no limit. A Slurm site (`sophios.sites.Slurm`) refuses the same, in the same words."""
+    jobs = slurm_jobs(settings)
+    errors = list(_SLURM_VALIDATOR.iter_errors(jobs))
+    refused = {tuple(error.absolute_path) for error in errors}
+    return [*map(schema_problem, errors), *(
+        _refused(_WRITTEN[f'{job}.time'], limit, SCHEMA['$defs'][job.capitalize()]['properties']['time']['description'])
+        for job, fields in jobs.items() if isinstance(limit := fields.get('time'), str)
+        and (job, 'time') not in refused and set(limit) <= set('0:-'))]
+
+
+def slurm_jobs(settings: SlurmSettings) -> Json:
+    """`settings` as the request holds them (`SLURM_FIELDS`), each job only when one of its fields is given."""
+    jobs: Json = {}
+    for name, (job, key) in SLURM_FIELDS.items():
+        if (value := getattr(settings, name)) is not None:
+            jobs.setdefault(job, {})[key] = value
+    return jobs
+
+
+def schema_problem(error: Any) -> str:
+    """One line for a value the schema refuses: where it is, as the user wrote it, and what the field is, in the
+    schema's words."""
+    pointer = ''.join('/' + str(part).replace('~', '~0').replace('/', '~1') for part in error.absolute_path)
+    where = request_field(pointer)
+    where = _WRITTEN.get(where, where)
+    what = error.schema.get('description') if isinstance(error.schema, dict) else None
+    if what and error.validator in ('type', 'enum', 'pattern'):
+        return _refused(where, error.instance, what)
+    return f'{where}: {error.message}'
+
+
+def _refused(where: str, value: Any, what: str) -> str:
+    """The line for `value` at `where`, which is not `what`, in the schema's words."""
+    return f'{where}: {value!r} is not {what}'
+
+
+def request_field(pointer: str) -> str:
+    """Where `pointer` (RFC 6901, into a request) is, as the author wrote it: an input by its name, or a field."""
+    parts = [part.replace('~1', '/').replace('~0', '~') for part in pointer.split('/')[1:]]
+    if len(parts) > 1 and parts[0] == 'inputs':
+        return f'input {parts[1]}'
+    return '.'.join(parts) or 'the request'

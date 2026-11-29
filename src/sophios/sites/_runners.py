@@ -8,10 +8,10 @@ from functools import reduce
 from pathlib import Path, PurePosixPath
 from typing import Final
 
-from .. import targets
 from ..targets import groovy_literal
+from ..runtime import backends
 from ..runtime.backends import Launch, RunRequest
-from ..runtime.runners import Cwltool, Nextflow, Runner, RunSettings, Toil
+from ..runners import Cwltool, Nextflow, Runner, RunSettings, Toil
 
 from ._ssh import _q
 
@@ -151,7 +151,7 @@ def set_by_the_site(there: Runner, block: Mapping[str, Mapping[str, str]]) -> fr
     """Every option a site or the runner's backend sets: those of the command line the site runs, `there`, the runner
     it runs with none of the user's flags, and each setting of the Nextflow configuration block it writes, `block`, as
     `-<scope>.<name>`; but those the site reads from the flags (`_READ`)."""
-    launch = targets.backend(there).launch(RunRequest('w', Path('/run'), RunSettings(there, '/out')))
+    launch = backends.backend(there).launch(RunRequest('w', Path('/run'), RunSettings(there, '/out')))
     return frozenset({word.partition('=')[0] for word in argv('/bin', there, launch)[1:] if word.startswith('-')}
                      | {f'-{scope}.{name}' for scope, settings in block.items() for name in settings}) - set(
                          _READ[there.name])

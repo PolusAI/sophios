@@ -7,11 +7,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from .. import targets
+from ..runtime import backends
 from ..runtime.backends import RunRequest
-from ..runtime.runners import RunSettings, Toil, build
+from ..runners import RunSettings, Toil, build
 from ..runtime.status import RunState, RunStatus, StepStatus
-from ..wic_types import Json
+from ..lang.aliases import Json
 
 from ._runners import _emptied
 from ._ssh import _ALIVE, _PUT, _Said, _call, _q
@@ -121,8 +121,8 @@ class Run:
     def _outcome(self, exit_code: int, stdout: bytes, completed: bool) -> tuple[tuple[StepStatus, ...], Json | None]:
         """The failed steps and the outputs the backend's own outcome reads from what the run left, as here."""
         request = RunRequest(self._record['workflow'], Path(self._folder), RunSettings(self._runner))
-        outcome = targets.backend(self._runner).outcome(request, exit_code, stdout.decode('utf-8', 'replace'),
-                                                        self._log.decode('utf-8', 'replace'), self._read)
+        outcome = backends.backend(self._runner).outcome(request, exit_code, stdout.decode('utf-8', 'replace'),
+                                                         self._log.decode('utf-8', 'replace'), self._read)
         steps = tuple(StepStatus(name, RunState.FAILED, ended if isinstance(ended, int) else None,
                                  ended if isinstance(ended, str) else None) for name, ended in outcome.failed.items())
         return steps, outcome.outputs if completed else None

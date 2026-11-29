@@ -6,7 +6,8 @@ import pytest
 
 from sophios import config as sophios_config
 import sophios.plugins
-from sophios.wic_types import Json, Tools
+from sophios.lang.aliases import Json
+from sophios.wic_types import Tools
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SIBLING_CWL = (

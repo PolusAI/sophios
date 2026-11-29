@@ -18,10 +18,12 @@ from sophios.frontdoor import bundle_from_disk
 from sophios.ir.artifacts import CompilationResult
 from sophios.cwl.post_compile import inline_artifact_runs
 from sophios.runtime import realtime
-from sophios.runtime.inputs import output_target_inputs, runner_job_inputs
+from sophios.cwl.inputs import runner_job_inputs
+from sophios.ir.inputs import output_target_inputs
 from sophios.lang.cwl import canonical_type
 from sophios.lang import Document, parse, render
-from sophios.wic_types import Json, StepId, Tool, Tools
+from sophios.lang.aliases import Json
+from sophios.wic_types import StepId, Tool, Tools
 
 from .ast_strategies import SUBWORKFLOW_BODIES, documents
 from .budgets import budget

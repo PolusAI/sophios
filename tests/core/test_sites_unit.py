@@ -31,9 +31,9 @@ from sophios.lang.diagnostics import SophiosError
 from sophios.lang.error_codes import SophiosErrorCode as Code
 from sophios.lang.needs import Inherited
 from sophios.nextflow.expr import GROOVY_LITERAL, groovy_unescape
-from sophios.runtime import runners
+from sophios import runners
 from sophios.runtime.backends import RunRequest
-from sophios.runtime.runners import Cwltool, Nextflow, Runner, RunSettings, SlurmSettings, Toil
+from sophios.runners import Cwltool, Nextflow, Runner, RunSettings, SlurmSettings, Toil
 from sophios.runtime.status import RunState
 from sophios.sites import RunConfig, _runners, _site, _slurm, _ssh
 from sophios.sites._states import ENDED_GRACE, Decision, Folder, Job, decide, read_jobs

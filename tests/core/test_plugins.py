@@ -15,6 +15,7 @@ import yaml
 from hypothesis import example, given, strategies as st
 
 import sophios.plugins
+import sophios.runtime.entrypoints
 from sophios.runtime import preflight
 from sophios.compiler import CompileSettings, compile_source
 from sophios.frontdoor import bundle_from_disk
@@ -25,7 +26,7 @@ from sophios.ir.policy import RunPolicy
 from sophios.lang.cwl import CWL_VERSION
 from sophios.lang.diagnostics import SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
-from sophios.wic_types import Yaml
+from sophios.lang.aliases import Yaml
 
 from .budgets import budget
 from .cases import DATA, cases, match
@@ -282,10 +283,10 @@ def test_every_image_the_runner_pulls_gets_the_noentrypoint_tag(document: Yaml) 
     -noentrypoint build, so appending to it would make an invalid reference. Tagging twice is tagging once, and the
     document given is not changed."""
     before = copy.deepcopy(document)
-    updated = sophios.plugins.dockerPull_append_noentrypoint(document)
+    updated = sophios.runtime.entrypoints.dockerPull_append_noentrypoint(document)
     assert document == before
     assert updated == _tagged(document)
-    assert sophios.plugins.dockerPull_append_noentrypoint(updated) == updated
+    assert sophios.runtime.entrypoints.dockerPull_append_noentrypoint(updated) == updated
 
 
 #: The file a case lays out under each of its `files`, by kind.
