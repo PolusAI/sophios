@@ -1,0 +1,4 @@
+# One step of the shipped echo tool, its standard output captured as a file.
+steps:
+- id: echo
+  in: {message: !ii hello world}

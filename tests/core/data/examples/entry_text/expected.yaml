@@ -1,0 +1,11 @@
+why: The Nextflow target does not write an entry of a File's basename as text.
+# The one output of workflow.wic, by step and port.
+outputs:
+  where~out: {class: File, basename: out.txt, contents: data.txt}
+refused:
+  nextflow: [nf-s043]
+# The CWL workflow.wic compiles to: its requirements, and of each step what it reads; a literal is left out.
+compiled:
+  requirements: {exact: {}}
+  steps:
+    where: {}

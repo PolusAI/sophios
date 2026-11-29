@@ -54,16 +54,16 @@ _PARTS: Final = {None: Part.VALUE, 'path': Part.PATH, 'basename': Part.BASENAME}
 _COLLECTS: Final = {'$(self[0])': Collect.FIRST, '$(self[0].contents)': Collect.TEXT}
 
 
-def read_word(text: Value) -> Word | None:
+def read_word(text: Value, strip: bool = True) -> Word | None:
     """The word a CWL string says: literal text, and references to inputs (`$(inputs.x)`, `$(inputs.x.path)` and
     `$(inputs.x.basename)`); None for any other text, which holds no word: one with a NUL byte, which no program
     takes, and one with an expression CWL would evaluate. cwltool interpolates only text that holds an expression,
-    stripping it and unescaping what the text escapes."""
+    unescaping what the text escapes, and stripping it unless `strip` is false, as for an entry's text."""
     if not isinstance(text, str) or '\x00' in text:
         return None
     written = text
     interpolated = EXPRESSION.search(text)
-    if interpolated:
+    if interpolated and strip:
         text = text.strip()
     parts: list[str | Reference] = []
     offset = 0
@@ -104,11 +104,11 @@ def _references(text: str) -> tuple[Reference, ...]:
                  for found in _INTERPOLATION.finditer(text) if found['name'])
 
 
-def read_text(text: Value) -> Text:
-    """The word `text` says, else the text as written: an expression a target would have to evaluate, or text no
-    target can take as it is."""
-    return read_word(text) or Computed(str(text), bool(isinstance(text, str) and EXPRESSION.search(text)),
-                                       _references(str(text)))
+def read_text(text: Value, strip: bool = True) -> Text:
+    """The word `text` says, stripped as `read_word` says, else the text as written: an expression a target would
+    have to evaluate, or text no target can take as it is."""
+    return read_word(text, strip) or Computed(str(text), bool(isinstance(text, str) and EXPRESSION.search(text)),
+                                              _references(str(text)))
 
 
 def _amount(value: Any) -> Any:
@@ -181,8 +181,8 @@ def _staged(item: Any) -> Staged:
         case str():
             return read_text(item)
         case standard.Dirent():
-            return Dirent(read_text(item.entry), None if item.entryname is None else read_text(item.entryname),
-                          item.writable, _unread(item, 'Dirent'))
+            entryname = None if item.entryname is None else read_text(item.entryname)
+            return Dirent(read_text(item.entry, strip=False), entryname, item.writable, _unread(item, 'Dirent'))
         case standard.File() if (isinstance(item.basename, str) and isinstance(item.contents, str)
                                  and set(fields_set(item)) <= {'class', 'basename', 'contents'}):
             return Generated(item.basename, item.contents)

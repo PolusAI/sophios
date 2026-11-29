@@ -1,0 +1,4 @@
+# An entry that is a reference to a part of a File, its basename, is a file of that text, not the File.
+steps:
+- id: where
+  in: {f: !ii data.txt}

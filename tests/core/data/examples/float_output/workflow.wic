@@ -1,0 +1,12 @@
+# A workflow output that is a float workflow input, published as the number it is.
+inputs:
+  word: string
+  ratio: float
+  ratios: 'float[]'
+outputs:
+  ratio_out: {type: float, outputSource: ratio}
+  ratios_out: {type: 'float[]', outputSource: ratios}
+steps:
+- id: say
+  in:
+    word: !cwl {source: word}

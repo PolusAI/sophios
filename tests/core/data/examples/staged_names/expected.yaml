@@ -1,0 +1,16 @@
+why: The Nextflow target does not stage an input apart from the files its command writes.
+# Every output of workflow.wic, by step and port, in the order of its steps.
+outputs:
+  emit~out: {class: File, basename: sorted.txt, contents: "b\n"}
+  sort~out: {class: File, basename: sorted.txt, contents: "b\n"}
+  copy_to_its_basename~out: {class: File, basename: in.txt, contents: "the user wrote this\n"}
+refused:
+  nextflow: [nf-s035, nf-s035]
+# The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
+# step or from a workflow input, and its scatter and when; a literal an input is given is left out.
+compiled:
+  requirements: {exact: {}}
+  steps:
+    emit: {}
+    sort: {in: {src: emit/out}}
+    copy_to_its_basename: {}

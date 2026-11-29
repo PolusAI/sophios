@@ -730,6 +730,31 @@ class SophiosErrorCode(StrEnum):
         '`when` that is not a string; a resource or CUDA field that is not a positive number.',
         'Correct what the message names; `cwltool --validate` on the tool reports the same.',
         kind=Kind.DOCUMENT)
+    NF_FOREIGN_EXPRESSION = _explained(
+        'nf-s056',
+        'An expression written in another language, which a Nextflow pipeline does not evaluate: a CWL `$(...)` '
+        'or `${...}` that is not a plain reference to an input, its `.path` or its `.basename`, or `expressionLib`.',
+        'Write a plain `$(inputs.<name>)` reference, or compute the value in a tool step.')
+    NF_FOREIGN_FEATURE = _explained(
+        'nf-s057',
+        'A field of another language that changes how a tool runs or what it makes, which the Nextflow target does '
+        'not run.',
+        'Remove the field, or compile with `--target cwl`.')
+    NF_FOREIGN_PROCESS = _explained(
+        'nf-s058',
+        'A step whose tool is no command line, such as a CWL `ExpressionTool`.',
+        'Write the tool as a command-line tool, or compile with `--target cwl`.')
+    NF_PORT_NAMES = _explained(
+        'nf-s059',
+        'Two inputs, or two outputs, of one tool whose names become one Nextflow identifier.',
+        'Rename one of the ports the message names.')
+    NF_TOOL_SHAPE = _explained(
+        'nf-s060',
+        'A part of a tool the Nextflow target does not lower: a record or a union bound on the command line, an '
+        'argument with no value, an output with no glob or stream, a glob that is a list, a value output that '
+        'is not the text of a file, a staged entry with no name or of no file, an environment variable the shell '
+        'cannot name, a container with no image, or a resource that is not a positive number.',
+        'Change what the message names, or compile with `--target cwl`.')
 
     @property
     def is_language(self) -> bool:

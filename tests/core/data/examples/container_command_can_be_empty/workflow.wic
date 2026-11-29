@@ -1,0 +1,3 @@
+# A containerized tool whose command line can be empty: its image then runs its own CMD.
+steps:
+- id: only_cmd

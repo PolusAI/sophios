@@ -230,20 +230,23 @@ def cwltool_outputs(cwltool_main: Callable[..., int], workflow: Workflow, direct
 
 def run_service(pipeline: ServicePipeline, directory: Path) -> subprocess.CompletedProcess[str]:
     """Run the single-file `pipeline` in `directory` as a compute service runs it: its one configuration copies each
-    output into `out`, and Nextflow prints the outputs object on stdout. Nextflow is not told it runs under an agent:
-    it would print a status line of its own after the object."""
+    output into `out`, and Nextflow prints the outputs object on stdout."""
     directory.mkdir(parents=True, exist_ok=True)
     (directory / 'main.nf').write_text(pipeline.script, encoding='utf-8')
     (directory / 'params.json').write_text(json.dumps(pipeline.params), encoding='utf-8')
     (directory / 'service.config').write_text("workflow.output.mode = 'copy'\n", encoding='utf-8')
+    return run_nextflow(directory, '-C', 'service.config', '-q', 'run', 'main.nf', '-params-file', 'params.json',
+                        '-work-dir', 'work', '-output-dir', str(directory / 'out'), '-output-format', 'json')
+
+
+def run_nextflow(directory: Path, *argv: str) -> subprocess.CompletedProcess[str]:
+    """`nextflow <argv>` in `directory`, offline, with a home of its own there and no ANSI log. Nextflow is not told
+    it runs under an agent: it would print a status line of its own after the outputs object."""
     env = {name: value for name, value in os.environ.items() if name not in ('CLAUDECODE', 'AI_AGENT')}
     env |= {'NXF_AGENT_MODE': 'false', 'NXF_ANSI_LOG': 'false', 'NXF_HOME': str(directory / '.nxf-home'),
             'NXF_OFFLINE': 'true'}
-    return subprocess.run(
-        ['nextflow', '-C', 'service.config', '-q', 'run', 'main.nf', '-params-file', 'params.json', '-work-dir', 'work',
-         '-output-dir', str(directory / 'out'), '-output-format', 'json'],
-        cwd=directory, env=env, text=True, capture_output=True, timeout=90, check=False,
-    )
+    return subprocess.run(['nextflow', *argv], cwd=directory, env=env, text=True, capture_output=True, timeout=90,
+                          check=False)
 
 
 def autoseg(plate: str, folder: str | list[str], models: str, on_workflow: bool, gpu: bool = True) -> Workflow:
