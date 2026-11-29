@@ -47,12 +47,12 @@ class Author(RootModel):
         raise TypeError(msg)
 
 
-@Author.__eq__.register(str)  # type: ignore # pylint: disable=no-member
+@Author.__eq__.register(str)  # type: ignore
 def _(self: Author, other: str) -> Any:
     return self.root == other
 
 
-@Author.__eq__.register(Author)  # type: ignore # pylint: disable=no-member
+@Author.__eq__.register(Author)  # type: ignore
 def _(self: Author, other: Author) -> Any:
     return self.root == other.root
 
@@ -87,12 +87,12 @@ class DOI(RootModel):
         raise TypeError(msg)
 
 
-@DOI.__eq__.register(str)  # type: ignore # pylint: disable=no-member
+@DOI.__eq__.register(str)  # type: ignore
 def _(self: Author, other: str) -> Any:
     return self.root == other
 
 
-@DOI.__eq__.register(DOI)  # type: ignore # pylint: disable=no-member
+@DOI.__eq__.register(DOI)  # type: ignore
 def _(self: Author, other: DOI) -> Any:
     return self.root == other.root
 

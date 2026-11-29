@@ -75,7 +75,6 @@ _REQUESTS = st.tuples(
 @example(('wf', 'base', ('toil-cwl-runner', [(('--batchSystem=slurm',), 'batchSystem', 'slurm')]), {}))
 @example(('wf', 'base', ('cwltool', []), {'env': {'SOPHIOS_TEST_KEPT': 'new'}, 'container_engine': 'podman'}))
 @example(('wf', 'base', ('toil-cwl-runner', []), {'container_engine': 'singularity'}))
-# pylint: disable-next=too-many-locals
 def test_each_cwl_runner_reads_its_command_line_as_the_request_says(
         drawn: tuple[str, str, tuple[str, list[Any]], dict[str, Any]]) -> None:
     """As the parser of each runner's program reads it, launched from this machine. The default outdir is named after
@@ -96,8 +95,8 @@ def test_each_cwl_runner_reads_its_command_line_as_the_request_says(
         launch = local.launch(request, backends.backend(run.runner))
         assert launch.env == {**os.environ, **fields.get('env', {})}
     argv = list(launch.argv)
-    import cwltool.argparser  # pylint: disable=import-outside-toplevel  # it and Toil import `pwd`
-    from toil.cwl.cwltoil import get_options  # pylint: disable=import-outside-toplevel
+    import cwltool.argparser  # it and Toil import `pwd`
+    from toil.cwl.cwltoil import get_options
     read = {'cwltool': cwltool.argparser.arg_parser().parse_args, 'toil-cwl-runner': get_options}[runner](argv[1:])
     base, cwl = os.path.realpath(basepath), runner == 'cwltool'
     assert argv.count('--outdir') == 1
@@ -348,7 +347,6 @@ _NEXTFLOW_SETTINGS = RunSettings(Nextflow())
 
 
 @pytest.mark.fast
-# pylint: disable-next=too-many-locals,too-many-statements
 def test_a_nextflow_run_is_checked_prepared_and_read_back_by_its_sophios_names(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """As the CWL pre-flight does, a check reports a missing input before Nextflow starts, and makes and writes nothing;

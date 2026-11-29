@@ -1,6 +1,5 @@
 """The parts of `sophios.sites` that need no site: its states, its URL, how it quotes and reads values, the scripts it
 writes, run by a local `bash`, where Slurm places a run, and what it refuses before anything is sent."""
-# pylint: disable=protected-access  # the properties read the package's own transport, reader, scripts and states
 import copy
 import dataclasses
 import itertools
@@ -353,13 +352,12 @@ _PLACED = st.fixed_dictionaries(
 @given(st.integers(1, 1000), st.sampled_from(['always', 'onError', 'onSuccess', 'never']),
        st.sampled_from(['docker', 'podman', 'singularity']), st.sampled_from(['out', 'results/p1']),
        st.none() | _PLACED)
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals  # the draw, and what Toil read
 def test_toils_command_line_reads_back_as_the_site_set_it_and_nextflows_block_asks_the_same(
         tmp_path_factory: pytest.TempPathFactory, max_parallel: int, clean: str, engine: str, outdir: str,
         placed: dict[str, str] | None) -> None:
     """Toil's line of `job.sh` as its parser reads it (design Appendix A), on Slurm (`placed`) with the leader's header
     and the `SBATCH_` variables unset before each job; the block the same site gives Nextflow asks what Toil read."""
-    from toil.cwl.cwltoil import get_options  # pylint: disable=import-outside-toplevel  # it imports `pwd`
+    from toil.cwl.cwltoil import get_options  # it imports `pwd`
     run = str(tmp_path_factory.mktemp('runs') / 'wf-1')
     site = (sites.Machine if placed is None else sites.Slurm)('ssh://h', runs='/r', bin='/opt/run/bin',
                                                               container_engine=engine)
@@ -453,7 +451,6 @@ def _first(*found: tuple[str | None, str]) -> tuple[str, str]:
     return next(((value, source) for value, source in found if value), ('', found[-1][1]))
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals  # what placement is given
 def _oracle(slurm: SlurmSettings, variables: tuple[str, str], rows: list[list[str]], runner: str,
             needs: tuple[int, int, int]) -> dict[str, tuple[str, str]] | None:
     """Where the fallback rules put a run's jobs, each with where it came from; None when one goes to a
@@ -533,7 +530,6 @@ _EDGES: list[tuple[SlurmSettings, tuple[str, str, str], str, str, tuple[int, int
 
 @pytest.mark.fast
 @pytest.mark.parametrize(('slurm', 'variables', 'rows', 'runner', 'needs', 'placed'), _EDGES)
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments  # a row, and the patch
 def test_a_run_is_placed_from_what_slurm_and_your_profile_say_as_they_say_it(
         monkeypatch: pytest.MonkeyPatch, slurm: SlurmSettings, variables: tuple[str, str, str], rows: str,
         runner: str, needs: tuple[int, int, int], placed: Any) -> None:
@@ -569,9 +565,9 @@ def test_a_runs_one_job_asks_for_the_most_any_step_states(tools: tuple[Callable[
 def test_a_step_declares_memory_exactly_when_cwltools_lookup_which_toil_asks_finds_it() -> None:
     """Over every ResourceRequirement a tool's requirements and hints can write, in each spelling, and every one it can
     inherit: `check` reads memory as declared exactly when cwltool's lookup, which Toil asks, finds ramMin or ramMax."""
-    from cwltool.context import LoadingContext  # pylint: disable=import-outside-toplevel  # it imports `pwd`
-    from cwltool.load_tool import load_tool  # pylint: disable=import-outside-toplevel  # as above
-    from cwltool.workflow import default_make_tool  # pylint: disable=import-outside-toplevel  # as above
+    from cwltool.context import LoadingContext  # it imports `pwd`
+    from cwltool.load_tool import load_tool  # as above
+    from cwltool.workflow import default_make_tool  # as above
     kinds: list[Any] = [None, {'coresMin': 1}, {'ramMin': 100}, {'ramMax': 100}]
     spellings = {'map': lambda body: {'ResourceRequirement': body},
                  'list': lambda body: [{'class': 'ResourceRequirement', **body}],
@@ -662,7 +658,6 @@ def test_a_site_runs_cwltool_no_older_than_sophios_requires_and_has_a_runner_for
 
 
 @pytest.mark.fast
-# pylint: disable-next=too-many-locals  # the runs, their jobs, and what is asked
 def test_slurm_is_asked_for_the_runs_own_jobs_and_no_one_elses(tmp_path: Path, slurm: Path) -> None:
     """A status, a lost submit's second look, a check, a stop and a killed leader's end ask for the run's jobs alone;
     with Slurm not answering, a status decides nothing, a check holds every run with no `exit`, and nothing is done."""

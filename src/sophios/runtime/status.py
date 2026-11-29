@@ -59,7 +59,7 @@ class StepStatus:
 
 
 @dataclass(frozen=True, slots=True)
-class RunStatus:  # pylint: disable=too-many-instance-attributes
+class RunStatus:
     """A run's status: where it is, and how it ended once it has."""
 
     #: Where the run is.

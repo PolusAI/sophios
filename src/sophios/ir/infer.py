@@ -69,7 +69,6 @@ def _infer_tree(graph: WorkflowGraph, policy: InferencePolicy, catalog: Insertio
     return current if policy.disabled else _infer_local(current, policy, catalog, diagnostics)
 
 
-# pylint: disable-next=too-many-locals
 def _infer_local(graph: WorkflowGraph, policy: InferencePolicy, catalog: InsertionCatalog,
                  diagnostics: Diagnostics) -> WorkflowGraph:
     """Infer the missing edges of one workflow, front to back.
@@ -232,7 +231,6 @@ def _unbound_scatter(graph: WorkflowGraph, diagnostics: Diagnostics,
         _unbound_scatter(child, diagnostics, names)
 
 
-# pylint: disable-next=too-many-locals
 def _candidate(steps: Sequence[StepNode], position: int, sink: Port, policy: InferencePolicy
                ) -> tuple[PortId | None, tuple[PortId, ...]]:
     """The source inferred for `sink`, and the equal candidates it was chosen over.
@@ -292,7 +290,6 @@ def _named(matches: list[Port], sink: Port, policy: InferencePolicy) -> list[Por
     return []
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def _note_choice(diagnostics: Diagnostics, policy: InferencePolicy, step: StepNode, port: Port,
                  chosen: PortId, others: int, repeated: set[StepId]) -> None:
     """Note an edge inference guessed, as `sink <- source`, and how many other outputs also fitted.

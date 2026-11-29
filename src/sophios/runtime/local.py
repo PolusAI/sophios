@@ -151,7 +151,7 @@ class _Streams:
                     self.log.flush()
                     if name == 'stdout':
                         self.stdout.append(line)
-        except Exception as error:  # pylint: disable=broad-exception-caught
+        except Exception as error:
             self.error = error
             for _ in iter(stream.readline, b''):   # keep draining, so the runner never blocks on a full pipe
                 pass
@@ -159,7 +159,7 @@ class _Streams:
             stream.close()
 
 
-class RunHandle:  # pylint: disable=too-many-instance-attributes
+class RunHandle:
     """A run whose runner is a child of this process, for as long as this process lives.
 
     Made started, by `start` (`Workflow.start()`), never by calling the class. There is
@@ -192,14 +192,14 @@ class RunHandle:  # pylint: disable=too-many-instance-attributes
         """
         print('Running ' + shlex.join(self._launch.argv), flush=True)
         self._beside = self._request.beside
-        self._beside.__enter__()  # pylint: disable=unnecessary-dunder-call
+        self._beside.__enter__()
         started_at = datetime.now()
         try:
             self._log.parent.mkdir(parents=True, exist_ok=True)
             self._streams = _Streams(self._log.open('w', encoding='utf-8'))
             self._process = _spawn(self._launch)
             self._watcher = _watch(self._process)
-        except Exception as error:  # pylint: disable=broad-exception-caught
+        except Exception as error:
             reason = f'the runner could not be started: {error}'
             if self._process is not None:   # started, with nothing to stop it should this process end
                 self._kill(self._process)
@@ -517,7 +517,7 @@ def cwltool_main() -> int:
 
     `cwltool.main.run`, not `main`: it stops the containers the run started when the run is sent SIGTERM.
     """
-    import cwltool.main  # pylint: disable=import-outside-toplevel
+    import cwltool.main
     # cwltool says what URI it resolved the workflow's path to, and writes its provenance as N-Triples naming no
     # encoding, so on every run rdflib warns that it writes UTF-8 anyway. Both are silenced here, in the runner's
     # own process, the only one that says them. schema-salad's warning of a shared id, which a compile gets too,

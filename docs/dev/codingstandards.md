@@ -22,14 +22,9 @@ the reader can check, and an unused one fails the build.
 
 ## Style
 
-pylint runs with a threshold of 9.25 and a line length of 120; modules are
-kept under 750 lines. `missing-class-docstring`, `missing-module-docstring`,
-`invalid-name`, `fixme` and a few others are disabled repository-wide, so a
-docstring is required on functions and not on every class. autopep8 checks
-formatting at the same line length:
+autopep8 checks formatting at a line length of 120:
 
 ```bash
-pylint src/ examples/**/*.py tests/
 autopep8 --exit-code --recursive --diff --max-line-length 120 examples/ src/ tests/
 ```
 
@@ -43,12 +38,10 @@ line below it.
 `lint-imports` checks the contracts in `pyproject.toml`:
 
 - the core never imports `sophios.contrib`; contrib may import the core;
-- the compiler is layered: `sophios.api` over `sophios.compiler` over
-  `sophios.ir` over `sophios.lang`, and a lower layer never imports a higher
-  one;
-- `sophios.api.python.workflow` and `sophios.api.python.tool_builder` reach
-  the compiler, the registry, the runner and the pre-flight only through
-  their runtime adapter, never directly.
+- every module of `sophios` sits in one layer of a single stack, from the
+  entry points (`main`, `cli`, `api`) down to `lang`; a module imports only
+  from the layers below its own, and modules that share a layer never import
+  each other.
 
 A change that needs to cross one of these lines is a design change, not a
 lint exception.
@@ -74,7 +67,6 @@ explanation in `EXPLANATIONS`, or the suite fails.
 ```bash
 pytest -m fast
 mypy
-pylint src/ examples/**/*.py tests/
 lint-imports
 sphinx-build -W --keep-going -b html docs docs/_build/html   # when docs/ changed
 ```

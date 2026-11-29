@@ -45,7 +45,6 @@ from .types import (
 )
 
 
-# pylint: disable-next=too-many-locals
 def lower(document: ResolvedDocument, here: Namespace = Namespace()) -> PhaseResult:
     """Lower a resolved document to a graph, without consulting its registry again.
 
@@ -81,7 +80,7 @@ def lower(document: ResolvedDocument, here: Namespace = Namespace()) -> PhaseRes
             if child.graph is not None:
                 children.append(child.graph)
             for diagnostic in child.diagnostics:
-                diagnostics._append(diagnostic)  # pylint: disable=protected-access
+                diagnostics._append(diagnostic)
 
     workflow_inputs = _workflow_ports(document, 'inputs')
     relays = {given.name: tuple(binding.sink for node in nodes for binding in node.bindings
@@ -132,7 +131,6 @@ def _record_only_inputs(resolved: ResolvedStep, declared: Mapping[AuthoredName, 
                  if isinstance(value, InputRecord) and AuthoredName(name) not in declared)
 
 
-# pylint: disable-next=too-many-locals
 def _resolved_step_node(identity: StepId, resolved: ResolvedStep, defined: dict[str, PortId],
                         diagnostics: Diagnostics, directory: Path | None) -> StepNode:
     source = resolved.source

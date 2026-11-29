@@ -67,7 +67,6 @@ def _script(directory: Path) -> list[str]:
     ('python', {'runner': Cwltool('--logLevel', 'INFO', cachedir='cache', quiet=False)}, ['--cachedir'],
      ['--quiet']),
 ], ids=['passthrough', 'quiet', 'python'])
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def test_a_run_starts_what_run_sh_holds_and_echoes_and_keeps_what_the_runner_prints(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sophios: Callable[..., int],
         capsys: pytest.CaptureFixture[str], door: str, flags: Any, given: list[str], withheld: list[str]) -> None:
@@ -158,7 +157,6 @@ def _interrupt_once_started(fake: FakeRunner) -> threading.Thread:
     ('none', {}, [], 1),
     ('none', {}, ['--cachedir', ''], 1),
 ], ids=['exit-code', 'ctrl-c-cwltool', 'ctrl-c-toil', 'cannot-start', 'cannot-start-no-cachedir'])
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def test_the_command_line_exits_as_its_run_ended(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sophios: Callable[..., int],
         capsys: pytest.CaptureFixture[str], runner: str, behaviour: dict[str, Any], flags: list[str],
@@ -241,7 +239,6 @@ def _gone(pid: int, within: float) -> bool:
     ('hold', 'SIGTERM', {}, {}, signal.SIGTERM), ('wait', 'SIGKILL', {'ignore_sigterm': True}, {'grace': 1.0}, None),
     ('wait', 'SIGHUP', {'sleep': 1}, {'nohup': True}, None),
 ], ids=['wait-SIGTERM', 'wait-SIGHUP', 'fork-SIGKILL', 'thread-SIGTERM', 'hold-SIGTERM', 'ignores-SIGTERM', 'nohup'])
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def test_the_runner_does_not_outlive_sophios(tmp_path: Path, mode: str, signame: str, runner: dict[str, Any],
                                              ended: dict[str, Any], recorded: int | None) -> None:
     """However Sophios ends, its runner is sent SIGTERM, on which cwltool stops its containers, or is killed if it
@@ -336,7 +333,6 @@ def _wait_until_exited(pid: int) -> None:
 @pytest.mark.usefixtures('offline')
 @pytest.mark.parametrize('ending', ['completes', 'fails', 'exits-before-cancel', 'leaves-a-process-behind',
                                     'no-watcher'])
-# pylint: disable-next=too-many-locals
 def test_a_started_run_is_followed_by_its_handle_to_how_it_ended(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], ending: str) -> None:
     """The handle is RUNNING as soon as `start` returns, and `wait` and `collect` time out while it is; `wait` raises
@@ -560,8 +556,8 @@ def test_a_configs_log_level_is_toils_before_the_runners_own_flags(tmp_path: Pat
 @pytest.mark.needs_cwltool
 def test_the_runner_prints_no_rdflib_encoding_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     """cwltool writes provenance as N-Triples naming no encoding; rdflib's warning about it is noise."""
-    import cwltool.main  # pylint: disable=import-outside-toplevel
-    import rdflib  # pylint: disable=import-outside-toplevel
+    import cwltool.main
+    import rdflib
 
     def provenance_run(argv: list[str]) -> int:
         del argv
@@ -595,7 +591,6 @@ def _nextflow_argv(base: Path, *passthrough: str, name: str = 'wf') -> list[str]
 @pytest.mark.fast
 @pytest.mark.filterwarnings('error::UserWarning')
 @pytest.mark.parametrize('door', ['run', 'start', 'run_async', 'command line'])
-# pylint: disable-next=too-many-locals
 def test_each_door_runs_the_nextflow_target_and_reports_its_recorded_outputs(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sophios: Callable[..., int],
         capsys: pytest.CaptureFixture[str], door: str) -> None:

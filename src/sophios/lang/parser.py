@@ -89,7 +89,7 @@ _SECTIONS: Final[Mapping[str, JsonSchema]] = MappingProxyType({key: {
 
 
 @final
-class Grammar:  # pylint: disable=too-few-public-methods  # a namespace, not a type
+class Grammar:
     """The syntax layer's fixed vocabulary.
 
     A namespace rather than loose module constants, since these describe one
@@ -236,7 +236,7 @@ class _Unbuildable(yaml.constructor.ConstructorError):
     """A node the loader cannot build, already worded for `wic009`."""
 
 
-class _Loader(yaml.SafeLoader):  # pylint: disable=too-many-ancestors  # SafeLoader's own depth
+class _Loader(yaml.SafeLoader):
     """`yaml.SafeLoader`, run over an already composed tree.
 
     The constructors are YAML's own, so whatever YAML builds or rejects, this
@@ -560,7 +560,6 @@ class _Reader:
                 self._parts(str(line), written, [0], declared, 'an output line')), self.span(at))
         return tuple(ports.values())
 
-    # pylint: disable-next=too-many-locals
     def _words(self, node: yaml.nodes.Node, declared: Mapping[str, Port] | None) -> tuple[Word, ...]:
         """The words of `command:`. A line as typed splits at spaces, and a word of it is text, `'quoted text'` or
         `{name}`; a list is the words themselves, and no quote or shell character is read in one. A value is a word

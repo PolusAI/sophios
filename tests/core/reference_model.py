@@ -22,7 +22,7 @@ class ReferenceExpectation(Enum):
 _UNKNOWN: Final = object()
 
 
-def _variants(declared: Any,  # pylint: disable=too-many-return-statements
+def _variants(declared: Any,
               active: frozenset[int] = frozenset()) -> list[Any]:
     """Lower a raw declaration to atomic/array alternatives for the oracle."""
     if isinstance(declared, str):

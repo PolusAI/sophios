@@ -56,7 +56,7 @@ from . import targets
 from .targets import CompilableWorkflow, ServicePipeline, service_document, service_pipeline
 from .runtime import realtime
 from .runtime.backends import cwl_objects
-from .runners import (  # pylint: disable=unused-import  # SlurmSettings is re-exported
+from .runners import (  # SlurmSettings is re-exported
     RunConfig, SlurmSettings, read_config)
 from .runtime.status import RunState, RunStatus, StepStatus
 from .settings import SCHEMA, Inference, request_field, schema_problem, slurm_jobs, slurm_problems
@@ -247,7 +247,7 @@ def _forward(url: str) -> tuple['subprocess.Popen[bytes]', str]:
     try:
         with open(os.path.join(directory, 'ssh.log'), 'wb') as log:
             try:
-                ssh = subprocess.Popen(  # pylint: disable=consider-using-with,subprocess-popen-preexec-fn  # see above
+                ssh = subprocess.Popen(
                     ['ssh', '-N', '-o', 'ExitOnForwardFailure=yes', '-o', 'StreamLocalBindUnlink=yes',
                      '-o', 'ControlPath=none', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
                      '-L', f'{local}:{remote}', f'ssh://{parts.netloc}'], stdin=subprocess.DEVNULL, stderr=log,

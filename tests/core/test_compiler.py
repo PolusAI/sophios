@@ -49,7 +49,7 @@ def test_an_example_runs_under_cwltool_as_stated(folder: Path, tmp_path: Path,
     """cwltool, the reference runner, gives each example exactly the outputs its expected.yaml states by class,
     basename and contents, for the CWL the workflow compiles to, and leaves the files beside the workflow as they
     were: the statement is CWL's answer, which the Nextflow leg (test_runtime.py) is held to as well."""
-    import cwltool.main  # pylint: disable=import-outside-toplevel
+    import cwltool.main
 
     directory = tmp_path / 'example'
     workflow = example_workflow(folder, directory)

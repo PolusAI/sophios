@@ -310,7 +310,6 @@ def _files(root: Path) -> dict[str, bytes]:
 
 @pytest.mark.fast
 @pytest.mark.parametrize('scenario, expected', case_dirs('preflight', 'runs'))
-# pylint: disable-next=too-many-locals
 def test_the_command_line_on_this_machine_does_what_its_scenario_states(
         scenario: Path, expected: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str]) -> None:

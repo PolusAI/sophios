@@ -54,7 +54,6 @@ desugared_payload_texts = st.one_of(opaque_payload_texts, construct_payload_text
 @st.composite
 def input_lines(draw: st.DrawFn, name: str | None = None, indent: str = '      ') -> str:
     """One `in:` binding in any admitted form, tagged as people write it and desugared as tooling emits it."""
-    # pylint: disable=too-many-return-statements  # one return per surface form
     name = draw(identifiers) if name is None else name
     # No 'anchor' form: `!&` is legal only on an `out:` entry, where `_out_lines` generates both spellings.
     form = draw(st.sampled_from(['ii', 'alias', 'cwl', 'bare',

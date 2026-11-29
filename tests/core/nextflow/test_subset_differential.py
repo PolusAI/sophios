@@ -1,7 +1,6 @@
 """The safe JavaScript subset: a when decides under Nextflow as node decides it (design §6, Expressions). The grammar
 leaves out Math.pow and Math.sqrt, which the pinned edges and cells hold; node drops non-finite expressions (A11)."""
 
-# pylint: disable=missing-function-docstring
 
 import json
 import re

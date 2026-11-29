@@ -1,5 +1,4 @@
 """A run on a site: its status, its logs, waiting for it and cancelling it."""
-# pylint: disable=protected-access  # a run calls its site's scheduler
 import shlex
 import sys
 import time
@@ -52,7 +51,6 @@ class Run:
     def __repr__(self) -> str:
         return f'{self._site!r}.attach({self.id!r})'
 
-    # pylint: disable-next=too-many-locals  # what the one call printed
     def status(self) -> RunStatus:
         """Where the run is now, read from its folder, and on Slurm from Slurm only when the folder has not decided
         (design Appendix B); once it has ended, as it ended, read once.

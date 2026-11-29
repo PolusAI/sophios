@@ -1,6 +1,5 @@
 """Source-to-runtime conformance under installed, pinned Nextflow."""
 
-# pylint: disable=missing-function-docstring,protected-access
 
 from collections import Counter
 from collections.abc import Sequence
@@ -341,7 +340,7 @@ def _stopped(folder: Path, expected: dict[str, Any], tmp_path: Path,
     stop's own words, an output, a pick), and the files
     beside the workflow are left as they were. cwltool `fails` on the same workflow too, or `runs` it, as `expected`
     says: where it runs, the stop is a rule of Sophios's own. Returns the run's status and its work directory."""
-    import cwltool.main  # pylint: disable=import-outside-toplevel
+    import cwltool.main
 
     directory = tmp_path / "nextflow"
     workflow = _example(folder, directory, monkeypatch)
@@ -494,7 +493,7 @@ def test_a_command_receives_the_arguments_cwltool_gives_it(
         tmp_path_factory: pytest.TempPathFactory, spec: dict[str, Any]) -> None:
     """A tool's values, flags, literals and variables reach its command byte for byte as under cwltool, and none runs
     as shell syntax."""
-    import cwltool.main  # pylint: disable=import-outside-toplevel
+    import cwltool.main
 
     root = tmp_path_factory.mktemp("argv")
     runners = (("nextflow", _run_nextflow), ("cwltool", partial(cwltool_outputs, cwltool.main.main)))

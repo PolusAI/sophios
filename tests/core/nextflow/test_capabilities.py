@@ -1,6 +1,5 @@
 """Closed-world capability analysis: what the Nextflow target cannot run is refused, by code, before any artifact."""
 
-# pylint: disable=missing-function-docstring
 
 from collections.abc import Callable
 from pathlib import Path

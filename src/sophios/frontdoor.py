@@ -39,7 +39,6 @@ class SourceBundle:
 
 
 @dataclass(slots=True)
-# pylint: disable-next=too-many-instance-attributes
 class _Reading:
     """What one bundle accumulates as it follows the steps from its root."""
 

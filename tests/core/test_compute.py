@@ -1,4 +1,3 @@
-# pylint: disable=too-many-lines
 """The compute service's request as Sophios builds it (`sophios.compute.build_request`) and a `Run`'s handling of its
 answers, fast and without a service; test_compute_service.py runs against the service itself."""
 import dataclasses
@@ -325,7 +324,7 @@ def _raw(status: int, text: str, headers: dict[str, str]) -> requests.Response:
     """An HTTP answer, as `requests` gives one."""
     response = requests.Response()
     response.status_code = status
-    response._content = text.encode()  # pylint: disable=protected-access
+    response._content = text.encode()
     response.headers.update(headers)
     return response
 
@@ -489,7 +488,7 @@ class _Driver(BaseHTTPRequestHandler):
 
     do_GET = do_POST = _answer
 
-    def log_message(self, *_: object) -> None:  # pylint: disable=arguments-differ  # quiet
+    def log_message(self, *_: object) -> None:
         pass
 
 
@@ -573,7 +572,6 @@ def _ended(pid: int) -> bool:
 
 @pytest.mark.fast
 @pytest.mark.skipif(sys.platform == 'win32', reason=_WINDOWS)
-# pylint: disable-next=too-many-locals,too-many-statements
 def test_the_service_is_reached_at_its_socket_or_through_an_ssh_forward_that_never_outlives_it(
         driver: Path, ssh_calls: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """unix:///socket: every call goes over the socket, the Server header read as from any service, and never by way of
@@ -620,7 +618,7 @@ def test_the_service_is_reached_at_its_socket_or_through_an_ssh_forward_that_nev
 
     ssh_calls.unlink()
     with compute.Service(f'ssh://cluster{driver}') as service:
-        forward = service._client.forward  # pylint: disable=protected-access
+        forward = service._client.forward
         assert forward is not None
         ssh, held = forward
         ssh.kill()

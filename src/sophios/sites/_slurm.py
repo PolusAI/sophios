@@ -1,6 +1,5 @@
 """`Slurm`, a cluster's login node as a site: the scheduler's part of every site (`_Site`) as Slurm has it, where a
 run's jobs go there, and what its steps ask for."""
-# pylint: disable=protected-access  # a site starts its run in the run's folder
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -215,7 +214,6 @@ class Slurm(_Site):
             '"${1##*/}" || unlisted "$1"; }; }'])
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals  # the conventions' table
 def placement(rows: Sequence[Sequence[str]], variables: tuple[str, str], slurm: SlurmSettings, runner: str,
               needs: tuple[int, int, int], there: str) -> tuple[list[str], dict[str, tuple[str, str]]]:
     """Where a run's jobs go on Slurm, each setting with where it came from; else every problem, a line

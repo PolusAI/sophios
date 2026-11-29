@@ -275,7 +275,7 @@ def main() -> None:
     except SophiosError as e:
         report(e.diagnostics, args.diagnostics)
         sys.exit(1)
-    except Exception as e:  # pylint: disable=broad-exception-caught
+    except Exception as e:
         _report_crash(e, Path(args.yaml).stem if args.yaml else 'sophios')
         sys.exit(1)
 

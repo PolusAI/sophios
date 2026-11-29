@@ -1,6 +1,5 @@
 """Build Python API objects from a `.wic` file: the work of `Workflow.from_wic`, which documents it."""
 
-# pylint: disable=protected-access
 # This module is a private adapter between a resolved document and the
 # workflow objects, so reaching their internal state is intentional.
 
@@ -267,7 +266,6 @@ def _read_call(child: ResolvedDocument, span: SourceSpan | None, reading: _Readi
                        f'copy {child.name}.wic to a file of its own name for one of the calls')
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def _read_value(step_id: str, name: str, value: InputValue, declared: set[str], defined: set[str],
                 span: SourceSpan | None, reading: _Reading) -> None:
     """Refuse an `in:` value the API cannot bind: an edge from outside this document's
@@ -321,7 +319,7 @@ def _output_source(document: ResolvedDocument, raw: str) -> tuple[int, str] | No
 
 def _build_workflow(document: ResolvedDocument, registry: RegistrySnapshot) -> "Workflow":
     """The `Workflow` for one resolved document; each call builds its own children."""
-    from .workflow import Workflow  # pylint: disable=import-outside-toplevel
+    from .workflow import Workflow
 
     processes = [_build_process(resolved, registry) for resolved in document.steps]
     source = document.source
@@ -346,7 +344,7 @@ def _build_workflow(document: ResolvedDocument, registry: RegistrySnapshot) -> "
 
 def _build_process(resolved: ResolvedStep, registry: RegistrySnapshot) -> "Step | Workflow":
     """The `Step` holding the tool Resolve chose, or the nested `Workflow` a call names."""
-    from .workflow import Step  # pylint: disable=import-outside-toplevel
+    from .workflow import Step
 
     if resolved.process.child is not None:
         return _build_workflow(resolved.process.child, registry)
@@ -368,7 +366,7 @@ def _build_process(resolved: ResolvedStep, registry: RegistrySnapshot) -> "Step 
 def _bind_step(resolved: ResolvedStep, process: "Step | Workflow", workflow: "Workflow",
                edges: dict[str, OutputParameter]) -> None:
     """Bind a step's `in:`, then its `scatter:` and `when:`, then record the edges its `out:` defines."""
-    from .workflow import Step  # pylint: disable=import-outside-toplevel
+    from .workflow import Step
 
     step = resolved.source
     for name, value in step.inputs:
@@ -391,7 +389,7 @@ def _bind_step(resolved: ResolvedStep, process: "Step | Workflow", workflow: "Wo
 
 def _python_value(value: InputValue, workflow: "Workflow", edges: dict[str, OutputParameter]) -> Any:
     """What a step input binds in Python for one `.wic` input value."""
-    from .workflow import StepInput  # pylint: disable=import-outside-toplevel
+    from .workflow import StepInput
 
     match value:
         case InlineLiteral(value=literal):

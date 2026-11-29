@@ -122,7 +122,6 @@ def _produced_type(graph: WorkflowGraph, port_id: PortId) -> Type:
     """
     step = next(item for item in graph.steps if item.id == port_id.step)
     port = next(item for item in step.outputs if item.id == port_id)
-    # pylint: disable-next=no-member
     return produced_declaration(step, port).type
 
 
@@ -209,7 +208,6 @@ def _as_text(value: Any) -> Any:
     return '\n'.join(value) if isinstance(value, list) else value
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def coerce_job_value(name: PortName, declaration: PortDeclaration, value: Value, *, scatter_rank: int = 0,
                      span: SourceSpan | None = None, locator: Locator | None = None) -> Value:
     """`value` in the one plain-JSON form a job document holds for `declaration`.

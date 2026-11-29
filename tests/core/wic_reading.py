@@ -16,7 +16,7 @@ def read_wic(text: str, filename: str = 'written.wic') -> dict[str, Any]:
     return to_json(result.document)
 
 
-class YamlWithSophiosTagsOpaque(yaml.SafeLoader):  # pylint: disable=too-many-ancestors  # SafeLoader's own depth
+class YamlWithSophiosTagsOpaque(yaml.SafeLoader):
     """`yaml.SafeLoader` with every Sophios tag transparent (a tagged node is built as its plain content), as an editor
     declaring the tags sees a `.wic`; what a tag means is `parse`'s to say."""
 

@@ -316,7 +316,6 @@ def _redirect(cwl: Yaml, redirects: dict[str, str]) -> None:
             output['outputSource'] = redirects[output['outputSource']]
 
 
-# pylint: disable-next=too-many-locals
 def flatten_subworkflows(artifact: CompilationArtifact) -> tuple[CompilationArtifact, tuple[Diagnostic, ...]]:
     """Replace every step that runs a workflow by that workflow's own steps, where that changes nothing.
 

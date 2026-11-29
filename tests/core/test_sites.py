@@ -1,6 +1,5 @@
 """The sites, `sophios.sites.Machine` and `Slurm`, walked through with a local `bash` for `ssh [user@]host`, and on
 Slurm a fake Slurm (`fake_slurm`): the two things these tests replace."""
-# pylint: disable=protected-access  # the walks read the package's own scripts, records and states
 import json
 import os
 import re
@@ -35,7 +34,7 @@ from sophios.wic_types import TargetName
 from . import fake_slurm
 from .helpers import adapter_step, live_workflow, observed
 from .test_sites_unit import _HOSTILE, _HOSTILE_FOLDER, _gpu, _local, _step
-from .test_sites_unit import _fake_slurm  # pylint: disable=unused-import  # the fixture `slurm`
+from .test_sites_unit import _fake_slurm  # the fixture `slurm`
 
 #: A runs folder, in the project folder there, of every kind of character a site takes in `runs` and `bin`.
 _RUNS = 'Runs.of_a-site+0/runs'
@@ -174,7 +173,6 @@ _PASSED = [(on_slurm, kind, flags) for on_slurm in (False, True) for kind, flags
 
 
 @pytest.mark.parametrize(('on_slurm', 'kind', 'flags'), _PASSED)
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments  # a row, and the site
 def test_a_site_refuses_the_options_its_job_sets_and_puts_every_other_flag_into_it(
         site: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, on_slurm: bool,
         kind: type[Runner], flags: tuple[str, ...]) -> None:
@@ -232,13 +230,13 @@ def test_each_name_a_runner_gives_an_option_the_site_sets_or_reads_is_that_optio
                               text=True, check=True, cwd=tmp_path).stdout   # where it writes its log
         names = [found.split(', ') for found in re.findall(r'^ {4}(-[\w.-]+(?:, -[\w.-]+)*)\s*$', said, re.M)]
     elif kind is Toil:
-        from toil.common import addOptions  # pylint: disable=import-outside-toplevel  # it imports `pwd`
-        from toil.cwl.cwltoil import ArgParser  # pylint: disable=import-outside-toplevel  # as above
+        from toil.common import addOptions  # it imports `pwd`
+        from toil.cwl.cwltoil import ArgParser  # as above
         parser = ArgParser(allow_abbrev=False)   # Toil's options, as toil-cwl-runner adds them
         addOptions(parser, jobstore_as_flag=True, cwl=True)
         names = [list(action.option_strings) for action in parser._actions]
     else:
-        from cwltool.argparser import arg_parser  # pylint: disable=import-outside-toplevel  # it imports `pwd`
+        from cwltool.argparser import arg_parser  # it imports `pwd`
         names = [list(action.option_strings) for action in arg_parser()._actions]
     groups = [group for group in names if any(map(taken, group))]
     assert groups and all(all(map(taken, group)) for group in groups), groups
@@ -311,7 +309,6 @@ _PROBLEMS = [pytest.param(*row, marks=pytest.mark.nextflow) if row[1] == 'nextfl
 
 
 @pytest.mark.parametrize(('workflow', 'target', 'folder', 'settings', 'setup', 'codes', 'said'), _PROBLEMS)
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals  # a row, and the site
 def test_check_finds_every_problem_at_once_and_writes_nothing_and_submit_raises_them(
         site: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, workflow: Callable[[], Workflow],
         target: Any, folder: str | None, settings: dict[str, Any], setup: Callable[[Path], object] | None,
@@ -503,7 +500,6 @@ _EACH = [pytest.param(kind, runner, settings, id=f'{kind.__name__}-{runner.name}
 
 
 @pytest.mark.parametrize(('kind', 'runner', 'settings'), _EACH)
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals  # each side, and what each left
 def test_each_runner_returns_on_each_site_what_it_returns_in_a_local_run(
         site: Path, request: pytest.FixtureRequest, capsys: pytest.CaptureFixture[str], kind: _Kind, runner: Runner,
         settings: SlurmSettings) -> None:
@@ -598,7 +594,6 @@ def test_a_run_that_fails_is_cancelled_killed_or_never_starts_ends_with_no_outpu
 
 
 @pytest.mark.parametrize('lost', ['before', 'after', 'ended', 'claimed', 'refused', 'squeue', 'sacct'])
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals  # a row, and the site
 def test_a_submit_whose_answer_is_lost_adopts_the_job_slurm_took_or_submits_it_again(
         site: Path, slurm: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
         lost: str) -> None:

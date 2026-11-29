@@ -11,7 +11,6 @@ from typing import Callable, Final
 
 # Run as `python tests/core/benchmarks.py`, outside any package: `core.*` is imported absolutely with its parent on
 # sys.path (pytest puts it there already), so the imports follow; hence the blanket disable.
-# pylint: disable=wrong-import-position
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -109,7 +108,7 @@ def main() -> int:
             case.run()
             elapsed_seconds = time.perf_counter() - start
             elapsed = f'{elapsed_seconds:.3f}'
-        except Exception as exc:  # pylint: disable=broad-except
+        except Exception as exc:
             elapsed_seconds = time.perf_counter() - start
             elapsed = f'error: {type(exc).__name__}'
             failed += 1

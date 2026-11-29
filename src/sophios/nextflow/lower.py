@@ -534,7 +534,7 @@ def _source_text_findings(lowering: "_Lowering") -> list[_Finding]:
     return findings
 
 
-class NextflowTarget:  # pylint: disable=too-few-public-methods
+class NextflowTarget:
     """The Nextflow target: it lowers a resolved view to the executable Nextflow model (design §7)."""
 
     def lower(self, view: ResolvedWorkflow) -> tuple[ExecutableNextflowWorkflow, tuple[Diagnostic, ...]]:

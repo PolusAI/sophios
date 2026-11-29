@@ -1,7 +1,6 @@
 """A tool written in `.wic` is lowered from what its lines say: a stream it names as an output, and a script it
 writes, need no CWL refusal."""
 
-# pylint: disable=missing-function-docstring
 
 from pathlib import Path
 

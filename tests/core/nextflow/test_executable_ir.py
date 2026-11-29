@@ -1,6 +1,5 @@
 """Executable IR invariants: identifiers, immutability, serialization, and graph rules."""
 
-# pylint: disable=missing-function-docstring
 
 from collections.abc import Callable, Mapping
 from dataclasses import replace
