@@ -385,16 +385,21 @@ the two conventions correspond. It is a `[before, after]` pair, applied to
 the input's name, after `input_` is stripped and before the names are
 compared: with `['abstract', 'summary']`, `input_abstract` pairs with
 `output_summary`. A renaming applies only when the input's own name pairs with no output, so
-`input_structure_file` takes an `output_structure_file` over an `output_tpr_file`. On the command line, add the pair to `renaming_conventions`
-in `~/wic/global_config.json`:
+`input_structure_file` takes an `output_structure_file` over an `output_tpr_file`. On the command line, the renamings come from `renaming_conventions` in
+`sophios.toml`. Give the tutorial a `sophios.toml` of its own, in
+`sophios-tutorial/`. It is the nearest to the workflow, so it replaces the
+checkout's, and it names the example tools again, relative to itself:
 
-```json
-"renaming_conventions": [
+```toml
+renaming_conventions = [
     ["energy_", "edr_"],
     ["structure_", "tpr_"],
     ["traj_", "trr_"],
-    ["abstract", "summary"]
+    ["abstract", "summary"],
 ]
+
+[search_paths_cwl]
+global = ["../../cwl_adapters"]
 ```
 
 and run it:
@@ -479,7 +484,7 @@ renamings where two naming schemes meet.
 
 ## Next
 
-So far the steps have run tools that ship with Sophios, or small tool files
+So far the steps have run the example tools, or small tool files
 beside the workflow that you saved and named with `run:`. In
 [Steps and tools](steps-and-tools.md) you will see where Sophios finds
 tools, use one tool twice under two names, and add a tool of your own.

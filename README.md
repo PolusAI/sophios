@@ -22,18 +22,18 @@ The documentation is on [Read the Docs](https://sophios.readthedocs.io/en/latest
    conda activate sophios
    ```
 
-3. Install Sophios, and let it write its configuration and copy the tools that ship with it to `~/wic/`:
+3. Install Sophios:
 
    ```bash
    python -m pip install sophios
-   sophios --generate_config
    ```
 
-4. Check that it works:
+4. Check that it works, with an example workflow from this repository, whose `sophios.toml` names the tools it runs:
 
    ```bash
+   git clone https://github.com/PolusAI/sophios.git
    mkdir sophios-check && cd sophios-check
-   sophios --yaml ~/wic/examples/multistep1.wic --run_local --quiet
+   sophios --yaml ../sophios/docs/tutorials/multistep1.wic --run_local --quiet
    ```
 
    The last line starts with `Success! Runner outputs are under`.
@@ -42,7 +42,7 @@ The [install guide](docs/install.md) explains each step and what to do when one 
 
 ## A first workflow
 
-This workflow makes an empty file, writes a greeting into it, and reads the file back. In a project directory, save either form:
+This workflow makes an empty file, writes a greeting into it, and reads the file back. Both forms are in `docs/cookbook/` of this repository:
 
 ```yaml
 # greeting.wic
@@ -91,7 +91,7 @@ if __name__ == '__main__':
     workflow().run()
 ```
 
-`!ii` marks a value written into the workflow; `!&` names a step's output and `!*` feeds it into a later step's input. In Python, an assignment does each, and `ADAPTERS` is where `sophios --generate_config` put the tools that ship with Sophios. Run either form:
+`!ii` marks a value written into the workflow; `!&` names a step's output and `!*` feeds it into a later step's input. In Python, an assignment does each, and `ADAPTERS` is the repository's directory of example tools, which the `.wic` finds through the repository's `sophios.toml`. From `docs/cookbook/`, run either form:
 
 ```bash
 sophios --yaml greeting.wic --run_local

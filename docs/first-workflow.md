@@ -24,22 +24,24 @@ several people at once, and count its own words.
 ## Set up a project directory
 
 Sophios writes its results into the directory you run it from, so give the
-guide a directory of its own:
+guide a directory of its own. Make it two levels inside the Sophios checkout
+from [Install](install.md), where the guide's workflows find the example
+tools. Start from the directory that holds the checkout, where
+[Install](install.md) left you:
 
 ```bash
-mkdir sophios-tutorial
-cd sophios-tutorial
+mkdir -p sophios/projects/sophios-tutorial
+cd sophios/projects/sophios-tutorial
 ```
 
 A **tool** is a short file that describes one command-line program: what the
 program is called, what it takes, what it produces, and which container it
-runs in. [Install](install.md) put the tools that ship with Sophios in
-`~/wic/cwl_adapters/`. Here is `~/wic/cwl_adapters/touch.cwl`, which
-describes `touch`:
+runs in. The example tools are in the checkout's
+`cwl_adapters/`. Here is `touch.cwl`, which describes `touch`:
 
 ```{literalinclude} ../cwl_adapters/touch.cwl
 :language: yaml
-:caption: ~/wic/cwl_adapters/touch.cwl
+:caption: cwl_adapters/touch.cwl
 ```
 
 It runs `touch` in the container image
@@ -48,12 +50,13 @@ string, and it has one output, `file`, the file that `touch` creates. Tools
 are written in the [Common Workflow Language](https://www.commonwl.org/)
 (CWL), and many scientific programs already have one. You will not write a
 tool until [Writing tools in Python](tool-builder.md); this chapter uses
-three that ship with Sophios: `touch`, `append`, which adds a line of text
+three of the examples: `touch`, `append`, which adds a line of text
 to a file, and `cat`, which reads a file back.
 
 The `.wic` form of the workflow refers to a tool by its name alone, and
-Sophios finds it among the tools it ships. The Python form refers to each
-tool by its path, starting from `~/wic/cwl_adapters/`.
+Sophios finds it in the directories that the checkout's `sophios.toml`
+names. The Python form refers to each tool by its path, starting from
+`cwl_adapters/`.
 
 ## Write the workflow
 
@@ -93,9 +96,8 @@ Now the same workflow in Python. Save it as `greeting.py`:
 :caption: greeting.py
 ```
 
-`ADAPTERS` holds the directory of the tools that ship with Sophios,
-`~/wic/cwl_adapters` (`C:\Users\<you>\wic\cwl_adapters` on Windows;
-`Path.home()` is the same place `sophios --generate_config` wrote to), and
+`ADAPTERS` holds the directory of the example tools, found from the
+script's own place: two directories up, then `cwl_adapters`. And
 `Step(clt_path=ADAPTERS / 'touch.cwl')` loads one of them and makes a step
 that runs it. `clt_path` takes a path, so `/` joins the directory and the
 file name, on any operating system. The step's inputs and outputs are the

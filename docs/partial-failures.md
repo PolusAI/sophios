@@ -9,8 +9,8 @@ not. You need [scatter](scatter-and-conditions.md) to follow it.
 
 ## An example
 
-`test_rand_fail.wic`, one of the examples Sophios copies to `~/wic/examples/`,
-scatters a tool that fails on purpose:
+`test_rand_fail.wic`, one of the examples in `docs/tutorials/` of the
+Sophios checkout, scatters a tool that fails on purpose:
 
 ```{literalinclude} tutorials/test_rand_fail.wic
 :language: yaml
@@ -28,10 +28,11 @@ Read it as three steps. `array_float` makes a list of eleven numbers, from
 `fail.cwl` exits with status 1 with the probability it is given. So nearly
 every one of the eleven jobs fails, which is the point: it stands in for a
 scatter over a hundred real samples, a few of which are bad. Then `echo`
-prints whatever each job produced. Run as it is, the workflow stops at the first failure:
+prints whatever each job produced. Run as it is, from the checkout, the
+workflow stops at the first failure:
 
 ```bash
-sophios --yaml ~/wic/examples/test_rand_fail.wic --run_local
+sophios --yaml docs/tutorials/test_rand_fail.wic --run_local
 ```
 
 ```text
@@ -47,7 +48,7 @@ Failure! step 'fail' exited with status 1. Its own messages are above, under its
 With the flag:
 
 ```bash
-sophios --yaml ~/wic/examples/test_rand_fail.wic --run_local --partial_failure_enable
+sophios --yaml docs/tutorials/test_rand_fail.wic --run_local --partial_failure_enable
 ```
 
 every job of `fail` is logged `completed success` whether its command was

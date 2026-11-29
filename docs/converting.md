@@ -81,9 +81,8 @@ What `write_wic` writes:
 - A value bound on an input of the workflow you write, `flow.inputs.x = 4`,
   is not written: the input stays open, and the value is in the job
   `compile()` returns, so a run of the bundle takes it from an inputs file.
-- A real-time analysis declaration carries `run: cwl_subinterpreter`, the
-  adapter's registry stem, which is not written: a step is a declaration only
-  when it runs the adapter the registry holds.
+- A real-time analysis declaration is written as `run: cwl_subinterpreter`,
+  with no tool file beside it: that name alone makes a step a declaration.
 
 Only a tool's own document is written; files it refers to by relative path,
 such as an `$import`, are not copied. A `<stem>.cwl` already in the directory
@@ -96,11 +95,11 @@ the source.
 ```python
 from pathlib import Path
 
-from sophios import plugins
+from sophios import config, plugins
 from sophios.api.python.workflow import Workflow
 
-config = {'search_paths_cwl': {'global': [str(Path.home() / 'wic' / 'cwl_adapters')]}}
-flow = Workflow.from_wic('greeting.wic', tool_registry=plugins.get_tools_cwl(config))
+tools = plugins.get_tools_cwl(config.load_config(Path('greeting.wic')))
+flow = Workflow.from_wic('greeting.wic', tool_registry=tools)
 
 (touch, append, cat) = flow.steps
 print(append.inputs.str.value)      # Hello, Sophios
@@ -111,8 +110,8 @@ compiled = flow.compile()
 way `sophios --yaml` reads it, and nothing else. A step's tool comes from
 `tool_registry` by stem, or from what its `run:` names; a nested
 `<child>.wic` comes from `workflow_paths`, shaped `{namespace: {stem: path}}`
-like `sophios.plugins.get_yml_paths(config)`. It reads no configuration of
-its own; the bundle `write_wic` writes needs no registry, since every step
+like `plugins.get_yml_paths(config.load_config(Path('greeting.wic')))`.
+It reads no configuration of its own; the bundle `write_wic` writes needs no registry, since every step
 names its tool by path.
 
 The file is compiled first, and a file that does not compile raises the same

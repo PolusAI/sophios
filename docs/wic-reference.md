@@ -231,10 +231,11 @@ steps:
 
 [Steps and tools](steps-and-tools.md) shows each way of naming a tool.
 
-A step that runs the `cwl_subinterpreter` adapter is not a step of the
-compiled workflow but a real-time analysis declaration, checked as such and
-reported as `wic044` when it is malformed or its analysis does not compile;
-[Real-time analysis](realtime-analysis.md) describes it.
+A step that runs `cwl_subinterpreter` is not a step of the compiled
+workflow but a real-time analysis declaration, by that name alone: no tool
+file of that name exists. Which runs check it, and report `wic044` when it
+is malformed or its analysis does not compile, is in
+[Real-time analysis](realtime-analysis.md#where-it-runs).
 
 ### 2.4 A tool document
 

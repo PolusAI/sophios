@@ -13,7 +13,7 @@ point. It takes a `SourceBundle`, the parsed root document, the registry of
 every parsed workflow and tool it reaches, and their version pins, plus
 its `CompileSettings`, and returns a `CompilationResult`: the final graph, the
 tools each step runs, the diagnostics, the resolved language version and the
-real-time declarations.
+run declarations, which it carries and does not read.
 
 1. **Parse** (`sophios.lang`) turns YAML into the versioned AST. Unknown CWL
    stays opaque, and a workflow's declared ports and namespaces are read there into neutral fields of the `Document`
@@ -55,8 +55,11 @@ real-time declarations.
    as its path.
 3. **Lower** builds an immutable `WorkflowGraph`: steps with complete port
    declarations, authored bindings, the workflow boundary, child graphs for
-   subworkflows, and the real-time declarations. The compiler takes those out of
-   the graph after the front end.
+   subworkflows. A step that runs `cwl_subinterpreter` declares something to
+   run beside the workflow, not a process in it: `sophios.ir.declared` takes it
+   out of the graph before Link and carries what it binds as written, unread,
+   in the result's `declarations`. Only the CWL target run by cwltool reads one
+   (`sophios.runtime.realtime`).
 4. **Link** composes child graphs, places authored references at their
    lowest common ancestor, and discharges deferred obligations.
 5. **Infer** adds the missing edges, and converter steps when asked, in one pass.
@@ -203,8 +206,7 @@ for a `StepInput` default against the working directory.
   through the same `runtime.setup` and `runtime.local` as the command line.
 - `sophios.runtime.setup.prepare` is the one path from an artifact to a run, for
   both adapters and the CI harness, through the backend's `prepare`: it binds
-  and writes the job, writes the workflow and its analyses, and calls the
-  pre-flight. The command line gives it the tree, or
+  and writes the job, writes the workflow, and calls the pre-flight. The command line gives it the tree, or
   one document under `--cwl_inline_runtag`; Python gives it one document.
 - `sophios.runtime.preflight` answers what a local run needs from this machine, with
   one diagnostic per problem, and pulls images; it is called by both
@@ -253,10 +255,19 @@ for a `StepInput` default against the working directory.
   reports, those of the compute service's contract, and the error `collect`
   raises.
   `Workflow.run_async()` prepares in a worker thread, then awaits `wait` from
-  another, and cancels the handle when its task is cancelled. `sophios.runtime.realtime` compiles each declaration once and runs a
-  `Watcher` per plan beside the runner.
+  another, and cancels the handle when its task is cancelled.
+- `sophios.runtime.realtime` is the cwltool pair's real-time analysis, and
+  the only module that knows what one is: for a cwltool run it reads each
+  declaration (`wic044` at one it cannot), compiles its analysis once, writes
+  it under `realtime/`, and hands `runtime.local` what runs beside the runner,
+  a `Watcher` per analysis; for any other runner it reads nothing and says so
+  in one line. `runtime.local`, the `RunRequest` and the `Backend` protocol
+  hold no real-time name: they run whatever context the request carries
+  beside the runner. A door that never runs one (`run_async()`, a site, the
+  compute service) refuses a declaration with `api008`
+  (`runtime.realtime.refused`).
 - `sophios.compute` sends a workflow to the compute service, the cluster's
-  slurm driver. It compiles through the runtime adapter's `service_document`,
+  slurm driver. It compiles through `targets`' `service_document`,
   which is `compile()` without the local run's Directory literals for output
   folders, or, for a Nextflow submission, its `service_pipeline`, the
   pipeline written for Singularity without the record of its outputs
@@ -289,6 +300,32 @@ for a `StepInput` default against the working directory.
   placement, and its leader's header) and `_run`
   (`Run`). The Python API does not import it, and it never goes through
   the pre-flight.
+
+## Layers
+
+Every module of `sophios` sits in one layer of a single stack, and imports
+point downward only. Modules that share a layer are siblings, written
+`a | b`, and never import each other:
+
+| Layer | What |
+|---|---|
+| `contrib \| main` | the REST server and the converters; the command line |
+| `api \| cli` | the Python API; the parser and the adapter from arguments to settings |
+| `compute \| sites` | the compute service's client; runs on another computer over `ssh` |
+| `drawing \| plugins \| runtime` | drawings; tool and workflow discovery; local runs |
+| `targets` | the target registry and the compile helpers the entry points share |
+| `compiler \| settings` | `compile_source`; the settings a compile and a run share |
+| `config \| frontdoor \| runners` | `sophios.toml`; reading `.wic` files into a bundle; the runners and their settings |
+| `wic_types` | the registry's `Tool`, which reads its file once, and the types the layers above share |
+| `cwl \| nextflow` | one package per external language |
+| `edam \| ir \| utils` | EDAM formats; the middle end's phases over neutral nodes; small helpers |
+| `lang` | the neutral language: nodes, types, values, the `.wic` parser and renderer, diagnostics |
+| `utils_yaml` | the YAML tags Sophios owns |
+
+The core never imports `sophios.contrib`, which may import the core.
+`lint-imports` checks both rules, from `[tool.importlinter]` in
+`pyproject.toml`, in CI. A change that needs an import upward or between
+siblings moves the code to the layer it belongs in.
 
 ## Compatibility contract
 
