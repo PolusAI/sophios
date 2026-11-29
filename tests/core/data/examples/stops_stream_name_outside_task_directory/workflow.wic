@@ -1,0 +1,4 @@
+# The stream's name is an input's value, which points outside the task directory: the step fails.
+steps:
+- id: named
+  in: {name: !ii ../escaped.txt}

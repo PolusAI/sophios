@@ -4,12 +4,16 @@ outputs:
   quiet_echo~stdout: null
   db~stdout: {class: File, basename: stdout, contents: "db\n"}
   query~stdout: {class: File, basename: stdout, contents: "query\n"}
+  each_flag~stdout:
+  - {class: File, basename: stdout, contents: "Hello\n"}
+  - {class: File, basename: stdout, contents: "Hello\n"}
 # The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
 # step or from a workflow input, and its scatter and when; a literal an input is given is left out.
 compiled:
-  requirements: {exact: {InlineJavascriptRequirement: {}}}
+  requirements: {exact: {InlineJavascriptRequirement: {}, ScatterFeatureRequirement: {}}}
   steps:
     loud_echo: {in: {enabled: loud}, when: $(inputs.enabled)}
     quiet_echo: {in: {enabled: quiet}, when: $(inputs.enabled)}
     db: {}
     query: {in: {after: db/stdout}}
+    each_flag: {in: {enabled: flags}, scatter: [enabled], scatterMethod: dotproduct}

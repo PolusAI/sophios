@@ -6,7 +6,7 @@ from . import __version__
 from .compiler import CompileSettings
 from .ir.policy import RunPolicy
 from .lang.error_codes import SophiosErrorCode
-from .nextflow.render import NF_ENGINE_CONFIG
+from .targets import NF_ENGINE_CONFIG
 from . import runners
 from .runners import Cwltool, RunSettings, runners_of
 from .wic_types import DEFAULT_BASEPATH, TARGET_NAMES, GraphSettings
@@ -66,7 +66,7 @@ neutral.add_argument('--allow_raw_cwl', default=False, action="store_true",
                           'an untagged input value that names no workflow input is written into the CWL '
                           'unchecked instead of being `wic011`.')
 neutral.add_argument('--target', choices=TARGET_NAMES, default='cwl',
-                     help='What to compile to: `cwl`, or `nextflow`, which writes the four Nextflow files'
+                     help='What to compile to: `cwl`, or `nextflow`, which writes the three Nextflow files'
                           ' (see the Nextflow page) under the base path instead, and with `--run_local` '
                           'writes them to `nextflow_<workflow>/` there and runs them with Nextflow. An '
                           'option of the other target, set away from its default, is an error.')

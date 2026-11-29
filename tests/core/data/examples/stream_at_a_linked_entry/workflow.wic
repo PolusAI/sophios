@@ -1,0 +1,7 @@
+# A stream written at the name a bare entry links its input under writes through the link into the input, under
+# cwltool as in the pipeline: the upstream step's output is changed too.
+steps:
+- id: make
+  out: [o: !& made]
+- id: over
+  in: {f: !* made}

@@ -99,8 +99,6 @@ class Computed:
 
     text: str
     expression: bool = True
-    #: The inputs the text refers to by `$(inputs.name)`, `.path` and `.basename` beside whatever else it says.
-    references: tuple[Reference, ...] = ()
 
 
 #: What a command line or a path says in text: a word, or text no word holds.
@@ -137,8 +135,7 @@ Arg = Text | Placement
 class Capture:
     """How an output is collected: the stream of the command it is, or by `glob`, and what is made of the file. A glob
     that is a list or an empty text is `unread_glob`, and an `output_eval` that is neither of `Collect`'s is
-    `unread_eval`, each as written, which no target interprets; `eval_reason` says why the target cannot take the
-    expression, for the few that name one."""
+    `unread_eval`, each as written, which no target interprets."""
 
     stream: Stream | None = None
     glob: Text | None = None
@@ -147,7 +144,6 @@ class Capture:
     unread: tuple[UnreadField, ...] = ()
     unread_glob: str | list[str] | None = None
     unread_eval: str | None = None
-    eval_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,13 +253,11 @@ class Resources:
 @dataclass(frozen=True, slots=True)
 class Accelerator:
     """A tool's use of an accelerator, as written: the number of devices it asks for (a count that is text is
-    `Computed`), the version and the compute capability it needs; `unchecked` lists, by the name the vendor writes
-    it with, each of those two that is written."""
+    `Computed`); `unchecked` holds the version and the compute capability it needs, each by the name the vendor
+    writes it with, where written."""
 
     devices_min: 'Value | Computed' = None
     devices_max: 'Value | Computed' = None
-    version_min: str | None = None
-    capability: str | list[str] | None = None
     unchecked: tuple[tuple[str, Value], ...] = ()
 
 
@@ -296,8 +290,6 @@ class ToolBody:
     """What a tool runs, and what it needs to run it, in the order the tool wrote them."""
 
     kind: BodyKind
-    #: What the tool says it is, for a refusal to print.
-    written_kind: str
     unread: tuple[UnreadField, ...]
     base: str | tuple[str, ...] | None
     arguments: tuple[Arg, ...]

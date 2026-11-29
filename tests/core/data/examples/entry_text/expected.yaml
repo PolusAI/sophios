@@ -1,11 +1,16 @@
-why: The Nextflow target does not write an entry of a File's basename as text.
-# The one output of workflow.wic, by step and port.
+why: An entry of a File's basename is that name, as text; an entry's text keeps its whitespace; a value is its text
+  inside an entry and as a whole one, an absent optional null inside text.
+# Every output of workflow.wic, by step and port.
 outputs:
   where~out: {class: File, basename: out.txt, contents: data.txt}
-refused:
-  nextflow: [nf-s043]
+  conf~all: {class: File, basename: all.txt, contents: "name=x\ndone\n  indented x"}
+  values~all: {class: File, basename: listing.txt, contents: " =blank\n-n=dash\na b.txt=spaced\na*b.txt=star\n\
+    b.txt=true\nit's $v.txt=quoted\nmy file's $x.txt=o=null\nn.txt=3\nname.conf=n=3 b=true x=0.5 e=slow\n\
+    q\"{.txt=say \"hi\" {x}\ns.txt=name\nx.txt=0.5\n"}
 # The CWL workflow.wic compiles to: its requirements, and of each step what it reads; a literal is left out.
 compiled:
   requirements: {exact: {}}
   steps:
     where: {}
+    conf: {}
+    values: {}

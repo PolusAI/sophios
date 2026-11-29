@@ -1,5 +1,6 @@
 # Scatter methods: what CWL v1.2 defines for each method over two inputs of unequal length, over one input, over
-# none, and over the files a scatter gathered. Each output is in invocation order whatever order its tasks finish in.
+# none, over the files a scatter gathered or nested, over lists and over the list one task makes. Each output is in
+# invocation order whatever order its tasks finish in.
 steps:
 - id: dot                 # one task per index
   run: pair
@@ -16,6 +17,7 @@ steps:
   scatter: [first, second]
   scatterMethod: nested_crossproduct
   in: {first: !ii [a, b], second: !ii [x, y, z]}
+  out: [line: !& pairs]
 - id: one                 # one task per value
   run: echo_word
   scatter: [word]
@@ -32,3 +34,22 @@ steps:
   scatter: [file]
   scatterMethod: dotproduct
   in: {file: !* words}
+- id: rows                # the nested result scattered again, a task per row
+  run: cat_files
+  scatter: [files]
+  scatterMethod: dotproduct
+  in: {files: !* pairs}
+- id: lists               # a list of lists, a task per list
+  run: echo_words
+  scatter: [words]
+  scatterMethod: dotproduct
+  in: {words: !ii [[a, b], [c]]}
+- id: write_names         # one task writes a list of files
+  run: write_names
+  in: {names: !ii [a, b]}
+  out: [files: !& names]
+- id: each_name           # that list scattered, a task per file
+  run: read_file
+  scatter: [file]
+  scatterMethod: dotproduct
+  in: {file: !* names}

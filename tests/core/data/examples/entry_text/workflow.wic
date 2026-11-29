@@ -1,4 +1,9 @@
-# An entry that is a reference to a part of a File, its basename, is a file of that text, not the File.
+# An entry that is a reference to a part of a File, its basename, is a file of that text, not the File; an entry's
+# text keeps its whitespace, its last newline and the indent of its first line among it.
 steps:
 - id: where
   in: {f: !ii data.txt}
+- id: conf
+  in: {name: !ii x}
+- id: values              # every file the listing makes, as name=text
+  in: {n: !ii 3, b: !ii true, x: !ii 0.5, s: !ii name, e: !ii slow}

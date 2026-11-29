@@ -12,3 +12,4 @@ steps:
   in: {source: !* written}
 - id: touch_n             # runs here, although grandchild.wic skips the same tool
   in: {n: !ii 3}
+- id: relay.wic           # its optional input unbound: the relayed output null, its step's count 0

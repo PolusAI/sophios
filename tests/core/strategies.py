@@ -15,7 +15,6 @@ from sophios.ir.resolved import (
     Condition, Entry, InputRef, ResolvedStep, ResolvedWorkflow, Scatter, StepInput, WorkflowInput, WorkflowOutput,
 )
 from sophios.lang import Grammar
-from sophios.lang.error_codes import SophiosErrorCode
 from sophios.lang.needs import Inherited
 from sophios.lang.tools import ToolNode
 from sophios.lang.types import Atom, Other, PortDeclaration, ScatterMethod
@@ -324,8 +323,7 @@ def _tool(name: str) -> tuple[ToolNode, tuple[str, ...]]:
 
 
 #: Foreign items as the front door leaves them on a workflow, a step, an edge or a port declaration, of every kind.
-_FOREIGN_ITEM = st.builds(UnreadField, identifiers, st.just('Owner'), st.just(SophiosErrorCode.NF_FIELD),
-                          st.just('unread'), st.sampled_from(ForeignKind))
+_FOREIGN_ITEM = st.builds(UnreadField, identifiers, st.just('Owner'), st.just('unread'), st.sampled_from(ForeignKind))
 _FOREIGN = st.lists(_FOREIGN_ITEM, max_size=2, unique_by=lambda item: item.name)
 
 

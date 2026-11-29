@@ -1,0 +1,13 @@
+# One task of the scatter is skipped, so its list holds a none, and the next step requires a list of texts:
+# cwltool fails the job, and the run stops.
+steps:
+- id: maybe_texts
+  run: count
+  scatter: [n]
+  scatterMethod: dotproduct
+  in: {n: !ii [1, 2]}
+  out: [text: !& maybe_texts]
+  when: $(inputs.n == 1)
+- id: needs_texts
+  run: say_all
+  in: {words: !* maybe_texts}

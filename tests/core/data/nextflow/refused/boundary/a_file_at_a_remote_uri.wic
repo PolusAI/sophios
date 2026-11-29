@@ -1,0 +1,4 @@
+# A File at a URI of a scheme other than file, which the pipeline would hand to Nextflow to fetch.
+steps:
+- id: print_file
+  in: {f: !ii {class: File, location: 'https://example.org/data.txt'}}

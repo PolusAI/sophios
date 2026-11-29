@@ -8,6 +8,9 @@ outputs:
   capture_own_entry~wild: {class: File, basename: lines.txt, contents: "staged content\n"}
   copy_captured~result: {class: File, basename: lines.txt.copy, contents: "staged content\n"}
   capture_renamed_entry~wild: {class: File, basename: renamed.txt, contents: "staged content\n"}
+  stage_as_backup~backups: [{class: File, basename: lines.txt.bak, contents: "staged content\n"}]
+  read_entry_streams~result: {class: File, basename: out.txt, contents: "staged content\n"}
+  read_entry_streams~errors: {class: File, basename: lines.txt.log, contents: "read\n"}
   plugin~outDir: {class: Directory, basename: plugin_out, contents: {result.txt: written}}
 # The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
 # step or from a workflow input, and its scatter and when; a literal an input is given is left out.
@@ -21,4 +24,6 @@ compiled:
     capture_own_entry: {in: {source: write_source/result}}
     copy_captured: {in: {source: capture_own_entry/same}}
     capture_renamed_entry: {in: {source: write_source/result}}
+    stage_as_backup: {in: {source: write_source/result}}
+    read_entry_streams: {in: {source: write_source/result}}
     plugin: {}

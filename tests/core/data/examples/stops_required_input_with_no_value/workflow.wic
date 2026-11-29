@@ -1,0 +1,10 @@
+# The step its when skips gives no text, and the next step requires one: cwltool fails the job, and the run stops.
+steps:
+- id: maybe_text
+  run: count
+  in: {n: !ii 0}
+  out: [text: !& maybe_text]
+  when: $(inputs.n > 0)
+- id: needs_text
+  run: say
+  in: {word: !* maybe_text}

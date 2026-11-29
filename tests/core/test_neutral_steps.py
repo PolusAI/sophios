@@ -5,7 +5,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from sophios.lang.error_codes import SophiosErrorCode
+from sophios.lang.unread import ForeignKind
 from sophios.lang.nodes import InputRecord
 from sophios.lang.subset import Boolean, Expr, Number, Op, Ref, Text, parse, written_text
 from sophios.lang.types import Unknown
@@ -49,8 +49,8 @@ def test_a_scatter_method_the_standard_lacks_is_unread_and_written_back() -> Non
     result = compile_hermetic(_steps(scatterMethod='bogus'))
     assert result.graph.steps[1].scatter is None
     assert dict(result.graph.steps[1].passthrough) == {'scatterMethod': 'bogus'}
-    assert [(item.name, item.code) for item in result.graph.steps[1].unread] == [
-        ('scatterMethod', SophiosErrorCode.NF_SCATTER_METHOD_ALONE)]
+    assert [(item.name, item.kind) for item in result.graph.steps[1].unread] == [
+        ('scatterMethod', ForeignKind.TOOL_FEATURE)]
     assert _second(_steps(scatterMethod='bogus'))['scatterMethod'] == 'bogus'
 
 
@@ -75,7 +75,7 @@ def test_a_merge_or_pick_the_standard_lacks_is_unknown_and_one_it_has_is_a_meani
     unread = InputRecord(fields=(('default', 1), (field, 'bogus'), ('label', 'x'), ('loadContents', True)))
     assert (unread.merge, unread.pick) in ((Unknown('bogus'), None), (None, Unknown('bogus')))
     assert unread.passthrough == (('label', 'x'), ('loadContents', True))
-    assert [(item.name, item.code) for item in unread.unread] == [('loadContents', SophiosErrorCode.NF_LOAD_CONTENTS)]
+    assert [(item.name, item.kind) for item in unread.unread] == [('loadContents', ForeignKind.TOOL_FEATURE)]
     meant = InputRecord(fields=((field, known), ('label', 'x')))
     assert (meant.merge or meant.pick) is not None and meant.passthrough == (('label', 'x'),)
 

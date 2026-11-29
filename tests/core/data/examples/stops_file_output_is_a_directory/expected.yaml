@@ -1,0 +1,10 @@
+why: A File output whose glob matches a directory is no File, which cwltool fails as a missing output.
+fails:
+  cwl: {}
+  nextflow: {step: make_folder, log: is a Directory}
+# The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
+# step or from a workflow input, and its scatter and when; a literal an input is given is left out.
+compiled:
+  requirements: {exact: {}}
+  steps:
+    make_folder: {}

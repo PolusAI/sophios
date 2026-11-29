@@ -14,7 +14,7 @@ sophios --generate_schemas | --explain CODE | --version | --help
 
 With `--yaml`, exactly one of `--generate_cwl_workflow`, `--check`, `--run_local` and `--generate_run_script`.
 Without one of them the command compiles and then asks for one. Under `--target nextflow` the modes are `--check`,
-`--run_local` and `--generate_run_script`, and with none of them the command writes the four
+`--run_local` and `--generate_run_script`, and with none of them the command writes the three
 [Nextflow](nextflow.md) files. `--generate_schemas`, `--explain` and `--version` take no `--yaml`.
 
 ## Flags

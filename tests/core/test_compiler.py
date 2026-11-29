@@ -11,11 +11,12 @@ import yaml
 from sophios.compiler import CompileSettings, compile_source, cwl_notes, resolved_view
 from sophios.cwl.io import write_artifacts_to_disk
 from sophios.frontdoor import bundle_from_disk
+from sophios.ir.backdoor import apply
 from sophios.ir.refusals import NotLowered
 from sophios.ir.resolved import bind
 from sophios.lang.diagnostics import SophiosError
 from sophios.ir.inputs import output_target_inputs
-from sophios.nextflow.lower import NEXTFLOW
+from sophios.nextflow.backdoor import NEXTFLOW
 from sophios.lang.aliases import Yaml
 from sophios.wic_types import StepId, Tool, Tools
 
@@ -77,13 +78,13 @@ def _compiled_as_stated(folder: Path, root: str, expected: Yaml, out: Path) -> N
     if 'nextflow' in expected:
         job = folder / 'job.yml'
         values = yaml.safe_load(job.read_text(encoding='utf-8')) if job.exists() else {}
-        try:
-            NEXTFLOW.lower(bind(resolved_view(result), values={name: value for name, value in values.items()
-                                                               if name in cwl_tree(result).cwl['inputs']}))
-            refusals = []
-        except NotLowered as refused:
-            refusals = [{'step': found.step, 'says': found.message} for found in refused.refusals]
-        assert match(expected['nextflow'], refusals), root
+        applied = apply(bind(resolved_view(result), values={name: value for name, value in values.items()
+                                                            if name in cwl_tree(result).cwl['inputs']}), NEXTFLOW)
+        refusals = []
+        if isinstance(applied, NotLowered):
+            refusals = [{'step': found.locator and found.locator.step, 'code': found.code.name}
+                        for found in applied.diagnostics]
+        assert match(expected['nextflow'], refusals), (root, refusals)
 
 
 @pytest.mark.fast
@@ -95,7 +96,7 @@ def test_a_compiler_example_compiles_as_it_states(folder: Path, tmp_path: Path) 
     diagnostics stated, by code, severity, step and port; or compiles with exactly the `notes` stated, writes the
     files `written` states into one directory shared by every root, so a root that overwrote another's file fails it,
     as the `files` named for the root and no others; and, where `nextflow` is stated, is refused by the Nextflow
-    target, given the values the directory's `job.yml` holds for its inputs, as it states, by step and subject."""
+    target, given the values the directory's `job.yml` holds for its inputs, as it states, by step and code."""
     out = tmp_path / 'out'
     out.mkdir()
     roots: dict[str, Yaml] = stated(folder)

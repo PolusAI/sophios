@@ -1,0 +1,8 @@
+# Two sources joined into a list, for an input that takes one value, which cwltool rejects too.
+inputs:
+  x: {type: string, default: x}
+  y: {type: string, default: y}
+steps:
+- id: says_list
+  run: say
+  in: {word: !cwl {source: [x, y]}}

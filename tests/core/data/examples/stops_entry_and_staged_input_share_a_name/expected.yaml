@@ -1,9 +1,6 @@
-why: A writable entry and an input Nextflow stages beside it cannot both be called data, so the task stops; the
-  limit is the Nextflow target's own, and cwltool runs the step.
+why: A writable entry and an input staged beside it can both be called data, as each input is staged apart.
 outputs:
   list_both~listing: {class: File, basename: listing.txt, contents: "two.txt\n"}
-fails:
-  nextflow: {step: list_both, log: "already exists in the task directory: data"}
 # The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
 # step or from a workflow input, and its scatter and when; a literal an input is given is left out.
 compiled:

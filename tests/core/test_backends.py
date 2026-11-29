@@ -2,7 +2,6 @@
 import json
 import os
 import signal
-from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -17,9 +16,9 @@ from sophios.runtime import backends, local, preflight, setup
 from sophios.compiler import resolved_view
 from sophios.ir.artifacts import CompilationResult
 from sophios.api.python._workflow_runtime import compile_workflow_result
+from sophios.api.python.tool_builder import CommandLineTool, Inputs, Output, Outputs, cwl
 from sophios.api.python.workflow import Step, Workflow
 from sophios.runtime.backends import RunRequest
-from sophios.nextflow.render import write_nextflow_artifacts
 from sophios.lang.diagnostics import Diagnostic, Severity, SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.runners import RUNNERS, Cwltool, Nextflow, Runner, RunSettings, Toil, build
@@ -27,7 +26,6 @@ from sophios.runners import RUNNERS, Cwltool, Nextflow, Runner, RunSettings, Toi
 from .budgets import budget
 from .cases import DATA
 from .helpers import adapter_step, write_tree
-from .nextflow.testkit import runtime_workflow
 
 
 class _Frozen(datetime):
@@ -346,6 +344,17 @@ def test_a_cwl_runner_writes_the_files_it_prepares(tmp_path: Path, runner: Runne
 _NEXTFLOW_SETTINGS = RunSettings(Nextflow())
 
 
+def _lowered(workflow: Workflow) -> targets.Lowered[Any]:
+    """`workflow` lowered to Nextflow."""
+    return targets.TARGETS['nextflow'].lower(resolved_view(compile_workflow_result(workflow)))
+
+
+def _bash_tool() -> CommandLineTool:
+    """A tool that writes a file, in the image `docker.io/bash:4.4`."""
+    return (CommandLineTool('made', Inputs(), Outputs(made=Output(cwl.file, glob='made.txt')))
+            .base_command('touch', 'made.txt').docker('docker.io/bash:4.4'))
+
+
 @pytest.mark.fast
 def test_a_nextflow_run_is_checked_prepared_and_read_back_by_its_sophios_names(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -353,8 +362,8 @@ def test_a_nextflow_run_is_checked_prepared_and_read_back_by_its_sophios_names(
     an output-target Directory is made, not looked for. Prepared, a relative path is read from the root directory, an
     output-target Directory is a folder the runner's machine makes, which prepare makes here when it names nothing yet,
     and each Nextflow name maps back to its Sophios one, in each workflow's own names file, as its summary is. The
-    engine is asked about only when a process has a container, its image read from the pipeline Nextflow runs, not from
-    `nextflow_workflow.json`. Read back, each recorded path becomes a CWL object, the first record read even on the line
+    engine is asked about only when a process has a container, its image the one the pipeline names. Read back,
+    each recorded path becomes a CWL object, the first record read even on the line
     the standalone launcher printed its download notice on, with no newline; an outcome reads only through `read`, and
     writes nothing. A failed run names each failed step from Nextflow's log by its Sophios name, and has no outputs."""
     monkeypatch.setattr(preflight, 'nextflow_problems', lambda _settings: [])
@@ -376,11 +385,9 @@ def test_a_nextflow_run_is_checked_prepared_and_read_back_by_its_sophios_names(
     _prepared(compile_workflow_result(Workflow([adapter_step('echo', message='hello')], 'other')), root,
               tmp_path / 'base')
     base = tmp_path / 'base' / 'nextflow_wf'
-    assert prepared.documents == tuple(base / name for name in (
-        'nextflow_workflow.json', 'workflow.nf', 'nextflow.config', 'nextflow_params.json'))
-    params = json.loads((base / 'nextflow_params.json').read_text(encoding='utf-8'))
-    assert params == {'write_into_outDir': {'class': 'Directory', 'path': str(root / 'made')},
-                      'write_into_source': {'class': 'File', 'path': str(root / 'source.txt')}}
+    assert prepared.documents == tuple(base / name for name in ('main.nf', 'nextflow.config', 'params.json'))
+    params = json.loads((base / 'params.json').read_text(encoding='utf-8'))
+    assert params == {'write_into_outDir': str(root / 'made'), 'write_into_source': str(root / 'source.txt')}
     assert (root / 'made').is_dir()
     stdout = 'sophios-output ' + json.dumps(['write_into_outDir', 'made']) + '\n'
     base = tmp_path / 'base'
@@ -394,15 +401,15 @@ def test_a_nextflow_run_is_checked_prepared_and_read_back_by_its_sophios_names(
         asked.append(images)
         return [engine_down]
     monkeypatch.setattr(preflight, 'engine_problems', engine_problems)
-    host = runtime_workflow()
-    contained = replace(host, processes=[replace(process, container='docker.io/bash:4.4')
-                        for process in host.processes])
-    backend.check(backend.needs(write_nextflow_artifacts(host, tmp_path / 'host'), ()), _NEXTFLOW_SETTINGS)
-    documents = write_nextflow_artifacts(contained, tmp_path / 'contained')
-    documents[0].unlink()
+    host = _lowered(Workflow([adapter_step('echo', message='hello')], 'host'))
+    backend.check(backend.needs(backend.write(host, tmp_path / 'host', run=_NEXTFLOW_SETTINGS), ()),
+                  _NEXTFLOW_SETTINGS)
+    contained = _lowered(Workflow([Step(_bash_tool(), step_name='first'), Step(_bash_tool(), step_name='second')],
+                                  'contained'))
     with pytest.raises(SophiosError) as raised:
-        backend.check(backend.needs(documents, ()), _NEXTFLOW_SETTINGS)
-    assert asked == [['docker.io/bash:4.4', 'docker.io/bash:4.4']]
+        backend.check(backend.needs(backend.write(contained, tmp_path / 'contained', run=_NEXTFLOW_SETTINGS), ()),
+                      _NEXTFLOW_SETTINGS)
+    assert asked == [['docker.io/bash:4.4']]
     assert list(raised.value.diagnostics) == [engine_down]
 
     file = Path('/w/nextflow_wf/work/ab/copy.txt')

@@ -25,6 +25,8 @@ import sophios
 import sophios.plugins
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl as types
 from sophios.runtime import preflight
+from sophios.compiler import CompileSettings, compile_source, resolved_view
+from sophios.frontdoor import bundle_from_disk
 from sophios.ir.backdoor import AppliedView, apply
 from sophios.ir.locations import absolute_paths
 from sophios.ir.policy import RunPolicy
@@ -112,6 +114,34 @@ def adapter_step(tool: str, name: str | None = None, **values: Any) -> Step:
 def echo_workflow(name: str = 'wf') -> Workflow:
     """A workflow of one shipped `echo` step."""
     return Workflow([adapter_step('echo', message='hello')], name)
+
+
+def supported_workflow() -> Workflow:
+    """One-process echo workflow built through the public tool builder."""
+    echo_tool = (CommandLineTool('emit_text', Inputs(message=Input(types.string, position=1)),
+                                 Outputs(file=Output(types.file, glob='stdout.txt')))
+                 .base_command('echo').stdout('stdout.txt'))
+    step = Step(echo_tool, step_name='emit_text')
+    step.inputs.message = 'hello from Sophios'
+    workflow = Workflow([step], 'nextflow_public')
+    workflow.outputs.file = step.outputs.file
+    return workflow
+
+
+def gpu_workflow() -> Workflow:
+    """One GPU process with two equal outputs: a device count, and the two CUDA fields the target does not check."""
+    gpu_tool = (CommandLineTool('gpu_tool', Inputs(), Outputs(file=Output(types.file, glob='out.txt'),
+                                                              other=Output(types.file, glob='out.txt')))
+                .base_command('touch', 'out.txt')
+                .gpu(cuda_version_min='11.4', compute_capability='3.0', device_count_min=2))
+    step = Step(gpu_tool, step_name='gpu')
+    workflow = Workflow([step], 'nextflow_gpu')
+    workflow.outputs.file = step.outputs.file
+    return workflow
+
+
+#: The notes of `gpu_workflow()`: the two CUDA fields the Nextflow accelerator directive does not check.
+CUDA_NOTES: Final = [('note', 'wic046', 'gpu')] * 2
 
 
 def live_workflow(name: str, cwl_tool: str = 'touch', config: Any = None) -> Workflow:
@@ -241,12 +271,21 @@ def cwltool_outputs(cwltool_main: Callable[..., int], workflow: Workflow, direct
     return dict(json.loads(outputs))
 
 
-def through_new_door(workflow: Workflow, directory: Path,
+def nextflow_applied(workflow: Workflow, directory: Path,
                      policy: RunPolicy = RunPolicy()) -> AppliedView[Piece] | NotLowered:
-    """`workflow` compiled under `policy` and applied by the rebuilt Nextflow back door, each relative path read
+    """`workflow` compiled under `policy` and applied by the Nextflow back door, each relative path read
     against `directory`, as a run reads it."""
     _, view = compile_workflow_view(workflow, policy=policy)
     return apply(bind(view, values=absolute_paths(view.values, directory)), NEXTFLOW)
+
+
+def nextflow_root(root: Path, policy: RunPolicy = RunPolicy()) -> AppliedView[Piece] | NotLowered:
+    """The document `root` compiled under `policy`, its tools and the other documents beside it, and applied by the
+    Nextflow back door."""
+    tools = sophios.plugins.get_tools_cwl({'search_paths_cwl': {'global': [str(root.parent)]}})
+    others = {'global': {path.stem: path for path in root.parent.glob('*.wic') if path != root}}
+    bundle = bundle_from_disk(root, others, tools)
+    return apply(resolved_view(compile_source(bundle, CompileSettings(policy=policy))), NEXTFLOW)
 
 
 def run_pipeline(pipeline: NextflowPipeline, run: Path) -> subprocess.CompletedProcess[str]:

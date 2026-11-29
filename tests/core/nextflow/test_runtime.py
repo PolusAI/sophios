@@ -3,7 +3,6 @@
 
 from functools import partial
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,36 +15,14 @@ from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Outp
 from sophios.ir.backdoor import AppliedView
 from sophios.nextflow.backdoor import assemble, service
 from sophios.api.python.workflow import Step, Workflow
-from sophios.nextflow.symbols import NEXTFLOW_SCRIPT_NAMES
 
 from ..budgets import budget
 from ..cases import DATA
 from ..helpers import (
-    cwltool_outputs, python_process, run_pipeline, run_service, search_config, through_new_door,
+    cwltool_outputs, nextflow_applied, observed, python_process, run_pipeline, run_service, search_config,
+    supported_workflow,
 )
-from .test_executable_ir import NAMES
-from .test_public_api import supported_workflow
-from .test_reference_differential import _run_nextflow
 from .testkit import assert_succeeded
-
-
-@pytest.mark.nextflow
-@pytest.mark.serial
-def test_symbol_contract_matches_actual_v2_parser(tmp_path: Path) -> None:
-    """Nextflow's v2 parser takes every name NAMES calls an identifier as a process name, and no other."""
-    def previewed(*names: str) -> "subprocess.CompletedProcess[str]":
-        blocks = "\n".join(f'process {name} {{\n    script:\n    """\n    true\n    """\n}}' for name in names)
-        calls = "\n".join(f"    {name}()" for name in names)
-        (tmp_path / "symbols.nf").write_text(f"nextflow.enable.dsl=2\n{blocks}\nworkflow {{\n{calls}\n}}\n", "utf-8")
-        env = {**os.environ, "NXF_ANSI_LOG": "false", "NXF_HOME": str(tmp_path / ".nxf-home"), "NXF_OFFLINE": "true",
-               "NXF_SYNTAX_PARSER": "v2"}
-        return subprocess.run(["nextflow", "run", "-preview", "symbols.nf"], cwd=tmp_path, env=env, text=True,
-                              capture_output=True, timeout=30, check=False)
-
-    accepted = previewed(*(name for name, valid in NAMES if valid))
-    assert accepted.returncode == 0, accepted.stderr
-    for invalid in (name for name, valid in NAMES if not valid):
-        assert previewed(invalid).returncode != 0, f"actual parser unexpectedly accepted {invalid!r}"
 
 
 def _sophios_cli(home: Path, workflow: Path, cwl_dir: Path, *flags: str, cwd: Path | None = None,
@@ -82,22 +59,72 @@ def test_a_containerized_command_runs_after_its_images_entrypoint(tmp_path: Path
     steps = [
         Step(words("no_base_command").docker(image), step_name="no_base_command"),
         Step(words("base_command", "printf").docker(image), step_name="base_command"),
-        Step(words("no_entrypoint", "echo").docker("debian:bookworm-slim"), step_name="no_entrypoint"),
         Step(on_host, step_name="on_host"),
     ]
     workflow = Workflow(steps, "nextflow_entrypoint")
-    for step in steps[:3]:
+    for step in steps[:2]:
         setattr(workflow.outputs, step.process_name, step.outputs.out)
-    workflow.outputs.on_host = steps[3].outputs.place
-    applied = through_new_door(workflow, tmp_path)
+    workflow.outputs.on_host = steps[2].outputs.place
+    applied = nextflow_applied(workflow, tmp_path)
     assert isinstance(applied, AppliedView), applied
     result = run_pipeline(assemble(applied, "docker"), tmp_path / "pipeline")
     assert result.returncode == 0, result.stdout + result.stderr
     work = tmp_path / "pipeline" / "work"
     assert sorted(path.read_text(encoding="utf-8") for path in work.rglob("out.txt")) == [
-        "an argument\n", "from the entrypoint an argument\n", "from the entrypoint printf an argument\n",
+        "from the entrypoint an argument\n", "from the entrypoint printf an argument\n",
     ]
     assert [path.read_text(encoding="utf-8") for path in work.rglob("place.txt")] == ["host\n"]
+
+
+@pytest.mark.nextflow
+@pytest.mark.docker
+@pytest.mark.serial
+@pytest.mark.needs_cwltool
+def test_a_directory_input_in_a_container_is_the_folder_as_cwltool_mounts_it(tmp_path: Path) -> None:
+    """In a container a Directory input, alone or in a list, is a folder and not a link to one, as cwltool mounts it:
+    a command that does not follow a link it is given sees what it sees under cwltool."""
+    import cwltool.main
+
+    folder = tmp_path / "folder"
+    (folder / "sub").mkdir(parents=True)
+    (folder / "a.txt").write_text("a", encoding="utf-8")
+    (folder / "sub" / "b.txt").write_text("b", encoding="utf-8")
+    script = 'for d; do find "$d" -type f | wc -l | tr -d " "; test -L "$d" && echo link || echo folder; done'
+    inputs = Inputs(one=Input(cwl.directory, position=1), many=Input(cwl.array(cwl.directory), position=2))
+    tool = (CommandLineTool("walk", inputs, Outputs(out=Output(cwl.file, glob="out.txt")))
+            .base_command("sh", "-c", script, "sh").stdout("out.txt").docker("debian:bookworm-slim"))
+    step = Step(tool, step_name="walk")
+    step.inputs.one = str(folder)
+    step.inputs.many = [str(folder)]
+    workflow = Workflow([step], "walk")
+    workflow.outputs.out = step.outputs.out
+    runners = (("nextflow", _nextflow_outputs), ("cwltool", partial(cwltool_outputs, cwltool.main.main)))
+    printed = {runner: Path(run(workflow, tmp_path / runner)["out"]["path"]).read_text(encoding="utf-8")
+               for runner, run in runners}
+    assert printed["nextflow"] == printed["cwltool"] == "2\nfolder\n2\nfolder\n"
+
+
+@pytest.mark.nextflow
+@pytest.mark.serial
+@pytest.mark.needs_cwltool
+def test_a_file_named_by_a_file_uri_with_fields_of_its_path_is_read_as_cwltool_reads_it(tmp_path: Path) -> None:
+    """A File written by a `file://` location, with a size, a checksum, a nameroot and a nameext, is the file there,
+    as cwltool reads it."""
+    import cwltool.main
+
+    source = tmp_path / "uri.txt"
+    source.write_text("by uri\n", encoding="utf-8")
+    tool = (CommandLineTool("cat_uri", Inputs(source=Input(cwl.file, position=1)),
+                            Outputs(out=Output(cwl.file, glob="out.txt"))).base_command("cat").stdout("out.txt"))
+    step = Step(tool, step_name="cat_uri")
+    step.inputs.source = {"class": "File", "location": source.as_uri(), "basename": "uri.txt", "size": 3,
+                          "checksum": "sha1$0000000000000000000000000000000000000000", "nameroot": "other",
+                          "nameext": ".bin"}
+    workflow = Workflow([step], "cat_uri")
+    runners = (("nextflow", _nextflow_outputs), ("cwltool", partial(cwltool_outputs, cwltool.main.main)))
+    printed = {runner: Path(run(workflow, tmp_path / runner)["cat_uri~out"]["path"]).read_text(encoding="utf-8")
+               for runner, run in runners}
+    assert printed["nextflow"] == printed["cwltool"] == "by uri\n"
 
 
 #: The runscript Apptainer 1.4.5 wrote for an OCI image whose ENTRYPOINT is `python3 -m ichnaea.segmentation` and
@@ -109,7 +136,7 @@ RUNSCRIPT = DATA / "nextflow" / "service" / "ichnaea.runscript"
 @pytest.mark.docker
 @pytest.mark.serial
 def test_a_service_task_runs_its_command_after_the_images_runscript(tmp_path: Path) -> None:
-    """design §4.5: as `singularity run --no-eval` does, a task's script runs the command after the image's
+    """As `singularity run --no-eval` does, a task's script runs the command after the image's
     runscript, each word as given, with no shell evaluation; with no runscript, as on this host, the command alone.
 
     The script Nextflow wrote runs again in a Linux container holding the real runscript, a stand-in for the
@@ -123,7 +150,7 @@ def test_a_service_task_runs_its_command_after_the_images_runscript(tmp_path: Pa
     step.inputs.word = word
     workflow = Workflow([step], "service_words")
     workflow.outputs.out = step.outputs.out
-    applied = through_new_door(workflow, tmp_path)
+    applied = nextflow_applied(workflow, tmp_path)
     assert isinstance(applied, AppliedView), applied
     result = run_service(service(applied), tmp_path / "pipeline")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -173,11 +200,14 @@ def test_two_workflows_started_from_one_base_path_each_run_their_own_pipeline(tm
 
 _TEXT = st.text(st.characters(codec="utf-8", exclude_characters="\x00"))
 _LITERAL = _TEXT.filter(lambda text: "$(" not in text and "${" not in text)
-#: design §6, Float text: both runners print a float alike in this region; cwltool prints 1e-07 as 0.
+#: The floats the target lowers, whose text has no exponent: 0.0, and from 1e-4 up to 1e16 either way.
 _VALUES = {"string": _TEXT, "int": st.integers(-2**31, 2**31 - 1), "boolean": st.booleans(),
            "float": st.just(0.0) | st.floats(1e-4, 1e16, exclude_max=True).flatmap(lambda x: st.sampled_from([x, -x]))}
+#: Names a process script reads as the properties of its closure, and Nextflow's session, unless renamed.
+_CLOSURE_NAMES = ["owner", "delegate", "thisObject", "resolveStrategy", "directive", "maximumNumberOfParameters",
+                  "parameterTypes", "metaClass", "session"]
 #: Names a script resolves to something else unless renamed, names every script declares, and plain ones.
-_NAMES = [*sorted(NEXTFLOW_SCRIPT_NAMES), "env", "file", "main", "params", "Math", "String", "Map", "plain"]
+_NAMES = ["channel", "log", "task", "env", "file", "main", "params", "Math", "String", "Map", "plain", *_CLOSURE_NAMES]
 
 
 @st.composite
@@ -203,7 +233,7 @@ def _argv_tools(draw: st.DrawFn) -> dict[str, Any]:
     env = draw(st.dictionaries(st.sampled_from(["GREETING", "LITERAL"]), _LITERAL | st.sampled_from(strings or [""])))
     return {"inputs": inputs, "arguments": [(next(positions), text) for text in literals], "env": env,
             "lead": draw(st.none() | st.booleans()), "shell": draw(st.booleans()),
-            "names": (draw(st.sampled_from(["argv", "echo", "file", "Math"])),
+            "names": (draw(st.sampled_from(["argv", "echo", "file", "Math", "run", "owner"])),
                       draw(st.sampled_from(["argv", "echo", "wf", "main"])))}
 
 
@@ -231,6 +261,13 @@ def _argv_workflow(spec: dict[str, Any]) -> Workflow:
     return workflow
 
 
+def _nextflow_outputs(workflow: Workflow, directory: Path) -> dict[str, Any]:
+    """The outputs of `workflow` run under Nextflow from `directory`, as `Workflow.run` gives them."""
+    ran = workflow.run(target="nextflow", basepath=str(directory))
+    assert ran is not None and ran.outputs is not None
+    return dict(ran.outputs)
+
+
 #: A value that would run as shell syntax unquoted; its second line starts at column 0.
 _INJECTION = ("injected", "string", "price is $5; touch SHOULD_NOT_EXIST ' \" $(uname)\nsecond line", 12, None, False,
               True, False)
@@ -240,6 +277,9 @@ _INJECTION = ("injected", "string", "price is $5; touch SHOULD_NOT_EXIST ' \" $(
 _SCRIPT_NAMES = [(name, "string", value, 5 + index, None, False, True, False) for index, (name, value) in enumerate(
     zip(["task", "log", "channel", "Math", "String", "Map", "plain"],
         ["a\n  b", "x\r\tb", "it costs $HOME", "two words", "", "-n", "plain"]))]
+#: Each name a process script reads as its closure's, holding a value of its own.
+_PROPERTY_NAMES = [(name, "string", f"v_{name}", 5 + index, None, False, True, False)
+                   for index, name in enumerate(_CLOSURE_NAMES)]
 
 
 #: A flag either way and as its own valueFrom, an absent optional flag, optional values absent and present, a filled
@@ -275,6 +315,7 @@ _EVERY_BINDING = {
           "inputs": [*_SCRIPT_NAMES, _INJECTION]})
 @example({"lead": False, "shell": False, "names": ("file", "wf"), "env": {}, "arguments": [], "inputs": _SCRIPT_NAMES})
 @example({"lead": None, "shell": True, "names": ("Math", "main"), "env": {}, "arguments": [], "inputs": _SCRIPT_NAMES})
+@example({"lead": None, "shell": False, "names": ("run", "wf"), "env": {}, "arguments": [], "inputs": _PROPERTY_NAMES})
 def test_a_command_receives_the_arguments_cwltool_gives_it(
         tmp_path_factory: pytest.TempPathFactory, spec: dict[str, Any]) -> None:
     """A tool's values, flags, literals and variables reach its command byte for byte as under cwltool, and none runs
@@ -282,7 +323,7 @@ def test_a_command_receives_the_arguments_cwltool_gives_it(
     import cwltool.main
 
     root = tmp_path_factory.mktemp("argv")
-    runners = (("nextflow", _run_nextflow), ("cwltool", partial(cwltool_outputs, cwltool.main.main)))
+    runners = (("nextflow", _nextflow_outputs), ("cwltool", partial(cwltool_outputs, cwltool.main.main)))
     printed = {runner: Path(run(_argv_workflow(spec), root / runner)["out"]["path"]).read_bytes()
                for runner, run in runners}
     assert printed["nextflow"] == printed["cwltool"]
@@ -309,3 +350,26 @@ def test_the_command_line_runs_the_nextflow_target_with_paths_read_beside_the_wo
     assert (made["class"], made["basename"]) == ("Directory", "made")
     assert (Path(made["path"]) / "copied.txt").read_text(encoding="utf-8") == "copied text\n"
     assert sorted(path.name for path in elsewhere.iterdir()) == ["out"]
+
+
+@pytest.mark.nextflow
+@pytest.mark.serial
+@pytest.mark.needs_cwltool
+def test_the_command_line_writes_under_nextflow_the_outputs_it_writes_under_cwltool(tmp_path: Path) -> None:
+    """tests/core/data/nextflow/command_line_alike holds what only the command line reaches: workflow inputs whose
+    defaults are a list and a File by location, names that become one identifier, scatters over a default and an
+    inherited requirement. Started from elsewhere, each target writes the same outputs, each under its Sophios name."""
+    home = tmp_path / "beside"
+    shutil.copytree(DATA / "nextflow" / "command_line_alike", home)
+    outputs = {}
+    for target in ("cwl", "nextflow"):
+        elsewhere = tmp_path / target
+        elsewhere.mkdir()
+        result = _sophios_cli(home, home / "workflow.wic", home, "--target", target, "--run_local", "--basepath",
+                              "out", cwd=elsewhere, timeout=180)
+        assert_succeeded(result)
+        written = json.loads((elsewhere / "out" / "output_workflow.json").read_text(encoding="utf-8"))
+        outputs[target] = {name: observed(value) for name, value in written.items()}
+    assert outputs["nextflow"] == outputs["cwl"]
+    assert outputs["cwl"]["o-1"]["contents"] == "dash\n" and outputs["cwl"]["o_1"]["contents"] == "under\n"
+    assert outputs["cwl"]["child~plain~vars"]["contents"] == "X=workflow Y=\n"

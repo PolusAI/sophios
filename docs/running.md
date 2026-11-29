@@ -326,7 +326,7 @@ Everything goes into the base path:
 | `run_<workflow>.log` | everything the runner printed, both streams, as the run went |
 | `provenance/<workflow>/` | the runner's record of what ran, with what, and what came out |
 | `realtime/`, `<workflow>.realtime.json` | compiled real-time analyses, when the workflow declares any |
-| `nextflow_<workflow>/` | under `--target nextflow`, in place of the CWL: the pipeline, `nextflow_workflow.json`, `workflow.nf`, `nextflow.config` and `nextflow_params.json`; `nextflow_names.json`, the names it maps back; and, from the run, `work/`, Nextflow's work directory, and Nextflow's log `.nextflow.log` and cache `.nextflow/` |
+| `nextflow_<workflow>/` | under `--target nextflow`, in place of the CWL: the pipeline, `main.nf`, `nextflow.config` and `params.json`; `nextflow_names.json`, the names it maps back; and, from the run, `work/`, Nextflow's work directory, and Nextflow's log `.nextflow.log` and cache `.nextflow/` |
 
 `run.sh` and, after a failure Sophios did not expect, `error_<workflow>.txt`
 with the full traceback, go into the current directory.

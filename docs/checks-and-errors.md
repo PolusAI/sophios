@@ -251,15 +251,15 @@ once, and prints nothing, not even the compile's warning lines. For
 `when.py` that is the input `loud`, which has no value:
 
 ```text
-when.py:16:1: error [nf-s014] workflow input 'loud': required workflow input value is missing
+when.py:16:1: error [nf-s014] workflow input loud has no value
 ```
 
 Bind one with `flow.inputs.loud = True` and the check passes. A workflow
 that does not compile raises `SophiosError`, as `compile()` does, and so does
 a machine that lacks what the run needs, every problem at once, as `--check`
 exits 1 on them; where `check()` returns a refusal, `compile()` and `run()`
-raise `NotLowered`, whose `refusals` and `diagnostics` hold the same, and whose
-text is theirs. `NotLowered`, `Refusal` and `Construct` are importable from
+raise `NotLowered`, whose `diagnostics` hold the same, each with its fix, and
+whose text is theirs. `NotLowered` is importable from
 `sophios.api.python.nextflow`. The command line prints a refusal as any
 other error, on stderr, and exits 1. `check()` writes no file (what the runner
 would read goes to a temporary directory it removes), pulls no image and runs

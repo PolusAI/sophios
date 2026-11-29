@@ -412,7 +412,7 @@ def _compiled_nextflow(workflow: "Workflow", result: CompilationResult) -> Compi
     """`result` lowered to Nextflow, with every note the compile and the lowering made."""
     lowered = targets.TARGETS["nextflow"].lower(_view(workflow, result))
     return CompiledNextflowWorkflow(
-        nextflow_workflow=lowered.model,
+        pipelines={engine: targets.nextflow_pipeline(lowered, engine) for engine in targets.NF_ENGINE_CONFIG},
         lang_version=result.lang_version,
         diagnostics=(*result.diagnostics, *lowered.notes),
     )

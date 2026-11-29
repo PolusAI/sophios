@@ -1,0 +1,4 @@
+# A tool input's default that is not of its type, which cwltool rejects too.
+steps:
+- id: says_default
+  run: say_default_list

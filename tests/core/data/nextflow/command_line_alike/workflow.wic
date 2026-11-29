@@ -1,0 +1,37 @@
+# What only the command line reaches: workflow inputs whose defaults are a list and a File named by its location,
+# inputs, steps and outputs whose names become one identifier, scatters over a list only a default gives, and a
+# requirement a step and a called workflow's step inherit.
+requirements:
+  EnvVarRequirement:
+    envDef: {X: workflow}
+inputs:
+  a-b: {type: string, default: dash}
+  a_b: {type: string, default: under}
+  words: {type: 'string[]', default: [w1, w2]}
+  doc: {type: File, default: {class: File, location: default.txt}}
+outputs:
+  o-1: {type: File, outputSource: say-1/line}
+  o_1: {type: File, outputSource: say_1/line}
+steps:
+- id: say-1
+  run: say_one
+  in: {word: a-b}
+- id: say_1
+  run: say_one
+  in: {word: a_b}
+- id: say_words
+  run: say
+  in: {words: words}
+- id: cat_doc
+  run: cat_file
+  in: {source: doc}
+- id: each_default
+  run: say_one
+  scatter: [word]
+  in: {word: !cwl {default: [d1, d2]}}
+- id: each_extra
+  run: say_one
+  scatter: [extra]
+  in: {word: !ii fixed, extra: !cwl {default: [1, 2]}}
+- id: plain               # X=workflow
+- id: child.wic           # X=workflow

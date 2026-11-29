@@ -1,5 +1,7 @@
 # Partial failure, its success codes 1 and 2: a task that exits with one succeeds, keeping the file it wrote, or
 # giving null where it wrote none; a step whose required input is null is skipped, and gives null in turn.
+inputs:
+  gate: boolean   # the job gives false
 steps:
 - id: each                # kept, failed after it wrote, lost before it wrote
   run: make
@@ -50,3 +52,39 @@ steps:
 - id: join_called         # skipped, for the skipped call's list is null
   run: join
   in: {files: !* called_made}
+# A pick skips the null a lost file gives; a step its when skips gives null beside it; a step-only input fed by a lost
+# file skips the step; a scattered list output holds null for each task that wrote nothing or was skipped.
+- id: pick_first          # kept
+  run: read
+  in: {file: !cwl {source: [!* one_made, !* kept_made], pickValue: first_non_null}}
+- id: pick_only           # kept
+  run: read
+  in: {file: !cwl {source: [!* one_made, !* kept_made], pickValue: the_only_non_null}}
+- id: pick_all            # kept
+  run: join
+  in: {files: !cwl {source: [!* one_made, !* kept_made], pickValue: all_non_null}}
+- id: gated               # null: its when is false
+  run: make
+  in: {word: !ii kept, go: !cwl {source: gate}}
+  when: $(inputs.go)
+  out: [made: !& gated_made]
+- id: read_gated          # skipped
+  run: read
+  in: {file: !* gated_made}
+- id: pick_after_gate     # kept
+  run: read
+  in: {file: !cwl {source: [!* gated_made, !* kept_made], pickValue: first_non_null}}
+- id: after_lost          # skipped: what it waits for is null
+  run: make
+  in: {word: !ii kept, after: !cwl {source: !* one_made}}
+- id: split_each          # [part_1.txt], null, null
+  run: split
+  scatter: [file]
+  scatterMethod: dotproduct
+  in: {file: !* made}
+  out: [parts: !& each_parts]
+- id: join_each           # joined.txt, null, null
+  run: join
+  scatter: [files]
+  scatterMethod: dotproduct
+  in: {files: !* each_parts}

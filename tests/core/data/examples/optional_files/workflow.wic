@@ -1,0 +1,52 @@
+# Optional files: an optional File input that gets none, from no edge, a workflow input with no value or a skipped
+# step; and a File? output a later step reads, of one task or scattered, null where its glob matches nothing.
+inputs:
+  nofile: File?   # no value is given for it
+  gate: boolean   # the job gives false
+steps:
+- id: not_wired           # count 0
+  run: cat_maybe
+- id: from_unset          # count 0
+  run: cat_maybe
+  in: {f: !cwl {source: nofile}}
+- id: skipped             # null: its when is false
+  run: maybe_named
+  in: {names: !ii [maybe.txt], go: !cwl {source: gate}}
+  when: $(inputs.go)
+  out: [o: !& skipped_o]
+- id: from_skipped        # count 0
+  run: cat_maybe
+  in: {f: !* skipped_o}
+- id: absent              # null: maybe.txt is not made
+  run: maybe_named
+  in: {names: !ii [other.txt]}
+  out: [o: !& absent_o]
+- id: read_absent         # count 0
+  run: cat_maybe
+  in: {f: !* absent_o}
+- id: present             # maybe.txt
+  run: maybe_named
+  in: {names: !ii [maybe.txt]}
+  out: [o: !& present_o]
+- id: read_present        # count 2
+  run: cat_maybe
+  in: {f: !* present_o}
+- id: absent_or_default   # the default: its source is null
+  run: cat_file
+  in: {source: !cwl {source: !* absent_o, default: {class: File, location: default.txt}}}
+- id: each                # null, maybe.txt
+  run: maybe_named
+  scatter: [names]
+  scatterMethod: dotproduct
+  in: {names: !ii [[other.txt], [maybe.txt]]}
+  out: [o: !& each_o]
+- id: read_each           # count 0, count 2: the gathered list, its null among it, scattered again
+  run: cat_maybe
+  scatter: [f]
+  scatterMethod: dotproduct
+  in: {f: !* each_o}
+- id: nested              # [[null], [maybe.txt]]
+  run: maybe_pair
+  scatter: [names, tag]
+  scatterMethod: nested_crossproduct
+  in: {names: !ii [[other.txt], [maybe.txt]], tag: !ii [x]}

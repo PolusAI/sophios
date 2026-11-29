@@ -1,0 +1,3 @@
+# The tool declares the File d and makes the directory d.
+steps:
+- id: make_folder

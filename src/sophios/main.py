@@ -22,6 +22,7 @@ from sophios.ir.declared import RunDeclaration
 from sophios.ir.refusals import NotLowered
 from . import cli, compiler, config, drawing, plugins, targets
 from .cwl import post_compile as pc
+from .cwl.containers import cwl_containers
 from .runtime import backends, local, preflight, realtime, setup
 from .runners import RunSettings
 from . import frontdoor
@@ -229,7 +230,7 @@ def _pass_through(args: argparse.Namespace, run: RunSettings) -> None:
         # `--check` stops after the checks, having pulled nothing.
         jobs = (extra,) if extra else ()
         preflight.ready([workflow], run, jobs,
-                        containers=lambda: backends.CwltoolBackend().needs([workflow], jobs).containers,
+                        containers=lambda: cwl_containers([workflow]),
                         pulling=not args.check)
         if args.check:
             _checked(workflow)

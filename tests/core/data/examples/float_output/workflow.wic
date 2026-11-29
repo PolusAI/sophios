@@ -1,15 +1,18 @@
-# A workflow output that is a float or double workflow input, published as the number it is.
+# A workflow output that is a float or double workflow input, or a list of lists of them, published as the
+# numbers they are.
 inputs:
   word: string
   ratio: float
   ratios: 'float[]'
   share: double
   shares: 'double[]'
+  grid: {type: {type: array, items: {type: array, items: float}}}
 outputs:
   ratio_out: {type: float, outputSource: ratio}
   ratios_out: {type: 'float[]', outputSource: ratios}
   share_out: {type: double, outputSource: share}
   shares_out: {type: 'double[]', outputSource: shares}
+  grid_out: {type: {type: array, items: {type: array, items: float}}, outputSource: grid}
 steps:
 - id: say
   in:

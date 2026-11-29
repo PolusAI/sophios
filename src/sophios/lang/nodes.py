@@ -12,7 +12,6 @@ from enum import StrEnum
 from typing import Any, TypeAlias
 
 from .cwl_fields import unread as refused_fields
-from .error_codes import SophiosErrorCode
 from .needs import Inherited
 from .ports import Boundary, read_boundary
 from .spans import SourceSpan
@@ -324,7 +323,7 @@ class Step:
             if ports is None or method is None:
                 held.append(('scatterMethod', written['scatterMethod']))
             if ports is None:
-                alone.append(UnreadField('scatterMethod', 'WorkflowStep', SophiosErrorCode.NF_SCATTER_METHOD_ALONE,
+                alone.append(UnreadField('scatterMethod', 'WorkflowStep',
                                          'scatterMethod without scatter is not executable', ForeignKind.TOOL_FEATURE))
         if guard is not None and guard.expr is None:
             held.append(('when', written['when']))

@@ -1,4 +1,6 @@
 """Values as the Groovy of a Nextflow script writes them, and the helpers every pipeline defines."""
+import math
+import re
 from typing import Any, Final
 from urllib.parse import unquote, urlsplit
 
@@ -19,14 +21,27 @@ def fragment(text: str) -> str:
     return text.translate(_GSTRING_ESCAPES)
 
 
+def glob(text: str) -> str:
+    """`text` of a CWL glob as a Nextflow glob that matches what it matches: a backslash and a brace escaped, which
+    CWL takes as they are, and each run of `*` one, which CWL does not take across folders."""
+    escaped = text.replace('\\', '\\\\').replace('{', '\\{').replace('}', '\\}')
+    return re.sub(r'\*+', '*', escaped)
+
+
 def place(value: FileValue) -> str | None:
-    """Where a File or Directory is, as Nextflow's `file()` reads it: a local path, or a URI of another scheme."""
+    """Where a File or Directory is, as Nextflow's `file()` reads it: a local path, a `file://` URI's among them."""
     if value.location is None:
         return None
     text = value.location.text
     if value.location.uri and urlsplit(text).scheme == 'file':
         return unquote(urlsplit(text).path)
     return text
+
+
+def written_alike(value: float) -> bool:
+    """Whether the Python text of `value`, which a command reads from the pipeline, is the text cwltool gives it: a
+    finite float written with no exponent."""
+    return math.isfinite(value) and 'e' not in repr(value)
 
 
 def literal(value: Any) -> str:
@@ -72,6 +87,14 @@ def sophiosGiven(value, String input) {
     return value
 }
 
+def sophiosTaskName(value, String where) {
+    def name = value.toString()
+    def segments = name.tokenize('/').findAll { segment -> segment != '.' }
+    if( name.startsWith('/') || segments.size() != 1 || segments[0] == '..' || segments[0].startsWith('.sophios') )
+        error("Sophios: ${where} ${name} is not the name of a file at the top of the task directory")
+    return name
+}
+
 def sophiosTarget(value) {
     if( value instanceof List )
         return value.collect { item -> sophiosTarget(item) }
@@ -82,10 +105,33 @@ def sophiosBasename(value) {
     return value.toString().tokenize('/')[-1]
 }
 
-def sophiosContents(path, String output) {
-    if( path.size() > 65536 )
-        error("Sophios: ${output}: ${path.name} is ${path.size()} bytes; an output's text must be 65536 bytes or less")
-    return path.text
+def sophiosContents(files, String output) {
+    files.each { path ->
+        if( path.size() > 65536 )
+            error("Sophios: ${output}: ${path.name} is ${path.size()} bytes; an output's text must be 65536 bytes or less")
+    }
+    return files[0].text
+}
+
+def sophiosGlob(value) {
+    return value.toString().replace('\\\\', '\\\\\\\\').replace('{', '\\\\{').replace('}', '\\\\}').replaceAll(/\\*+/, '*')
+}
+
+def sophiosGlobOrder(files) {
+    if( !(files instanceof List) )
+        return files
+    return files.sort(false) { path ->
+        java.net.URLEncoder.encode(path.toString(), 'UTF-8').replace('+', '%20').replace('*', '%2A')
+            .replace('%7E', '~').replace('%2F', '/')
+    }
+}
+
+def sophiosClassed(files, boolean directory, String output) {
+    def listed = files instanceof List ? files : [files]
+    def other = listed.find { path -> path.isDirectory() != directory }
+    if( other != null )
+        sophiosStop("Sophios: ${output}: ${other.name} is ${directory ? 'no Directory' : 'a Directory'}")
+    return files
 }
 
 def sophiosOne(files, String what) {
@@ -116,6 +162,14 @@ def sophiosFinite(double value, String where, String part, Map inputs) {
 def sophiosRound(double value) {
     double floor = Math.floor(value)
     return value - floor >= 0.5d ? floor + 1.0d : floor
+}
+
+def sophiosRequired(value, String input, boolean listed) {
+    if( !listed && (value == [] || value == null) )
+        sophiosStop("Sophios: ${input} has no value")
+    if( listed && value.any { item -> item == [] || item == null } )
+        sophiosStop("Sophios: ${input} holds an item with no value")
+    return value
 }
 
 def sophiosStepInput(String name, List values, List arrays, merge, pick, boolean defaulted) {

@@ -65,16 +65,13 @@ def test_a_binding_and_an_output_binding_are_read_into_words_and_kinds() -> None
     capture = body.outputs[0].capture
     assert placement is not None and placement.value_from == Computed('$(inputs.n.length)', True)
     assert capture is not None and (capture.glob, capture.output_eval) == (None, None) \
-        and (capture.unread_glob, capture.unread_eval) == (['a', 'b'], '$(self[0].dirname)') \
-        and capture.eval_reason is not None
+        and (capture.unread_glob, capture.unread_eval) == (['a', 'b'], '$(self[0].dirname)')
 
 
 @pytest.mark.fast
-def test_text_no_word_holds_is_kept_as_written_with_the_inputs_it_names() -> None:
-    """An expression, or text no program takes, is `Computed`: as written, flagged an expression or not, and with
-    every input it refers to by `$(inputs.name)`, wherever in it."""
-    assert read_text('$(inputs.n) $(inputs.n.length)') == Computed(
-        '$(inputs.n) $(inputs.n.length)', True, (Reference('n'),))
+def test_text_no_word_holds_is_kept_as_written() -> None:
+    """An expression, or text no program takes, is `Computed`: as written, flagged an expression or not."""
+    assert read_text('$(inputs.n) $(inputs.n.length)') == Computed('$(inputs.n) $(inputs.n.length)', True)
     assert read_text('a\x00b') == Computed('a\x00b', False)
     assert read_text('$(inputs.f.path)') == Word(('', _FILE, ''))
 

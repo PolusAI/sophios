@@ -17,6 +17,7 @@ from ..cwl.artifacts import CompilationArtifact
 from ..runners import RunSettings
 from ..cwl.inputs import EmptyDirectory, directory_literal, runner_job_inputs
 from ..lang.aliases import Yaml
+from ..lang.tools import ContainerImage
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,12 +45,14 @@ class Settings:
 
 @dataclass(frozen=True, slots=True)
 class Prepared:
-    """A run's files, written: the name of the workflow the runner gets, the documents written for it, and the
-    folders its machine makes before it starts."""
+    """A run's files, written: the name of the workflow the runner gets, the documents written for it, the
+    folders its machine makes before it starts, and the images it runs where the write knows them; a CWL runner's
+    are read from its documents."""
 
     name: str
     documents: tuple[Path, ...]
     folders: tuple[str, ...] = ()
+    containers: tuple[ContainerImage, ...] = ()
 
 
 def write(artifact: CompilationArtifact, basepath: Path, *, inputs_file: str, output_targets: Collection[str],
@@ -66,7 +69,7 @@ def write(artifact: CompilationArtifact, basepath: Path, *, inputs_file: str, ou
     return Prepared(artifact.name, (basepath / f'{artifact.name}.cwl',))
 
 
-NeedsReader = Callable[[Sequence[Path], Sequence[preflight.Job]], preflight.Needs]
+NeedsReader = Callable[[Prepared, Sequence[preflight.Job]], preflight.Needs]
 
 
 def prepare(artifact: CompilationArtifact, basepath: Path, settings: Settings, output_targets: Collection[str], *,
@@ -112,7 +115,7 @@ def _prepare(artifact: CompilationArtifact, basepath: Path, settings: Settings, 
     jobs = (preflight.Job({key: value for key, value in bound.items() if extra is None or key not in extra.values},
                           root_dir, 'the workflow'), *((extra,) if extra else ()))
     preflight.ready(written.documents, settings.run, jobs,
-                    containers=lambda: needs(written.documents, jobs).containers,
+                    containers=lambda: needs(written, jobs).containers,
                     pulling=settings.pull and not settings.check)
     if settings.check or not settings.run.runner.remove_entrypoints:
         return written

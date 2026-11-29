@@ -1,9 +1,7 @@
-why: The Nextflow target does not write an optional input with no value inside text.
+why: An optional input with no value reads as null inside text, as cwltool writes it.
 # The one output of workflow.wic, by step and port.
 outputs:
   label~out: {class: File, basename: out.txt, contents: "[x-null][--label=null][name-null.txt]"}
-refused:
-  nextflow: [nf-s041]
 # The CWL workflow.wic compiles to: its requirements, and of each step what it reads; a literal is left out.
 compiled:
   requirements: {exact: {}}

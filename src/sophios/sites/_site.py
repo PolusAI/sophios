@@ -30,8 +30,8 @@ from ..ir.inputs import output_target_inputs
 from ..runners import (SHELL_PATH, URL_SCHEME, Cwltool, LogLevel, Nextflow, RunConfig, Runner, RunSettings,
                        SlurmSettings, Toil, build, read_config)
 from ..settings import Inference
-from ..targets import (NEXTFLOW_CONFIG, NF_ENGINE_CONFIG, CompilableWorkflow, Lowered, compile_workflow_view,
-                       inline_cwl_artifact, nextflow_names)
+from ..targets import (NEXTFLOW_CONFIG, NF_ENGINE_CONFIG, CompilableWorkflow, compile_workflow_view,
+                       inline_cwl_artifact)
 from ..lang.aliases import Json
 from ..wic_types import TargetName, Tools
 
@@ -264,7 +264,6 @@ class _Site:
             return [*found, *not_lowered.diagnostics], {}, {}
         if row.name == 'cwl':
             lowered = replace(lowered, model=inline_cwl_artifact(lowered.model))
-        refused = self._engine_refused(runner, lowered)
         settings = RunSettings(self._engined(runner), outdir or f'{run}/out')
         # A CWL run's files as cwltool's backend writes them for either CWL runner: an output folder given a name is
         # an empty Directory as CWL writes one, which Toil reads under `--bypass-file-store`, as a site runs it, where
@@ -272,9 +271,10 @@ class _Site:
         backend = backends.backend(build(row.name, Cwltool.name if row.name == 'cwl' else runner.name, ()))
         with tempfile.TemporaryDirectory(prefix='sophios-site-') as staging:
             written = backend.write(lowered, Path(staging), run=settings)
-            needs = backend.needs(written.documents, ())
+            needs = backend.needs(written, ())
             files = {path.relative_to(staging).as_posix(): path.read_bytes().decode('utf-8')
                      for path in sorted(Path(staging).rglob('*')) if path.is_file()}
+        refused = self._engine_refused(runner, lowered.view)
         notes = (_memory_notes(lowered.view, host(self.url), runner.name) if runner.name in self._DEFAULT_MEMORY
                  else [])
         problems, placed = self._ask(settings.runner, needs, asks, outdir, refused, partial(
@@ -397,17 +397,18 @@ class _Site:
                                            'reads: name a folder beside it'))
         return problems, asks
 
-    def _engine_refused(self, runner: Runner, lowered: Lowered[Any]) -> list[Diagnostic]:
-        """`wic065` at each Nextflow process with a container, when the site's engine is neither of the two Nextflow's
-        pipeline runs its containers with."""
+    def _engine_refused(self, runner: Runner, view: ResolvedWorkflow) -> list[Diagnostic]:
+        """`wic065` at each step of a Nextflow pipeline that runs in a container, when the site's engine is neither of
+        the two Nextflow's pipeline runs its containers with."""
         if runner.name != Nextflow.name or self.container_engine in NF_ENGINE_CONFIG:
             return []
-        steps = nextflow_names(lowered.view)['processes']
-        return [_error(Code.SITE_NEXTFLOW_CONTAINER, f"step '{steps[process.name]}' runs in a container, and "
-                       "Nextflow's pipeline runs its containers with Docker or Singularity only, which "
-                       f"{host(self.url)}'s container_engine={self.container_engine!r} is neither of: use "
-                       "container_engine='docker' or 'singularity', or target='cwl'")
-                for process in lowered.model.processes if process.container is not None]
+        return [Diagnostic(Severity.ERROR, Code.SITE_NEXTFLOW_CONTAINER,
+                           "it runs in a container, and Nextflow's pipeline runs its containers with Docker or "
+                           f"Singularity only, which {host(self.url)}'s container_engine={self.container_engine} is "
+                           "neither of: use container_engine='docker' or 'singularity', or target='cwl'",
+                           tool.step.span, Locator(step=tool.step.name))
+                for tool in tool_steps(view) if isinstance(tool.step.run, ToolNode)
+                and tool.step.run.body(tool.step.inherited).need(NeedKind.CONTAINER) is not None]
 
     def _ask(self, runner: Runner, needs: preflight.Needs, asks: list[_Ask], outdir: str | None,
              refused: list[Diagnostic], place: Callable[[Sequence[str]], tuple[list[Diagnostic], _Placed]]

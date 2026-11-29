@@ -17,9 +17,8 @@ from .cwl import (
     Process, Written, separate_read_as_false, canonical, fields_set, inherited as loaded_inherited, input_reference,
     literal, load_process, loader_refusal, ports_named,
 )
-from .cwl_fields import OUTPUT_EVAL_REFUSALS, invalid_section, refused_class, unread
+from .cwl_fields import invalid_section, refused_class, unread
 from .diagnostics import SophiosError
-from .error_codes import SophiosErrorCode
 from .needs import FEATURES, Inherited
 from .nodes import Value
 from .ports import named_entries, port_declaration
@@ -98,22 +97,15 @@ def write_word(word: Word | Computed) -> str:
     return ''.join(pieces)
 
 
-def _references(text: str) -> tuple[Reference, ...]:
-    """The inputs `text` refers to, wherever in it, in the order it does."""
-    return tuple(Reference(found['name'], _PARTS[found['suffix']])
-                 for found in _INTERPOLATION.finditer(text) if found['name'])
-
-
 def read_text(text: Value, strip: bool = True) -> Text:
     """The word `text` says, stripped as `read_word` says, else the text as written: an expression a target would
     have to evaluate, or text no target can take as it is."""
-    return read_word(text, strip) or Computed(str(text), bool(isinstance(text, str) and EXPRESSION.search(text)),
-                                              _references(str(text)))
+    return read_word(text, strip) or Computed(str(text), bool(isinstance(text, str) and EXPRESSION.search(text)))
 
 
 def _amount(value: Any) -> Any:
     """A number a requirement asks for as it is written; text is not a number, and is held as it was written."""
-    return Computed(value, bool(EXPRESSION.search(value)), _references(value)) if isinstance(value, str) else value
+    return Computed(value, bool(EXPRESSION.search(value))) if isinstance(value, str) else value
 
 
 def _position(value: Any) -> Any:
@@ -123,7 +115,7 @@ def _position(value: Any) -> Any:
         try:
             return int(value)
         except ValueError:
-            return Computed(value, bool(EXPRESSION.search(value)), _references(value))
+            return Computed(value, bool(EXPRESSION.search(value)))
     return value
 
 
@@ -171,8 +163,7 @@ def _output(name: str, port: Any) -> ToolOutput:
         collected = _COLLECTS.get(collect.strip()) if isinstance(collect, str) else None
         capture = Capture(stream, text, getattr(binding, 'loadContents', None), collected,
                           () if binding is None else _unread(binding, 'CommandOutputBinding'),
-                          glob if text is None else None, collect if collected is None else None,
-                          OUTPUT_EVAL_REFUSALS.get(collect.strip()) if isinstance(collect, str) else None)
+                          glob if text is None else None, collect if collected is None else None)
     return ToolOutput(name, read_type(written), capture, _unread(port, 'CommandOutputParameter'))
 
 
@@ -212,8 +203,8 @@ def _need(place: str, hint: bool, each: Any) -> Need:
     """The need one requirement or hint of the loader is, `place` being where it is written."""
     if not isinstance(each, standard.ProcessRequirement):
         name = str(each.get('class') if isinstance(each, dict) else each)
-        ignored = UnreadField(name, 'CommandLineTool', SophiosErrorCode.NF_REQUIREMENT,
-                              f'{name} is a hint no class of the standard reads', ForeignKind.INERT)
+        ignored = UnreadField(name, 'CommandLineTool', f'{name} is a hint no class of the standard reads',
+                              ForeignKind.INERT)
         return Need(place, name, hint, NeedKind.OTHER, False, refusal=ignored)
     name = type(each).__name__
     return Need(place, name, hint, _KINDS.get(name, NeedKind.OTHER), True, _unread(each, name), _body_of(each),
@@ -223,7 +214,6 @@ def _need(place: str, hint: bool, each: Any) -> Need:
 def _accelerator(fields: Mapping[str, Any]) -> Accelerator:
     """The accelerator the vendor's fields say."""
     return Accelerator(_amount(fields.get('cudaDeviceCountMin')), _amount(fields.get('cudaDeviceCountMax')),
-                       fields.get('cudaVersionMin'), fields.get('cudaComputeCapability'),
                        tuple((name, fields[name]) for name in ('cudaVersionMin', 'cudaComputeCapability')
                              if name in fields))
 
@@ -254,16 +244,15 @@ def command(process: Process, written: Written) -> ToolBody:
     inputs = tuple(_input(name, port) for name, port in ports_named(process.inputs).items())
     needs = _needs(process, written)
     if not isinstance(process, standard.CommandLineTool):
-        whole = UnreadField('class', process.class_, SophiosErrorCode.NF_NOT_A_COMMAND_LINE_TOOL,
-                            f'a {process.class_} is not a command line', ForeignKind.PROCESS)
-        return ToolBody(BodyKind.OTHER, process.class_, (whole,), None, (), None, None, None, inputs, (), needs)
+        whole = UnreadField('class', process.class_, f'a {process.class_} is not a command line', ForeignKind.PROCESS)
+        return ToolBody(BodyKind.OTHER, (whole,), None, (), None, None, None, inputs, (), needs)
     outputs = tuple(_output(name, port) for name, port in ports_named(process.outputs).items())
     stdin, stdout, stderr = (None if stream is None else read_text(stream)
                              for stream in (process.stdin, process.stdout, process.stderr))
     base = tuple(process.baseCommand) if isinstance(process.baseCommand, list) else process.baseCommand
     arguments = tuple(_placement(argument) if isinstance(argument, standard.CommandLineBinding) else read_text(argument)
                       for argument in process.arguments or ())
-    return ToolBody(BodyKind.COMMAND, process.class_, _unread(process, 'CommandLineTool'), base, arguments,
+    return ToolBody(BodyKind.COMMAND, _unread(process, 'CommandLineTool'), base, arguments,
                     stdin, stdout, stderr, inputs, outputs, needs)
 
 

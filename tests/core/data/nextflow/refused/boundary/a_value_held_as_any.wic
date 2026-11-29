@@ -1,0 +1,7 @@
+# A workflow input typed Any fed to a string input, whose value the pipeline would not check as cwltool does.
+inputs:
+  given: {type: Any, default: 5}
+steps:
+- id: says_given
+  run: say
+  in: {word: given}

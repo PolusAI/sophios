@@ -1,13 +1,13 @@
 """Compiled workflow boundary objects for the public workflow API."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from sophios.cwl.io import dump_wic_yaml
-from sophios.nextflow.render import write_nextflow_artifacts
 from sophios.lang.diagnostics import Diagnostic
-from sophios.nextflow.model import ExecutableNextflowWorkflow
 from sophios.lang.aliases import Json
+from sophios.targets import NextflowPipeline, write_pipeline
 
 
 def _artifact_path(
@@ -85,25 +85,35 @@ class CompiledWorkflow:
 
 @dataclass(frozen=True, slots=True)
 class CompiledNextflowWorkflow:
-    """Compiled Nextflow workflow: its executable IR, `nextflow_workflow`, plus the notes its compile made."""
+    """Compiled Nextflow workflow: its pipeline for each container engine, plus the notes its compile made."""
 
-    nextflow_workflow: ExecutableNextflowWorkflow
+    #: The pipeline under Docker, and under Singularity, by engine.
+    pipelines: Mapping[str, NextflowPipeline]
     #: The Sophios language version this workflow was compiled under.
     lang_version: str
     #: The notes the compile made, then the lowering's (e.g. a CUDA field the pipeline does not check), as the
     #: objects that were printed.
     diagnostics: tuple[Diagnostic, ...]
 
+    @property
+    def pipeline(self) -> NextflowPipeline:
+        """The pipeline under Docker: its files by name, and what a run reads of them."""
+        return self.pipelines["docker"]
+
     def write(self, path: str | Path | None = None, *, container_engine: str = "docker") -> Path:
-        """Write everything Nextflow needs, `workflow.nf`, `nextflow.config` and `nextflow_params.json`, and the
-        record `nextflow_workflow.json`, into the directory `path`, the pipeline written for `container_engine`,
-        `docker` or `singularity`, as the command line's `--container_engine` writes it.
+        """Write everything Nextflow needs, `main.nf`, `nextflow.config` and `params.json`, into the directory `path`,
+        the pipeline written for `container_engine`, `docker` or `singularity`, as the command line's
+        `--container_engine` writes it.
 
         `path` defaults to the current directory. Returns the directory.
 
         Raises:
             ValueError: Another engine, before anything is written.
         """
+        pipeline = self.pipelines.get(container_engine)
+        if pipeline is None:
+            raise ValueError(f"the Nextflow pipeline runs its containers with {' or '.join(self.pipelines)}, "
+                             f"not {container_engine!r}")
         directory = Path(path if path is not None else ".")
-        write_nextflow_artifacts(self.nextflow_workflow, directory, container_engine)
+        write_pipeline(pipeline, directory)
         return directory

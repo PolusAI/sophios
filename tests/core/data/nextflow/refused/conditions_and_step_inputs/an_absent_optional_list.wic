@@ -1,0 +1,7 @@
+# An optional list with no value: the pipeline would hold its none as an empty list.
+inputs:
+  no_words: string[]?
+steps:
+- id: say_maybe
+  run: say_all
+  in: {words: no_words}

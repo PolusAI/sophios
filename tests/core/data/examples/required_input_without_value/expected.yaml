@@ -2,7 +2,7 @@ why: A required input has a value; CWL fails the run that gives it none.
 fails:
   cwl: {}
 refused:
-  nextflow: [nf-s014, wic012]
+  nextflow: [nf-s014]
 # The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
 # step or from a workflow input, and its scatter and when; a literal an input is given is left out.
 compiled:

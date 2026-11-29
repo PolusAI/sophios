@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import requests
@@ -113,9 +114,9 @@ def test_the_request_carries_the_compiled_workflow_and_every_path_as_written(out
                                  f'{named}model': {'class': 'File', 'location': model}}
 
 
-#: Text of the kinds a path holds, `/`, `~`, `$` and `:` among them, but a URL, which the Nextflow target refuses.
+#: Text of the kinds a path holds, `/`, `~`, `$` and `:` among them, but a URI, which the Nextflow target refuses.
 _PATHS: typing.Final = st.lists(st.sampled_from('/.~$: ') | st.text(max_size=3), max_size=6).map(''.join).filter(
-    lambda text: '://' not in text)
+    lambda text: not urlsplit(text).scheme)
 
 
 @pytest.mark.fast

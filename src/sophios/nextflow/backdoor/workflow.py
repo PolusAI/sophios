@@ -15,7 +15,7 @@ from ...ir.resolved import (
 from ...lang.nodes import Value
 from ...lang.subset import Expr
 from ...lang.tools import ToolNode
-from ...lang.types import Array, Atom, Merge, Pick, ScatterMethod, Type, lists
+from ...lang.types import Array, Atom, Merge, Pick, ScatterMethod, Type, lists, optional, without_null
 from . import groovy
 from .condition import decided
 from .names import PROCESS_RESERVED, distinct, identifier
@@ -54,12 +54,8 @@ def _taken(taken: Taken, label: str) -> str:
             return f'sophiosOne(files, {label})'
         case Taken.FIRST:
             return 'files[0]'
-        case Taken.FIRST_OR_NONE:
-            return 'files ? files[0] : []'
         case Taken.TEXT:
             return f'sophiosContents(files, {label})'
-        case Taken.TEXT_OR_NONE:
-            return f'files ? sophiosContents(sophiosOne(files, {label}), {label}) : []'
 
 
 def _in_a_task(step: ResolvedStep, port: StepInput) -> Type:
@@ -68,6 +64,15 @@ def _in_a_task(step: ResolvedStep, port: StepInput) -> Type:
     if port.name in scattered and isinstance(port.type, Array) and port.type.items is not None:
         return port.type.items
     return port.type
+
+
+def _of_values(type_: Type) -> bool:
+    """Whether `type_` is a list of items that are each a value: none of them optional, or a list, which may be
+    empty."""
+    inner = without_null(type_)[0]
+    if not isinstance(inner, Array) or inner.items is None:
+        return False
+    return not optional(inner.items) and not lists(inner.items)
 
 
 def _numbers(step: ResolvedStep) -> set[str]:
@@ -286,9 +291,14 @@ class Wiring:
             tasks = f'{own}_branch.run'
         self.lines.extend(self.call(own, step, tasks, names))
         for index, output in enumerate(self.commands[step.name].outputs):
-            channel = f'{self.processes[step.name]}.out.{output.emit}'
+            label = groovy.string(f'output {step.name}/{output.name}')
+            directory = 'true' if output.directory else 'false'
+            # A path output takes a file or a folder alike; cwltool fails an output whose match is of another class.
+            # cwltool orders the matches by their file URIs, each byte a URI encodes as `%XX`, as Python quotes it.
+            channel = (f'{self.processes[step.name]}.out.{output.emit}.map {{ sophios_task, files -> '
+                       f'[sophios_task, sophiosClassed(sophiosGlobOrder(files), {directory}, {label})] }}')
             if output.taken is not None:
-                taken = _taken(output.taken, groovy.string(f'output {step.name}/{output.name}'))
+                taken = _taken(output.taken, label)
                 channel += f'.map {{ sophios_task, files -> [sophios_task, {taken}] }}'
             if branched:
                 channel += f'.mix({own}_branch.skip.map {{ sophios_job -> [sophios_job[0], []] }})'
@@ -317,12 +327,20 @@ class Wiring:
 
     def call(self, own: str, step: ResolvedStep, tasks: str, names: list[str]) -> list[str]:
         """The lines that give each task's values to the process's inputs, in its order, and call it: an input no
-        step input feeds, or one fed none, takes its default."""
+        step input feeds, or one fed none, takes its default; one the tool requires, fed none, or a list of values
+        holding a none, stops the run, as cwltool fails the job."""
         command = self.commands[step.name]
+        assert isinstance(step.run, ToolNode)
+        declared = {port.name: port.declaration.type for port in step.run.inputs}
         lines = [f'    {own}_args = {tasks}.multiMap {{ sophios_job ->', f'        {INDEX}: sophios_job[0]']
         for port, default in zip(command.ports, command.defaults):
             if port not in names:
                 value = default
+            elif default == '[]' and port in step.required_inputs:
+                fed = f'sophios_job[{names.index(port) + 1}]'
+                label = groovy.string(f'step {step.name}: input {port}')
+                listed = 'true' if _of_values(declared[port]) else 'false'
+                value = f'sophiosRequired({fed}, {label}, {listed})'
             elif default == '[]':
                 value = f'sophios_job[{names.index(port) + 1}]'
             else:

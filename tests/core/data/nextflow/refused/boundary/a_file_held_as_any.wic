@@ -1,0 +1,7 @@
+# A File in a workflow input typed Any, which the parameters would hold as the text of its path.
+inputs:
+  given: {type: Any, default: {class: File, path: data.txt}}
+steps:
+- id: says_word
+  run: say
+  in: {word: !ii hi}

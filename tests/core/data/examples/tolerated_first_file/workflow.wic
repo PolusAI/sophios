@@ -1,0 +1,3 @@
+# Exit 1 is tolerated under partial failure, and the step's output takes the first file of none.
+steps:
+- id: first_of_none

@@ -9,13 +9,11 @@ from ...lang.nodes import Value
 
 class Taken(StrEnum):
     """How an output's value is taken of the files a task emits for it, where the files alone are not it: the one
-    file or none, the first, the first or none, the text of the one file, or of the one file or none."""
+    file or none, the first, or the text of the first."""
 
     ONE = 'one'
     FIRST = 'first'
-    FIRST_OR_NONE = 'first or none'
     TEXT = 'text'
-    TEXT_OR_NONE = 'text or none'
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +26,8 @@ class Output:
     arity: str
     emit: str
     taken: Taken | None = None
+    #: Whether each file it takes is a Directory, else a File, as its type says.
+    directory: bool = False
 
     def tolerant(self) -> 'Output':
         """This output of a task that may exit with a code tolerated before it wrote its files: one file, or none."""

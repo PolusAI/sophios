@@ -4,6 +4,28 @@ outputs:
   dollar_named~result: {class: File, basename: "out$name.txt", contents: ""}
   backtick_named~result: {class: File, basename: "`report.txt", contents: ""}
   first_of_braces~result: {class: File, basename: "out{1,2}.txt", contents: "one match only\n"}
+  named_by_braces~result: {class: File, basename: "a{b,c}.txt", contents: "literal\n"}
+  many_matches~all:
+  - {class: File, basename: "é.txt", contents: ""}
+  - {class: File, basename: "10.txt", contents: ""}
+  - {class: File, basename: "9.txt", contents: ""}
+  - {class: File, basename: "C.txt", contents: ""}
+  - {class: File, basename: "a b.txt", contents: ""}
+  - {class: File, basename: "a*b.txt", contents: ""}
+  - {class: File, basename: "a=1.txt", contents: ""}
+  - {class: File, basename: "a.txt", contents: ""}
+  - {class: File, basename: "a~b.txt", contents: ""}
+  - {class: File, basename: "b.txt", contents: ""}
+  many_matches~first: {class: File, basename: "é.txt", contents: ""}
+  hidden_and_shown~hidden: [{class: File, basename: .hidden.txt, contents: "h\n"}]
+  hidden_and_shown~shown: [{class: File, basename: shown.txt, contents: "v\n"}]
+  hidden_and_shown~dotted: {class: File, basename: shown.txt, contents: "v\n"}
+  collected~first_text: "first\n"
+  collected~unloaded: {class: File, basename: o.txt, contents: "o\n"}
+  collected~unloaded_first: {class: File, basename: o.txt, contents: "o\n"}
+  collected~folders:
+  - {class: Directory, basename: d1, contents: {in1: ""}}
+  - {class: Directory, basename: d2, contents: {in2: ""}}
   named_absent~o: null
   named_present~o: {class: File, basename: maybe.txt, contents: ""}
   pattern_none~o: null
@@ -18,6 +40,10 @@ compiled:
     dollar_named: {}
     backtick_named: {}
     first_of_braces: {}
+    named_by_braces: {}
+    many_matches: {}
+    hidden_and_shown: {}
+    collected: {}
     named_absent: {}
     named_present: {}
     pattern_none: {}

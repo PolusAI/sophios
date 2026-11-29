@@ -15,7 +15,7 @@ name in the view is the name the CWL target writes.
 """
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
-from typing import NamedTuple, TypeAlias
+from typing import TypeAlias
 
 from ..lang.needs import Inherited
 from ..lang.nodes import Value
@@ -33,7 +33,7 @@ from .stepin import step_inputs
 from ..lang.tools import NeedKind, ToolNode
 from ..lang.values import read_value
 from .types import (
-    DerivedName, EmittedValue, Expression, Guard, PortName, Record, Source, StepId,
+    EmittedValue, Expression, Guard, PortName, Record, Source, StepId,
     StepNode, StepOutputRef, WorkflowGraph, WorkflowPort,
 )
 
@@ -64,8 +64,6 @@ class WorkflowInput:
     declaration: PortDeclaration
     value: Value = None
     has_value: bool = False
-    #: The step and input whose written value this input holds, when the compiler made it from one.
-    made_from: tuple[str, str] | None = None
     span: SourceSpan | None = None
 
 
@@ -355,8 +353,7 @@ def _workflow(graph: WorkflowGraph, outer: '_Level', given: Mapping[str, Type] |
     order = written_order(graph)
     jobs = {names.port(name): value for name, value in graph.job_bindings}
     inputs = tuple(WorkflowInput(names.port(port.name), port.declaration, jobs.get(names.port(port.name)),
-                                 names.port(port.name) in jobs, made_from=_made_from(port.name, names),
-                                 span=port.span or graph.span)
+                                 names.port(port.name) in jobs, span=port.span or graph.span)
                    for port in sorted(graph.workflow_inputs, key=lambda port: order(port.name)))
     level = replace(outer, graph=graph, inputs={
         port.name: (given or {}).get(port.name, port.declaration.type) for port in inputs},
@@ -368,13 +365,6 @@ def _workflow(graph: WorkflowGraph, outer: '_Level', given: Mapping[str, Type] |
                     for port in graph.workflow_outputs)
     return ResolvedWorkflow(graph.name, inputs, outputs, steps, graph.namespaces, graph.passthrough, graph.needs,
                             graph.unread, level.policy, graph.inlineable, graph.span)
-
-
-def _made_from(name: PortName, names: Names) -> tuple[str, str] | None:
-    """The step and input a made input's value was written on: what its derived name joins."""
-    if not isinstance(name, DerivedName):
-        return None
-    return names.qualified(name.step), names.port(name.port)
 
 
 def _output_source(port: WorkflowPort, inputs: Collection[str], names: Names) -> OutputSource:
@@ -591,20 +581,8 @@ def output_sources(workflow: ResolvedWorkflow) -> tuple[tuple[Through | Crossing
     return _Flattened(workflow).outputs
 
 
-def output_unbound(workflow: ResolvedWorkflow) -> tuple[tuple[tuple[str, str], ...], ...]:
-    """For each of `workflow.outputs`, the inputs its resolution reached that a call leaves unbound, with no default.
-
-    An input is `(call, input)`: the qualified name of the call that leaves it unbound and the input's name. Such an
-    output has no source in `output_sources`.
-    """
-    return _Flattened(workflow).unbound
-
-
-class _Found(NamedTuple):
-    """What a reference resolves to, and the unbound inputs (call, input) it reached on the way."""
-
-    sources: tuple[Through | Crossing, ...]
-    unbound: tuple[tuple[str, str], ...] = ()
+#: The sources a reference resolves to.
+_Sources: TypeAlias = tuple[Through | Crossing, ...]
 
 
 class _Flattened:
@@ -612,45 +590,44 @@ class _Flattened:
 
     def __init__(self, root: ResolvedWorkflow) -> None:
         self._found: list[ToolStep] = []
-        roots = {port.name: _Found((Through(InputRef(port.name)),)) for port in root.inputs}
+        roots = {port.name: (Through(InputRef(port.name)),) for port in root.inputs}
         through = self._level(root, roots, (), ())
         self.steps = tuple(self._found)
-        outputs = [through(port.source) if isinstance(port.source, (InputRef, OutputRef)) else _Found(())
+        outputs = [through(port.source) if isinstance(port.source, (InputRef, OutputRef)) else ()
                    for port in root.outputs]
-        self.outputs = tuple(found.sources for found in outputs)
-        self.unbound = tuple(found.unbound for found in outputs)
+        self.outputs = tuple(outputs)
 
-    def _level(self, workflow: ResolvedWorkflow, env: Mapping[str, _Found], calls: tuple[ResolvedStep, ...],
-               call_sources: tuple[tuple[tuple[Through | Crossing, ...], ...], ...]) -> Callable[[Ref], _Found]:
+    def _level(self, workflow: ResolvedWorkflow, env: Mapping[str, _Sources], calls: tuple[ResolvedStep, ...],
+               call_sources: tuple[tuple[tuple[Through | Crossing, ...], ...], ...]) -> Callable[[Ref], _Sources]:
         local = {step.local: step for step in workflow.steps}
-        inner: dict[str, Callable[[Ref], _Found]] = {}
+        inner: dict[str, Callable[[Ref], _Sources]] = {}
 
-        def through(ref: Ref) -> _Found:
+        def through(ref: Ref) -> _Sources:
             if isinstance(ref, InputRef):
                 # The env lacks only an input the enclosing call leaves unbound, with no default.
-                return env[ref.name] if ref.name in env else _Found((), ((calls[-1].name, ref.name),))
+                return env.get(ref.name, ())
             producer = local[ref.step]
             if isinstance(producer.run, ToolNode):
-                return _Found((Through(OutputRef(producer.name, ref.port)),))
+                return (Through(OutputRef(producer.name, ref.port)),)
             source = next(port.source for port in producer.run.outputs if port.name == ref.port)
             if not isinstance(source, (InputRef, OutputRef)):
-                return _Found((Crossing(producer.name, ref.port),))
+                return (Crossing(producer.name, ref.port),)
             return inner[producer.local](source)
 
         for step in workflow.steps:
-            sources = tuple(tuple(found for ref in port.sources for found in through(ref).sources)
+            sources = tuple(tuple(found for ref in port.sources for found in through(ref))
                             for port in step.inputs)
             if isinstance(step.run, ToolNode):
                 self._found.append(ToolStep(step, calls, sources, call_sources))
                 continue
             bound = {port.name: port for port in step.inputs}
-            child_env: dict[str, _Found] = {}
+            child_env: dict[str, _Sources] = {}
             for port in step.run.inputs:
                 given = bound.get(port.name)
                 if given is not None and _plain(given):
                     child_env[port.name] = through(given.sources[0])
                 elif given is not None or port.declaration.has_default:
-                    child_env[port.name] = _Found((Crossing(step.name, port.name),))
+                    child_env[port.name] = (Crossing(step.name, port.name),)
             inner[step.local] = self._level(step.run, child_env, (*calls, step), (*call_sources, sources))
         return through
 

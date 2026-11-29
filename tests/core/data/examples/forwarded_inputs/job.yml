@@ -1,0 +1,7 @@
+word: hi
+f: {class: File, location: one.txt}
+s: text
+b: false
+n: 0
+fs: [{class: File, location: two.txt}, {class: File, location: one.txt}]
+d: {class: Directory, location: folder}

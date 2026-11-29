@@ -1,0 +1,4 @@
+# A File with secondary files: the parameters hold its path alone, so its companions would not be staged.
+steps:
+- id: print_file
+  in: {f: !ii {class: File, path: data.txt, secondaryFiles: [{class: File, path: data.txt.idx}]}}

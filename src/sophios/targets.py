@@ -37,22 +37,34 @@ from .lang.error_codes import SophiosErrorCode
 from .lang.nodes import Value
 from .lang.spans import SourceSpan
 from .lang.values import read_value, write_value
-from .nextflow import render as io_nf
-from .nextflow.expr import groovy_literal
-from .nextflow.lower import NEXTFLOW as _NEXTFLOW_LOWERING, nextflow_names
-from .nextflow.model import ExecutableNextflowWorkflow, NfLiteral, NfWorkflowInputConnection
-from .nextflow.tool import local_paths
+from .ir.backdoor import AppliedView, apply
+from .ir.refusals import NotLowered
+from .nextflow.backdoor import (
+    CONFIG as NEXTFLOW_CONFIG,
+    MAIN as NEXTFLOW_MAIN,
+    NEXTFLOW,
+    NF_ENGINE_CONFIG,
+    OUTPUT_MARKER as NEXTFLOW_OUTPUT_MARKER,
+    PARAMS as NEXTFLOW_PARAMS,
+    NextflowPipeline,
+    assemble,
+    groovy_literal,
+    local_paths,
+    notes,
+    service,
+)
+from .nextflow.backdoor.pieces import Piece
 from .runners import RUNNERS, Runner, RunSettings, build, named
 from .settings import Inference
 from .wic_types import Tools
 
-#: Nextflow configuration filename and supported container engine blocks, routed through targets.
-NEXTFLOW_CONFIG: Final = io_nf.NEXTFLOW_CONFIG
-NF_ENGINE_CONFIG: Final = io_nf.NF_ENGINE_CONFIG
-
 __all__ = [
     'NEXTFLOW_CONFIG',
+    'NEXTFLOW_MAIN',
+    'NEXTFLOW_OUTPUT_MARKER',
+    'NEXTFLOW_PARAMS',
     'NF_ENGINE_CONFIG',
+    'NextflowPipeline',
     'TARGETS',
     'CompilableWorkflow',
     'Lowered',
@@ -66,12 +78,12 @@ __all__ = [
     'for_run',
     'groovy_literal',
     'inline_cwl_artifact',
-    'nextflow_names',
-    'render_nextflow_service',
+    'nextflow_pipeline',
     'resolve',
     'service_document',
     'service_pipeline',
     'target',
+    'write_pipeline',
 ]
 
 ModelT = TypeVar('ModelT')
@@ -150,34 +162,62 @@ class _Cwl:
 
 
 class _Nextflow:
-    """Nextflow DSL2: the resolved view, lowered to the executable model (design_docs/sophios_nextflow_backend.md)."""
+    """Nextflow DSL2: the resolved view, applied by the Nextflow back door's table, which a write assembles for the
+    runner's container engine."""
 
     name = 'nextflow'
     write_option = None
     takes_plain_cwl = False
 
     def run_values(self, view: ResolvedWorkflow) -> dict[str, Value]:
-        """Each local `location` a `path`, and no format: the model refuses a URI, which an absolute `location` is."""
-        values: dict[str, Value] = local_paths(view.values)
+        """Each local `location` a `path`, and no format."""
+        values: dict[str, Value] = {name: local_paths(value) for name, value in view.values.items()}
         return values
 
-    def lower(self, view: ResolvedWorkflow) -> Lowered[ExecutableNextflowWorkflow]:
-        """The model the view lowers to, and the notes the lowering made."""
-        model, notes = _NEXTFLOW_LOWERING.lower(view)
-        return Lowered(model, notes, view)
+    def lower(self, view: ResolvedWorkflow) -> Lowered[AppliedView[Piece]]:
+        """The view as the back door's table applies it, and the notes the table made."""
+        applied = apply(view, NEXTFLOW)
+        if isinstance(applied, NotLowered):
+            raise applied
+        return Lowered(applied, notes(applied), view)
 
     def clear(self, basepath: Path) -> None:
-        """The four files a write makes."""
-        io_nf.remove_nextflow_artifacts(basepath)
+        """The files a write makes."""
+        for name in (NEXTFLOW_MAIN, NEXTFLOW_CONFIG, NEXTFLOW_PARAMS):
+            (basepath / name).unlink(missing_ok=True)
 
-    def write(self, lowered: Lowered[ExecutableNextflowWorkflow], basepath: Path, *, run: RunSettings) -> None:
-        """The pipeline, for the runner's container engine, its configuration, its parameters and its model; an
-        inputs file is a CWL runner's, so it is not written."""
-        io_nf.write_nextflow_artifacts(lowered.model, basepath, run.runner.container_engine)
+    def write(self, lowered: Lowered[AppliedView[Piece]], basepath: Path, *, run: RunSettings) -> None:
+        """The pipeline, for the runner's container engine, its configuration and its parameters; an inputs file is a
+        CWL runner's, so it is not written."""
+        write_pipeline(nextflow_pipeline(lowered, run.runner.container_engine), basepath)
+
+
+def nextflow_pipeline(lowered: Lowered[AppliedView[Piece]], engine: str) -> NextflowPipeline:
+    """The pipeline the Nextflow target lowered, its containers run by `engine`.
+
+    Raises:
+        ValueError: An engine other than Docker or Singularity.
+    """
+    match engine:
+        case 'docker' | 'singularity':
+            return assemble(lowered.model, engine)
+    raise ValueError(f"the Nextflow pipeline runs its containers with {' or '.join(NF_ENGINE_CONFIG)}, not {engine!r}")
+
+
+def write_pipeline(pipeline: NextflowPipeline, directory: Path) -> tuple[Path, ...]:
+    """Each of `pipeline`'s files under `directory`, which is made when missing; the paths written."""
+    directory.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, text in pipeline.files.items():
+        path = directory / name
+        path.write_text(text, encoding='utf-8')
+        written.append(path)
+    return tuple(written)
 
 
 #: Every target, by name.
-TARGETS: Final[Mapping[str, Target[Any]]] = MappingProxyType({'cwl': _Cwl(), 'nextflow': _Nextflow()})
+_NEXTFLOW: Final = _Nextflow()
+TARGETS: Final[Mapping[str, Target[Any]]] = MappingProxyType({'cwl': _Cwl(), 'nextflow': _NEXTFLOW})
 
 
 def for_run(row: Target[Any], view: ResolvedWorkflow, root_dir: Path) -> ResolvedWorkflow:
@@ -216,22 +256,6 @@ def resolve(name: str, runner: Runner | None) -> Runner:
 def inline_cwl_artifact(artifact: CompilationArtifact) -> CompilationArtifact:
     """Inline all step ``run:`` references inside a compiled CWL artifact tree."""
     return _cwl_post_compile.inline_artifact_runs(artifact)
-
-
-def render_nextflow_service(executable: ExecutableNextflowWorkflow) -> tuple[str, Json]:
-    """Render a Nextflow model in single-file Singularity service form with its parameter map."""
-    return io_nf.render_nextflow(executable, engine='singularity', record=False), io_nf.nextflow_params(executable)
-
-
-def service_output_folders(executable: ExecutableNextflowWorkflow) -> frozenset[str]:
-    """The pipeline's parameters that are output folders: each a Directory input its process stages writable and a
-    Directory output's glob names, as the service finds one in a CWL workflow."""
-    made = {(process.name, port.name) for process in executable.processes for port in process.inputs
-            if port.entry and port.entry.copy and port.name in {
-                segment.name for output in process.outputs if output.glob and output.path_kind == 'directory'
-                for segment in output.glob.segments if not isinstance(segment, NfLiteral)}}
-    return frozenset(edge.from_port for edge in executable.connections
-                     if isinstance(edge, NfWorkflowInputConnection) and (edge.to_process, edge.to_port) in made)
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,7 +358,6 @@ def service_document(
 class ServicePipeline(NamedTuple):
     """Compiled Nextflow service pipeline and parameters sent to a remote compute service."""
 
-    nextflow_workflow: Any
     script: str
     params: Json
     #: The parameters that are output folders, which the service makes empty and the pipeline fills.
@@ -351,28 +374,24 @@ def service_pipeline(
 ) -> ServicePipeline:
     """Compile ``workflow`` to the single-file Nextflow pipeline a compute service runs."""
     result, view = compile_workflow_view(workflow, tool_registry=tool_registry, inference=inference)
-    executable = TARGETS['nextflow'].lower(view).model
-    renamed = {
-        name: published
-        for published, name in nextflow_names(view)['outputs'].items()
-        if published != name
-    }
-    if renamed:
-        diagnostics = []
-        for name, published in renamed.items():
-            if '~' not in name:
-                message = (
-                    f"workflow output {name!r} would be published as {published!r}, since Nextflow does not keep its "
-                    f"name, and a service reports each output by its published name; rename it, as to {published!r}"
-                )
-            else:
-                step, port = name.rsplit('~', 1)
-                message = (
-                    f"the workflow declares no output, so it returns the output {port!r} of its step {step!r} as "
-                    f"{name!r}, a name Nextflow does not keep, and a service reports each output by its published "
-                    f"name; declare each output to return, under a name Nextflow keeps, such as {published!r}"
-                )
-            diagnostics.append(Diagnostic(Severity.ERROR, SophiosErrorCode.NEXTFLOW_OUTPUT_RENAMED, message))
+    parts = service(_NEXTFLOW.lower(view).model)
+    diagnostics = []
+    for published, name in parts.output_names.items():
+        if published == name:
+            continue
+        if '~' not in name:
+            message = (
+                f"workflow output {name!r} would be published as {published!r}, since Nextflow does not keep its "
+                f"name, and a service reports each output by its published name; rename it, as to {published!r}"
+            )
+        else:
+            step, port = name.rsplit('~', 1)
+            message = (
+                f"the workflow declares no output, so it returns the output {port!r} of its step {step!r} as "
+                f"{name!r}, a name Nextflow does not keep, and a service reports each output by its published "
+                f"name; declare each output to return, under a name Nextflow keeps, such as {published!r}"
+            )
+        diagnostics.append(Diagnostic(Severity.ERROR, SophiosErrorCode.NEXTFLOW_OUTPUT_RENAMED, message))
+    if diagnostics:
         raise SophiosError(diagnostics)
-    script, params = render_nextflow_service(executable)
-    return ServicePipeline(executable, script, params, service_output_folders(executable), result.declarations)
+    return ServicePipeline(parts.script, write_value(parts.params), parts.output_folders, result.declarations)

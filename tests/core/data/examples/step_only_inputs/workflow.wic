@@ -1,8 +1,9 @@
-# Step-only inputs: an input a step gives that its tool does not take, read by the step's condition, or making the
-# step wait for another.
+# Step-only inputs: an input a step gives that its tool does not take, read by the step's condition, scattered
+# over, or making the step wait for another.
 inputs:
   loud: boolean    # the job gives true
   quiet: boolean   # the job gives false
+  flags: boolean[] # the job gives [true, false]
 steps:
 - id: loud_echo            # Hello
   run: echo
@@ -19,3 +20,8 @@ steps:
 - id: query                # reads nothing of db's, and runs after it
   run: echo
   in: {message: !ii query, after: !cwl {source: !* db}}
+- id: each_flag            # Hello twice: a scatter over an input the tool does not take
+  run: echo
+  scatter: [enabled]
+  scatterMethod: dotproduct
+  in: {message: !ii Hello, enabled: !cwl {source: flags}}

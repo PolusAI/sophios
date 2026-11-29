@@ -20,7 +20,7 @@ from sophios.wic_types import Tool
 
 from .strategies import views
 
-_CODE = SophiosErrorCode.NF_REQUIREMENT
+_CODE = SophiosErrorCode.NF_FOREIGN_FEATURE
 _ECHO = Tool('echo.cwl', {'class': 'CommandLineTool', 'cwlVersion': 'v1.2', 'baseCommand': 'echo', 'inputs': {},
                           'outputs': {}}).node
 _CONSTRUCTS = tuple(each.name for each in fields(BackDoor))
@@ -127,7 +127,7 @@ def test_a_tool_its_loader_refused_is_reported_not_raised(drawn: tuple[ResolvedW
 @pytest.mark.fast
 def test_a_call_and_its_workflow_key_their_foreign_items_apart() -> None:
     """A call's input and its workflow's input of one name, each with a foreign item of one name, are two nodes."""
-    item = UnreadField('loadContents', 'Owner', _CODE, 'unread', ForeignKind.TOOL_FEATURE)
+    item = UnreadField('loadContents', 'Owner', 'unread', ForeignKind.TOOL_FEATURE)
     called = ResolvedWorkflow('call', (WorkflowInput('file', PortDeclaration(Atom.STRING, refused=(item,))),), (), (),
                               (), (), (), (), RunPolicy(), True, None)
     edge = StepInput('file', None, Entry((InputRef('x'),), (), unread=(item,)), Atom.STRING, (Atom.STRING,), None)

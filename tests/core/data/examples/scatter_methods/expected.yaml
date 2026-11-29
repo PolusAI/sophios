@@ -26,6 +26,18 @@ outputs:
   - {class: File, basename: read.txt, contents: "b\nread\n"}
   - {class: File, basename: read.txt, contents: "a\nread\n"}
   - {class: File, basename: read.txt, contents: "c\nread\n"}
+  rows~all:
+  - {class: File, basename: all.txt, contents: a-xa-ya-z}
+  - {class: File, basename: all.txt, contents: b-xb-yb-z}
+  lists~said:
+  - {class: File, basename: words.txt, contents: "a b\n"}
+  - {class: File, basename: words.txt, contents: "c\n"}
+  write_names~files:
+  - {class: File, basename: a.txt, contents: "a\n"}
+  - {class: File, basename: b.txt, contents: "b\n"}
+  each_name~read:
+  - {class: File, basename: read.txt, contents: "a\nread\n"}
+  - {class: File, basename: read.txt, contents: "b\nread\n"}
 # The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
 # step or from a workflow input, and its scatter and when; a literal an input is given is left out.
 compiled:
@@ -37,3 +49,7 @@ compiled:
     one: {scatter: [word], scatterMethod: dotproduct}
     none: {scatter: [word], scatterMethod: dotproduct}
     again: {in: {file: one/said}, scatter: [file], scatterMethod: dotproduct}
+    rows: {in: {files: nested/line}, scatter: [files], scatterMethod: dotproduct}
+    lists: {scatter: [words], scatterMethod: dotproduct}
+    write_names: {}
+    each_name: {in: {file: write_names/files}, scatter: [file], scatterMethod: dotproduct}
