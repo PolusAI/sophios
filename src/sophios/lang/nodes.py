@@ -18,7 +18,7 @@ from .ports import Boundary, read_boundary
 from .spans import SourceSpan
 from .subset import Guard, read_guard
 from .types import Merge, Pick, ScatterMethod, Unknown, named
-from .unread import UnreadField
+from .unread import ForeignKind, UnreadField
 from .values import FileValue
 
 
@@ -325,7 +325,7 @@ class Step:
                 held.append(('scatterMethod', written['scatterMethod']))
             if ports is None:
                 alone.append(UnreadField('scatterMethod', 'WorkflowStep', SophiosErrorCode.NF_SCATTER_METHOD_ALONE,
-                                         'scatterMethod without scatter is not executable'))
+                                         'scatterMethod without scatter is not executable', ForeignKind.TOOL_FEATURE))
         if guard is not None and guard.expr is None:
             held.append(('when', written['when']))
         for key, value in (('needs', needs), ('unread', (*alone, *unread)), ('scatter', ports), ('method', method),

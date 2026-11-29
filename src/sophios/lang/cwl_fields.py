@@ -20,7 +20,7 @@ from types import MappingProxyType
 from typing import Final, Iterable, Mapping
 
 from .error_codes import SophiosErrorCode
-from .unread import UnreadField
+from .unread import ForeignKind, UnreadField
 
 
 class State(StrEnum):
@@ -33,11 +33,13 @@ class State(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Row:
-    """One field's state and what it means for that field; a rejected one names the code a refusal of it carries."""
+    """One field's state and what it means for that field; a rejected one names the code a refusal of it carries
+    and the kind of foreign item the field is."""
 
     state: State
     note: str
     code: SophiosErrorCode | None = None
+    kind: ForeignKind = ForeignKind.TOOL_FEATURE
 
     def __post_init__(self) -> None:
         if (self.state is State.REJECTED) != (self.code is not None):
@@ -101,7 +103,8 @@ FIELDS: Final[Mapping[str, Mapping[str, Row]]] = MappingProxyType({
         'loadListing': Row(_R, "a step input's loadListing is not supported", _E.NF_LOAD_LISTING),
         'pickValue': Row(_L, '`first_non_null`, `the_only_non_null` or `all_non_null`, over the joined sources'),
         'source': Row(_L, 'workflow inputs and step outputs, each one value'),
-        'valueFrom': Row(_R, "a step input's valueFrom is not supported", _E.NF_STEP_INPUT_VALUE_FROM),
+        'valueFrom': Row(_R, "a step input's valueFrom is not supported", _E.NF_STEP_INPUT_VALUE_FROM,
+                         ForeignKind.EXPRESSION),
     }),
     'WorkflowInputParameter': MappingProxyType({
         'default': Row(_L, "the parameter's value when none is given; on a nested workflow's input it is rejected"),
@@ -250,7 +253,8 @@ FIELDS: Final[Mapping[str, Mapping[str, Row]]] = MappingProxyType({
     'InlineJavascriptRequirement': MappingProxyType({
         'class': Row(_L, 'a declaration only; each expression is judged where it appears'),
         'expressionLib': Row(_R, 'expressionLib is not supported: '
-                                 'the safe JavaScript subset has no functions', _E.NF_EXPRESSION),
+                                 'the safe JavaScript subset has no functions', _E.NF_EXPRESSION,
+                                 ForeignKind.EXPRESSION),
     }),
     'MultipleInputFeatureRequirement': MappingProxyType({
         'class': Row(_L, 'a declaration only; each step input is joined where it is bound'),
@@ -338,10 +342,13 @@ _DOCUMENT_KEYS: Final = frozenset({'$namespaces', '$schemas', 'sophios:lang_vers
 
 
 def _refusal(owner: str, name: str, rows: Mapping[str, Row], otherwise: tuple[SophiosErrorCode, str]) -> UnreadField:
-    """The item for the field `name` of `owner`: its row's code and note, or `otherwise` where the row has none."""
+    """The item for the field `name` of `owner`: its row's code, note and kind, or `otherwise` and a tool feature
+    where the row has none."""
     row = rows.get(name)
-    code, note = (row.code, row.note) if row is not None and row.code is not None else otherwise
-    return UnreadField(name, owner, code, note)
+    if row is not None and row.code is not None:
+        return UnreadField(name, owner, row.code, row.note, row.kind)
+    code, note = otherwise
+    return UnreadField(name, owner, code, note, ForeignKind.TOOL_FEATURE)
 
 
 def unread(owner: str, names: Iterable[str]) -> tuple[UnreadField, ...]:
@@ -359,7 +366,7 @@ def unread(owner: str, names: Iterable[str]) -> tuple[UnreadField, ...]:
 def invalid_section(owner: str, section: str) -> UnreadField:
     """The item for a `requirements` or `hints` of `owner` that is neither a mapping nor a list."""
     return UnreadField(section, owner, SophiosErrorCode.NF_INVALID_CWL,
-                       f'CWL {owner} {section} must be a mapping or list')
+                       f'CWL {owner} {section} must be a mapping or list', ForeignKind.TOOL_FEATURE)
 
 
 def refused_class(name: str) -> UnreadField | None:

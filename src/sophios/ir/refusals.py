@@ -1,5 +1,6 @@
 """What a target refuses: the constructs of the resolved view it cannot lower, and the error that carries every
 refusal at once. Refusing is a target's job; the view (`sophios.ir.resolved`) refuses nothing."""
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -58,12 +59,12 @@ class Refusal:
 
 
 class NotLowered(ValueError):
-    """What a target refuses to lower: every refusal, all at once.
+    """What a target refuses to lower: every refusal, all at once, as error `diagnostics`, each with its fix.
 
-    Its text is its `diagnostics`, one line each, as Sophios prints any error.
+    Its text is its `diagnostics`, as Sophios prints any error.
     """
 
-    def __init__(self, refusals: tuple[Refusal, ...]) -> None:
+    def __init__(self, diagnostics: Iterable[Diagnostic], refusals: tuple[Refusal, ...] = ()) -> None:
         self.refusals = refusals
-        self.diagnostics = Diagnostics(refusal.diagnostic for refusal in refusals)
+        self.diagnostics = Diagnostics(diagnostics)
         super().__init__('\n'.join(lines(self.diagnostics)))

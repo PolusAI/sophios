@@ -3,14 +3,24 @@ alphabet was widened after a finding, so narrowing one narrows every property do
 import json
 from calendar import monthrange
 from collections.abc import Callable
-from functools import reduce
+from functools import cache, reduce
 from typing import Any, Final
 
 import yaml
 from hypothesis import example, strategies as st
 from hypothesis.strategies import SearchStrategy
 
+from sophios.ir.policy import RunPolicy
+from sophios.ir.resolved import (
+    Condition, Entry, InputRef, ResolvedStep, ResolvedWorkflow, Scatter, StepInput, WorkflowInput, WorkflowOutput,
+)
 from sophios.lang import Grammar
+from sophios.lang.error_codes import SophiosErrorCode
+from sophios.lang.needs import Inherited
+from sophios.lang.tools import ToolNode
+from sophios.lang.types import Atom, PortDeclaration, ScatterMethod
+from sophios.lang.unread import ForeignKind, UnreadField
+from sophios.wic_types import Tool
 
 
 def pinned(*examples: Any) -> Callable[[Any], Any]:
@@ -261,3 +271,124 @@ def cwl_types(*atoms: Any) -> SearchStrategy[Any]:
 author_names = st.text('aAzZ09_.-~@/\\ #?%:*"<>|\xe9', min_size=1, max_size=6) | st.sampled_from([
     'class', 'in', 'lambda', '_', '_x', '_store', '_items', 'items', 'keys', 'to_dict', '__x__', '__deepcopy__',
     'input-file', '\xe9', 'A', 'a'])
+
+
+_FEATURE = {'type': 'string', 'inputBinding': {'loadContents': True}}
+_EXTENDED = {'ex:x': 1}
+_DOCKER = {'dockerPull': 'debian', 'dockerOutputDirectory': '/out'}
+#: What a tool written in CWL adds to a plain command line, and the constructs that adds beside `command`: a
+#: `tool_feature` at each place of a body, two at one input's binding each; a requirement and a hint each hold one.
+_TOOL_ADDS: Final[dict[str, tuple[dict[str, Any], tuple[str, ...]]]] = {
+    'command': ({}, ()),
+    'container': ({'requirements': {'DockerRequirement': {'dockerPull': 'debian'}}}, ('container',)),
+    'environment': ({'requirements': {'EnvVarRequirement': {'envDef': {'A': 'b'}}}}, ('environment',)),
+    'staging': ({'requirements': {'InitialWorkDirRequirement': {'listing': []}}}, ('staging',)),
+    'resources': ({'requirements': {'ResourceRequirement': {'coresMin': 1}}}, ('resources',)),
+    'accelerator': ({'requirements': {'cwltool:CUDARequirement': {'cudaVersionMin': '11.0'}}}, ('accelerator',)),
+    'network': ({'requirements': {'NetworkAccess': {'networkAccess': True}}}, ('network',)),
+    'shell': ({'requirements': {'ShellCommandRequirement': {}}}, ('shell',)),
+    'unknown hint': ({'hints': {'Unknown': {'a': 1}}}, ('inert',)),
+    'expression': ({'requirements': {'InlineJavascriptRequirement': {'expressionLib': ['x']}}}, ('expression',)),
+    'tool_feature': ({'successCodes': [0]}, ('tool_feature',)),
+    'inputs': ({'inputs': {'a': {'type': 'File', 'secondaryFiles': ['.bai']}, 'b': _FEATURE, 'c': _FEATURE,
+                           'd': {'type': {'type': 'array', 'items': 'string', 'name': 'x'}}}},
+               ('tool_feature',) * 4),
+    'outputs': ({'arguments': [{'valueFrom': 'x', 'itemSeparator': ','}],
+                 'outputs': {'o': {'type': 'File', 'secondaryFiles': ['.bai'],
+                                   'outputBinding': {'glob': 'x', 'loadListing': 'deep_listing'}}}},
+                ('tool_feature',) * 3),
+    'needs': ({'$namespaces': {'ex': 'https://example.org/'}, 'requirements': {
+        'SchemaDefRequirement': {'types': []},
+        'EnvVarRequirement': {'envDef': [{'envName': 'A', 'envValue': 'b', **_EXTENDED}]},
+        'InitialWorkDirRequirement': {'listing': [{'entry': 'x', 'entryname': 'y', **_EXTENDED}]}}},
+        ('environment', 'staging', 'tool_feature', 'tool_feature', 'tool_feature')),
+    'twice': ({'requirements': {'DockerRequirement': _DOCKER}, 'hints': {'DockerRequirement': _DOCKER}},
+              ('container', 'tool_feature', 'tool_feature')),
+    'listed': ({'$namespaces': {'ex': 'https://example.org/'},
+                'requirements': [{'class': 'EnvVarRequirement', 'envDef': {'A': 'b'}, **_EXTENDED}],
+                'hints': [{'class': 'ResourceRequirement', 'coresMin': 1, **_EXTENDED}]},
+               ('environment', 'resources', 'tool_feature', 'tool_feature')),
+}
+
+
+@cache
+def _tool(name: str) -> tuple[ToolNode, tuple[str, ...]]:
+    """The tool `name` draws, and every construct it holds; `process` is an ExpressionTool."""
+    if name == 'process':
+        written = {'class': 'ExpressionTool', 'cwlVersion': 'v1.2', 'expression': '$({})', 'inputs': {}, 'outputs': {}}
+        return Tool('process.cwl', written).node, ('process',)
+    adds, constructs = _TOOL_ADDS[name]
+    written = {'class': 'CommandLineTool', 'cwlVersion': 'v1.2', 'baseCommand': 'echo', 'inputs': {}, 'outputs': {},
+               **adds}
+    return Tool(f'{name}.cwl', written).node, ('command', *constructs)
+
+
+#: Foreign items as the front door leaves them on a workflow, a step, an edge or a port declaration, of every kind.
+_FOREIGN_ITEM = st.builds(UnreadField, identifiers, st.just('Owner'), st.just(SophiosErrorCode.NF_FIELD),
+                          st.just('unread'), st.sampled_from(ForeignKind))
+_FOREIGN = st.lists(_FOREIGN_ITEM, max_size=2, unique_by=lambda item: item.name)
+
+
+def _foreign(draw: st.DrawFn, step: str | None, held: list[tuple[str, str | None]]) -> tuple[UnreadField, ...]:
+    """Foreign items of a node of `step`, each appended to `held` as the construct its kind is."""
+    items = tuple(draw(_FOREIGN))
+    held += [(item.kind.value.replace(' ', '_'), step) for item in items]
+    return items
+
+
+def _declaration(draw: st.DrawFn, step: str | None, held: list[tuple[str, str | None]]) -> PortDeclaration:
+    return PortDeclaration(Atom.STRING, refused=_foreign(draw, step, held), schemas=(_foreign(draw, step, held),))
+
+
+@st.composite
+def _workflow(draw: st.DrawFn, owner: str | None, policy: RunPolicy,
+              held: list[tuple[str, str | None]]) -> ResolvedWorkflow:
+    """A workflow whose steps are named under `owner`, appending to `held` each construct it holds and its step."""
+    inputs = tuple(WorkflowInput(name, _declaration(draw, owner, held))
+                   for name in draw(st.lists(identifiers, max_size=2, unique=True)))
+    outputs = tuple(WorkflowOutput(name, _declaration(draw, owner, held), None, None)
+                    for name in draw(st.lists(identifiers, max_size=2, unique=True)))
+    held += [('workflow_input', owner)] * len(inputs) + [('workflow_output', owner)] * len(outputs)
+    needs = (Inherited('EnvVarRequirement', {}, False, unread=_foreign(draw, owner, held)),)
+    unread = _foreign(draw, owner, held)
+    steps = tuple(draw(_step(owner, f's{index}', policy, held)) for index in range(draw(st.integers(1, 3))))
+    return ResolvedWorkflow(owner or 'root', inputs, outputs, steps, (), (), needs, unread, policy, True, None)
+
+
+@st.composite
+def _step(draw: st.DrawFn, owner: str | None, local: str, policy: RunPolicy,
+          held: list[tuple[str, str | None]]) -> ResolvedStep:
+    """A step `local` of the workflow `owner`: a tool step, or at the root a call one deep."""
+    name = local if owner is None else f'{owner}~{local}'
+    ports = draw(st.lists(identifiers, max_size=2, unique=True))
+    edges = tuple(StepInput(port, None, Entry((InputRef('x'),), (), unread=_foreign(draw, name, held)), Atom.STRING,
+                            None) for port in ports)
+    held += [('edge', name)] * len(edges)
+    method = draw(st.none() | st.sampled_from(ScatterMethod))
+    scatter = draw(st.none() | st.just(Scatter(tuple(ports), method)))
+    condition = draw(st.none() | st.just(Condition(None, None, 'unread')))
+    if scatter is not None:
+        held.append(('scatter', name))
+    if condition is not None:
+        held.append(('when', name))
+    needs = (Inherited('EnvVarRequirement', {}, True, unread=_foreign(draw, name, held)),)
+    unread = _foreign(draw, name, held)
+    run: ToolNode | ResolvedWorkflow
+    if owner is None and draw(st.booleans()):
+        held.append(('call', name))
+        run = draw(_workflow(name, policy, held))
+    else:
+        run, constructs = _tool(draw(st.sampled_from([*_TOOL_ADDS, 'process'])))
+        held += [(construct, name) for construct in ('tool_step', *constructs)]
+        if policy.partial_failure:
+            held.append(('tolerate', name))
+    return ResolvedStep(local, name, run, edges, (), scatter, condition, (), (), None, needs, unread)
+
+
+@st.composite
+def views(draw: st.DrawFn) -> tuple[ResolvedWorkflow, list[tuple[str, str | None]]]:
+    """A resolved view of tool steps and calls one deep, foreign items at every node, and each construct it holds with
+    its step (None for the root's own), as many times as it holds it."""
+    held: list[tuple[str, str | None]] = []
+    policy = RunPolicy(partial_failure=draw(st.booleans()))
+    return draw(_workflow(None, policy, held)), held
