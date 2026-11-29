@@ -39,7 +39,7 @@ def test_one_run_config_serves_every_place_and_says_only_what_its_setters_set() 
     assert [(field.name, field.default) for field in fields(SlurmSettings)] == [
         (name, None) for name in ('partition', 'time', 'memory', 'steps_partition', 'steps_time', 'gpu_partition')]
     with pytest.raises(TypeError):
-        SlurmSettings('normal')  # type: ignore[call-arg]  # pylint: disable=too-many-function-args  # by keyword alone
+        SlurmSettings('normal')  # type: ignore[call-arg]  # by keyword alone
     with pytest.raises(FrozenInstanceError):
         SlurmSettings().time = '1:00:00'  # type: ignore[misc]  # frozen, as the test shows
 
@@ -91,7 +91,6 @@ def test_every_door_refuses_the_pairs_of_folder_and_relative_to_the_rules_refuse
     own after them."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(preflight, 'ready', lambda *_args, **_kwargs: None)  # this machine is not the question
-    # pylint: disable-next=protected-access  # the transport is the one thing a site's tests replace
     monkeypatch.setattr(sites._ssh, '_transport', lambda url: ['sophios-no-such-ssh'])
     remote, refusal = DOORS[door]
     config = RunConfig(case['folder'])

@@ -63,7 +63,6 @@ def _undefined(diagnostics: Diagnostics) -> list[Diagnostic]:
 
 
 @pytest.mark.fast
-# pylint: disable-next=too-many-locals
 def test_the_file_door_reads_each_file_as_written() -> None:
     """The root and each child it calls are parsed from their own bytes, comments and blank lines included, so a
     diagnostic points at the line the construct occupies on disk; the same document through a YAML round trip, what the
@@ -240,6 +239,6 @@ def test_a_packed_document_as_a_step_runs_its_main(tmp_path: Path, door: str) ->
 @pytest.mark.fast
 def test_a_packed_tool_step_validates_in_cwltool(tmp_path: Path) -> None:
     """cwltool accepts the workflow and the `main` written for its step."""
-    from .cwl_validation import validate_cwl  # pylint: disable=import-outside-toplevel  # no cwltool on Windows
+    from .cwl_validation import validate_cwl  # no cwltool on Windows
     out = _write_packed_tool_step(tmp_path, 'beside', DATA / 'packed_tools' / 'single-tool.cwl')
     assert validate_cwl(str(out / 'w.cwl'), str(out / 'w_inputs.yml')) == 0

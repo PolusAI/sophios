@@ -2,7 +2,6 @@
 S1-S14 in test_runtime.py's scatter property, W8-W11 and A11 in the example workflows of
 tests/core/data/examples and nextflow/stops; A10 has no runtime test (rejected)."""
 
-# pylint: disable=missing-function-docstring
 
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
 from sophios.api.python.workflow import Step, Workflow

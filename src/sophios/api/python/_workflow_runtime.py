@@ -1,6 +1,5 @@
 """Internal runtime helpers for the Python workflow API: loading, compiling and running, kept out of `workflow`."""
 
-# pylint: disable=protected-access
 # This module is the private adapter layer between workflow objects and the
 # compiler/runtime boundary, so reaching internal state is intentional.
 
@@ -45,7 +44,7 @@ from sophios.cwl.inputs import runner_job_inputs
 from sophios.ir.inputs import output_target_inputs
 from sophios.runtime.local import RunHandle
 # Re-exported by `workflow`, which reaches the run settings only through this adapter.
-from sophios.runners import (  # pylint: disable=unused-import  # workflow.py re-exports them
+from sophios.runners import (  # workflow.py re-exports them
     Cwltool, Nextflow, RunConfig, Runner, RunSettings, SlurmSettings, Toil, read_config)
 from sophios.runtime.status import RunResult
 from sophios.settings import Inference
@@ -313,7 +312,7 @@ def _merged_known_tools(workflow: "Workflow", tool_registry: Tools | None = None
 
 def _nested_documents(workflow: "Workflow") -> dict[tuple[str, str], ParseResult]:
     """Every nested workflow's document, keyed as Resolve looks it up."""
-    from .workflow import Workflow  # pylint: disable=import-outside-toplevel
+    from .workflow import Workflow
 
     documents: dict[tuple[str, str], ParseResult] = {}
     for step in workflow.steps:
@@ -342,7 +341,7 @@ def workflow_source_input(workflow: "Workflow", tool_registry: Tools | None = No
     return WorkflowSourceInput(bundle, bound_inputs, declared_outputs)
 
 
-def compile_workflow_result(  # pylint: disable=too-many-arguments
+def compile_workflow_result(
     workflow: "Workflow",
     *,
     tool_registry: Tools | None = None,
@@ -362,7 +361,6 @@ _LIGHT_BACKGROUND: Final = "white"
 _DARK_BACKGROUND: Final = "#1e1e1e"
 
 
-# pylint: disable-next=too-many-arguments
 def draw_workflow(
     workflow: "Workflow",
     *,
@@ -426,7 +424,7 @@ _COMPILED: Final[Mapping[str, Callable[["Workflow", CompilationResult],
     "cwl": compiled_workflow_from_result, "nextflow": _compiled_nextflow}
 
 
-def compiled(  # pylint: disable=too-many-arguments
+def compiled(
     workflow: "Workflow",
     *,
     target: str,
@@ -464,7 +462,7 @@ def check_workflow(workflow: "Workflow", options: "RunOptions") -> tuple[Diagnos
     return (*result.diagnostics, *analysis_notes, *lowered.notes)
 
 
-def run_settings(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def run_settings(
     target: str, runner: Runner | None, run_args_dict: Mapping[str, Any] | None, config: RunConfig | None,
     inputs_file: str, generate_run_script: bool,
 ) -> tuple[RunSettings, str]:
@@ -500,7 +498,7 @@ def run_settings(  # pylint: disable=too-many-arguments,too-many-positional-argu
 
 
 @dataclass(frozen=True, slots=True)
-class RunOptions:  # pylint: disable=too-many-instance-attributes
+class RunOptions:
     """What `Workflow.run()`, `start()` and `run_async()` are given, besides the workflow: see `Workflow.run`."""
 
     run: RunSettings
@@ -570,7 +568,6 @@ def _lowered_for_run(row: targets.Target[Any], workflow: "Workflow", result: Com
     return row.lower(targets.for_run(row, view, Path.cwd() / relative_to)), row.run_values(view)
 
 
-# pylint: disable-next=too-many-arguments
 def _prepared(workflow: "Workflow", options: RunOptions, *,
               lowered: targets.Lowered[Any], bound: Yaml, analyses: tuple[realtime.Analysis, ...],
               check: bool) -> backends.RunRequest:

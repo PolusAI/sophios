@@ -245,7 +245,7 @@ class OutputParameter(_ParameterBase):
         declared = self.cwl_type()
         if declared is None:
             return None
-        rank = self.parent_obj._output_rank()  # pylint: disable=protected-access
+        rank = self.parent_obj._output_rank()
         return spell(layered(read_type(declared), rank))
 
     def to_workflow_output(self) -> dict[str, Any]:
@@ -308,7 +308,7 @@ class WorkflowInputReference:
 
     def as_type(self, parameter_type: Any) -> "WorkflowInputReference":
         """Declare this workflow input's type and return the reference."""
-        self.workflow._ensure_input(self.name, parameter_type, implicit=False)  # pylint: disable=protected-access
+        self.workflow._ensure_input(self.name, parameter_type, implicit=False)
         return self
 
 

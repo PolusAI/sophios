@@ -1,7 +1,7 @@
 """One attack per diagnostic code neither a document under tests/core/data/parse nor a fixture family states, as a code
 nothing provokes is dead on arrival: each callable of COMPILED raises a SophiosError carrying its code, or
 test_lang_parser's census fails."""
-# pylint: disable=import-outside-toplevel  # the compiler and API load lazily, so enumerating codes stays cheap
+# the compiler and API load lazily, so enumerating codes stays cheap
 import os
 import sys
 import tempfile
@@ -40,7 +40,6 @@ def _provoke_workflow_run_failed() -> None:
 
 def _provoke_nextflow_output_renamed() -> None:
     """A workflow for a compute service on Nextflow with an output named `Made`, which Nextflow publishes as `_Made`."""
-    # pylint: disable=import-outside-toplevel
     from sophios.targets import service_pipeline
     from sophios.api.python.tool_builder import CommandLineTool, Inputs, Output, Outputs, cwl
     from sophios.api.python.workflow import Step, Workflow
@@ -86,7 +85,6 @@ def _provoke_site(call: str = 'check', engine: str = 'docker', site: str = 'Mach
 
     if sys.platform == 'win32':
         pytest.skip('Sophios on Windows itself makes no site (wic062), so no other site code fires there')
-    # pylint: disable-next=protected-access  # the transport is the one thing a site's tests replace
     local = mock.patch.object(sites._ssh, '_transport', return_value=['bash', '-c'])
     with tempfile.TemporaryDirectory() as runs, mock.patch.dict(os.environ, {'HOME': runs}), local:
         machine = getattr(sites, site)('ssh://provoke', runs=runs, bin=runs, container_engine=engine)
@@ -100,7 +98,6 @@ def _provoke_site_unreachable() -> None:
     """No ssh to run: the transport, a command no computer has; on Windows itself, the site is refused when made."""
     from sophios import sites
 
-    # pylint: disable-next=protected-access  # the transport is the one thing a site's tests replace
     with mock.patch.object(sites._ssh, '_transport', return_value=['sophios-no-such-ssh']):
         sites.Machine('ssh://provoke', runs='/r').attach('provoke-20261109T000000-00000000')
 
@@ -155,7 +152,6 @@ COMPILED: Final[dict[SophiosErrorCode, Callable[[], object]]] = {
 def _provoke_partial_failure() -> None:
     """Partial failure, which the Nextflow target refuses as a policy of the CWL target; the refusals raised as
     Sophios raises any error."""
-    # pylint: disable=import-outside-toplevel
     from sophios.api.python.nextflow import NotLowered
     from sophios.api.python.workflow import RunPolicy, Workflow
     from sophios.lang.diagnostics import SophiosError
@@ -172,7 +168,6 @@ def _provoke_partial_failure() -> None:
 def _provoke_nextflow_refusal(code: SophiosErrorCode) -> None:
     """The first root of tests/core/data/nextflow/refused whose refusals name `code`, lowered to Nextflow, or for the
     one code no file can provoke, a NaN written in Python; the refusals raised as Sophios raises any error."""
-    # pylint: disable=import-outside-toplevel
     from .cases import case_dirs
     from .nextflow.testkit import refusal_of
 
@@ -186,7 +181,6 @@ def _provoke_nextflow_refusal(code: SophiosErrorCode) -> None:
 
 def _provoke_not_a_number() -> None:
     """A float given NaN in Python, which no file can write and the parameters' JSON cannot hold."""
-    # pylint: disable=import-outside-toplevel
     from sophios.api.python.nextflow import NotLowered
     from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Outputs, cwl
     from sophios.api.python.workflow import Step, Workflow

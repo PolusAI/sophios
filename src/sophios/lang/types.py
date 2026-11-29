@@ -91,7 +91,7 @@ class Unread:
 
 
 @dataclass(frozen=True, slots=True)
-class PortDeclaration:  # pylint: disable=too-many-instance-attributes
+class PortDeclaration:
     """The complete declaration of one process or workflow port. The fields
     beside `type` preserve emission facts without inviting Link or Infer to
     interpret arbitrary CWL; `has_default` distinguishes an authored

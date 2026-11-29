@@ -90,7 +90,7 @@ class _Writer:
                 # 'id' re-assigned after the spread so a stray passthrough
                 # 'id' can never win — dict displays keep first position but
                 # take the last value.
-                else [{'id': step.id, **self.step(step), 'id': step.id}  # pylint: disable=duplicate-key
+                else [{'id': step.id, **self.step(step), 'id': step.id}
                       for step in document.steps]
             )
 

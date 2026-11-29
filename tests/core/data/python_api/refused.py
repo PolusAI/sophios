@@ -1,5 +1,4 @@
 """Python the API can prove wrong, one mistake to a function; refused.yaml beside it states what each raises."""
-# pylint: disable=missing-function-docstring  # each function's name is the mistake it makes
 import asyncio
 import shutil
 from decimal import Decimal

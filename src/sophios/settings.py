@@ -64,7 +64,7 @@ class InvalidInferenceError(ApiError):
 
 
 @dataclass(frozen=True, slots=True)
-class Inference:  # pylint: disable=too-many-instance-attributes
+class Inference:
     """Every choice that alters how an unbound input is connected to an earlier output."""
 
     enabled: bool = True

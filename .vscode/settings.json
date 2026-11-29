@@ -1,7 +1,6 @@
 {
     "mypy.runUsingActiveInterpreter": true,
     "mypy.enabled": true,
-    "pylint.args": ["--max-line-length=120"],
     "[python]": {
         "editor.defaultFormatter": "ms-python.autopep8",
         "editor.formatOnSave": false

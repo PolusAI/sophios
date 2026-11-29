@@ -17,7 +17,7 @@ which Nextflow gives; `sacct` lists only your own jobs, a header but with `-n`, 
 given; `sinfo` a header but with `-h`, and a hidden partition only with `-a`; `scancel` signals every job its filters
 name, and fails on another user's. `sbatch` reads a long option's value written after it, `--mem 300M`, as Nextflow
 writes a task's header. `enqueue` puts a job of anyone's in the queue, with no watcher."""
-# pylint: disable=consider-using-with  # a job's streams and process outlive the call that opens them
+# a job's streams and process outlive the call that opens them
 import json
 import math
 import os
@@ -58,7 +58,7 @@ _VARIABLES = {'account': 'SBATCH_ACCOUNT', 'partition': 'SBATCH_PARTITION', 'tim
 def _me() -> str:
     """Who runs the commands, as `id -un` says it: read as a command runs, since `pwd` is POSIX's and this file
     is imported on Windows too, where the tests collect it and run none of its commands."""
-    import pwd  # pylint: disable=import-outside-toplevel  # POSIX's; see the docstring
+    import pwd  # POSIX's; see the docstring
     return pwd.getpwuid(os.getuid()).pw_name
 
 
@@ -227,7 +227,7 @@ def _since(written: str | None) -> float:
     return time.time() if written == 'now' else time.mktime(time.strptime(written, '%Y-%m-%dT%H:%M:%S'))
 
 
-def main(command: str, argv: list[str]) -> None:  # pylint: disable=too-many-return-statements  # one answer per command
+def main(command: str, argv: list[str]) -> None:
     """Answer as Slurm's `command` does."""
     state = Path(os.environ['SOPHIOS_FAKE_SLURM'])
     if command == 'slurmd':

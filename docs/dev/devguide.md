@@ -85,16 +85,14 @@ The CI runs, over `src/`, `examples/`, `tests/` and `docs/cookbook/`:
 
 ```bash
 mypy
-pylint src/ examples/**/*.py tests/
 autopep8 --exit-code --recursive --diff --max-line-length 120 examples/ src/ tests/
 lint-imports
 shellcheck -e SC1017 install/*.sh
 ```
 
-`lint-imports` checks the three import contracts in `pyproject.toml`: the
-core never imports `sophios.contrib`; `sophios.api` sits above
-`sophios.compiler`, above `sophios.ir`, above `sophios.lang`; and the two
-public API modules reach the compiler only through their runtime adapter.
+`lint-imports` checks the two import contracts in `pyproject.toml`: the
+core never imports `sophios.contrib`, and every module of `sophios` sits in
+one layer of a single stack and imports only from the layers below it.
 [Coding standards](codingstandards.md) has the settings.
 
 ## Documentation

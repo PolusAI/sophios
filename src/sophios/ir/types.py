@@ -149,7 +149,7 @@ class Expression:
 
 
 @dataclass(frozen=True, slots=True)
-class Record:  # pylint: disable=too-many-instance-attributes
+class Record:
     """A step input that says more than where its value comes from: its resolved sources, in the authored order,
     what it means by them, and the fields no meaning holds, verbatim."""
 
@@ -239,7 +239,7 @@ class Scatter:
 
 
 @dataclass(frozen=True, slots=True)
-class StepNode:  # pylint: disable=too-many-instance-attributes
+class StepNode:
     """A step occurrence, with the ports it exposes and what its inputs bind
     to. Its scatter and its condition are the two things the compiler reads of
     what the author wrote beside it; `passthrough` holds the rest, opaque.
@@ -280,7 +280,7 @@ InputMapping: TypeAlias = tuple[tuple[PortName, tuple[PortId, ...]], ...]
 
 
 @dataclass(frozen=True, slots=True)
-class WorkflowGraph:  # pylint: disable=too-many-instance-attributes
+class WorkflowGraph:
     """A whole workflow: its steps, what their inputs bind to, and what it owes.
 
     The three mappings are fields, not arguments. Threaded through a call stack

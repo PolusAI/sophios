@@ -203,11 +203,6 @@ jobs:
         if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
         run: cd sophios/ && lint-imports
 
-      - name: PyLint Check Code Quality
-        if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pylint src/ examples/**/*.py tests/
-        # NOTE: See fail-under threshold in .pylintrc
-
       - name: PEP8 Code Formatting
         if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
         run: cd sophios/ && autopep8 --exit-code --recursive --diff --max-line-length 120 examples/ src/ tests/

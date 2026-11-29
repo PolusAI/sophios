@@ -1,7 +1,6 @@
 """`Workflow.from_wic`: a `.wic` file as Python objects. A document of every construct Python spells, and documents of
 what it cannot hold, say what each becomes (tests/core/data/from_wic); over generated documents and the corpus, a file
 the file door compiles is refused with `api006` alone or compiles to equal output, and `write_wic` round-trips."""
-# pylint: disable=redefined-outer-name  # `corpus_registry` is a pytest fixture
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -33,7 +32,7 @@ from .helpers import REPO_ROOT, shipped_tools
 from .hermetic import cwl_tree
 from .synthetic_tools import SYNTHETIC_NS, SYNTHETIC_TOOLS, clt
 from .test_examples import _is_includer_fragment, yml_paths_tuples_not_large
-# pylint: disable-next=unused-import  # `corpus_registry` is a pytest fixture
+# `corpus_registry` is a pytest fixture
 from .test_setup import CorpusRegistry, corpus_registry
 from .wic_reading import read_wic
 
@@ -144,7 +143,7 @@ def _outcome(compile_it: Callable[[], tuple[Json, Json, list[str]]]) -> Any:
 
 @pytest.mark.fast
 @pytest.mark.filterwarnings('ignore:.*graphviz dropped:UserWarning')  # every_construct states it
-@given(documents().filter(_held_today).map(_files))  # pylint: disable=no-member
+@given(documents().filter(_held_today).map(_files))
 @budget(25)
 def test_a_wic_file_and_the_objects_read_from_it_compile_alike(drawn: tuple[str, dict[str, str]]) -> None:
     """Over generated documents, whose reading writes nothing: `api006` alone, or the file's own refusal, or the same

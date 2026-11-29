@@ -83,7 +83,7 @@ class Line:
 
 
 @dataclass(frozen=True, slots=True)
-class Plan:  # pylint: disable=too-many-instance-attributes
+class Plan:
     """What the lines of a tool mean."""
 
     #: The words that are the program.
@@ -143,7 +143,7 @@ def _keys(value: Any, schemas: dict[str, Any], typed: bool = False, seen: frozen
 
 
 @dataclass(slots=True)
-class _Reading:  # pylint: disable=too-many-instance-attributes
+class _Reading:
     """One tool on its way to a plan: what it means so far, and what was refused."""
 
     tool: ToolDocument

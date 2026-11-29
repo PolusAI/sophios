@@ -166,7 +166,7 @@ def make_tool(uri: str, text: str | None = None) -> Process | None:
     """
     context, resolved = load_validated(uri, text)
     try:
-        from cwltool.workflow import default_make_tool  # pylint: disable=import-outside-toplevel
+        from cwltool.workflow import default_make_tool
     except ImportError:  # Windows lacks `pwd`, which cwltool.workflow needs: only the document is checked.
         return None
     context.construct_tool_object = default_make_tool
@@ -187,7 +187,7 @@ def validate(path: str, cwl: Cwl | None = None) -> None:
     location = Path(path).absolute()
     try:
         make_tool(location.as_uri(), None if cwl is None else dump_wic_yaml(cwl))
-    except Exception as error:  # pylint: disable=broad-exception-caught  # as cwltool's own command line does
+    except Exception as error:  # as cwltool's own command line does
         if isinstance(error, ValueError):  # cwltool names every file relative to the working directory
             try:
                 os.path.relpath(location)

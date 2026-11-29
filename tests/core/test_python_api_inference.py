@@ -94,7 +94,7 @@ def test_input_energy_path_reads_the_output_its_renamings_pair_it_with(
     assert feed["input_energy_path"] == f"mdrun/{edge}"
 
 
-class _Completed:  # pylint: disable=too-few-public-methods
+class _Completed:
     """A started run that has completed: for a test of what `run()` writes, not of the run."""
 
     def collect(self) -> RunResult:
@@ -128,7 +128,6 @@ _RENAMINGS = (("data", "file"), ("data", "other"), ("summary", "file"))
 @example("data", True, False, [], False)  # with the conventions off the first output, `other`, feeds the input
 @example("input_data", True, False, [("data", "file")], True)  # renamed once `input_` is stripped
 @budget(8)
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def test_each_door_connects_the_input_the_docs_say(consumer: str, enabled: bool, strict: bool,
                                                    renamings: list[tuple[str, str]], naming: bool) -> None:
     """`compile()`, its Nextflow target, `run()` and the command line with the matching flags connect what

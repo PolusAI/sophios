@@ -64,7 +64,6 @@ def _entry(tool: dict[str, Any]) -> Any:
 
 
 @pytest.mark.fast
-# pylint: disable-next=too-many-locals,too-many-statements
 def test_a_tool_that_refers_to_files_beside_it_is_written_packed_by_every_door(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every step running `relcat` is described packed: its include its text, its default an absolute URI; the

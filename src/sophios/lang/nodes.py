@@ -70,7 +70,6 @@ class Surface:
 
 def surface(shape: Shape, key: str | None = None, **kwargs: Any) -> Any:
     """Declare a field's surface form. Thin wrapper over `dataclasses.field`."""
-    # pylint: disable=invalid-field-call
     return field(metadata={'surface': Surface(shape, key)}, **kwargs)
 
 
@@ -97,7 +96,7 @@ def _split(passthrough: 'tuple[tuple[str, Value], ...]', owner: str
            ) -> tuple[tuple[Inherited, ...], tuple[UnreadField, ...]]:
     """What a step or a workflow (`owner`) asks of its tools, and the refusal of each of its keys nothing reads (read
     at the front door)."""
-    # pylint: disable-next=import-outside-toplevel,cyclic-import  # the reader imports these nodes
+    # the reader imports these nodes
     from .cwl_tool import split
     return split(passthrough, owner)
 
@@ -270,7 +269,7 @@ class OutputBinding:
 
 
 @dataclass(frozen=True, slots=True)
-class Step:  # pylint: disable=too-many-instance-attributes
+class Step:
     """A single workflow step.
 
     `interpreted` holds the CWL keys Sophios acts upon (`scatter`,
@@ -384,7 +383,7 @@ class WicSidecar:
 
 
 @dataclass(frozen=True, slots=True)
-class Document:  # pylint: disable=too-many-instance-attributes
+class Document:
     """A parsed Sophios document.
 
     `passthrough` carries every top-level key Sophios does not interpret —
@@ -461,7 +460,7 @@ class Word:
 
 
 @dataclass(frozen=True, slots=True)
-class ToolDocument:  # pylint: disable=too-many-instance-attributes
+class ToolDocument:
     """A parsed tool: a document, or a step's inline `run:` body, that says what runs with `command:` or `script:`,
     as one that says `steps:` is a workflow.
 

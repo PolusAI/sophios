@@ -51,7 +51,6 @@ class _CwlRunner(_Runner):
     remove_entrypoints: bool
     target: ClassVar[str] = 'cwl'
 
-    # pylint: disable-next=too-many-arguments
     def __init__(self, *flags: str, container_engine: str = 'docker', pull_dir: str = '', ignore_install: bool = False,
                  ignore_processes: bool = False, provenance: bool = True, remove_entrypoints: bool = False) -> None:
         for name, value in (('flags', flags), ('container_engine', container_engine), ('pull_dir', pull_dir),
@@ -82,7 +81,6 @@ class Cwltool(_CwlRunner):
     program: ClassVar[str] = 'cwltool_filterlog'
     install: ClassVar[str] = 'install Sophios in this environment (pip install sophios), which provides it'
 
-    # pylint: disable-next=too-many-arguments
     def __init__(self, *flags: str, container_engine: str = 'docker', pull_dir: str = '', ignore_install: bool = False,
                  ignore_processes: bool = False, provenance: bool = True, remove_entrypoints: bool = False,
                  cachedir: str = '', quiet: bool = True) -> None:
@@ -294,7 +292,6 @@ def read_config(config: RunConfig | None, *, local: bool) -> ReadConfig:
     if not isinstance(config, RunConfig):
         return ReadConfig(None, None, SlurmSettings(), None, (
             f"config={config!r} is not a RunConfig: make one, as RunConfig('results')",))
-    # pylint: disable=protected-access  # the class's one reader, beside it
     out, relative_to = config._out_dir, config._relative_to
     read = partial(ReadConfig, out, relative_to, config._slurm, config._log_level)
     if not local and not all(isinstance(path, str) for path in (out, relative_to) if path is not None):

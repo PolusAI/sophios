@@ -137,7 +137,6 @@ def _step(draw: st.DrawFn, stem: str, defined_edges: list[tuple[str, Any]],
           referenced_inputs: set[str]) -> Step:
     """One tool step: a real stem, its real input names, a subset bound; an unbound required input is the only way an
     inferred edge exists. `defined_edges` and `referenced_inputs` are the document's, so they are mutated."""
-    # pylint: disable=too-many-branches,too-many-locals,too-many-statements  # one branch per construct
     names = sorted(inputs_of(stem))
 
     # Drawn first: a scattered input consumes an array, so a reference must carry one; a literal may be a scalar.
@@ -233,7 +232,7 @@ def _step(draw: st.DrawFn, stem: str, defined_edges: list[tuple[str, Any]],
 
 
 @st.composite
-def documents(draw: st.DrawFn) -> Document:  # pylint: disable=too-many-locals
+def documents(draw: st.DrawFn) -> Document:
     """A well-formed document over every construct the .wic reference tabulates, well typed where it binds a literal,
     in both forms. Mapping-form stems are drawn unique up front: a step drawn then discarded would leave its `!&` names
     dangling."""
@@ -315,7 +314,7 @@ def to_yml(document: Document) -> Yaml:
 
 def workflows() -> SearchStrategy[Yaml]:
     """The strategy the compile-driving properties quantify over: `documents()` through `to_yml`."""
-    return documents().map(to_yml)  # pylint: disable=no-member
+    return documents().map(to_yml)
 
 
 #: `join` is absent: its `left` and `right` would be inferred from one output, which inference refuses (wic055).

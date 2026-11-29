@@ -149,12 +149,10 @@ def _noted(row: Any) -> str:
     return row.note if row.code is None else f'{row.note} (`{row.code}`)'
 
 
-# pylint: disable-next=too-many-locals
 def nf_support_markdown() -> str:
     """The support table as Markdown: a summary line, then one table per class."""
-    from collections import Counter  # pylint: disable=import-outside-toplevel
-    from sophios.lang import SUPPORT_MATRIX, Support  # pylint: disable=import-outside-toplevel
-    # pylint: disable-next=import-outside-toplevel
+    from collections import Counter
+    from sophios.lang import SUPPORT_MATRIX, Support
     from sophios.lang.cwl_fields import FIELDS, REQUIREMENT_CLASSES, State
 
     native = Counter(FIELDS[cwl_class][name].state for cwl_class, rows in SUPPORT_MATRIX.items()
@@ -194,7 +192,7 @@ def nf_support_markdown() -> str:
 
 def error_code_markdown() -> str:
     """The catalog of error codes as Markdown: one row per code, in the order the codes are declared."""
-    from sophios.lang.error_codes import EXPLANATIONS  # pylint: disable=import-outside-toplevel
+    from sophios.lang.error_codes import EXPLANATIONS
 
     return '\n'.join(_table('Code | Kind | Meaning | Fix', [
         (f'`{code}`', explanation.kind, explanation.meaning, explanation.fix)
@@ -203,7 +201,7 @@ def error_code_markdown() -> str:
 
 def cli_flag_markdown() -> str:
     """One table per argument group of the `sophios` command's parser, in the parser's order."""
-    from sophios.cli import neutral, parser, target_options  # pylint: disable=import-outside-toplevel
+    from sophios.cli import neutral, parser, target_options
 
     def default(action: Any) -> str:
         value = action.default
@@ -219,11 +217,11 @@ def cli_flag_markdown() -> str:
 
     lines: list[str] = []
     for group in (neutral, *target_options.values()):
-        if group._group_actions:  # pylint: disable=protected-access
+        if group._group_actions:
             lines += ['', f'### {group.title}', '', *_table('Flag | Default | Effect', [
-                (f'`{parser._get_formatter()._format_action_invocation(action)}`',  # pylint: disable=protected-access
+                (f'`{parser._get_formatter()._format_action_invocation(action)}`',
                  default(action), ' '.join((action.help or '').split()))
-                for action in group._group_actions])]  # pylint: disable=protected-access
+                for action in group._group_actions])]
     return '\n'.join(lines) + '\n'
 
 

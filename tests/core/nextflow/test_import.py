@@ -2,7 +2,6 @@
 example workflow imports to a workflow that compiles back to the same model, layout-only rewrites included; an edit
 outside the subset stops the import at the line it names."""
 
-# pylint: disable=missing-function-docstring
 
 from collections.abc import Callable
 import contextlib
@@ -485,7 +484,7 @@ def _unread(tmp_path: Path, name: str) -> Path:
     step = _echo("greet", message=Input(cwl.string, position=1)).to_step()
     workflow = Workflow([step], "unread")
     step.inputs.message = "hi"
-    workflow.inputs.placeholder.as_type("string")  # pylint: disable=no-member
+    workflow.inputs.placeholder.as_type("string")
     workflow.inputs.placeholder = "kept"
     workflow.outputs.out = step.outputs.out
     workflow.compile(target="nextflow").write(tmp_path)

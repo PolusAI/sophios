@@ -1,7 +1,6 @@
 """Semantic lowering: supported CWL source becomes typed executable IR, as CWL reads it (design §6). What a lowered
 workflow does is the example workflows'; here, laws of how a binding's text is read."""
 
-# pylint: disable=missing-function-docstring
 
 from typing import Any
 

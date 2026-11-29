@@ -253,7 +253,7 @@ NF_DIRECTORY_CARRIER: Final = "Directory"
 NF_STEP_INPUT_CARRIER: Final = "WorkflowStepInput"
 
 
-class Idioms:  # pylint: disable=too-few-public-methods
+class Idioms:
     """The idiom table: each form with holes the renderer writes, which the reader reads back."""
 
     PROCESS: Final = Idiom("process {name} {{")

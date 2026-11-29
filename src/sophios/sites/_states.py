@@ -84,7 +84,6 @@ class Decision:
     cancel: tuple[str, ...] = ()
 
 
-# pylint: disable-next=too-many-return-statements  # the design's table: the first row that applies
 def decide(folder: Folder, scratch: str | None, queue: Callable[[], Sequence[Job]] | None = None) -> Decision:
     """A run's state and why: the first row that applies.
 

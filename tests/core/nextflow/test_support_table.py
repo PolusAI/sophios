@@ -1,6 +1,5 @@
 """The backend's support table is complete, and capability analysis reads it (design §3)."""
 
-# pylint: disable=missing-function-docstring
 
 from collections.abc import Callable
 import copy

@@ -1,6 +1,5 @@
 """Public Python and CLI contracts for the Nextflow target."""
 
-# pylint: disable=missing-function-docstring,protected-access
 
 import json
 from pathlib import Path

@@ -1,6 +1,5 @@
 """A site, `Machine`, which checks, submits and attaches a run, and the base class every site shares, which `Slurm`
 (`_slurm`) fills in too."""
-# pylint: disable=protected-access  # a site starts its run in the run's folder
 import json
 import posixpath
 import re
@@ -133,7 +132,6 @@ class _Site:
             raise ValueError(f'container_engine={self.container_engine!r} is not the name of a command, such as '
                              "'docker'")
 
-    # pylint: disable-next=too-many-arguments  # check's arguments are Workflow.run's
     def check(self, workflow: CompilableWorkflow, config: RunConfig | None = None, *, target: TargetName = 'cwl',
               runner: Runner | None = None, tool_registry: Tools | None = None,
               inference: Inference = Inference()) -> list[Diagnostic]:
@@ -174,7 +172,6 @@ class _Site:
         """
         return self._prepare(workflow, config, target, runner, tool_registry, inference)[0]
 
-    # pylint: disable-next=too-many-arguments  # submit's arguments are check's
     def submit(self, workflow: CompilableWorkflow, config: RunConfig | None = None, *, target: TargetName = 'cwl',
                runner: Runner | None = None, tool_registry: Tools | None = None,
                inference: Inference = Inference()) -> 'Run':
@@ -236,7 +233,6 @@ class _Site:
                                      f"{found['site']}({self.url!r}, runs={self.runs!r})")
         return Run(self, found)
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals  # check's, and all it reads
     def _prepare(self, workflow: CompilableWorkflow, config: RunConfig | None, target: str, runner: Runner | None,
                  tool_registry: Tools | None, inference: Inference) -> tuple[list[Diagnostic], Json, dict[str, str]]:
         """`check`'s diagnostics, and what `submit` writes: the run's record and its files, by their path in it, when
@@ -413,7 +409,6 @@ class _Site:
                        "container_engine='docker' or 'singularity', or target='cwl'")
                 for process in lowered.model.processes if process.container is not None]
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals  # one call, every question
     def _ask(self, runner: Runner, needs: preflight.Needs, asks: list[_Ask], outdir: str | None,
              refused: list[Diagnostic], place: Callable[[Sequence[str]], tuple[list[Diagnostic], _Placed]]
              ) -> tuple[list[Diagnostic], _Placed]:
@@ -636,7 +631,6 @@ class _Site:
         del run_id
         return []
 
-    # pylint: disable-next=useless-return  # a machine is asked nothing
     def _queue(self, run_id: str, said: _Said, now: int) -> Callable[[], Sequence[Job]] | None:
         """What `_asked` said, read from `said`: the run's jobs, as `decide` asks for them; None on a machine."""
         del run_id, said, now

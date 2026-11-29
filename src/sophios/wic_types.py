@@ -80,7 +80,7 @@ class Tool:
         Raises:
             SophiosError: as `cwl` does.
         """
-        self._read  # pylint: disable=pointless-statement
+        self._read
 
     @cached_property
     def node(self) -> ToolNode:

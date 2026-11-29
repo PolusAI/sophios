@@ -57,7 +57,7 @@ Ref: TypeAlias = InputRef | OutputRef
 
 
 @dataclass(frozen=True, slots=True)
-class WorkflowInput:  # pylint: disable=too-many-instance-attributes
+class WorkflowInput:
     """A workflow input, and this workflow's own job value for it: the graph's, and on the root, this run's."""
 
     name: str
@@ -233,7 +233,7 @@ class Condition:
 
 
 @dataclass(frozen=True, slots=True)
-class ResolvedStep:  # pylint: disable=too-many-instance-attributes
+class ResolvedStep:
     """One step occurrence: what it runs, what it binds, and the keys it carries."""
 
     #: Its id in its own workflow.
@@ -274,7 +274,7 @@ class ResolvedStep:  # pylint: disable=too-many-instance-attributes
 
 
 @dataclass(frozen=True, slots=True)
-class ResolvedWorkflow:  # pylint: disable=too-many-instance-attributes
+class ResolvedWorkflow:
     """A workflow: its inputs in the order the CWL target writes them, the outputs kept, and its steps."""
 
     name: str
@@ -436,7 +436,6 @@ def _step(step: StepNode, child: WorkflowGraph | None, ins: tuple[tuple[PortName
                         _inherited(within.outside) if isinstance(run, ToolNode) else ())
 
 
-# pylint: disable-next=too-many-locals
 def _step_input(name: PortName, value: EmittedValue, step: StepNode, called: Mapping[str, PortDeclaration],
                 level: _Level) -> StepInput:
     """One `in:` entry as the CWL target writes it, its sources references at this level; `called` holds the
@@ -589,7 +588,7 @@ class _Found(NamedTuple):
     unbound: tuple[tuple[str, str], ...] = ()
 
 
-class _Flattened:  # pylint: disable=too-few-public-methods
+class _Flattened:
     """The tool steps and root outputs of a view, resolved through call boundaries, once."""
 
     def __init__(self, root: ResolvedWorkflow) -> None:

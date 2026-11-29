@@ -11,7 +11,6 @@ tool = CommandLineTool("example", inputs, outputs)
 Everything else is optional and chainable.
 """
 
-# pylint: disable=too-many-lines
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -81,7 +80,6 @@ _CLASS_NAME: Final = re.compile(r"[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)?")
 
 
 @dataclass(slots=True)
-# pylint: disable=too-many-instance-attributes,too-many-public-methods
 class CommandLineTool:
     """A CWL v1.2 `CommandLineTool`, built from Python objects.
 
@@ -638,7 +636,7 @@ class CommandLineTool:
 
     # This helper deliberately bundles the common staging knobs into one call.
     # The slightly wider signature is easier to use than forcing nested objects.
-    def stage(  # pylint: disable=too-many-arguments
+    def stage(
         self,
         reference: Any,
         *,
@@ -718,7 +716,7 @@ class CommandLineTool:
         return self._require(ResourceRequirement(extra=dict(extra or {}), **kwargs), as_hint=as_hint)
 
     # GPU hints naturally need a few related knobs, so this stays slightly wide.
-    def gpu(  # pylint: disable=too-many-arguments
+    def gpu(
         self,
         *,
         cuda_version_min: str | None = None,
@@ -915,7 +913,7 @@ class CommandLineTool:
         Returns:
             Step: A workflow step backed by this tool's document.
         """
-        from .workflow import Step  # pylint: disable=import-outside-toplevel
+        from .workflow import Step
 
         name = step_name or self.name
         return Step.from_cwl_document(

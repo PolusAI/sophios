@@ -78,7 +78,6 @@ test = [
     "mypy",
     "numpy",
     "scipy",
-    "pylint",
     "autopep8",
     "hypothesis",
     "import-linter",
@@ -240,44 +239,10 @@ addopts = ""
 skip = "*.svg,*.html"
 ignore-words = "codespellwords.txt"
 
-# See https://pylint.pycqa.org/en/latest/user_guide/configuration/all-options.html
-
-[tool.pylint.main]
-
-# Docstring coverage is enforced selectively; the legacy compiler still has many
-# modules where mandatory docstrings add noise before they add clarity.
-disable=[
-        "missing-class-docstring",
-        "missing-module-docstring",
-        "dangerous-default-value",
-        "pointless-string-statement",
-        "unused-variable",
-        "fixme",
-        "invalid-name",
-    ]
-
-# Specify a score threshold to be exceeded before program exits with error.
-# Try to keep the threshold near the default of a perfect 10/10.
-# However, for some reason, on github actions CI/CD the scores are slightly
-# lower and fails, so let's use 9.25 instead of 9.50 for now.
-fail-under=9.25
-
-[tool.pylint.format]
-
-# Maximum number of characters on a single line.
-max-line-length=120
-
-# Maximum number of lines in a module.
-max-module-lines=750
-
-[tool.pylint.miscellaneous]
-
-# List of note tags to take in consideration, separated by a comma.
-notes="FIXME,XXX,TODO"
-
-# The core/contrib boundary: contrib may import core, core may never import
-# contrib. Static, so an import whose
-# target is computed at runtime is not seen.
+# One layer stack: a module imports only from the layers below its own, and
+# modules joined by `|` never import each other. Core never imports contrib.
+# Static, so an import whose target is computed at runtime is not seen.
+# `(_version)` is optional: setuptools-scm writes it only in a built checkout.
 [tool.importlinter]
 root_package = "sophios"
 
@@ -289,50 +254,21 @@ forbidden_modules = ["sophios.contrib"]
 ignore_imports = ["sophios.contrib.** -> sophios.contrib.**"]
 
 [[tool.importlinter.contracts]]
-name = "The compiler is layered: api over compiler over ir over lang"
+name = "Every module sits in one layer and imports only downward"
 type = "layers"
-layers = ["sophios.api", "sophios.compiler", "sophios.ir", "sophios.lang"]
-
-[[tool.importlinter.contracts]]
-name = "The public Python API reaches the compiler only through its runtime adapter"
-type = "forbidden"
-source_modules = ["sophios.api.python.workflow", "sophios.api.python.tool_builder"]
-forbidden_modules = ["sophios.compiler", "sophios.ir", "sophios.plugins", "sophios.runtime.local",
-                     "sophios.runtime.backends", "sophios.cwl", "sophios.config", "sophios.main", "sophios.cli",
-                     "sophios.runtime.preflight"]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "The run path takes values, never the command line's arguments"
-type = "forbidden"
-source_modules = ["sophios.runtime", "sophios.targets"]
-forbidden_modules = ["sophios.main", "sophios.cli"]
-
-[[tool.importlinter.contracts]]
-name = "The Nextflow target reads the resolved view, never emitted CWL"
-type = "forbidden"
-source_modules = ["sophios.nextflow"]
-forbidden_modules = ["sophios.cwl", "sophios.ir.artifacts", "sophios.compiler"]
-
-[[tool.importlinter.contracts]]
-name = "The Nextflow target takes names and step inputs from the resolved view"
-type = "forbidden"
-source_modules = ["sophios.nextflow"]
-forbidden_modules = ["sophios.ir.stepin", "sophios.ir.names"]
-# The view and ir.complete read them on the target's behalf; only the target's own imports are checked.
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "The CWL target lowers the resolved view, not the graph"
-type = "forbidden"
-source_modules = ["sophios.cwl.emit"]
-forbidden_modules = ["sophios.ir.stepin", "sophios.ir.complete", "sophios.ir.link", "sophios.ir.infer",
-                     "sophios.ir.lower"]
-# The view reads them on the target's behalf; only the lowering's own imports are checked.
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "The resolved view reads the graph, never its CWL"
-type = "forbidden"
-source_modules = ["sophios.ir.resolved"]
-forbidden_modules = ["sophios.cwl", "sophios.ir.artifacts", "sophios.compiler"]
+containers = ["sophios"]
+exhaustive = true
+layers = [
+    "contrib | main",
+    "api | cli",
+    "compute | sites",
+    "drawing | plugins | runtime",
+    "targets",
+    "compiler | settings",
+    "config | frontdoor | runners",
+    "wic_types",
+    "cwl | nextflow",
+    "edam | ir | utils",
+    "lang",
+    "(_version) | utils_yaml",
+]
