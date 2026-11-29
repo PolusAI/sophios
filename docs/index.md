@@ -116,8 +116,8 @@ only the files the run produces.
 
 ## Writing your own tools
 
-Sophios ships a handful of tools, and many scientific programs already have
-a CWL description. For a program that has none, you write one, and Sophios's
+Many scientific programs already have a CWL description. For a program
+that has none, you write one, and Sophios's
 Python API is built for that as much as for workflows. It has two halves:
 `sophios.api.python.workflow` builds workflows from `Step` and `Workflow`
 objects, and `sophios.api.python.tool_builder` builds the tools themselves.

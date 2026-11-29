@@ -209,8 +209,8 @@ A workflow that contains a nested `Workflow` is written as a bundle: each
 nested workflow is its own `.wic` file and the parent calls it by name.
 Workflow outputs name their authored step, and every step carries
 `run: <stem>.cwl`, the tool written beside the document, except a real-time
-declaration, which names the adapter by its registry stem
-(`run: cwl_subinterpreter`) so that it stays a declaration.
+declaration, which is written as `run: cwl_subinterpreter`, the name that
+makes a step a declaration, with no tool file.
 
 Two obligations follow, both enforced by tests:
 

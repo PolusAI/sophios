@@ -23,8 +23,8 @@ The route takes a workflow-builder payload as JSON: the `plugins` the
 builder knows (each with its inputs, outputs and UI entries), the nodes
 placed on the canvas with their settings, and the links between them. It
 converts the payload to a `.wic` document in memory, compiles that with the
-tools found through the configuration the server's user has
-(`~/wic/global_config.json`), and returns the compiled workflow as JSON:
+tools named by the nearest `sophios.toml` above the server's working
+directory, and returns the compiled workflow as JSON:
 
 ```json
 {
@@ -39,10 +39,9 @@ tools found through the configuration the server's user has
 
 The returned document is the compiled CWL with every `run:` embedded, as
 `--cwl_inline_runtag` writes it, and with `steps` as a mapping keyed by step
-id rather than CWL's list. A payload that declares a real-time analysis is
-compiled without it, and the server prints a line saying which analysis the
-returned workflow has no step for, since an analysis runs only under
-`--run_local`. A payload the compiler rejects is a plain `Internal Server Error`
+id rather than CWL's list. A payload that declares a
+[real-time analysis](realtime-analysis.md#where-it-runs) is compiled without
+it, and the server prints a line naming the declaration. A payload the compiler rejects is a plain `Internal Server Error`
 500; the diagnostics are only in the server's log. The sample payloads under `tests/contrib/rest_wfb_objects/` in
 the repository show the shape the route accepts.
 

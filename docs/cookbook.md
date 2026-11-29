@@ -18,8 +18,9 @@ python greeting.py
 ```
 
 Each `.py` defines `workflow()` and runs it under `__main__`; the `.wic`
-finds its tools on `search_paths_cwl`, and the `.py` under
-`~/wic/cwl_adapters/`, which `sophios --generate_config` filled. To compile without running, use
+finds its tools on the `[search_paths_cwl]` of the nearest `sophios.toml`,
+and the `.py` under `cwl_adapters/` of the checkout, two
+directories above it. To compile without running, use
 `--generate_cwl_workflow`, or in Python:
 
 ```python
@@ -99,8 +100,9 @@ in the repository holds it to what that page says. `tally_words.py` and
 
 A pair is a `.wic` and a `.py` of the same stem in `docs/cookbook/`. The
 `.py` defines `workflow()` returning a `Workflow` and names its tools
-`ADAPTERS / '<tool>.cwl'`, with `ADAPTERS = Path.home() / 'wic' / 'cwl_adapters'`;
-the `.wic` names them by stem. A `.wic` without a
+`ADAPTERS / '<tool>.cwl'`, with `ADAPTERS` the repository's
+`cwl_adapters`, found from the file's own path; the `.wic` names
+them by stem, through the repository's `sophios.toml`. A `.wic` without a
 `.py` is a subworkflow a pair calls. A test in the repository picks the
 pair up by its `.py` and checks the two compile alike; the CI also
 type-checks `docs/cookbook/` with mypy and compiles every `.wic` there as

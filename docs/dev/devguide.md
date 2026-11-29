@@ -47,22 +47,19 @@ import of a checkout that was never installed says `unknown` and asks for
 
 ## Configuration for development
 
-`sophios --generate_config` from a checkout writes `~/wic/global_config.json`
-and copies the checkout's `cwl_adapters/` and `docs/tutorials/` to
-`~/wic/cwl_adapters` and `~/wic/examples`. To compile against the checkout
-itself rather than a copy, point the search paths at it:
+The checkout's own `sophios.toml` is the development configuration: it
+names the example tools in `cwl_adapters/` and the workflows in
+`docs/tutorials/` and `docs/cookbook/`, relative to
+the checkout. A workflow anywhere below the checkout finds it, as the
+command line finds the nearest `sophios.toml` walking up from the workflow
+([Configuration](../configuration.md)). Nothing is written under your home
+directory, and no `.cwl` file is packaged: the wheel holds the code and its
+`.txt` and `.json` data only, and is built from `pyproject.toml` alone.
 
-```json
-{
-    "search_paths_cwl": {"global": ["/path/to/sophios/cwl_adapters"], "gpu": []},
-    "search_paths_wic": {"global": ["/path/to/sophios/docs/tutorials", "/path/to/sophios/docs/cookbook"]}
-}
-```
-
-The CI writes its configuration with `.github/update_sophios_config.py`,
-which lists the tool and workflow repositories each lane checks out. A test
-run reads the configuration the process finds; when there is none, the suite
-falls back to the in-repository directories without writing one.
+The test suite reads the same file. Its corpus (`tests/core/test_setup.py`)
+adds the tools and workflows of `image-workflows`, `mm-workflows` and
+`biobb_adapters` when they are checked out beside `sophios`, as the CI checks
+them out.
 
 ## Tests
 
@@ -81,18 +78,20 @@ configuration makes it long.
 
 ## Checks
 
-The CI runs, over `src/`, `examples/`, `tests/` and `docs/cookbook/`:
+The CI gates every change on four checks, over `src/`, `examples/`,
+`tests/` and `docs/cookbook/`:
 
 ```bash
 mypy
-autopep8 --exit-code --recursive --diff --max-line-length 120 examples/ src/ tests/
 lint-imports
-shellcheck -e SC1017 install/*.sh
+autopep8 --exit-code --recursive --diff --max-line-length 120 examples/ src/ tests/
+pytest
 ```
 
-`lint-imports` checks the two import contracts in `pyproject.toml`: the
-core never imports `sophios.contrib`, and every module of `sophios` sits in
-one layer of a single stack and imports only from the layers below it.
+`lint-imports` checks the [layers](architecture.md#layers): every module of
+`sophios` sits in one layer of a single stack and imports only from the
+layers below it, and the core never imports `sophios.contrib`.
+`shellcheck -e SC1017` checks the shell scripts besides.
 [Coding standards](codingstandards.md) has the settings.
 
 ## Documentation
@@ -121,7 +120,7 @@ built from `EXPLANATIONS` in `src/sophios/lang/error_codes.py`.
 | `cwl/` | the CWL target: lowering (`emit.py`), post-compile rewrites (`post_compile.py`), job inputs (`inputs.py`), YAML I/O (`io.py`), and cwltool helpers (`tools.py`) |
 | `nextflow/` | the Nextflow DSL2 target: capability analysis, lowering, model, rendering, and inverse reading |
 | `runners/` | the runners and their settings: `Cwltool`, `Toil`, `Nextflow`, `RunSettings`, `RunConfig` |
-| `runtime/` | local execution: pre-flight checks, staging (`setup.py`), backends, images without entrypoints, process supervision (`local.py`), real-time analyses, and status types |
+| `runtime/` | local execution: pre-flight checks, staging (`setup.py`), backends, images without entrypoints, process supervision (`local.py`), the cwltool run's real-time analysis (`realtime.py`), and status types |
 | `compiler.py`, `targets.py` | `compile_source`, and the target registry with the compile helpers the entry points share |
 | `api/python/` | the public Python API: `workflow.py`, `tool_builder.py`, `nextflow.py`, and the private modules behind them |
 | `main.py`, `cli.py` | the command line: argument parsing and the adapter from arguments to settings |

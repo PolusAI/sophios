@@ -1,8 +1,9 @@
 # Coding standards
 
-What do the checks require of a change to Sophios? Four tools run in CI over
-`src/`, `examples/`, `tests/` and `docs/cookbook/`, configured in
-`pyproject.toml`, and a change is expected to pass them before it is pushed.
+What do the checks require of a change to Sophios? Four gates run in CI
+over `src/`, `examples/`, `tests/` and `docs/cookbook/`: mypy, lint-imports,
+autopep8 and pytest, configured in `pyproject.toml`. A change is expected to
+pass them before it is pushed.
 
 ## Types
 
@@ -35,13 +36,15 @@ line below it.
 
 ## Import boundaries
 
-`lint-imports` checks the contracts in `pyproject.toml`:
+`lint-imports` checks the two rules of `[tool.importlinter]` in
+`pyproject.toml`, which [Architecture](architecture.md#layers) lists layer by
+layer:
 
-- the core never imports `sophios.contrib`; contrib may import the core;
 - every module of `sophios` sits in one layer of a single stack, from the
-  entry points (`main`, `cli`, `api`) down to `lang`; a module imports only
+  entry points (`contrib`, `main`) down to `utils_yaml`; a module imports only
   from the layers below its own, and modules that share a layer never import
-  each other.
+  each other;
+- the core never imports `sophios.contrib`; contrib may import the core.
 
 A change that needs to cross one of these lines is a design change, not a
 lint exception.
@@ -65,9 +68,10 @@ explanation in `EXPLANATIONS`, or the suite fails.
 ## Before pushing
 
 ```bash
-pytest -m fast
 mypy
 lint-imports
+autopep8 --exit-code --recursive --diff --max-line-length 120 examples/ src/ tests/
+pytest -m fast
 sphinx-build -W --keep-going -b html docs docs/_build/html   # when docs/ changed
 ```
 
