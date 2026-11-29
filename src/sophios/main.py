@@ -5,7 +5,10 @@ import shutil
 import subprocess as sub
 import traceback
 import json
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
+from functools import partial
 from typing import Final, Iterator
 
 import graphviz
@@ -15,6 +18,7 @@ from sophios.lang import wic_schema
 from sophios.lang.diagnostics import Diagnostics, SophiosError, report
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.ir.artifacts import CompilationResult
+from sophios.ir.declared import RunDeclaration
 from sophios.ir.refusals import NotLowered
 from . import cli, compiler, config, drawing, plugins, targets
 from .cwl import post_compile as pc
@@ -55,15 +59,14 @@ def _load_source_bundle(args: argparse.Namespace,
     return yaml_path, yaml_stem, bundle
 
 
-def _compile_loaded_document(yaml_path: str, bundle: SourceBundle,
-                             yml_paths: dict[str, dict[str, Path]], tools_cwl: Tools,
-                             settings: compiler.CompileSettings
+def _compile_loaded_document(yaml_path: str, bundle: SourceBundle, settings: compiler.CompileSettings,
+                             analysed: Callable[[tuple[RunDeclaration, ...]], tuple[realtime.Analysis, ...]],
                              ) -> tuple[CompilationResult, tuple[realtime.Analysis, ...]]:
-    """Compile to a graph-derived result, and each real-time analysis it declares."""
+    """Compile to a graph-derived result, and the real-time analyses `analysed` compiles from its declarations."""
     print(' starting compilation of', bundle.name)
     try:
         result = compiler.compile_source(bundle, settings)
-        analyses = realtime.compile_analyses(result.realtime, yml_paths, tools_cwl, settings)
+        analyses = analysed(result.declarations)
     except SophiosError:
         # The library reports; only this adapter is allowed to exit. The
         # banner has to stay: this arm intercepts failures that used to
@@ -188,12 +191,12 @@ def _checked(name: Path | str) -> None:
 
 def _run(args: argparse.Namespace, run: RunSettings, workflow_name: str,
          documents: tuple[str, ...] | None = None,
-         realtime_plans: tuple[realtime.Plan, ...] = ()) -> None:
-    """Run the workflow, or write run.sh for it, with `args.basepath` as the base path, and its real-time analyses.
+         beside: AbstractContextManager[None] = nullcontext()) -> None:
+    """Run the workflow, or write run.sh for it, with `args.basepath` as the base path, and `beside` beside it.
 
     Exits with the runner's exit code when it is not 0, and with 130 on Ctrl-C.
     """
-    request = backends.RunRequest(workflow_name, Path(args.basepath), run, documents, realtime_plans=realtime_plans)
+    request = backends.RunRequest(workflow_name, Path(args.basepath), run, documents, beside=beside)
     try:
         retval = local.run(request)
     except KeyboardInterrupt:
@@ -328,7 +331,9 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
     settings = replace(settings, inference=replace(
         settings.inference, format_rules=tuple(project_config.get('inference_rules', {}).items()),
         renaming_conventions=tuple(config.renamings_of(project_config))))
-    compilation, analyses = _compile_loaded_document(yaml_path, bundle, yml_paths, tools_cwl, settings)
+    analysed = partial(realtime.for_run, run, yml_paths=yml_paths, tools=tools_cwl, settings=settings,
+                       check=args.check)
+    compilation, analyses = _compile_loaded_document(yaml_path, bundle, settings, analysed)
     report((*compilation.diagnostics, *(note for analysis in analyses for note in analysis.diagnostics)),
            args.diagnostics)
     target = targets.target(args.target)
@@ -360,15 +365,17 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
             report(_draw(drawing_graph, str(basepath / f'{yaml_stem}.cwl'), yaml_stem, basepath), args.diagnostics)
 
     if _is_local_run(args):
-        prepared = targets.backend(run.runner).prepare(lowered, analyses, basepath,
-                                                       setup.Settings(run, root_dir, bound, check=args.check))
+        settings_here = setup.Settings(run, root_dir, bound, check=args.check)
+        prepared = targets.backend(run.runner).prepare(lowered, basepath, settings_here)
+        beside = realtime.prepare(analyses, basepath, prepared.name, settings_here, {})
         draw_after_write()
         if args.check:
             _checked(prepared.name)
             return
-        _run(args, run, prepared.name, realtime_plans=prepared.plans)
+        _run(args, beside.run, prepared.name, beside=beside.context)
     elif target.write_option is None or getattr(args, target.write_option):
-        target.write(lowered, analyses, basepath, run=run, root_dir=root_dir)
+        target.write(lowered, basepath, run=run)
+        realtime.write(analyses, basepath, lowered.view.name, root_dir)
         draw_after_write()
     else:
         print('Please specify either --generate_cwl_workflow (compile), --check or --run_local (run)')

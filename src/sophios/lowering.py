@@ -10,7 +10,7 @@ from .ir.artifacts import CompilationResult
 from .ir.complete import coerce_job_value
 from .ir.infer import InferencePolicy
 from .ir.policy import RunPolicy
-from .ir.realtime import Declaration
+from .ir.declared import RunDeclaration
 from .ir.resolved import ResolvedWorkflow, bind
 from .ir.types import AuthoredName
 from .lang.diagnostics import Diagnostic, Severity, SophiosError
@@ -102,7 +102,8 @@ class ServiceDocument(NamedTuple):
 
     cwl: Json
     job_inputs: Json
-    realtime: tuple[Declaration, ...]
+    #: The declaration steps compiling took out of the workflow.
+    declarations: tuple[RunDeclaration, ...]
 
 
 def service_document(
@@ -114,7 +115,7 @@ def service_document(
     """Compile ``workflow`` to an inlined CWL document and job inputs for a remote service."""
     result, view = compile_workflow_view(workflow, tool_registry=tool_registry, inference=inference)
     artifact = targets.inline_cwl_artifact(targets.TARGETS['cwl'].lower(view).model)
-    return ServiceDocument(copy.deepcopy(artifact.cwl), resolve_file_formats(artifact.job_inputs), result.realtime)
+    return ServiceDocument(copy.deepcopy(artifact.cwl), resolve_file_formats(artifact.job_inputs), result.declarations)
 
 
 class ServicePipeline(NamedTuple):
@@ -125,7 +126,8 @@ class ServicePipeline(NamedTuple):
     params: Json
     #: The parameters that are output folders, which the service makes empty and the pipeline fills.
     output_folders: frozenset[str]
-    realtime: tuple[Declaration, ...]
+    #: The declaration steps compiling took out of the workflow.
+    declarations: tuple[RunDeclaration, ...]
 
 
 def service_pipeline(
@@ -160,4 +162,4 @@ def service_pipeline(
             diagnostics.append(Diagnostic(Severity.ERROR, SophiosErrorCode.NEXTFLOW_OUTPUT_RENAMED, message))
         raise SophiosError(diagnostics)
     script, params = targets.render_nextflow_service(executable)
-    return ServicePipeline(executable, script, params, targets.service_output_folders(executable), result.realtime)
+    return ServicePipeline(executable, script, params, targets.service_output_folders(executable), result.declarations)

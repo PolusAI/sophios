@@ -57,7 +57,7 @@ class Job:
 class Needs:
     """What running some documents needs from this machine."""
 
-    #: The documents the runner gets: the workflow first, then any real-time analyses.
+    #: The documents the runner gets, the workflow first.
     documents: tuple[Path, ...]
     #: Every container image requirement, as a requirement or a hint, of every process the documents run.
     containers: tuple[ContainerImage, ...]

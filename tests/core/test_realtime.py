@@ -17,10 +17,11 @@ import pytest
 import yaml
 from hypothesis import example, given, strategies as st
 
+from sophios.compiler import CompileSettings
 from sophios.runtime import realtime, local
 from sophios.runtime.backends import RunRequest
 from sophios.cwl.io import NoAliasDumper
-from sophios.ir.realtime import Declaration
+from sophios.runtime.realtime import Declaration
 from sophios.lang.diagnostics import SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.runtime.runners import Cwltool, RunSettings, Toil
@@ -52,7 +53,7 @@ _POSITIVE = st.integers(1, 10**6).flatmap(lambda n: st.sampled_from([n, str(n), 
 #: Not positive whole numbers. Digits other than ASCII ones are left out: `int()` raises on '²' (reported).
 _NOT_POSITIVE = (st.integers(max_value=0) | st.booleans() | st.floats(allow_nan=False) | st.sampled_from(['0', '00'])
                  | st.text(string.ascii_letters + ' -.+', max_size=3))
-#: Per port, values `ir/realtime.py` documents it takes, with what the declaration holds, and values it refuses.
+#: Per port, values `realtime.read` documents it takes, with what the declaration holds, and values it refuses.
 _PORTS: Final = {
     'file_pattern': (st.text(min_size=1).map(lambda text: (text, text)), st.just('') | st.integers() | st.none()),
     'cwl_tool': (st.text(min_size=1).map(lambda text: (text, text)), st.just('') | st.lists(st.text(), max_size=1)),
@@ -82,6 +83,32 @@ def _held(**overrides: tuple[Yaml | None, Any]) -> dict[str, tuple[Yaml | None, 
 _PRODUCER: Final = {'id': 'mk_file', 'in': {'name': _ii('a.txt')}, 'out': [{'file': {'wic_anchor': 'made'}}]}
 
 
+def _document(declarations: list[dict[str, tuple[Yaml | None, Any]]]) -> Yaml:
+    """The producer, then a declaration step binding what each of `declarations` writes."""
+    return {'steps': [_PRODUCER, *({'id': 'cwl_subinterpreter', 'in': {
+        port: binding for port, (binding, _) in declaration.items() if binding is not None}}
+        for declaration in declarations)]}
+
+
+@pytest.mark.fast
+@given(st.lists(_declaration(), min_size=1, max_size=2))
+@example([_held()])
+@example([_held(cwl_tool=(None, _UNREADABLE), max_times=(_ii('many'), _REFUSED))])
+@budget(30)
+def test_a_declaration_is_carried_out_of_the_cwl_as_written(
+        declarations: list[dict[str, tuple[Yaml | None, Any]]]) -> None:
+    """Declarations, well formed or not, leave the CWL as it is without them and are carried at their lines, each
+    port it binds as written."""
+    document = _document(declarations)
+    result, alone = compile_hermetic(document, tools=TOOLS), compile_hermetic({'steps': [_PRODUCER]}, tools=TOOLS)
+    assert (cwl_tree(result).cwl, cwl_tree(result).job_inputs, list(map(str, result.diagnostics))) == (
+        cwl_tree(alone).cwl, cwl_tree(alone).job_inputs, list(map(str, alone.diagnostics)))
+    assert [(declaration.span.start_line if declaration.span else None, declaration.step,
+             sorted(port for port, _ in declaration.inputs)) for declaration in result.declarations] == [
+        (line, 'cwl_subinterpreter', sorted(port for port, (binding, _) in declaration.items() if binding is not None))
+        for line, declaration in zip(_declaration_lines(document), declarations)]
+
+
 @pytest.mark.fast
 @given(st.lists(_declaration(), min_size=1, max_size=2))
 @example([_held()])
@@ -93,30 +120,27 @@ _PRODUCER: Final = {'id': 'mk_file', 'in': {'name': _ii('a.txt')}, 'out': [{'fil
 @example([_held(max_times=(_ii(True), _REFUSED))])  # `true` is no count, though Python's bool is an int
 @example([_held(interval=(_ii(-1), _REFUSED))])
 @example([_held(config=(_ii('in: a.txt'), _REFUSED))])
+@example([_held(intervall=(_ii(1), _UNREADABLE))])
 @budget(30)
-def test_a_declaration_is_returned_instead_of_emitted_or_is_wic044_at_each_port(
+def test_a_declaration_is_read_as_written_or_is_wic044_at_each_port(
         declarations: list[dict[str, tuple[Yaml | None, Any]]]) -> None:
-    """Declarations leave the CWL as it is without them and are returned as written, at their lines; one written
-    wrong is `wic044` at each port not written or not a literal or, when all are literals, refusing its value."""
-    document = {'steps': [_PRODUCER, *({'id': 'cwl_subinterpreter', 'in': {
-        port: binding for port, (binding, _) in declaration.items() if binding is not None}}
-        for declaration in declarations)]}
+    """A declaration is read as written; one written wrong is `wic044` at each port not written or not a literal or,
+    when all are literals, refusing its value."""
+    document = _document(declarations)
     lines = _declaration_lines(document)
+    carried = compile_hermetic(document, tools=TOOLS).declarations
     wrong = [[port for port, (_, held) in declaration.items() if held is _UNREADABLE]
              or [port for port, (_, held) in declaration.items() if held is _REFUSED] for declaration in declarations]
     if any(wrong):
         with pytest.raises(SophiosError) as raised:
-            compile_hermetic(document, tools=TOOLS)
+            realtime.read(carried)
         assert {diagnostic.code for diagnostic in raised.value.diagnostics} == {SophiosErrorCode.REALTIME_DECLARATION}
         assert sorted((d.span.start_line if d.span else None, d.locator.port if d.locator else None)
                       for d in raised.value.diagnostics) == sorted(
             (line, port) for line, ports in zip(lines, wrong) for port in ports)
         return
-    result, alone = compile_hermetic(document, tools=TOOLS), compile_hermetic({'steps': [_PRODUCER]}, tools=TOOLS)
-    assert (cwl_tree(result).cwl, cwl_tree(result).job_inputs, list(map(str, result.diagnostics))) == (
-        cwl_tree(alone).cwl, cwl_tree(alone).job_inputs, list(map(str, alone.diagnostics)))
     assert [(declaration.span.start_line if declaration.span else None, replace(declaration, span=None))
-            for declaration in result.realtime] == [(line, Declaration('oracle', *(
+            for declaration in realtime.read(carried)] == [(line, Declaration('oracle', *(
                 held[port][1] for port in ('cwl_tool', 'file_pattern', 'max_times', 'interval', 'config'))))
         for line, held in zip(lines, declarations)]
 
@@ -462,11 +486,20 @@ def test_a_run_watches_its_analyses_only_where_cwltool_runs_and_says_so(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path,
         run: RunSettings, line: str) -> None:
     """The watcher reads cwltool's job directories, so a run that has analyses caches, and says so. A run script or
-    another runner cannot run the analyses: the workflow runs, and a line on stderr says so."""
+    another runner cannot run the analyses: the workflow runs, and a line on stderr says so; another runner never
+    reads a declaration, so one written wrong is no error there."""
     monkeypatch.chdir(tmp_path)
     fake = install(monkeypatch, tmp_path)
+    plans: tuple[realtime.Plan, ...] = (_plan(tmp_path),)
+    if isinstance(run.runner, Toil):
+        wrong = compile_hermetic(_document([_held(max_times=(_ii('many'), _REFUSED))]), tools=TOOLS)
+        assert not live_workflow('wf').check(runner=Toil())
+        assert not capsys.readouterr().err  # a check prints nothing; the line is the run's
+        assert not realtime.for_run(run, wrong.declarations, {}, TOOLS, CompileSettings(), check=False)
+        plans = ()
 
-    assert local.run(RunRequest('wf', Path('autogenerated'), run, realtime_plans=(_plan(tmp_path),))) == 0
+    beside = realtime.watch(plans, run, {})
+    assert local.run(RunRequest('wf', Path('autogenerated'), beside.run, beside=beside.context)) == 0
 
     captured = capsys.readouterr()
     watched = run == RunSettings(Cwltool())

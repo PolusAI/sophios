@@ -26,7 +26,7 @@ from ..lang.needs import Inherited
 from ..lang.tools import NeedKind, Resources, ToolNode
 from ..lang.values import FileKind, FileValue, Location
 from ..lowering import CompilableWorkflow, compile_workflow_view
-from ..runtime import preflight
+from ..runtime import preflight, realtime
 from ..runtime.backends import RunRequest, nextflow_directory
 from ..runtime.inputs import output_target_inputs
 from ..runtime.runners import (SHELL_PATH, URL_SCHEME, Cwltool, LogLevel, Nextflow, RunConfig, Runner, RunSettings,
@@ -254,10 +254,7 @@ class _Site:
         run_id = f'{workflow.process_name}-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}-{secrets.token_hex(4)}'
         run = _run_folder(self.runs, run_id)
         result, view = compile_workflow_view(workflow, tool_registry=tool_registry, inference=inference)
-        found = [*result.diagnostics, *(Diagnostic(
-            Severity.ERROR, Code.REALTIME_NOT_ASYNC, f'this step declares the real-time analysis '
-            f'{declaration.analysis!r}, and a site never runs real-time analyses', declaration.span)
-            for declaration in result.realtime)]
+        found = [*result.diagnostics, *realtime.refused(result.declarations, 'a site')]
         folders = output_target_inputs(view)
         made, problems = self._made(view, folders, run, row.name)
         inputs, asks = self._inputs({name: value for name, value in view.values.items() if name not in folders},
@@ -278,7 +275,7 @@ class _Site:
         # it cannot read its own form (`ToilBackend.empty_directory`), which needs its file store.
         backend = targets.backend(build(row.name, Cwltool.name if row.name == 'cwl' else runner.name, ()))
         with tempfile.TemporaryDirectory(prefix='sophios-site-') as staging:
-            written = backend.write(lowered, (), Path(staging), run=settings, root_dir=Path(relative_to or '/'))
+            written = backend.write(lowered, Path(staging), run=settings)
             needs = backend.needs(written.documents, ())
             files = {path.relative_to(staging).as_posix(): path.read_bytes().decode('utf-8')
                      for path in sorted(Path(staging).rglob('*')) if path.is_file()}

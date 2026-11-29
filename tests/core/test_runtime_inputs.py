@@ -81,7 +81,7 @@ def _written(tmp_path: Path, source: str, inputs_file: str = '') -> Path:
         write_tree(tmp_path, {'job.yml': inputs_file})
     cwl = targets.target('cwl')
     run = RunSettings(Cwltool(), inputs_file=str(tmp_path / 'job.yml') if inputs_file else '')
-    cwl.write(cwl.lower(resolved_view(result)), (), tmp_path / 'out', run=run, root_dir=tmp_path)
+    cwl.write(cwl.lower(resolved_view(result)), tmp_path / 'out', run=run)
     return tmp_path / 'out'
 
 

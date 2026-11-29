@@ -17,6 +17,7 @@ from sophios.api.python.workflow import SophiosError, SophiosErrorCode, Workflow
 from sophios.frontdoor import bundle_from_disk
 from sophios.ir.artifacts import CompilationResult
 from sophios.cwl.post_compile import inline_artifact_runs
+from sophios.runtime import realtime
 from sophios.runtime.inputs import output_target_inputs, runner_job_inputs
 from sophios.lang.cwl import canonical_type
 from sophios.lang import Document, parse, render
@@ -237,7 +238,8 @@ def test_a_document_of_every_construct_python_spells_is_read_as_stated(
     assert match(stated['written'], read_wic(root.read_text(encoding='utf-8')))
     result = _workflow_runtime.compile_workflow_result(workflow)
     assert [step['id'] for step in cwl_tree(result).cwl['steps']] == stated['steps']
-    assert [{'analysis': item.analysis, 'max_times': item.max_times} for item in result.realtime] == stated['realtime']
+    assert [{'analysis': item.analysis, 'max_times': item.max_times}
+            for item in realtime.read(result.declarations)] == stated['realtime']
     assert not list(tmp_path.glob('*.wic'))
 
 

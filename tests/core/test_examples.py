@@ -250,7 +250,7 @@ def run_workflows(
     view = sophios.compiler.resolved_view(compilation)
     lowered = row.lower(targets.for_run(row, view, root))
     lowered = replace(lowered, model=_inlined(lowered.model, args))
-    prepared = backend.prepare(lowered, (), Path(basepath), setup.Settings(
+    prepared = backend.prepare(lowered, Path(basepath), setup.Settings(
         run, root, row.run_values(view), pull=docker_pull_only))
     if docker_pull_only:
         return
@@ -434,7 +434,7 @@ def test_corpus_compiles_clean_in_every_form(yml_path_str: str, yml_path: Path,
     _check_flatten_keeps_meaning(yml_path_str, cwl_tree(result))
     if not _calls_a_workflow(yml_path):
         _check_inline_flags_change_nothing(cwl_tree(result))
-    for analysis in realtime.compile_analyses(result.realtime, corpus_registry.workflows, corpus_registry.tools,
+    for analysis in realtime.compile_analyses(result.declarations, corpus_registry.workflows, corpus_registry.tools,
                                               options):
         assert analysis.artifact.cwl['steps'], analysis.declaration.analysis
 

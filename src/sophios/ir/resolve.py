@@ -34,10 +34,10 @@ from ..lang import (
 )
 from ..lang.diagnostics import Diagnostic, Diagnostics, Locator, SophiosError
 from ..lang.nodes import GraphvizEntry, InputValue, Step, Value
-from ..lang.tools import ToolNode, stem
-from ..lang.types import PortDeclaration
+from ..lang.tools import ToolNode, ToolPort, stem
+from ..lang.types import Atom, PortDeclaration
 from ..lang.values import read_value
-from . import realtime
+from .declared import ADAPTER
 from .check import CheckedDocument, check as check_document
 from .types import RegistryKey
 
@@ -267,6 +267,14 @@ def _resolve_steps(checked: CheckedDocument, sidecars: tuple[WicSidecar | None, 
     return ResolvedDocument(name, checked.document, steps, directory), diagnostics
 
 
+def _declaration_process(key: RegistryKey, step: Step) -> ResolvedProcess:
+    """The open process a declaration step runs: one input of any type for each input the step binds."""
+    ports = tuple(ToolPort(port, PortDeclaration(Atom.ANY)) for port, _ in step.inputs)
+    node = ToolNode(run_path=ADAPTER, inputs=ports, outputs=(), workflow=False, namespaces=(), document=None,
+                    passthrough=(), own=None)
+    return ResolvedProcess(key, ADAPTER, tuple(ResolvedPort(port.name, port.declaration) for port in ports), (), node)
+
+
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
 def _resolve_process(step: Step, index: int, sidecar: WicSidecar | None, registry: RegistrySnapshot,
                      trail: tuple[RegistryKey, ...], diagnostics: Diagnostics, reported: set[tuple[str, str]],
@@ -293,15 +301,8 @@ def _resolve_process(step: Step, index: int, sidecar: WicSidecar | None, registr
         return _resolve_workflow(step, sidecar, workflow, registry, trail, diagnostics, reported, check)
 
     if tool is None:
-        if name == realtime.ADAPTER:
-            builtin_node = realtime.builtin_tool_node()
-            return ResolvedProcess(
-                key,
-                builtin_node.run_path,
-                tuple(ResolvedPort(port.name, port.declaration) for port in builtin_node.inputs),
-                (),
-                builtin_node,
-            )
+        if name == ADAPTER:
+            return _declaration_process(key, step)
         diagnostics.error(SophiosErrorCode.SUBWORKFLOW_INVALID,
                           f'process {namespace}/{name} is absent from the supplied registry',
                           step.span)
