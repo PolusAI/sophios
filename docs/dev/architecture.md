@@ -45,11 +45,18 @@ run declarations, which it carries and does not read.
    `lang/wic_tool.py` from its lines (what each means is one `Plan`), laid over the CWL the document carries beside
    them, which the CWL reader reads (`cwl/importer/wic.py`); no CWL is made of the lines. A command word, a path, a
    requirement's amount and a position are read into a `Word` or, where no word holds them, a `Computed`. What the
-   node holds no value of is named in an `unread` item that carries the refusal it earns (the table of CWL fields,
-   `cwl/importer/fields.py`, is the reader's, which the compiler hands the middle end as its `ForeignReader`), for a
-   target that cannot run it to refuse item by item and look nothing up, and the document stays in
-   the node, opaque, for the CWL target to write back: a `.cwl` as it was read, a `.wic` tool spelled as a `CommandLineTool` from its `Plan`
-   (`cwl/backdoor/lowering.py`). The Nextflow target lowers the node and reads no CWL.
+   node holds no value of is sealed: the node carries one `Sealed(dialect, source, items)` (`sophios.lang.sealed`),
+   its dialect `cwl`, its source the document as it was read, and one `ForeignItem` for each field a target must
+   answer, of the closed `ForeignKind` (inert, expression, tool feature, process), which names no language, with the
+   refusal it earns. The table of CWL fields, `cwl/importer/fields.py`, is the reader's, and `targets` hands it to
+   the middle end, through the compiler, as its `ForeignReader`. A field the table lowers earns no item, nor does one it marks
+   compile-time, which does nothing when it runs (`doc`, `label`, `intent`, `format`, `streamable`, a document's
+   `$schemas` and `$namespaces`): that is the inert allowlist. Any other field, one it rejects or one it has no row
+   of, is an item of its kind, a tool feature unless its row says otherwise, so a target that cannot run it refuses
+   it item by item and looks nothing up. The
+   CWL target writes a `.cwl` tool's `sealed.source` back as it was read, and spells a `.wic` tool as a
+   `CommandLineTool` from its `Plan` (`cwl/backdoor/lowering.py`). The Nextflow target lowers the node and reads no
+   CWL.
    A value is JSON plus a `FileValue` (`sophios.lang.values`): each door that meets a `{class: File, ...}`
    mapping (a literal, a default, a job, the Python API) reads it into the kind, the location, the companions, the
    format and the fields no other part holds. The CWL target writes it back as a CWL File or Directory, and the Nextflow target
@@ -131,8 +138,14 @@ its spelling once, by the door; what a spelling says that no node holds (a key o
 the port, and the CWL target spells the type again with it. A step's scatter method, merge and pick are enums, and
 a name they lack is an `Unknown` of it, which a target that cannot run it refuses by name; a `when` is the safe subset's
 tree and the inputs it reads, with the text the author wrote, which only a diagnostic quotes. What the enums or the
-subset do not hold rides unread in the step's passthrough, which the CWL target writes back. The step's own keys are
-read into these where the document is read (`Step`); the middle end only copies them. The
+subset do not hold rides in the step's `Sealed`, which the CWL target writes back. The step's own keys are
+read into these where the document is read (`Step`); the middle end only copies them. A parsed `.wic` node keeps the
+keys it holds no value of as its `passthrough`, what the author wrote, which only the readers read: the
+`ForeignReader` seals a `Document`'s, a `Step`'s and a step input's `InputRecord`'s into the middle end's node as one
+`Sealed`, its source those keys verbatim and in written order, and the CWL target writes back a `Sealed` source of
+its own dialect and nothing else. Two more stay beside a `Sealed` of items only: a port's `PortDeclaration`, whose
+fields the boundary rules rewrite (a promoted port's `doc` and `label`, the fields a boundary keeps), and a `.wic`
+tool's `ToolDocument`, the tool's own document, which the CWL target spells from. The
 reference relation (`sophios.lang.types.relation`) rejects a reference
 only when it proves the endpoint types `DISJOINT`; `UNKNOWN`, which covers
 `Any`, named schemas and opaque records and enums, is deferred to the
@@ -205,19 +218,25 @@ AppliedView[Piece] ──assemble(applied, engine)──► NextflowPipeline   (
                    ──service(applied)──────────► ServiceParts        (one file, for a compute service)
 ```
 
-- `BackDoor` (`sophios.ir.backdoor`) is a frozen dataclass with one required
+- `BackDoor` (`sophios.ir.backdoor`) is a frozen dataclass with the
+  `dialect` whose sealed source it writes back (`cwl` for the CWL door; none
+  for the Nextflow door, which writes none back yet) and one required
   field per construct of the view: the root's inputs and outputs, a call, a
   tool step, an edge (a step input), a scatter, a `when`, `tolerate` under a
   partial-failure policy, a tool's command, each need a tool runs with
   (container, environment, staging, resources, accelerator, network, shell),
-  and each `ForeignKind` of what a node holds unread (inert, expression, tool
-  feature, process). A field holds `Lower`, a function from the node to its
+  and each `ForeignKind` of a `ForeignItem` a node's `Sealed` holds (inert,
+  expression, tool feature, process). A field holds `Lower`, a function from the node to its
   pieces or its `Refusals`, which never raises, or `Refuse(code, fix)`.
   `scatter` alone may also hold `Expand`, a rewrite of a scattered step into
   steps that are not scattered.
 - `apply(view, backdoor)` runs the scatter's `Expand`, if the table holds one,
   then walks the whole view once and asks each node's field, collecting every
-  refusal. Any refusal
+  refusal. A `Sealed` of the door's own dialect is skipped: its source is the
+  door's to write back, and a tool of that dialect whose body the loader refused
+  is its runner's to judge. A door with no dialect skips none, and refuses a
+  tool the loader refused. Every other `Sealed` has each item asked of the
+  field of its kind, `inert`, `expression`, `tool_feature` or `process`. Any refusal
   makes it return one `NotLowered` that holds them all, each a `Diagnostic`
   with its code, its step and its `fix`; otherwise an `AppliedView`, the view
   as expanded with the pieces of each node by its `Key` (construct, step,
@@ -238,7 +257,43 @@ the parameters; `groovy.py` holds the helpers every pipeline defines.
 `cwl/backdoor/` is the CWL target's door: `table.py` is the table, `CWL`,
 which writes nothing for what a process already says and refuses what
 another language sealed; `assemble.py` writes the documents from the pieces
-it lowered, in one fixed key order.
+it lowered, in one fixed key order. `artifact_tree` is `apply(view, CWL)`
+then `assemble`. `CWL` ignores an inert item and refuses an expression, a
+tool feature or a process sealed in another dialect with a `cwl-sNNN` code;
+no CWL or `.wic` tool earns one, since what they seal is the door's own
+dialect.
+
+### A foreign field, worked through
+
+A `.cwl` tool reads one input's contents and marks another streamable:
+
+```yaml
+cwlVersion: v1.2
+class: CommandLineTool
+baseCommand: wc
+inputs:
+  text:
+    type: File
+    loadContents: true
+    inputBinding: {position: 1}
+  more:
+    type: File
+    streamable: true
+    inputBinding: {position: 2}
+outputs:
+  counts:
+    type: stdout
+```
+
+The CWL reader's node holds `Sealed('cwl', <the document>, items)`, and
+`items` is one `ForeignItem(TOOL_FEATURE, 'loadContents',
+'CommandInputParameter', ...)`: no node holds an input's contents, and the
+table rejects the field. `streamable` is on the inert allowlist, so it earns
+no item. The Nextflow door asks the one item of its `tool_feature` field and
+refuses it, `nf-s057` at the step (and again at the root input it is
+promoted to); `streamable` stops nothing, since no item names it. The CWL
+door skips the `Sealed`, its own dialect, and writes the tool back as it was
+read, its keys in their order.
 
 ### Adding a construct
 
@@ -387,8 +442,14 @@ point downward only. Modules that share a layer are siblings, written
 | `utils_yaml` | the YAML tags Sophios owns |
 
 The core never imports `sophios.contrib`, which may import the core.
-`lint-imports` checks both rules, and the CWL boundaries
-[Coding standards](codingstandards.md#import-boundaries) lists, from
+`sophios.cwl.importer` imports only `sophios.lang` of Sophios, and only
+`sophios.cwl` imports `cwl_utils`, `cwltool` and `schema_salad`, but for three
+named modules: the `CommandLineTool` builder of `sophios.api`, which writes
+CWL, and `runtime/local.py`, which launches `cwltool` as the runner. One
+import is ignored until `lang.predicates` replaces it: `lang/subset.py`'s use
+of `cwl_utils`' expression scanner.
+`lint-imports` checks these rules, listed in
+[Coding standards](codingstandards.md#import-boundaries), from
 `[tool.importlinter]` in `pyproject.toml`, in CI. A change that needs an import upward or between
 siblings moves the code to the layer it belongs in.
 

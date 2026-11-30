@@ -18,7 +18,7 @@ The kind says what to change:
 - `machine`: this machine or a site, what is installed, running, readable or writable;
 - `run`: nothing in Sophios, a tool failed while it ran;
 - `target`: nothing in the workflow; the target cannot run it yet. Change the
-  construct the message names, or compile with `--target cwl`.
+  construct the message names, or compile with the other `--target`.
 
 An `nf-sNNN` or `cwl-sNNN` code is a refusal of the Nextflow or the CWL target,
 and its fix says what to change so that the target runs the workflow; when the

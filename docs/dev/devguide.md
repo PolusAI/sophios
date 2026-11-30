@@ -117,7 +117,7 @@ built from `EXPLANATIONS` in `src/sophios/lang/error_codes.py`.
 |---|---|
 | `lang/` | the language: parser, AST, renderer, JSON Schema, diagnostics, error codes, versions |
 | `ir/` | the compiler's phases: front door, resolve, lower, link, infer, namespaces, the resolved view, the run policy, and the graph types |
-| `cwl/` | the CWL reader (`importer/`: the loader, the tool reader and the table of CWL fields) and the CWL target: lowering (`emit.py`), post-compile rewrites (`post_compile.py`), job inputs (`inputs.py`), YAML I/O (`io.py`), and cwltool helpers (`tools.py`) |
+| `cwl/` | the CWL reader (`importer/`: the loader, the tool reader and the table of CWL fields) and the CWL target (`backdoor/`: the table `CWL`, the assembly of the documents, post-compile rewrites, job inputs and YAML I/O), and cwltool helpers (`tools.py`) |
 | `nextflow/` | the Nextflow DSL2 target: `backdoor/`, its table of constructs and the lowering to `main.nf`, `nextflow.config` and `params.json` |
 | `runners/` | the runners and their settings: `Cwltool`, `Toil`, `Nextflow`, `RunSettings`, `RunConfig` |
 | `runtime/` | local execution: pre-flight checks, staging (`setup.py`), backends, images without entrypoints, process supervision (`local.py`), the cwltool run's real-time analysis (`realtime.py`), and status types |

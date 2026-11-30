@@ -4,11 +4,11 @@ Its own module because a code is contract: a caller matches on
 `SophiosErrorCode.UNDEFINED_EDGE`, suppresses it, or reads it out of a log,
 without importing the reporting plumbing.
 
-Three ranges, one enum: `wic0NN` is a document (it said something the language
+Four ranges, one enum: `wic0NN` is a document (it said something the language
 does not accept) or what running it needs from the machine or a site (kind `machine`);
 `api0NN` is the Python API (the document is fine, the call was not); `nf-sNNN`
-is Nextflow support (kind `target`: the workflow is fine, the Nextflow target
-cannot run it yet). One type so a caller matches on one `except`; separate
+is Nextflow support and `cwl-sNNN` CWL support (kind `target`: the workflow is
+fine, the target cannot run it yet). One type so a caller matches on one `except`; separate
 ranges so an API code does not point at the .wic reference. An `nf-sNNN` code
 is retired, never reused, when the Nextflow target learns its construct, so the
 range is the Nextflow target's support table. A `wic0NN` code is retired the same way (`wic014`, `wic022`).

@@ -50,7 +50,12 @@ layer:
 - only `sophios.cwl` imports `cwl_utils`, `cwltool` and `schema_salad`.
 
 A change that needs to cross one of these lines is a design change, not a
-lint exception.
+lint exception. Three modules outside `sophios.cwl` are named exceptions:
+the `CommandLineTool` builder (`api/python/tool_builder.py` and
+`_tool_builder_specs.py`), which writes CWL with the standard's classes, and
+`runtime/local.py`, which starts `cwltool` as the runner. One more import is
+ignored until `lang.predicates` replaces the subset: `lang/subset.py`'s of
+`cwl_utils`' expression scanner.
 
 ## Shell and spelling
 

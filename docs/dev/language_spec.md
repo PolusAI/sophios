@@ -290,10 +290,11 @@ An unknown version is `wic017`; pins that disagree within one compilation are
 
 Codes are contract: a caller matches on `SophiosErrorCode`, suppresses a
 code, or reads it out of a log, while message wording is free to improve. The
-enum is `sophios.lang.error_codes.SophiosErrorCode`, in three ranges: `wic0NN` for a
+enum is `sophios.lang.error_codes.SophiosErrorCode`, in four ranges: `wic0NN` for a
 document, or for what running it needs from the machine; `api0NN` for the Python
 API, where the document is fine and the call was not; and `nf-sNNN` for Nextflow
-support, where the workflow is fine and the target cannot run it yet. A
+support and `cwl-sNNN` for CWL support, where the workflow is fine and the target
+cannot run it yet. A
 release may renumber or retire a code, and its changelog says which; each
 refusal keeps a code and a fix. A retired code is not reused: `wic040` to
 `wic042` and `wic047` to `wic054` are unassigned. `wic043` is a note, an
