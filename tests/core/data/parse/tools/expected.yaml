@@ -110,7 +110,7 @@ reads:
       kept: {type: File, outputBinding: {glob: x}}
     docker: quay.io/biocontainers/samtools:1.21
     needs: {cores: 4, ram: 064G}
-    wic: {entries: {lang_version: 0.1.0}}
+    wic: {entries: {lang_version: 0.2.0}}
     passthrough: {stderr: view.log}
   listed.wic:
     command: [--verbose, {input: x}, a | b, '{x}', it's, "'q'"]

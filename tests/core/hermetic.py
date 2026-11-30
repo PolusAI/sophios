@@ -17,7 +17,7 @@ from sophios.ir.artifacts import CompilationResult
 from sophios.cwl.backdoor.artifacts import CompilationArtifact
 from sophios.frontdoor import SourceBundle
 from sophios.ir.resolve import RegistrySnapshot
-from sophios.lang import Document, ParseResult, parse
+from sophios.lang import ParseResult, parse
 from sophios.lang.aliases import Yaml
 from sophios.wic_types import Tools
 
@@ -59,20 +59,9 @@ def network_refused() -> Iterator[list[str]]:
         yield attempts
 
 
-def _documents(*results: ParseResult) -> tuple[Document, ...]:
-    return tuple(found for result in results if result.document is not None
-                 for found in (result.document, *_implementation_bodies(result.document)))
-
-
-def _implementation_bodies(document: Document) -> tuple[Document, ...]:
-    bodies = document.sidecar.implementations if document.sidecar is not None else ()
-    return tuple(body for _name, body in bodies) + tuple(
-        nested for _name, body in bodies for nested in _implementation_bodies(body))
-
-
 def bundle(yml: Yaml, name: str, tools: Tools) -> SourceBundle:
     """`yml` as the file door reads it: each `subtree` a registry entry under its step's stem, `parentargs` the step's
-    keys, and each `wic: lang_version:` a pin."""
+    keys."""
     workflows: dict[tuple[str, str], ParseResult] = {}
 
     def parsed(document: Yaml, stem: str) -> ParseResult:
@@ -87,11 +76,7 @@ def bundle(yml: Yaml, name: str, tools: Tools) -> SourceBundle:
                                sort_keys=False, line_break='\n', indent=2), f'{stem}.wic')
 
     root = parsed(yml, name)
-    pins = tuple(str(entries['lang_version'])
-                 for document in _documents(root, *workflows.values())
-                 if document.sidecar is not None
-                 for entries in [dict(document.sidecar.entries)] if 'lang_version' in entries)
-    return SourceBundle(root, name, RegistrySnapshot.from_tools(tools, workflows=workflows), pins)
+    return SourceBundle(root, name, RegistrySnapshot.from_tools(tools, workflows=workflows))
 
 
 def compile_hermetic(yml: Yaml, name: str = 'oracle', *,
@@ -110,7 +95,7 @@ def compile_hermetic_source(source: str, name: str = 'oracle', *, tools: Tools |
     quoted (bundle dumps with yaml.dump, which picks the quoting)."""
     parsed = parse(source, f'{name}.wic')
     return targets.compile_source(
-        SourceBundle(parsed, name, RegistrySnapshot.from_tools(SYNTHETIC_TOOLS if tools is None else tools), ()),
+        SourceBundle(parsed, name, RegistrySnapshot.from_tools(SYNTHETIC_TOOLS if tools is None else tools)),
         sophios.compiler.CompileSettings())
 
 

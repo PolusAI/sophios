@@ -27,7 +27,7 @@ from .nodes import (
 from ..utils_yaml import Key
 from .parser import Grammar, ParseResult, parse
 from .render import render, to_json
-from .versions import KNOWN_VERSIONS, resolve as resolve_lang_version
+from .versions import KNOWN_VERSIONS
 from .schema import wic_schema
 from .spans import SourceSpan
 
@@ -60,7 +60,6 @@ __all__ = [
     'Word',
     'parse',
     'render',
-    'resolve_lang_version',
     'to_json',
     'wic_schema',
 ]

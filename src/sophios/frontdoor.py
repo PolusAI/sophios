@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Final
 
 from .ir.resolve import (RegistrySnapshot, inline_run_name, namespace_of, path_from_root, run_path_name, step_sidecar,
-                         version_pins)
+                         version_tag)
 from .lang import Document, ParseResult, Step, ToolDocument, UnresolvedName, Value, parse
 from .cwl import CWL_VERSION
 from .wic_types import StepId, Tool, Tools
@@ -33,10 +33,6 @@ class SourceBundle:
     parsed: ParseResult
     name: str
     registry: RegistrySnapshot
-    #: Every `wic: lang_version:` the reachable documents pin. Collected
-    #: while reading, because the version must be chosen before Resolve runs
-    #: and only the door has seen every document by then.
-    lang_version_pins: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -51,7 +47,6 @@ class _Reading:
     #: Keyed by path: a cycle is a cycle regardless of namespace.
     read: dict[Path, ParseResult] = field(default_factory=dict)
     run_names: dict[tuple[Path, str], str] = field(default_factory=dict)
-    pins: list[str] = field(default_factory=list)
     #: The registry's index: the tools discovery found, which no file this reading reaches replaces.
     tools: Tools = field(default_factory=dict)
 
@@ -73,7 +68,7 @@ class _Reading:
         registry = RegistrySnapshot.from_tools(
             {**self.tools, **self.generated}, workflows=self.workflows, directories=self.directories,
             run_names=self.run_names, root_directory=self.root_directory, stamp=_STAMP)
-        return SourceBundle(parsed, name, registry, tuple(self.pins))
+        return SourceBundle(parsed, name, registry)
 
 
 def bundle_from_source(source: str, name: str,
@@ -116,21 +111,8 @@ def _visit(source: str, file: str, path: Path | None, reading: _Reading) -> Pars
         reading.read[path] = parsed
     document = parsed.document
     if document is not None:
-        _collect_pins(document, reading.pins)
         _reach(document, path.parent if path is not None else reading.root_directory, reading)
     return parsed
-
-
-def _collect_pins(document: Document, pins: list[str]) -> None:
-    """Append this document's pin and each inline implementation body's pin.
-
-    A body is already parsed; this reads the pin the parser holds. `_reach`
-    follows the body's steps, and selection compiles the body, so a pin that
-    lives only there still decides the version.
-    """
-    pins.extend(version_pins(document))
-    for _name, body in (document.sidecar.implementations if document.sidecar else ()):
-        _collect_pins(body, pins)
 
 
 def _reach(document: Document, document_dir: Path, reading: _Reading) -> None:

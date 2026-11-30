@@ -311,7 +311,7 @@ lowering writes the CWL. `Output.of(inputs.bam, '.bai')` is the file named as
 `bam` is, with `.bai` after it. `.script(text)` runs bash on the text with each
 input in the variable of its name, and owns the whole command line, so
 `.argument()` and `.base_command()` beside it are refused. A tool built with
-`.command()` or `.script()` is `lang_version` 0.1.0 syntax, as the file is.
+`.command()` or `.script()` is `lang_version` 0.2.0 syntax, as the file is.
 
 ## Into a workflow
 

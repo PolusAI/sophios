@@ -2,7 +2,6 @@
 from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import dataclass
-from itertools import chain
 from pathlib import Path
 
 
@@ -19,14 +18,14 @@ from .frontdoor import SourceBundle
 from .ir.pipeline import front_end
 from .ir.declared import extract
 from .ir.foreign import ForeignReader
-from .ir.resolve import RegistrySnapshot, ToolCheck, ToolDefinition, version_pins
+from .ir.resolve import RegistrySnapshot, ToolCheck, ToolDefinition
 from .ir.names import NAMESPACE_SEPARATOR, Names
 from .ir.policy import RunPolicy
 from .ir.resolved import ResolvedWorkflow, resolve
 from .ir.types import RegistryKey, StepId, StepNode, WorkflowGraph
 from .lang import versions
 from .lang.diagnostics import Diagnostic, Diagnostics, Locator, Severity, SophiosError
-from .lang.nodes import InputRecord, ToolDocument, UnresolvedName
+from .lang.nodes import InputRecord, UnresolvedName
 from .lang.tools import ToolNode
 from .lang.parser import step_key
 from .lang.error_codes import SophiosErrorCode
@@ -35,9 +34,9 @@ from .wic_types import Tool
 
 @dataclass(frozen=True, slots=True)
 class CompileSettings:
-    """What a compilation is given besides its source: how it infers, how the workflow runs, the language version
-    (None infers it), and whether a step input may name what is not a workflow input. The defaults are the command
-    line's."""
+    """What a compilation is given besides its source: how it infers, how the workflow runs, the language version of
+    an untagged root (None reads it as the newest), and whether a step input may name what is not a workflow input.
+    The defaults are the command line's."""
 
     inference: InferencePolicy = InferencePolicy(renaming_conventions=SHIPPED_RENAMINGS)
     policy: RunPolicy = RunPolicy()
@@ -54,11 +53,12 @@ def compile_source(bundle: SourceBundle,
     author wrote, so a diagnostic names a position the reader can open; one
     the Python API built carries the span of the Python line that made each node.
     """
-    selected_version = versions.resolve(settings.lang_version, bundle.lang_version_pins)
-    front = front_end(bundle.parsed, bundle.registry, reader=reader, name=bundle.name, check=_tool_check())
+    if settings.lang_version is not None:
+        versions.known(settings.lang_version)
+    front = front_end(bundle.parsed, bundle.registry, reader=reader, name=bundle.name, check=_tool_check(),
+                      lang_version=settings.lang_version)
     if front.graph is None:
         raise SophiosError(front.diagnostics)
-    selected_version = _tools_version(selected_version, settings, bundle, front.graph)
     if not front.graph.steps:
         raise SophiosError.error(SophiosErrorCode.SUBWORKFLOW_INVALID,
                                  'workflows must define at least one step')
@@ -82,29 +82,7 @@ def compile_source(bundle: SourceBundle,
         *dict.fromkeys(_when_notes(graph, names)),
     ])
     step_tools = dict(_tools(graph, _Descriptions(bundle.registry)))
-    return CompilationResult(graph, step_tools, selected_version, diagnostics, declarations, policy=settings.policy)
-
-
-def _tools_version(selected: str, settings: CompileSettings, bundle: SourceBundle, graph: WorkflowGraph) -> str:
-    """The version the compile runs under once the tools its steps run are read: the ones written in `.wic` may pin a
-    version, and are syntax in one."""
-    written = list(_written(graph, bundle.registry))
-    if not written:
-        return selected
-    return versions.resolve(
-        settings.lang_version, (*bundle.lang_version_pins, *chain.from_iterable(map(version_pins, written))),
-        needs=[(versions.TOOLS_SINCE, tool.span) for tool in written])
-
-
-def _written(graph: WorkflowGraph, registry: RegistrySnapshot) -> Iterator[ToolDocument]:
-    """The tool of each tool step at any depth that is written in `.wic`."""
-    for step in graph.steps:
-        called = graph.child(step.id)
-        if called is not None:
-            yield from _written(called, registry)
-        elif (definition := registry.tool(step.run)) is not None \
-                and (document := _tool(definition).document) is not None:
-            yield document
+    return CompilationResult(graph, step_tools, graph.lang_version, diagnostics, declarations, policy=settings.policy)
 
 
 def _tool(definition: ToolDefinition) -> Tool:

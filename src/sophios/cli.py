@@ -57,8 +57,8 @@ neutral.add_argument('--insert_steps_automatically', default=False, action="stor
                      help='When nothing matches an input by format, insert one converter step from the '
                           'tools named `insert_steps_automatically_*` on the search paths.')
 neutral.add_argument('--lang_version', type=str, default=None,
-                     help='Pin the language version for this compilation; beats any `wic: lang_version` '
-                          'in the files. Default: inferred, the newest version that accepts the source.')
+                     help='The language version of the root file when it has no `wic: lang_version` tag; '
+                          'a tag is never overridden, and an untagged file it runs follows it. Default: the newest.')
 neutral.add_argument('--allow_raw_cwl', default=False, action="store_true",
                      help='Under `--target cwl`, a `--yaml` file that is a plain CWL workflow '
                           '(`cwlVersion` and `class: Workflow`, or a `$graph` whose main is a Workflow, '

@@ -155,7 +155,7 @@ def tools(draw: st.DrawFn) -> str:
     out = draw(st.sampled_from(['stdout', '"*.txt"', '{type: File, outputBinding: {glob: x}}']))
     lines += ['outputs:', f'  out: {out}', f'  named: {{from: "{{{names[0]}}}.txt", doc: d}}']
     lines += draw(st.sampled_from([[], ['docker: debian:bookworm-slim'], ['needs: {cores: 2, ram: 4G}', 'label: x'],
-                                   ['wic: {lang_version: 0.1.0}']]))
+                                   ['wic: {lang_version: 0.2.0}']]))
     return '\n'.join(lines) + '\n'
 
 

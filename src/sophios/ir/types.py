@@ -14,6 +14,7 @@ from ..lang.spans import SourceSpan
 from ..lang.subset import Guard
 from ..lang.types import BoundaryDeclaration, Merge, Pick, PortDeclaration, ScatterMethod, Type, Unknown
 from ..lang.sealed import Sealed
+from ..lang.versions import NEWEST
 
 
 class Direction(StrEnum):
@@ -309,6 +310,8 @@ class WorkflowGraph:
     needs: tuple[Inherited, ...] = ()
     #: The other keys it carries, verbatim and in written order, each a target must answer with its refusal.
     sealed: Sealed | None = None
+    #: The language version its document is read under, which bounds the tools a step inserted into it may be.
+    lang_version: str = NEWEST
 
     @property
     def edges(self) -> tuple[Edge, ...]:

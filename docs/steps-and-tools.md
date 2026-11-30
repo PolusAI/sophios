@@ -163,7 +163,7 @@ name once its folder is on the search paths, where it is found beside the
 `steps:` is a workflow; [the `.wic` reference](wic-reference.md#24-a-tool-document)
 gives the grammar, and the two forms of this tool, `tool_document.wic` and
 `tool_document.py`, run it in the greeting. A tool document needs `lang_version`
-0.1.0, which an unpinned compile uses. [Writing tools in
+0.2.0, the newest, which an untagged file is read under. [Writing tools in
 Python](tool-builder.md) builds the same tool in Python, and writes the file for
 you.
 

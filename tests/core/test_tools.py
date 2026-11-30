@@ -366,42 +366,27 @@ def _said(tool: dict[str, Any]) -> dict[str, Any]:
                               for name, port in said.get('inputs', {}).items()}}
 
 
-#: A tool, the version it pins, and the code of what it cannot say.
+#: A tool, and the code of what it cannot say.
 _TOOLS = st.sampled_from([
-    ('command: grep {pattern} {file}\ninputs: {pattern: string, file: File}\noutputs: {matches: stdout}\n', None, None),
-    ('script: echo "$text"\ninputs: {text: string}\noutputs: {said: stdout}\n', None, None),
-    ('command: [echo, "{n}"]\ninputs: {n: {type: int, default: 3}}\noutputs: {o: "{n}.txt"}\ndocker: a:1\n', None,
-     None),
-    ('command: grep {patern} | wc\ninputs: {pattern: string}\n', None, SophiosErrorCode.TOOL_DOCUMENT),
-    ('command: 3\n', None, SophiosErrorCode.MALFORMED_TOOL_VALUE),
-    ('command: echo\nwic: {lang_version: 9.9.9}\n', '9.9.9', None),
-    ('command: echo\nwic: {lang_version: 0.0.1}\n', '0.0.1', None)])
-
-
-def _version_refusal(version: str) -> SophiosErrorCode | None:
-    """What a compile under `version` says of a tool: no version is 9.9.9, and tools are syntax in none before 0.1.0."""
-    return (SophiosErrorCode.UNKNOWN_LANG_VERSION if version == '9.9.9'
-            else SophiosErrorCode.LANG_VERSION_TOO_OLD if version == '0.0.1' else None)
+    ('command: grep {pattern} {file}\ninputs: {pattern: string, file: File}\noutputs: {matches: stdout}\n', None),
+    ('script: echo "$text"\ninputs: {text: string}\noutputs: {said: stdout}\n', None),
+    ('command: [echo, "{n}"]\ninputs: {n: {type: int, default: 3}}\noutputs: {o: "{n}.txt"}\ndocker: a:1\n', None),
+    ('command: grep {patern} | wc\ninputs: {pattern: string}\n', SophiosErrorCode.TOOL_DOCUMENT),
+    ('command: 3\n', SophiosErrorCode.MALFORMED_TOOL_VALUE)])
 
 
 @pytest.mark.fast
-@given(_TOOLS, st.sampled_from([None, '0.0.1', '0.1.0', '9.9.9']))
+@given(_TOOLS)
 @budget(30)
-def test_a_tool_is_one_tool_through_every_door(case: tuple[str, str | None, SophiosErrorCode | None],
-                                               setting: str | None) -> None:
+def test_a_tool_is_one_tool_through_every_door(case: tuple[str, SophiosErrorCode | None]) -> None:
     """A tool named as the root, by `run:`, written as an inline body, found by its stem on the tool search paths
     (written with the suffix or without), given to a Python `Step` by its path or by its name, and read by
     `Workflow.from_wic` as the root, by `run:`, as an inline body and by its stem (with the suffix or without), is each
     time the same CommandLineTool, or is refused with the same code; as the root its ports are the workflow's inputs,
     by name, type and default, each at the line of the tool that declares it. Nothing tells one door's tool from
     another's: the registry discovery gives holds each tool as a file it reads when a step runs it, whatever it is
-    written in. The version is chosen as for a workflow: a setting that is no version is refused before anything is
-    read, and a tool is refused for what it cannot say before its version is held to the setting or to the pin the
-    tool writes (a tool needs 0.1.0). Python reads a file when it is given one, and compiles under the setting."""
-    text, pin, fault = case
-    expected = _version_refusal(setting) if setting == '9.9.9' else fault or _version_refusal(setting or pin or '0.1.0')
-    in_python = fault or _version_refusal(setting or pin or '0.1.0')
-    from_wic = fault or _version_refusal(pin or '0.1.0') or _version_refusal(setting or '0.1.0')
+    written in. Python reads a file when it is given one."""
+    text, fault = case
     with tempfile.TemporaryDirectory() as scratch:
         base = Path(scratch)
         (base / 'adapters').mkdir()
@@ -422,20 +407,18 @@ def test_a_tool_is_one_tool_through_every_door(case: tuple[str, str | None, Soph
         def read(root: str) -> Workflow:
             return Workflow.from_wic(base / root, tool_registry=index())
         doors: dict[str, Any] = {root: (lambda root=root: compile_source(
-            bundle_from_disk(base / root, {}, index()), CompileSettings(lang_version=setting)))
+            bundle_from_disk(base / root, {}, index()), CompileSettings()))
             for root in ('tool.wic', 'run.wic', 'stem.wic', 'suffixed.wic', 'inline.wic')}
         doors |= {
-            'Step': lambda: Workflow([Step(clt_path=base / 'adapters' / 'named.wic')], 'w').compile(
-                lang_version=setting),
+            'Step': lambda: Workflow([Step(clt_path=base / 'adapters' / 'named.wic')], 'w').compile(),
             'Step, by its name': lambda: Workflow([Step(clt_path=Path('named.cwl'), tool_registry=index())],
-                                                  'w').compile(lang_version=setting, tool_registry=index()),
-            'from_wic, by run:': lambda: read('run.wic').compile(lang_version=setting),
-            'from_wic, an inline body': lambda: read('inline.wic').compile(lang_version=setting),
-            'from_wic, by its stem': lambda: read('stem.wic').compile(lang_version=setting, tool_registry=index()),
-            'from_wic, by its suffixed stem': lambda: read('suffixed.wic').compile(lang_version=setting,
-                                                                                   tool_registry=index())}
+                                                  'w').compile(tool_registry=index()),
+            'from_wic, by run:': lambda: read('run.wic').compile(),
+            'from_wic, an inline body': lambda: read('inline.wic').compile(),
+            'from_wic, by its stem': lambda: read('stem.wic').compile(tool_registry=index()),
+            'from_wic, by its suffixed stem': lambda: read('suffixed.wic').compile(tool_registry=index())}
         if 'default' not in text:  # a Python workflow port carries only a type (api006)
-            doors['from_wic'] = lambda: read('tool.wic').compile(lang_version=setting)
+            doors['from_wic'] = lambda: read('tool.wic').compile()
         tools, codes = {}, {}
         for door, compiled in doors.items():
             try:
@@ -449,9 +432,7 @@ def test_a_tool_is_one_tool_through_every_door(case: tuple[str, str | None, Soph
                         == {name: (port.type, dict(port.fields).get('default')) for name, port in ports.items()}
             except SophiosError as error:
                 codes[door] = {found.code for found in error.diagnostics}
-    wanted = {door: expected if door.endswith('.wic') else from_wic if door.startswith('from_wic') else in_python
-              for door in doors}
-    assert codes == {door: {code} for door, code in wanted.items() if code is not None}, (codes, tools)
+    assert codes == ({door: {fault} for door in doors} if fault is not None else {}), (codes, tools)
     assert all(tool == next(iter(tools.values())) for tool in tools.values()), tools
 
 

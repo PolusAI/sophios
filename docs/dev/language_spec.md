@@ -1,6 +1,6 @@
 # The language specification
 
-**Version:** `lang_version` 0.1.0. **Substrate:** CWL v1.2.
+**Version:** `lang_version` 0.2.0 (0.0.1 is still read). **Substrate:** CWL v1.2.
 
 What must an implementation of the Sophios language do? This page is for
 people who implement or change Sophios: what the language does with CWL, how
@@ -265,26 +265,30 @@ language error.
 
 ## 6. Versioning
 
-`lang_version` is 0.1.0 (0.0.1 is still read), defined against CWL v1.2; the
-language version and its CWL substrate move together. 0.1.0 added the tool
-document (`command:` or `script:`, [`.wic` reference §2.4](../wic-reference.md#24-a-tool-document)):
-a compile pinned to 0.0.1 that reaches a tool is `wic060`, and a file with no
-tool compiles unchanged under either. The version tag is optional and expected to
-stay unused: an untagged file is compiled at the highest `lang_version`
-under which it compiles. A file using only long-standing syntax resolves to
-the newest version; one using syntax a later version dropped resolves to the
-newest version that still accepts it; one using syntax only a newer version
-added resolves there without a tag. A tag is for pinning a file, or for a
-construct valid under two versions with different meanings.
+`lang_version` is 0.0.1 or 0.2.0, each defined against CWL v1.2. 0.2.0 added
+the tool document (`command:` or `script:`, [`.wic` reference §2.4](../wic-reference.md#24-a-tool-document)).
 
-The version chosen is always reported: on the command line and on
+A newer version reads every document an older one does, with the same
+meaning, so no document needs a tag. An untagged root is read under the
+version the compile is given (`--lang_version`,
+`Workflow.compile(lang_version=...)`), else the newest. Any other untagged
+document, a called workflow, a tool file, an inline body or a converter
+inference inserts, is read under its caller's version.
+
+A tag (`wic: {lang_version: 0.0.1}`) holds a document, and the untagged
+documents it runs, to a version; the setting never overrides it. An
+implementation body's own tag is its version, which may not be newer than its
+document's.
+
+A document runs documents of its own version or older: 0.2.0 may run 0.0.1,
+and a 0.0.1 document that runs a 0.2.0 one is `wic060` at the step. Syntax a
+version added is `wic060` in an older document, at the syntax; each construct
+names the version it is first syntax in (`sophios.lang.versions.SINCE`). An
+unknown version, tagged or given, is `wic017`.
+
+The root's version is always reported: on the command line and on
 `CompiledWorkflow.lang_version`. The emitted CWL does not carry it, so it
-stays plain CWL. It can be pinned
-per file (`wic: {lang_version: 0.1.0}`) or set for a whole compilation
-(`--lang_version`, `Workflow.compile(lang_version=...)`); the explicit setting
-beats any tag, and one compilation resolves to exactly one version tree-wide.
-An unknown version is `wic017`; pins that disagree within one compilation are
-`wic018`.
+stays plain CWL.
 
 ## 7. Diagnostic codes
 

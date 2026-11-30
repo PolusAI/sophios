@@ -140,6 +140,21 @@ Codes in parentheses are the codes Sophios prints with each diagnostic.
   and from `run_args_dict`. `sophios.ir` re-exports nothing: import a name from
   the module that defines it.
 
+### Language versions
+
+- The language versions are 0.0.1 and 0.2.0. 0.2.0 reads every 0.0.1 file as
+  it was and adds tool documents (`command:` or `script:`,
+  [the `.wic` reference](docs/wic-reference.md#24-a-tool-document)). No file
+  needs a tag: an untagged root is read as the newest version, or the one
+  `--lang_version` or `compile(lang_version=...)` gives, and an untagged file
+  it runs follows it.
+- A `wic: {lang_version: 0.0.1}` tag holds its file, and the untagged files it
+  runs, to 0.0.1: a tool there, or running a 0.2.0 file, is wic060. A 0.2.0
+  file may run a 0.0.1 one. `--lang_version` and `compile(lang_version=...)`
+  no longer override a tag.
+- wic018, two tags that disagree, is retired: files of two versions compile
+  together.
+
 ### Real-time analysis
 
 - A real-time analysis runs, and its declaration is read, only where

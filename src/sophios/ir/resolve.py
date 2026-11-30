@@ -37,6 +37,8 @@ from ..lang.nodes import GraphvizEntry, InputValue, Step, Value
 from ..lang.tools import ToolNode, ToolPort, stem
 from ..lang.types import Atom, PortDeclaration
 from ..lang.values import read_value
+from ..lang import versions
+from ..lang.versions import Syntax
 from .declared import ADAPTER
 from .check import CheckedDocument, check as check_document
 from .foreign import ForeignReader
@@ -204,6 +206,8 @@ class ResolvedDocument:
     name: str
     source: Document
     steps: tuple[ResolvedStep, ...]
+    #: The language version it is read under.
+    lang_version: str
     #: Where its file is, which a relative location it writes is read against;
     #: None for a document no file holds, which the Python API builds.
     directory: Path | None = None
@@ -218,22 +222,24 @@ class Resolved:
 
 
 def resolve(document: Document, registry: RegistrySnapshot, *, reader: ForeignReader, name: str = 'workflow',
-            check: ToolCheck | None = None) -> Resolved:
+            check: ToolCheck | None = None, lang_version: str | None = None) -> Resolved:
     """Resolve ``document`` solely from ``registry`` and explicit arguments.
 
     ``check``, when given, is asked of each tool a step runs before the tool is read: a refusal is ``wic057``
     at the step, and every step is checked, so one resolution reports every tool refused. ``reader`` reads the
-    refusals of a called workflow's ports.
+    refusals of a called workflow's ports. ``lang_version`` is the version of the root when it is untagged.
     """
     selected, selection_diagnostics = _select_implementation(document, registry)
     if selected is None:
         return Resolved(None, selection_diagnostics)
+    diagnostics = Diagnostics()
+    asked = versions.NEWEST if lang_version is None else versions.known(lang_version)
+    version = _version(document, selected, asked, diagnostics)
     document = selected
     reported: set[tuple[str, str]] = set()
-    diagnostics = Diagnostics()
     _report_stale_keys(document.sidecar, document, name, reported, diagnostics)
     resolved, doc_diagnostics = _resolve_document(
-        document, registry, name, (), reported, registry.root_directory, check, reader)
+        document, registry, name, (), reported, registry.root_directory, check, reader, version)
     _copy_diagnostics(diagnostics, doc_diagnostics)
     _copy_diagnostics(diagnostics, selection_diagnostics)
     return Resolved(resolved if not diagnostics.has_errors else None, diagnostics)
@@ -241,7 +247,7 @@ def resolve(document: Document, registry: RegistrySnapshot, *, reader: ForeignRe
 
 def _resolve_document(document: Document, registry: RegistrySnapshot, name: str,
                       trail: tuple[RegistryKey, ...], reported: set[tuple[str, str]],
-                      directory: Path | None, check: ToolCheck | None, reader: ForeignReader) \
+                      directory: Path | None, check: ToolCheck | None, reader: ForeignReader, version: str) \
         -> tuple[ResolvedDocument, Diagnostics]:
     counts = Counter(step.id for step in document.steps)
     sidecars = tuple(step_sidecar(document.sidecar, index, step.id, counts[step.id])
@@ -251,21 +257,22 @@ def _resolve_document(document: Document, registry: RegistrySnapshot, name: str,
     assembled = replace(document, steps=tuple(map(_contributed_step, document.steps, sidecars)))
     checked, diagnostics = check_document(assembled, name, root=not trail)
     if checked is None:
-        return ResolvedDocument(name, assembled, (), directory), diagnostics
-    return _resolve_steps(checked, sidecars, registry, name, trail, reported, directory, check, reader, diagnostics)
+        return ResolvedDocument(name, assembled, (), version, directory), diagnostics
+    return _resolve_steps(checked, sidecars, registry, name, trail, reported, directory, check, reader, diagnostics,
+                          version)
 
 
 def _resolve_steps(checked: CheckedDocument, sidecars: tuple[WicSidecar | None, ...], registry: RegistrySnapshot,
                    name: str, trail: tuple[RegistryKey, ...], reported: set[tuple[str, str]], directory: Path | None,
-                   check: ToolCheck | None, reader: ForeignReader, diagnostics: Diagnostics
+                   check: ToolCheck | None, reader: ForeignReader, diagnostics: Diagnostics, version: str
                    ) -> tuple[ResolvedDocument, Diagnostics]:
     """The process each step of a checked document runs: the one stage of Resolve that looks anything up, so it is
     handed only a document `check` made."""
     steps = tuple(ResolvedStep(step, process, sidecar) for index, (step, sidecar)
                   in enumerate(zip(checked.document.steps, sidecars, strict=True), start=1)
                   if (process := _resolve_process(step, index, sidecar, registry, trail, diagnostics, reported,
-                                                  directory, check, reader)) is not None)
-    return ResolvedDocument(name, checked.document, steps, directory), diagnostics
+                                                  directory, check, reader, version)) is not None)
+    return ResolvedDocument(name, checked.document, steps, version, directory), diagnostics
 
 
 def _declaration_process(key: RegistryKey, step: Step) -> ResolvedProcess:
@@ -278,7 +285,8 @@ def _declaration_process(key: RegistryKey, step: Step) -> ResolvedProcess:
 
 def _resolve_process(step: Step, index: int, sidecar: WicSidecar | None, registry: RegistrySnapshot,
                      trail: tuple[RegistryKey, ...], diagnostics: Diagnostics, reported: set[tuple[str, str]],
-                     directory: Path | None, check: ToolCheck | None, reader: ForeignReader) -> ResolvedProcess | None:
+                     directory: Path | None, check: ToolCheck | None, reader: ForeignReader,
+                     version: str) -> ResolvedProcess | None:
     namespace = namespace_of(sidecar)
     run = dict(step.interpreted).get('run')
     name = stem(run if isinstance(run, str) else step.id)
@@ -298,7 +306,8 @@ def _resolve_process(step: Step, index: int, sidecar: WicSidecar | None, registr
     if workflow is None and explicit_workflow:
         workflow = registry.workflow(RegistryKey(namespace, stem(step.id)))
     if workflow is not None:
-        return _resolve_workflow(step, sidecar, workflow, registry, trail, diagnostics, reported, check, reader)
+        return _resolve_workflow(step, sidecar, workflow, registry, trail, diagnostics, reported, check, reader,
+                                 version)
 
     if tool is None:
         if name == ADAPTER:
@@ -328,6 +337,9 @@ def _resolve_process(step: Step, index: int, sidecar: WicSidecar | None, registr
         diagnostics.error(SophiosErrorCode.SUBWORKFLOW_INVALID,
                           _foreign_workflow_step(step, tool, own_name, directory), step.span)
         return None
+    written = step.tool or node.document
+    if written is not None:
+        check_tool_version(written, tool.run_path, version, at=step.span, diagnostics=diagnostics)
     return ResolvedProcess(
         tool.key,
         tool.run_path,
@@ -340,7 +352,7 @@ def _resolve_process(step: Step, index: int, sidecar: WicSidecar | None, registr
 def _resolve_workflow(step: Step, sidecar: WicSidecar | None, workflow: WorkflowSource,
                       registry: RegistrySnapshot, trail: tuple[RegistryKey, ...],
                       diagnostics: Diagnostics, reported: set[tuple[str, str]],
-                      check: ToolCheck | None, reader: ForeignReader) -> ResolvedProcess | None:
+                      check: ToolCheck | None, reader: ForeignReader, caller: str) -> ResolvedProcess | None:
     key = workflow.key
     if key in trail:
         diagnostics.error(SophiosErrorCode.SUBWORKFLOW_INVALID,
@@ -358,8 +370,12 @@ def _resolve_workflow(step: Step, sidecar: WicSidecar | None, workflow: Workflow
         return None
     for stale in (parsed.document.sidecar, sidecar) if source is inherited else (source.sidecar,):
         _report_stale_keys(stale, source, key.name, reported, diagnostics)
+    # The document's own tag, not one the call site lends it, decides its version.
+    version = _version(parsed.document, parsed.document if source is inherited else source, caller, diagnostics)
+    if (refusal := versions.call(caller, version, key.name)) is not None:
+        diagnostics.error(SophiosErrorCode.LANG_VERSION_TOO_OLD, refusal, step.span)
     child, child_diagnostics = _resolve_document(source, registry, key.name, trail + (key,), reported,
-                                                 workflow.directory, check, reader)
+                                                 workflow.directory, check, reader, version)
     _copy_diagnostics(diagnostics, child_diagnostics)
     interface = _workflow_interface(source, key, diagnostics, reader)
     if interface is None:
@@ -695,10 +711,50 @@ def namespace_of(sidecar: WicSidecar | None) -> str:
     return str(dict(sidecar.entries).get('namespace', 'global')) if sidecar is not None else 'global'
 
 
-def version_pins(document: Document | ToolDocument) -> tuple[str, ...]:
-    """The `wic: lang_version:` `document` pins, if it pins one."""
+def version_tag(document: Document | ToolDocument) -> str | None:
+    """The `wic: lang_version:` `document` is tagged with, if it has one."""
     value = dict(document.sidecar.entries).get('lang_version') if document.sidecar is not None else None
-    return () if value is None else (str(value),)
+    return None if value is None else str(value)
+
+
+def _version(document: Document, selected: Document, inherited: str, diagnostics: Diagnostics) -> str:
+    """The version `document` is read under as its `selected` implementation: its tag, else the `inherited` one;
+    a body's own tag, never newer, comes first. Every body's tag must be a known version, selected or not."""
+    version = _known_tag(document) or inherited
+    for _name, body in document.sidecar.implementations if document.sidecar is not None else ():
+        _known_tag(body)
+    if selected is document:
+        return version
+    tag = _known_tag(selected)
+    if tag is None:
+        return version
+    if (refusal := versions.call(version, tag, 'the implementation it selects')) is not None:
+        diagnostics.error(SophiosErrorCode.LANG_VERSION_TOO_OLD, refusal, _sidecar_span(selected))
+    return tag
+
+
+def _known_tag(document: Document | ToolDocument) -> str | None:
+    """`document`'s tag, which must be a known version; None when it has none."""
+    tag = version_tag(document)
+    if tag is None:
+        return None
+    return versions.known(tag, _sidecar_span(document))
+
+
+def _sidecar_span(document: Document | ToolDocument) -> SourceSpan | None:
+    """Where `document`'s `wic:` block is written, which holds its tag."""
+    return document.sidecar.span if document.sidecar is not None else None
+
+
+def check_tool_version(tool: ToolDocument, run_path: str, caller: str, *, at: SourceSpan | None,
+                       diagnostics: Diagnostics) -> None:
+    """Report a tool written in `.wic`, run at `at`, that a document of version `caller` cannot run. A tool is its
+    tag, else its caller's version."""
+    version = _known_tag(tool) or caller
+    if (refusal := versions.says(version, Syntax.TOOL)) is not None:
+        diagnostics.error(SophiosErrorCode.LANG_VERSION_TOO_OLD, refusal, tool.span)
+    elif (refusal := versions.call(caller, version, run_path)) is not None:
+        diagnostics.error(SophiosErrorCode.LANG_VERSION_TOO_OLD, refusal, at)
 
 
 def _copy_diagnostics(target: Diagnostics, source: Iterable[Diagnostic]) -> None:

@@ -13,7 +13,8 @@ from unittest import mock
 
 import pytest
 
-from sophios.lang import SophiosError, SophiosErrorCode, resolve_lang_version
+from sophios.lang import SophiosError, SophiosErrorCode
+from sophios.lang.versions import known
 from sophios.lang.sealed import ForeignKind
 
 
@@ -102,9 +103,7 @@ def _provoke_cwl_foreign(kind: ForeignKind) -> None:
 
 #: Codes neither a parsed document nor a fixture family states: each callable raises SophiosError carrying its code.
 COMPILED: Final[dict[SophiosErrorCode, Callable[[], object]]] = {
-    SophiosErrorCode.UNKNOWN_LANG_VERSION: partial(resolve_lang_version, '9.9.9'),
-    SophiosErrorCode.LANG_VERSION_CONFLICT: partial(
-        resolve_lang_version, None, ('0.0.1', '0.0.2'), known=('0.0.1', '0.0.2')),
+    SophiosErrorCode.UNKNOWN_LANG_VERSION: partial(known, '9.9.9'),
     SophiosErrorCode.INVALID_INFERENCE: _provoke_invalid_inference,
     SophiosErrorCode.WORKFLOW_RUN_FAILED: _provoke_workflow_run_failed,
     SophiosErrorCode.NEXTFLOW_OUTPUT_RENAMED: _provoke_nextflow_output_renamed,

@@ -244,8 +244,8 @@ what it takes, and Sophios writes the CWL. A `.wic` file is a tool when it
 has `command:` or `script:`, as `steps:` makes it a workflow; a document with
 two of these keys is `wic058` at the second. A tool document has no `class:`
 and no `cwlVersion:`: Sophios writes them, and a `class:` you write is
-replaced. A tool is `lang_version` 0.1.0 syntax ([language
-specification](dev/language_spec.md)).
+replaced. A tool is `lang_version` 0.2.0 syntax ([language
+specification](dev/language_spec.md)); it needs no tag.
 
 ```yaml
 command: grep -n {pattern} {file}
@@ -330,7 +330,7 @@ build the same tool from objects, which the same lowering turns into CWL.
 |---|---|---|
 | `wic058` | a line Sophios cannot write as CWL: a second defining key, a word that needs a shell or joins a value to text, a `{name}` that names no input, or a place a line writes that you also wrote | correct the word, the input or the key the message names; what a line cannot say is CWL, written beside it |
 | `wic059` | one of a tool's own keys has a value of the wrong shape, as `command: 3` or `needs: {gpus: 1}` | write the value in the shape the table gives |
-| `wic060` | a compile pinned to `lang_version` 0.0.1 reaches a tool | remove the pin, or set it to the version the message names |
+| `wic060` | a 0.0.1 document says a tool, or runs a 0.2.0 document | tag the document the message points at with the version it names |
 
 [Steps and tools](steps-and-tools.md) uses a tool document in a workflow.
 
@@ -846,10 +846,12 @@ child. Any other key is `wic033`, at the key; a value of the wrong shape
 (`inlineable: sometimes`) is `wic034`, at the value. A bare `wic:` with
 nothing under it is an empty block.
 
-- `lang_version` pins the language version the document is read as (see the
-  [language specification](dev/language_spec.md)). An unknown version is
-  `wic017`; two pins that disagree within one compilation are `wic018`; a pin
-  below 0.1.0 on a compile that reaches a tool is `wic060`. A
+- `lang_version` is optional: it holds the document, and the untagged ones it
+  runs, to a language version (see the
+  [language specification](dev/language_spec.md)). An untagged root is the
+  version `--lang_version` gives, else the newest; that never overrides a
+  tag. An unknown version is `wic017`; a 0.0.1 document that says a tool or
+  runs a 0.2.0 document is `wic060`. A
   `cwlVersion:` Sophios cannot run (anything but `v1.0`, `v1.1` or `v1.2`) is
   `wic035`; the compiled workflow always says `v1.2`.
 - `namespace` on a `wic: steps:` entry selects the search-path namespace the
@@ -867,8 +869,7 @@ nothing under it is an empty block.
 | `wic008` | a `wic: steps:` key is neither `(index, name)` nor a step id | key it `(index, name)`, or by an id no other step has |
 | `wic033` | a key the block does not have | use a key from the table above, or remove it |
 | `wic034` | a value of the wrong shape | write the value in the shape the table gives |
-| `wic017` | an unknown `lang_version` | pin a version the message lists, or remove the pin |
-| `wic018` | two `lang_version` pins disagree | make them agree, or pass `--lang_version` |
+| `wic017` | an unknown `lang_version` | tag the document with a version the message lists, or remove the tag |
 | `wic035` | a `cwlVersion` other than `v1.0`, `v1.1` or `v1.2` | declare `cwlVersion: v1.2` |
 | `wic013` | a dispatcher with no implementation chosen | choose one with `implementation` on the calling step's entry |
 

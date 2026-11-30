@@ -115,6 +115,7 @@ def lower(document: ResolvedDocument, here: Namespace = Namespace(), *, reader: 
         graphviz=graphviz_entry(sidecar),
         needs=needs,
         sealed=sealed,
+        lang_version=document.lang_version,
     )
     return PhaseResult(graph, diagnostics)
 

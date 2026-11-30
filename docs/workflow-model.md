@@ -183,14 +183,17 @@ explains how to read them.
 
 ## Versions
 
-The language has a version, `lang_version`, and the compile reports which
-one it read a document under, `0.1.0` today: printed as
-`Sophios lang_version: 0.1.0` on the command line, and as
-`CompiledWorkflow.lang_version` in Python. The compiled CWL does not carry
-it. A file may pin one (`wic: {lang_version: 0.1.0}`), a compile may set one
-(`--lang_version`, `compile(lang_version=...)`), and without either a
-document is read under the newest version that accepts it. Two pins that disagree in one
-compilation are `wic018`, and an unknown version is `wic017`. A tool document is 0.1.0 syntax, so a compile pinned to 0.0.1 that reaches one is `wic060`.
+The language has versions, `0.0.1` and `0.2.0`. 0.2.0 reads every 0.0.1
+document as it was, so no document needs a tag: an untagged root is read under
+the newest version, or the one `--lang_version` or
+`compile(lang_version=...)` gives, and what it runs follows it. A
+`wic: {lang_version: 0.0.1}` tag holds a document, and the untagged ones it
+runs, to that version, and nothing overrides it. The compile reports the
+root's version, printed as `Sophios lang_version: 0.2.0` on the command line and as
+`CompiledWorkflow.lang_version` in Python; the compiled CWL does not carry it.
+A 0.2.0 document may run a 0.0.1 one, and the reverse is `wic060`, as is a
+tool document, which is 0.2.0 syntax, in a 0.0.1 document. An unknown version
+is `wic017`.
 
 ## One model, two forms
 

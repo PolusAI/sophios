@@ -11,7 +11,7 @@ is Nextflow support and `cwl-sNNN` CWL support (kind `target`: the workflow is
 fine, the target cannot run it yet). One type so a caller matches on one `except`; separate
 ranges so an API code does not point at the .wic reference. An `nf-sNNN` code
 is retired, never reused, when the Nextflow target learns its construct, so the
-range is the Nextflow target's support table. A `wic0NN` code is retired the same way (`wic014`, `wic022`).
+range is the Nextflow target's support table. A `wic0NN` code is retired the same way (`wic014`, `wic018`, `wic022`).
 """
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -135,11 +135,7 @@ class SophiosErrorCode(StrEnum):
     UNKNOWN_LANG_VERSION = _explained(
         'wic017',
         'An unknown `lang_version`.',
-        'Pin a version the message lists, or remove the pin.')
-    LANG_VERSION_CONFLICT = _explained(
-        'wic018',
-        'Two `lang_version` pins in one compilation disagree.',
-        'Make the pins agree, or set one version for the whole compilation with `--lang_version`.')
+        'Tag the document with a version the message lists, or remove the tag.')
     MISPLACED_EDGE_DEF = _explained(
         'wic019',
         "`!&` outside a step's `out:` entry.",
@@ -296,9 +292,11 @@ class SophiosErrorCode(StrEnum):
         'Write the value in the shape .wic reference §2.4 gives for its key.')
     LANG_VERSION_TOO_OLD = _explained(
         'wic060',
-        'Syntax of a newer language version than the one the compile is pinned to: a tool (`command:` or '
-        '`script:`) is lang_version 0.1.0 syntax.',
-        'Remove the pin (`wic: lang_version:`, `--lang_version` or `compile(lang_version=)`), or set it to the '
+        'A document held to an older language version says newer syntax, as a tool (`command:` or `script:`), '
+        'which is lang_version 0.2.0 syntax, or runs a document of a newer version. A `wic: lang_version:` tag '
+        'holds a document and the untagged ones it runs; `--lang_version` and `compile(lang_version=)` hold an '
+        'untagged root the same way.',
+        'Remove the older version (the tag, `--lang_version` or `compile(lang_version=)`), or set it to the '
         'version the message names.')
     NEXTFLOW_OUTPUT_RENAMED = _explained(
         'wic061',

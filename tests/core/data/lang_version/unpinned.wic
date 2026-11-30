@@ -1,4 +1,4 @@
-# A document that pins no language version, so it compiles at the newest.
+# A document with no language version tag: as the root it is read as the version a compile asks for, else the newest.
 steps:
 - id: touch
   in:

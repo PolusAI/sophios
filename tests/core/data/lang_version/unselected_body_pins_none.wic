@@ -1,0 +1,17 @@
+# The implementation it does not select is tagged with a language version that does not exist: every tag counts.
+wic:
+  default_implementation: fast
+  implementations:
+    fast:
+      steps:
+      - id: touch
+        in:
+          filename: !ii empty.txt
+    slow:
+      wic:
+        lang_version: 9.9.9
+      steps:
+      - id: touch
+        in:
+          filename: !ii empty.txt
+steps: []

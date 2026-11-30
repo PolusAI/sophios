@@ -175,9 +175,9 @@ class TypeRelation(enum.Enum):
 
 
 def spell(type_: Type, unread: tuple[Unread, ...] = (), path: Place = ()) -> 'Value':
-    """`type_` as 0.1.0 writes it, in plain `str`, `list` and `dict` values: the text a target reads where it has no
-    spelling of its own. With the `unread` items of its port, the spelling that read as `type_` and said what no node
-    holds."""
+    """`type_` as a `.wic` document writes it, in plain `str`, `list` and `dict` values: the text a target reads where
+    it has no spelling of its own. With the `unread` items of its port, the spelling that read as `type_` and said
+    what no node holds."""
     held = [item for item in unread if item.path == path]
     if any(item.key is None for item in held):
         return deepcopy(held[0].value)

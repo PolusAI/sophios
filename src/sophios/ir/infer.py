@@ -9,7 +9,7 @@ from ..lang.types import PortDeclaration, Type, layered, permits_format, types_m
 from .complete import call_interfaces, promote_outputs
 from .declarations import feeding_declaration, input_rank, output_rank, required
 from .names import Names
-from .resolve import RegistrySnapshot, ToolDefinition
+from .resolve import RegistrySnapshot, ToolDefinition, check_tool_version
 from .stepin import direct_sink
 from .types import (
     AuthoredName,
@@ -104,6 +104,7 @@ def _infer_local(graph: WorkflowGraph, policy: InferencePolicy, catalog: Inserti
             source, alternatives = _candidate(steps, position, port, policy)
             others = len(alternatives)
             if source is None and (fitting := _converters(steps, position, port, catalog, policy)):
+                _check_version(fitting[0], catalog, graph.lang_version, port, diagnostics)
                 for own, (fed, guesses) in _reads(steps, position, fitting[0], policy):
                     link(fitting[0], own, fed, len(guesses))
                 steps.insert(position, fitting[0])
@@ -352,6 +353,14 @@ def _converters(steps: Sequence[StepNode], position: int, sink: Port, catalog: I
     return [converter for converter in (_converter(steps, tool, policy) for tool in catalog.tools)
             if any(fed for _, (fed, _) in _reads(steps, position, converter, policy))
             and _candidate([*steps[:position], converter, steps[position]], position + 1, sink, policy)[0]]
+
+
+def _check_version(converter: StepNode, catalog: InsertionCatalog, caller: str, sink: Port,
+                   diagnostics: Diagnostics) -> None:
+    """Report a converter written in `.wic` that a document of version `caller` cannot run, at the `sink` it feeds."""
+    tool = next(tool for tool in catalog.tools if tool.key == converter.run)
+    if tool.node.document is not None:
+        check_tool_version(tool.node.document, tool.run_path, caller, at=sink.span, diagnostics=diagnostics)
 
 
 def _reads(steps: Sequence[StepNode], position: int, converter: StepNode,

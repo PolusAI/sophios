@@ -9,10 +9,10 @@ around the compiler do.
 ## The pipeline
 
 `compile_source(bundle, settings)` in `sophios.compiler` is the one entry
-point. It takes a `SourceBundle`, the parsed root document, the registry of
-every parsed workflow and tool it reaches, and their version pins, plus
+point. It takes a `SourceBundle`, the parsed root document and the registry of
+every parsed workflow and tool it reaches, plus
 its `CompileSettings`, and returns a `CompilationResult`: the final graph, the
-tools each step runs, the diagnostics, the resolved language version and the
+tools each step runs, the diagnostics, the root's language version and the
 run declarations, which it carries and does not read.
 
 1. **Parse** (`sophios.lang`) turns YAML into the versioned AST. Unknown CWL
@@ -34,8 +34,9 @@ run declarations, which it carries and does not read.
    the first time anything asks, a `.cwl` through the CWL loader and a `.wic`
    through `parse()` and its lowering, so every consumer sees one kind of
    tool, and a registry key is fixed once, when discovery finds the file (a
-   `.cwl` beside a `.wic` of one stem keeps the stem). The compiler reads the
-   version the tools need after the front end, `wic060` if the pin is lower.
+   `.cwl` beside a `.wic` of one stem keeps the stem). Resolve reads each
+   document under its own version, which the graph carries, and holds every
+   document and tool a step runs, or Infer inserts, to it (`wic060`).
    Resolve and every target but the CWL one hold a tool as a `ToolNode` (`sophios.lang.tools`): its ports, and a
    body, what it runs and needs, read once by the reader of the language it is written in, where it reads the tool (a
    tool the loader refuses holds the refusal, which a target that needs the body raises as `api004`). A command word,
