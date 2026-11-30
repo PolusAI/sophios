@@ -18,6 +18,7 @@ from .ir.namespaces import declare_namespaces
 from .frontdoor import SourceBundle
 from .ir.pipeline import front_end
 from .ir.declared import extract
+from .ir.foreign import ForeignReader
 from .ir.resolve import RegistrySnapshot, ToolCheck, ToolDefinition, version_pins
 from .ir.names import NAMESPACE_SEPARATOR, Names
 from .ir.policy import RunPolicy
@@ -46,15 +47,16 @@ class CompileSettings:
 
 
 def compile_source(bundle: SourceBundle,
-                   settings: CompileSettings) -> CompilationResult:
-    """Compile a parsed root workflow and every workflow it reaches.
+                   settings: CompileSettings, *, reader: ForeignReader) -> CompilationResult:
+    """Compile a parsed root workflow and every workflow it reaches, `reader` reading what its documents carry
+    beyond the language (`targets` hands it in).
 
     The one door. A bundle read from files carries the spans of the text its
     author wrote, so a diagnostic names a position the reader can open; one
     the Python API built carries the span of the Python line that made each node.
     """
     selected_version = versions.resolve(settings.lang_version, bundle.lang_version_pins)
-    front = front_end(bundle.parsed, bundle.registry, name=bundle.name, check=_tool_check())
+    front = front_end(bundle.parsed, bundle.registry, reader=reader, name=bundle.name, check=_tool_check())
     if front.graph is None:
         raise SophiosError(front.diagnostics)
     selected_version = _tools_version(selected_version, settings, bundle, front.graph)
@@ -128,14 +130,14 @@ def _tool_check() -> ToolCheck:
     return check
 
 
-def resolved_view(result: CompilationResult) -> ResolvedWorkflow:
-    """The resolved view of `result`'s graph, with `result.policy`, for a target to lower;
-    `bind` gives it a run's values and kept outputs.
+def resolved_view(result: CompilationResult, *, reader: ForeignReader) -> ResolvedWorkflow:
+    """The resolved view of `result`'s graph, with `result.policy`, for a target to lower, `reader` reading what its
+    step inputs carry beyond the language; `bind` gives it a run's values and kept outputs.
 
     Each tool step is paired with the tool the compile found for it, `result.tools`: the view is built from
     the graph and its tools, never from an emitted document.
     """
-    return resolve(result.graph, result.tools, policy=result.policy)
+    return resolve(result.graph, result.tools, reader=reader, policy=result.policy)
 
 
 def cwl_notes(view: ResolvedWorkflow) -> tuple[Diagnostic, ...]:

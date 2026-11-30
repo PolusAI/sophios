@@ -1,5 +1,6 @@
 """A step's `in:`, derived from the finished graph at Emit."""
 from ..lang.nodes import EdgeRef, InlineLiteral, InputRecord, PassthroughRef, UnresolvedName
+from .foreign import ForeignReader
 from .types import (
     AuthoredName,
     DeferredObligation,
@@ -18,9 +19,10 @@ from .types import (
 )
 
 
-def step_inputs(graph: WorkflowGraph) -> dict[StepId, tuple[tuple[PortName, EmittedValue], ...]]:
+def step_inputs(graph: WorkflowGraph, reader: ForeignReader
+                ) -> dict[StepId, tuple[tuple[PortName, EmittedValue], ...]]:
     """Every step's `in:` entries: bindings, then edges, then relays for sinks still unset,
-    then records, each spelled from its own sources."""
+    then records, each spelled from its own sources and with what `reader` refuses of it."""
     ins: dict[StepId, dict[PortName, EmittedValue]] = {step.id: {} for step in graph.steps}
 
     for step in graph.steps:
@@ -49,11 +51,12 @@ def step_inputs(graph: WorkflowGraph) -> dict[StepId, tuple[tuple[PortName, Emit
             local = direct_sink(graph, sink)
             ins[local.step].setdefault(local.port, Source(name))
 
-    _spell_records(graph, ins)
+    _spell_records(graph, ins, reader)
     return {step_id: tuple(values.items()) for step_id, values in ins.items()}
 
 
-def _spell_records(graph: WorkflowGraph, ins: dict[StepId, dict[PortName, EmittedValue]]) -> None:
+def _spell_records(graph: WorkflowGraph, ins: dict[StepId, dict[PortName, EmittedValue]],
+                   reader: ForeignReader) -> None:
     """Replace each record-bound entry of `ins` by the record, spelled from its own sources."""
     for step in graph.steps:
         for binding in step.bindings:
@@ -63,7 +66,8 @@ def _spell_records(graph: WorkflowGraph, ins: dict[StepId, dict[PortName, Emitte
                     tuple(_record_source(graph, source, item, relayed)
                           for source, item in zip(binding.value.sources, binding.resolution, strict=True)),
                     binding.value.passthrough, binding.value.merge, binding.value.pick, binding.value.computed,
-                    binding.value.computes, binding.value.default, binding.value.has_default, binding.value.unread)
+                    binding.value.computes, binding.value.default, binding.value.has_default,
+                    reader.record(binding.value))
 
 
 def _record_source(graph: WorkflowGraph, source: EdgeRef | UnresolvedName,

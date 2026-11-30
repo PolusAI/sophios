@@ -15,9 +15,10 @@ from cwl_utils.parser import cwl_v1_2
 from hypothesis import assume, example, given, strategies as st
 from schema_salad.utils import yaml_no_ts
 
+from sophios.cwl.importer import READER
 from sophios import compute
 from sophios.cwl import post_compile
-from sophios.compiler import resolved_view
+from sophios.targets import resolved_view
 from sophios.cwl.io import dump_wic_yaml
 from sophios.cwl.artifacts import CompilationArtifact
 from sophios.ir.complete import coerce_job_value, complete
@@ -33,7 +34,7 @@ from sophios.ir.resolved import (Entry, InputRef, OutputRef, ResolvedStep, Resol
                                  WorkflowOutput, resolve as resolve_view)
 from sophios.ir.types import AuthoredName, WorkflowGraph
 from sophios.lang.types import Atom, PortDeclaration
-from sophios.lang.cwl import CWL_VERSION
+from sophios.cwl import CWL_VERSION
 from sophios.lang.diagnostics import SophiosError
 from sophios.lang.aliases import Yaml
 from sophios.wic_types import StepId as LegacyStepId, Tool
@@ -108,13 +109,13 @@ def test_a_drawn_workflow_compiles_by_every_law(workflow: Yaml) -> None:
     def forbidden(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError('resolution attempted filesystem access')
     with patch.object(builtins, 'open', forbidden), patch.object(Path, 'read_text', forbidden):
-        resolved = resolve(model.parsed.document, model.registry, name='oracle')
+        resolved = resolve(model.parsed.document, model.registry, reader=READER, name='oracle')
     assert resolved.document is not None, list(resolved.diagnostics)
     _resolves_from_the_registry_alone(resolved.document)
     backwards = RegistrySnapshot(tuple(reversed(model.registry.tools)), tuple(reversed(model.registry.workflows)))
-    assert resolve(model.parsed.document, backwards, name='oracle').document == resolved.document
+    assert resolve(model.parsed.document, backwards, reader=READER, name='oracle').document == resolved.document
 
-    front = front_end(model.parsed, model.registry, name='oracle')
+    front = front_end(model.parsed, model.registry, reader=READER, name='oracle')
     assert front.graph is not None, list(front.diagnostics)
     linked = link(complete(front.graph))
     assert linked.graph is not None, list(linked.diagnostics)
@@ -130,7 +131,7 @@ def test_a_drawn_workflow_compiles_by_every_law(workflow: Yaml) -> None:
     source = copy.deepcopy(workflow)
     compiled = compile_hermetic(source)
     nested = cwl_tree(compiled)
-    composed = resolve_view(inferred.graph, compiled.tools, policy=compiled.policy)
+    composed = resolve_view(inferred.graph, compiled.tools, reader=READER, policy=compiled.policy)
     assert equivalent(artifact_tree(composed).cwl, nested.cwl, Strength.UP_TO_EMBEDDING) is None
     view = resolved_view(compiled)
     first = artifact_tree(view)

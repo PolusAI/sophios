@@ -3,34 +3,30 @@
 A tool's lines (`command:`, `script:`, `docker:`, `needs:`, its port and output lines) are read here, into a `Plan`
 of what each means: which words are the program and which are arguments, where an input lands on the command line,
 the file a script is, what a tool asks of the machine, and what an output line collects. The node's body is that plan
-laid over the CWL the document carries beside its lines, which the CWL reader reads (`lang.cwl_tool`): a line's meaning
-is held here, and a CWL field's there. Nothing is made of CWL on the way, and the CWL target spells the same plan
-when it writes the tool.
+laid over the CWL the document carries beside its lines, which the CWL reader reads (`sophios.cwl.importer`): a line's
+meaning is held here, and a CWL field's there. Nothing is made of CWL on the way, and the CWL target spells the same
+plan when it writes the tool. A line is read against the CWL beside it, so this module, and no other of `lang`, knows
+CWL's places and spells a word as a CWL parameter reference (`write_word`) for the reader and the CWL target alike.
 
 A line is added to what the author wrote and never changes it: a place a line writes that the author wrote too is
 refused (`wic058`), where the parser reads the tool. `OWNED` is the table of those places, and one walk over what the
 author wrote checks every one.
 """
 from collections.abc import Iterator
-from dataclasses import dataclass, field, replace
-from functools import cache
+from dataclasses import dataclass, field
 import posixpath
 import re
 from typing import Any, Final
 
-from . import cwl_tool
-from .cwl import ATOMIC_TYPES, SIZE, Process, Written, canonical_type, declared, input_reference
 from .diagnostics import Diagnostics, SophiosError
 from .error_codes import SophiosErrorCode
+from .needs import SIZE
 from .nodes import Port, ToolDocument, Value, Word
 from .spans import SourceSpan
-from .subset import EXPRESSION, strings
-from .tools import (
-    Capture, Container, Generated, Need, NeedKind, Part, Placement, Reference, Resources, Staging, Stream, ToolBody,
-    ToolInput, ToolNode, ToolOutput,
-)
+from .subset import EXPRESSION, inputs_read, strings
+from .tools import Computed, Generated, Part, Placement, Reference, Resources, Stream
 from .tools import Word as Phrase
-from .types import Atom, required, spell
+from .types import ATOMIC_TYPES, canonical_type, required
 
 #: The file a `script:` is written to in the working directory: no glob matches a dot file.
 SCRIPT_FILE: Final = '.script.sh'
@@ -38,6 +34,62 @@ _WRITTEN: Final = 'that place is already written, and a line never changes CWL t
 _HEAD: Final = ('class', 'cwlVersion')
 _STAGED: Final = 'InitialWorkDirRequirement'
 _JAVASCRIPT: Final = 'InlineJavascriptRequirement'
+#: What a document's sections hold: the field that names an entry, and the field a bare value in a mapping stands for.
+_NAMED: Final = {'requirements': ('class', 'value'), 'hints': ('class', 'value'),
+                 'inputs': ('id', 'type'), 'outputs': ('id', 'type')}
+
+
+#: The field of an input each part of a word refers to, as a parameter reference writes it.
+_SUFFIXES: Final = {Part.VALUE: '', Part.PATH: '.path', Part.BASENAME: '.basename'}
+
+
+def literal(text: str) -> str:
+    """Text as it is written inside a string that holds an expression, which cwltool unescapes: a backslash, and what
+    would start an expression, each behind a backslash."""
+    return text.replace('\\', '\\\\').replace('$(', '\\$(').replace('${', '\\${')
+
+
+def input_reference(name: str, field: str = '') -> str | None:
+    """The parameter reference to `field` of the input `name`: `$(inputs.name)` for a symbol, `$(inputs["name"])` for
+    any other. It is what `inputs_read` reads back; None for a name neither form holds (one with a quote in it)."""
+    read = next((text for text in (f'inputs.{name}', f'inputs["{name}"]') if inputs_read(text) == (name,)), None)
+    return read and f'$({read}{field})'
+
+
+def write_word(word: Phrase | Computed) -> str:
+    """`word` as it is written: literal text escaped as cwltool unescapes it where the text holds an expression or the
+    word a reference, a reference as `$(inputs.name)` and its suffix; a `Computed` as it was written."""
+    if isinstance(word, Computed):
+        return word.text
+    text = ''.join(part for part in word.parts if isinstance(part, str))
+    escaped = bool(EXPRESSION.search(text)) or word.text is None
+    pieces: list[str] = []
+    for part in word.parts:
+        if isinstance(part, str):
+            pieces.append(literal(part) if escaped else part)
+        else:
+            pieces.append(input_reference(part.name, _SUFFIXES[part.part]) or '')
+    return ''.join(pieces)
+
+
+def listed(document: dict[str, Value], section: str) -> list[tuple[str, Value]]:
+    """The entries a document wrote in a section, in the order it wrote them, each with its place (its key in a
+    mapping, its index in a list) and as the list form writes it: the standard sorts a mapping's."""
+    name, bare = _NAMED[section]
+    match document.get(section):
+        case dict() as written:
+            return [(str(key), {name: key, **body} if isinstance(body, dict) else {name: key} if body is None
+                     else {name: key, bare: body}) for key, body in written.items()]
+        case list() as written:
+            return [(str(index), item) for index, item in enumerate(written)]
+    return []
+
+
+def declared(process: dict[str, Any], cls: str) -> list[tuple[str, dict[str, Any]]]:
+    """The requirements and hints of a process document of the class `cls`, as the list form writes them, each with
+    its section (`requirements` or `hints`), whether the section is written as a mapping or as a list."""
+    return [(section, item) for section in ('requirements', 'hints') for _, item in listed(process, section)
+            if isinstance(item, dict) and item.get('class') == cls]
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,10 +250,10 @@ class _Reading:
         declared InlineJavascriptRequirement nowhere, as a requirement or a hint."""
         tool = self.tool
         written = [self.cwl, [dict(port.fields) for port in (*tool.inputs, *tool.outputs)], tool.docker, tool.script,
-                   *self.base, *(cwl_tool.write_word(argument.value_from)
+                   *self.base, *(write_word(argument.value_from)
                                  for argument in self.arguments if argument.value_from),
                    *(slot.prefix for slot in self.placed.values()),
-                   *(cwl_tool.write_word(line.glob) for line in outputs if line and line.glob),
+                   *(write_word(line.glob) for line in outputs if line and line.glob),
                    self.resources and [self.resources.cores_min, self.resources.ram_min]]
         return any(map(EXPRESSION.search, strings(written))) and not declared(self.cwl, _JAVASCRIPT)
 
@@ -334,82 +386,3 @@ class _Reading:
             return Line(glob=Phrase(tuple(glob)), directory=len(port.line) == 1 and bool(named)
                         and _one(named[0].type)[0] == 'Directory')
         return None
-
-
-def _written_port(port: Port, line: Line | None) -> dict[str, Any]:
-    """The fields an output port writes of the CWL: its own, with the type its line says unless it writes one."""
-    if line is None:
-        return dict(port.fields)
-    return {'type': spell(Atom.DIRECTORY if line.directory else Atom.FILE)} | dict(port.fields)
-
-
-def _merged(found: ToolInput, slot: Placement | None) -> ToolInput:
-    """An input as the CWL beside the lines says it, with where the line places it over its own binding."""
-    return found if slot is None else replace(found, placement=cwl_tool.laid(found.placement, slot))
-
-
-def _place(document: ToolDocument, section: str, name: str, found: list[Need]) -> str:
-    """Where a requirement a line adds is written: its class in a mapping, its index in a list."""
-    return name if isinstance(dict(document.passthrough).get(section), dict) else str(len(found))
-
-
-def _needs(document: ToolDocument, plan: Plan, own: tuple[Need, ...]) -> tuple[Need, ...]:
-    """What the CWL beside the lines asks for, with what the lines ask for added to it, as they are added to the CWL
-    in each section: requirements first, then hints."""
-    requirements = [need for need in own if not need.hint]
-    hints = [need for need in own if need.hint]
-    if plan.resources is not None:
-        requirements.append(Need(_place(document, 'requirements', 'ResourceRequirement', requirements),
-                                 'ResourceRequirement', False, NeedKind.RESOURCES, True, (), plan.resources))
-    if plan.script is not None:
-        for index, need in enumerate(requirements):
-            if need.name == _STAGED:
-                assert isinstance(need.body, Staging)
-                requirements[index] = replace(need, body=Staging((*(need.body.entries or ()), plan.script)))
-                break
-        else:
-            requirements.append(Need(_place(document, 'requirements', _STAGED, requirements), _STAGED, False,
-                                     NeedKind.STAGING, True, (), Staging((plan.script,))))
-    if plan.javascript:
-        requirements.append(Need(_place(document, 'requirements', _JAVASCRIPT, requirements), _JAVASCRIPT, False,
-                                 NeedKind.OTHER))
-    if document.docker is not None:
-        hints.append(Need(_place(document, 'hints', 'DockerRequirement', hints), 'DockerRequirement', True,
-                          NeedKind.CONTAINER, True, (), Container(document.docker, None)))
-    return (*requirements, *hints)
-
-
-def _output(process: Process, port: Port, line: Line | None) -> ToolOutput:
-    """An output as the CWL beside the lines says it, with what its line collects."""
-    found = cwl_tool.read_output(process, port.name, _written_port(port, line))
-    return found if line is None else replace(found, capture=Capture(line.stream, line.glob))
-
-
-def _body(document: ToolDocument, plan: Plan, process: Process, written: Written) -> ToolBody:
-    """The body of the tool: its lines over the CWL beside them, which `process` is."""
-    own = cwl_tool.command(process, written)
-    slots = dict(plan.placed)
-    return replace(
-        own, base=plan.base[0] if len(plan.base) == 1 else plan.base or None,
-        arguments=(*plan.arguments, *own.arguments),
-        inputs=tuple(_merged(cwl_tool.read_input(process, port.name, dict(port.fields)), slots.get(port.name))
-                     for port in document.inputs),
-        outputs=tuple(_output(process, port, line) for port, line in zip(document.outputs, plan.outputs)),
-        needs=_needs(document, plan, own.needs))
-
-
-def node(document: ToolDocument, run_path: str) -> ToolNode:
-    """The tool `document` says, whose body is read when a target asks."""
-    plan = read(document, Diagnostics())  # a tool the parse accepted
-
-    @cache
-    def load() -> tuple[Process, Written]:
-        return cwl_tool.beside(document.passthrough, run_path)
-
-    return ToolNode(
-        run_path,
-        tuple(cwl_tool.tool_port(port.name, dict(port.fields), output=False) for port in document.inputs),
-        tuple(cwl_tool.tool_port(port.name, _written_port(port, line), output=True)
-              for port, line in zip(document.outputs, plan.outputs)),
-        False, cwl_tool.namespaces(dict(document.passthrough).get('$namespaces')), document, (),
-        *cwl_tool.held(lambda: _body(document, plan, *load())))

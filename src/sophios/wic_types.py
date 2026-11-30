@@ -4,9 +4,8 @@ from pathlib import Path
 from typing import Final, Literal, NamedTuple, TypeAlias, TypedDict, get_args
 
 from .cwl.lowering import command_line_tool
-from .lang import cwl_tool, wic_tool
 from .cwl.artifacts import Cwl
-from .lang.cwl import Process, Written, load_process, read_tool, tool_text
+from .cwl.importer import Process, Written, load_process, node, read_tool, tool_text, wic_node
 from .lang.diagnostics import SophiosError
 from .lang.error_codes import SophiosErrorCode
 from .lang.nodes import ToolDocument
@@ -91,8 +90,8 @@ class Tool:
             SophiosError: as `cwl` does.
         """
         if (document := self.document) is not None:
-            return wic_tool.node(document, self.run_path)
-        return cwl_tool.node(self.cwl, self.run_path, lambda: self.loaded)
+            return wic_node(document, self.run_path)
+        return node(self.cwl, self.run_path, lambda: self.loaded)
 
     @cached_property
     def loaded(self) -> tuple[Process, Written]:

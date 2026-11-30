@@ -353,7 +353,19 @@ def expand_shorthand(declared: 'Value') -> 'Value':
     return declared
 
 
+def canonical_type(declared: 'Value') -> 'Value':
+    """A written type with its shorthand expanded at every layer, through an array's items."""
+    match expand_shorthand(declared):
+        case ['null', inner] if isinstance(declared, str):
+            return ['null', canonical_type(inner)]
+        case dict() as array if array.get('type') == 'array' and 'items' in array:
+            return {**array, 'items': canonical_type(array['items'])}
+    return declared
+
+
 _ATOMS: Final = {atom.value: atom for atom in Atom}
+#: The types that are not arrays, records or enums, nor `Any`.
+ATOMIC_TYPES: Final = frozenset(atom.value for atom in Atom if atom is not Atom.ANY)
 _STREAMS: Final = ('stdin', 'stdout', 'stderr')
 
 

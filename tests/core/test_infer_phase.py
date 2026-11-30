@@ -9,7 +9,9 @@ import pytest
 import yaml
 from hypothesis import example, given, strategies as st
 
-from sophios.compiler import CompileSettings, compile_source
+from sophios.cwl.importer import READER
+from sophios.compiler import CompileSettings
+from sophios.targets import compile_source
 from sophios.frontdoor import bundle_from_disk
 from sophios.ir.infer import InferencePolicy, InsertionCatalog, infer
 from sophios.ir.link import link
@@ -48,7 +50,7 @@ def _inferred(case: Path, expected: dict[str, Any]) -> tuple[WorkflowGraph | Non
         except SophiosError as error:
             return None, error.diagnostics
         return compiled.graph, compiled.diagnostics
-    front = front_end(bundled.parsed, bundled.registry, name='workflow')
+    front = front_end(bundled.parsed, bundled.registry, reader=READER, name='workflow')
     assert front.graph is not None, list(front.diagnostics)
     linked = link(front.graph)
     assert linked.graph is not None, list(linked.diagnostics)

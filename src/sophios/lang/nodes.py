@@ -11,13 +11,10 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, TypeAlias
 
-from .cwl_fields import unread as refused_fields
-from .needs import Inherited
 from .ports import Boundary, read_boundary
 from .spans import SourceSpan
 from .subset import Guard, read_guard
 from .types import Merge, Pick, ScatterMethod, Unknown, named
-from .unread import ForeignKind, UnreadField
 from .values import FileValue
 
 
@@ -89,15 +86,6 @@ def surface_of(node_type: type, field_name: str) -> Surface:
                 )
             return found  # type: ignore[no-any-return]
     raise AttributeError(f'{node_type.__name__} has no field {field_name!r}')
-
-
-def _split(passthrough: 'tuple[tuple[str, Value], ...]', owner: str
-           ) -> tuple[tuple[Inherited, ...], tuple[UnreadField, ...]]:
-    """What a step or a workflow (`owner`) asks of its tools, and the refusal of each of its keys nothing reads (read
-    at the front door)."""
-    # the reader imports these nodes
-    from .cwl_tool import split
-    return split(passthrough, owner)
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,15 +184,6 @@ class InputRecord:
         return tuple((key, value) for key, value in self.fields if key not in held)
 
     @property
-    def unread(self) -> tuple[UnreadField, ...]:
-        """The fields of `passthrough` that a target reading none of them must refuse, each with its refusal: a
-        `valueFrom` written null says nothing, and a merge or a pick, of the standard or not, is a field of the
-        node."""
-        return refused_fields('WorkflowStepInput', (
-            key for key, value in self.passthrough
-            if (value is not None or key != 'valueFrom') and key not in ('linkMerge', 'pickValue')))
-
-    @property
     def computed(self) -> bool:
         """Whether a `valueFrom` is written, whatever its value."""
         return 'valueFrom' in dict(self.fields)
@@ -287,10 +266,6 @@ class Step:
     #: An inline `run:` body that says `command:` or `script:`, read as the tool it is. Internal, not a second
     #: surface: the body stays in `interpreted`, from which it is spelled.
     tool: 'ToolDocument | None' = surface(Shape.INTERNAL, default=None)
-    #: What it asks of the tools beneath it (the requirements, then the hints, it wrote) and the refusal of each of
-    #: its other keys that nothing reads: a method with nothing to scatter, then those of `passthrough`.
-    needs: tuple[Inherited, ...] = surface(Shape.INTERNAL, init=False, compare=False, repr=False, default=())
-    unread: tuple[UnreadField, ...] = surface(Shape.INTERNAL, init=False, compare=False, repr=False, default=())
     #: What `interpreted` says that the middle end holds: the inputs a `scatter:` lists, in the order written (None
     #: without one), the method it combines them with, and the `when`.
     scatter: tuple[Any, ...] | None = surface(Shape.INTERNAL, init=False, compare=False, repr=False, default=None)
@@ -303,7 +278,6 @@ class Step:
     held: tuple[tuple[str, Value], ...] = surface(Shape.INTERNAL, init=False, compare=False, repr=False, default=())
 
     def __post_init__(self) -> None:
-        needs, unread = _split(self.passthrough, 'WorkflowStep')
         written = dict(self.interpreted)
         scatter = written.get('scatter')
         ports: tuple[Any, ...] | None
@@ -318,17 +292,11 @@ class Step:
         method = named(ScatterMethod, written.get('scatterMethod'))
         guard = read_guard(written['when']) if written.get('when') is not None else None
         held: list[tuple[str, Value]] = []
-        alone: list[UnreadField] = []
-        if 'scatterMethod' in written:
-            if ports is None or method is None:
-                held.append(('scatterMethod', written['scatterMethod']))
-            if ports is None:
-                alone.append(UnreadField('scatterMethod', 'WorkflowStep',
-                                         'scatterMethod without scatter is not executable', ForeignKind.TOOL_FEATURE))
+        if 'scatterMethod' in written and (ports is None or method is None):
+            held.append(('scatterMethod', written['scatterMethod']))
         if guard is not None and guard.expr is None:
             held.append(('when', written['when']))
-        for key, value in (('needs', needs), ('unread', (*alone, *unread)), ('scatter', ports), ('method', method),
-                           ('guard', guard), ('held', tuple(held))):
+        for key, value in (('scatter', ports), ('method', method), ('guard', guard), ('held', tuple(held))):
             object.__setattr__(self, key, value)
 
 
@@ -401,10 +369,8 @@ class Document:
     #: Where each entry of `inputs:` and `outputs:` written as a mapping was written: (`inputs` or `outputs`,
     #: its name, its span).
     port_spans: tuple[tuple[str, str, SourceSpan], ...] = surface(Shape.INTERNAL, default=())
-    #: What it asks of the tools beneath it (the requirements, then the hints, it wrote), the names of the other keys
-    #: it carries that nothing reads, and every key it carries beyond its boundary, derived from `passthrough`.
-    needs: tuple[Inherited, ...] = surface(Shape.INTERNAL, init=False, compare=False, repr=False, default=())
-    unread: tuple[UnreadField, ...] = surface(Shape.INTERNAL, init=False, compare=False, repr=False, default=())
+    #: Every key it carries beyond its boundary, derived from `passthrough`: what the front door's reader reads its
+    #: needs and its refusals from.
     carried: tuple[tuple[str, 'Value'], ...] = surface(
         Shape.INTERNAL, init=False, compare=False, repr=False, default=())
     #: The ports it declares, in the order written, and the sides it wrote as a list holding an `$import` or
@@ -417,10 +383,7 @@ class Document:
     def __post_init__(self) -> None:
         carried = tuple((key, value) for key, value in self.passthrough
                         if key not in ('inputs', 'outputs', '$namespaces', 'cwlVersion', 'class'))
-        needs, unread = _split(carried, 'Workflow')
         namespaces = dict(self.passthrough).get('$namespaces')
-        object.__setattr__(self, 'needs', needs)
-        object.__setattr__(self, 'unread', unread)
         object.__setattr__(self, 'carried', carried)
         object.__setattr__(self, 'boundary', read_boundary(self.passthrough, self.port_spans))
         object.__setattr__(self, 'namespaces', tuple((str(key), value) for key, value in namespaces.items())

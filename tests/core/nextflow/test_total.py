@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from hypothesis import example, given, strategies as st
 
-from sophios.compiler import resolved_view
+from sophios.targets import resolved_view
 from sophios.ir.backdoor import apply
 from sophios.ir.policy import RunPolicy
 from sophios.ir.refusals import NotLowered

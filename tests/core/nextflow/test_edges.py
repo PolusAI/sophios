@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from sophios.compiler import resolved_view
+from sophios.targets import resolved_view
 from sophios.ir.backdoor import AppliedView, Refuse, Refusals, apply
 from sophios.ir.policy import RunPolicy
 from sophios.ir.refusals import NotLowered

@@ -12,7 +12,8 @@ import graphviz
 
 from sophios.lang import EdgeRef, InputRecord, InputValue, UnresolvedName, Value, nodes
 from sophios.lang.types import TypeRelation, relation
-from sophios.lang.cwl import Process, ScatterMethod
+from sophios.cwl.importer import Process
+from sophios.lang.types import ScatterMethod
 from sophios.lang.types import read_type
 from sophios.lang.diagnostics import Diagnostic, SophiosError
 from sophios.lang.error_codes import SophiosErrorCode

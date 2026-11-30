@@ -67,7 +67,7 @@ def _compile_loaded_document(yaml_path: str, bundle: SourceBundle, settings: com
     """Compile to a graph-derived result, and the real-time analyses `analysed` compiles from its declarations."""
     print(' starting compilation of', bundle.name)
     try:
-        result = compiler.compile_source(bundle, settings)
+        result = targets.compile_source(bundle, settings)
         analyses = analysed(result.declarations)
     except SophiosError:
         # The library reports; only this adapter is allowed to exit. The
@@ -340,7 +340,7 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
            args.diagnostics)
     target = targets.target(args.target)
     basepath, root_dir = Path(args.basepath), Path(args.yaml).parent.absolute()
-    view = compiler.resolved_view(compilation)
+    view = targets.resolved_view(compilation)
     bound = target.run_values(view)
     if _is_local_run(args):
         view = targets.for_run(target, view, root_dir)

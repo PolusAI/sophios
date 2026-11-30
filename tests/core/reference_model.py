@@ -8,7 +8,7 @@ from typing import Any, Final
 from sophios.ir.declarations import input_rank, output_rank
 from sophios.ir.types import DerivedName, Port, PortId, PortName, StepNode
 from sophios.lang.types import PortDeclaration, layered, spell
-from sophios.lang.cwl import ATOMIC_TYPES
+from sophios.lang.types import ATOMIC_TYPES
 
 
 class ReferenceExpectation(Enum):

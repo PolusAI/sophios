@@ -12,7 +12,7 @@ from hypothesis import strategies as st
 
 from sophios.cwl import post_compile
 from sophios.lang import Grammar, parse
-from sophios.lang.cwl import CWL_VERSION
+from sophios.cwl import CWL_VERSION
 from sophios.lang.aliases import Yaml
 
 from . import ast_strategies as strat

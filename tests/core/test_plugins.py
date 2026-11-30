@@ -17,13 +17,14 @@ from hypothesis import example, given, strategies as st
 import sophios.plugins
 import sophios.runtime.entrypoints
 from sophios.runtime import preflight
-from sophios.compiler import CompileSettings, compile_source
+from sophios.compiler import CompileSettings
+from sophios.targets import compile_source
 from sophios.frontdoor import bundle_from_disk
 from sophios.lang.types import read_type
 from sophios.lang.types import optional, spell
 from sophios.cwl.policy import tolerant_tool
 from sophios.ir.policy import RunPolicy
-from sophios.lang.cwl import CWL_VERSION
+from sophios.cwl import CWL_VERSION
 from sophios.lang.diagnostics import SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.lang.aliases import Yaml

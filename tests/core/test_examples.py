@@ -29,7 +29,7 @@ from sophios.lang.error_codes import SophiosErrorCode
 from sophios.ir.artifacts import CompilationResult
 from sophios.cwl.artifacts import CompilationArtifact
 from sophios.ir.names import Names
-from sophios.ir.resolve import ResolvedDocument, resolve
+from sophios.ir.resolve import ResolvedDocument
 from sophios.ir.types import WorkflowGraph
 from sophios.lang.aliases import Json
 
@@ -215,7 +215,7 @@ def _compiled(yml_path: Path, args: argparse.Namespace, registry: CorpusRegistry
     """`yml_path` compiled for `args`, before the inline flags shape its artifact tree."""
     bundle = frontdoor.bundle_from_disk(Path(yml_path), yml_paths, registry.tools)
     settings, _graph_settings = sophios.cli.settings_from_args(args)
-    return sophios.compiler.compile_source(bundle, settings)
+    return targets.compile_source(bundle, settings)
 
 
 def _inlined(artifact: CompilationArtifact, args: argparse.Namespace) -> CompilationArtifact:
@@ -244,7 +244,7 @@ def run_workflows(
     # lanes run on the images it pulled.
     # The view is read from the compiled tree, before the inline flags reshape it.
     row, root = targets.target('cwl'), Path(args.yaml).parent.absolute()
-    view = sophios.compiler.resolved_view(compilation)
+    view = targets.resolved_view(compilation)
     lowered = row.lower(targets.for_run(row, view, root))
     lowered = replace(lowered, model=_inlined(lowered.model, args))
     prepared = backend.prepare(lowered, Path(basepath), setup.Settings(
@@ -271,7 +271,7 @@ def _compile_corpus_workflow(
     bundle = frontdoor.bundle_from_disk(Path(yml_path), yml_paths, registry.tools)
     settings, _graph_settings = sophios.cli.settings_from_args(get_args(str(yml_path)))
     try:
-        return bundle, sophios.compiler.compile_source(bundle, settings)
+        return bundle, targets.compile_source(bundle, settings)
     except SophiosError as error:
         if _is_includer_fragment(error):
             pytest.skip(f'{yml_path_str} consumes edges from an includer')
@@ -337,8 +337,7 @@ def _check_embedding_independence(bundle: frontdoor.SourceBundle, graph: Workflo
     embedded_workflows = [artifact for artifact in _artifacts(nested) if artifact.cwl['class'] == 'Workflow'][1:]
     if not embedded_workflows:
         return
-    assert bundle.parsed.document is not None
-    resolved = resolve(bundle.parsed.document, bundle.registry, name=bundle.name)
+    resolved = targets.resolve_document(bundle)
     assert resolved.document is not None
     children = _resolved_children(resolved.document, graph, Names.of(graph))
     for embedded in embedded_workflows:
@@ -346,7 +345,7 @@ def _check_embedding_independence(bundle: frontdoor.SourceBundle, graph: Workflo
         standalone = replace(bundle, name=child.name, parsed=ParseResult(child.source, Diagnostics()),
                              registry=replace(bundle.registry, root_directory=child.directory))
         try:
-            alone = sophios.compiler.compile_source(standalone, options)
+            alone = targets.compile_source(standalone, options)
         except SophiosError as error:
             if _is_includer_fragment(error):  # `test_rand_fail`'s only child, `fail.wic`, is not standalone
                 continue

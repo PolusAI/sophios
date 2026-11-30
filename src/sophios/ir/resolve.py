@@ -39,6 +39,7 @@ from ..lang.types import Atom, PortDeclaration
 from ..lang.values import read_value
 from .declared import ADAPTER
 from .check import CheckedDocument, check as check_document
+from .foreign import ForeignReader
 from .types import RegistryKey
 
 
@@ -216,12 +217,13 @@ class Resolved:
     diagnostics: Diagnostics
 
 
-def resolve(document: Document, registry: RegistrySnapshot, *, name: str = 'workflow',
+def resolve(document: Document, registry: RegistrySnapshot, *, reader: ForeignReader, name: str = 'workflow',
             check: ToolCheck | None = None) -> Resolved:
     """Resolve ``document`` solely from ``registry`` and explicit arguments.
 
     ``check``, when given, is asked of each tool a step runs before the tool is read: a refusal is ``wic057``
-    at the step, and every step is checked, so one resolution reports every tool refused.
+    at the step, and every step is checked, so one resolution reports every tool refused. ``reader`` reads the
+    refusals of a called workflow's ports.
     """
     selected, selection_diagnostics = _select_implementation(document, registry)
     if selected is None:
@@ -231,7 +233,7 @@ def resolve(document: Document, registry: RegistrySnapshot, *, name: str = 'work
     diagnostics = Diagnostics()
     _report_stale_keys(document.sidecar, document, name, reported, diagnostics)
     resolved, doc_diagnostics = _resolve_document(
-        document, registry, name, (), reported, registry.root_directory, check)
+        document, registry, name, (), reported, registry.root_directory, check, reader)
     _copy_diagnostics(diagnostics, doc_diagnostics)
     _copy_diagnostics(diagnostics, selection_diagnostics)
     return Resolved(resolved if not diagnostics.has_errors else None, diagnostics)
@@ -239,7 +241,7 @@ def resolve(document: Document, registry: RegistrySnapshot, *, name: str = 'work
 
 def _resolve_document(document: Document, registry: RegistrySnapshot, name: str,
                       trail: tuple[RegistryKey, ...], reported: set[tuple[str, str]],
-                      directory: Path | None, check: ToolCheck | None) \
+                      directory: Path | None, check: ToolCheck | None, reader: ForeignReader) \
         -> tuple[ResolvedDocument, Diagnostics]:
     counts = Counter(step.id for step in document.steps)
     sidecars = tuple(step_sidecar(document.sidecar, index, step.id, counts[step.id])
@@ -250,18 +252,19 @@ def _resolve_document(document: Document, registry: RegistrySnapshot, name: str,
     checked, diagnostics = check_document(assembled, name, root=not trail)
     if checked is None:
         return ResolvedDocument(name, assembled, (), directory), diagnostics
-    return _resolve_steps(checked, sidecars, registry, name, trail, reported, directory, check, diagnostics)
+    return _resolve_steps(checked, sidecars, registry, name, trail, reported, directory, check, reader, diagnostics)
 
 
 def _resolve_steps(checked: CheckedDocument, sidecars: tuple[WicSidecar | None, ...], registry: RegistrySnapshot,
                    name: str, trail: tuple[RegistryKey, ...], reported: set[tuple[str, str]], directory: Path | None,
-                   check: ToolCheck | None, diagnostics: Diagnostics) -> tuple[ResolvedDocument, Diagnostics]:
+                   check: ToolCheck | None, reader: ForeignReader, diagnostics: Diagnostics
+                   ) -> tuple[ResolvedDocument, Diagnostics]:
     """The process each step of a checked document runs: the one stage of Resolve that looks anything up, so it is
     handed only a document `check` made."""
     steps = tuple(ResolvedStep(step, process, sidecar) for index, (step, sidecar)
                   in enumerate(zip(checked.document.steps, sidecars, strict=True), start=1)
                   if (process := _resolve_process(step, index, sidecar, registry, trail, diagnostics, reported,
-                                                  directory, check)) is not None)
+                                                  directory, check, reader)) is not None)
     return ResolvedDocument(name, checked.document, steps, directory), diagnostics
 
 
@@ -275,7 +278,7 @@ def _declaration_process(key: RegistryKey, step: Step) -> ResolvedProcess:
 
 def _resolve_process(step: Step, index: int, sidecar: WicSidecar | None, registry: RegistrySnapshot,
                      trail: tuple[RegistryKey, ...], diagnostics: Diagnostics, reported: set[tuple[str, str]],
-                     directory: Path | None, check: ToolCheck | None) -> ResolvedProcess | None:
+                     directory: Path | None, check: ToolCheck | None, reader: ForeignReader) -> ResolvedProcess | None:
     namespace = namespace_of(sidecar)
     run = dict(step.interpreted).get('run')
     name = stem(run if isinstance(run, str) else step.id)
@@ -295,7 +298,7 @@ def _resolve_process(step: Step, index: int, sidecar: WicSidecar | None, registr
     if workflow is None and explicit_workflow:
         workflow = registry.workflow(RegistryKey(namespace, stem(step.id)))
     if workflow is not None:
-        return _resolve_workflow(step, sidecar, workflow, registry, trail, diagnostics, reported, check)
+        return _resolve_workflow(step, sidecar, workflow, registry, trail, diagnostics, reported, check, reader)
 
     if tool is None:
         if name == ADAPTER:
@@ -337,7 +340,7 @@ def _resolve_process(step: Step, index: int, sidecar: WicSidecar | None, registr
 def _resolve_workflow(step: Step, sidecar: WicSidecar | None, workflow: WorkflowSource,
                       registry: RegistrySnapshot, trail: tuple[RegistryKey, ...],
                       diagnostics: Diagnostics, reported: set[tuple[str, str]],
-                      check: ToolCheck | None) -> ResolvedProcess | None:
+                      check: ToolCheck | None, reader: ForeignReader) -> ResolvedProcess | None:
     key = workflow.key
     if key in trail:
         diagnostics.error(SophiosErrorCode.SUBWORKFLOW_INVALID,
@@ -356,9 +359,9 @@ def _resolve_workflow(step: Step, sidecar: WicSidecar | None, workflow: Workflow
     for stale in (parsed.document.sidecar, sidecar) if source is inherited else (source.sidecar,):
         _report_stale_keys(stale, source, key.name, reported, diagnostics)
     child, child_diagnostics = _resolve_document(source, registry, key.name, trail + (key,), reported,
-                                                 workflow.directory, check)
+                                                 workflow.directory, check, reader)
     _copy_diagnostics(diagnostics, child_diagnostics)
-    interface = _workflow_interface(source, key, diagnostics)
+    interface = _workflow_interface(source, key, diagnostics, reader)
     if interface is None:
         return None
     return ResolvedProcess(key, key.name, *interface, child=child)
@@ -464,7 +467,7 @@ def _select_implementation(document: Document,
     return source.parsed.document, diagnostics
 
 
-def _workflow_interface(document: Document, key: RegistryKey, diagnostics: Diagnostics) \
+def _workflow_interface(document: Document, key: RegistryKey, diagnostics: Diagnostics, reader: ForeignReader) \
         -> tuple[tuple[ResolvedPort, ...], tuple[ResolvedPort, ...]] | None:
     """The ports a called workflow declares, or None, reported, when it declares them in a list.
 
@@ -480,8 +483,10 @@ def _workflow_interface(document: Document, key: RegistryKey, diagnostics: Diagn
                           document.span)
     if document.boundary.listed:
         return None
-    return (tuple(ResolvedPort(port.name, port.declaration) for port in document.boundary.inputs),
-            tuple(ResolvedPort(port.name, port.declaration) for port in document.boundary.outputs))
+    return (tuple(ResolvedPort(port.name, reader.port(port.declaration, output=False))
+                  for port in document.boundary.inputs),
+            tuple(ResolvedPort(port.name, reader.port(port.declaration, output=True))
+                  for port in document.boundary.outputs))
 
 
 #: The two keys a `(N, name)` body contributes to the step it names; every

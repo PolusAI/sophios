@@ -14,7 +14,7 @@ from cwltool.process import Process, custom_schemas, use_custom_schema
 from schema_salad.exceptions import SchemaSaladException
 from schema_salad.fetcher import DefaultFetcher
 
-from ..lang.cwl import tool_process
+from .importer import tool_process
 from ..utils import strip_terminal_codes
 from .artifacts import Cwl
 from ..lang.aliases import Yaml

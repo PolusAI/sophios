@@ -76,14 +76,14 @@ async def compile_wf(request: Request) -> Json:
     # ========= COMPILE WORKFLOW ================
     bundle = frontdoor.bundle_from_source(
         yaml.safe_dump(workflow_temp, sort_keys=False), wkflw_name, {}, tools_cwl)
-    result = compiler.compile_source(bundle, settings)
+    result = targets.compile_source(bundle, settings)
     if result.declarations:
         steps = ', '.join(declaration.step for declaration in result.declarations)
         print(f'Real-time analysis runs only with --run_local; the returned workflow has no step for {steps}',
               file=sys.stderr)
     # generating cwl inline within the 'run' tag is post compile
     # and always on when compiling and preparing REST return payload
-    view = compiler.resolved_view(result)
+    view = targets.resolved_view(result)
     artifact = inline_artifact_runs(targets.TARGETS['cwl'].lower(view).model)
     # ======== OUTPUT PROCESSING ================
     # ========= PROCESS COMPILED OBJECT =========

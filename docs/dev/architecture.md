@@ -41,12 +41,13 @@ run declarations, which it carries and does not read.
    tool the loader refuses holds the refusal, which a target that needs the body raises as `api004`). A command word,
    an output's glob and what is made of its file are neutral kinds (`Word`, `Collect`). A requirement or hint a step
    or a workflow writes is read where it is written and inherited by the tools beneath it. A CWL
-   process is read by `lang/cwl_tool.py`, through the standard's loader. A `.wic` tool is read by
+   process is read by `cwl/importer/tool.py`, through the standard's loader. A `.wic` tool is read by
    `lang/wic_tool.py` from its lines (what each means is one `Plan`), laid over the CWL the document carries beside
-   them, which the CWL reader reads; no CWL is made of the lines. A command word, a path, a requirement's amount and a
-   position are read into a `Word` or, where no word holds them, a `Computed`. What the node holds no value of is
-   named in an `unread` item that carries the refusal it earns (the table of CWL fields, `lang/cwl_fields.py`, is the
-   reader's), for a target that cannot run it to refuse item by item and look nothing up, and the document stays in
+   them, which the CWL reader reads (`cwl/importer/wic.py`); no CWL is made of the lines. A command word, a path, a
+   requirement's amount and a position are read into a `Word` or, where no word holds them, a `Computed`. What the
+   node holds no value of is named in an `unread` item that carries the refusal it earns (the table of CWL fields,
+   `cwl/importer/fields.py`, is the reader's, which the compiler hands the middle end as its `ForeignReader`), for a
+   target that cannot run it to refuse item by item and look nothing up, and the document stays in
    the node, opaque, for the CWL target to write back: a `.cwl` as it was read, a `.wic` tool spelled as a `CommandLineTool` from its `Plan`
    (`cwl/lowering.py`). The Nextflow target lowers the node and reads no CWL.
    A value is JSON plus a `FileValue` (`sophios.lang.values`): each door that meets a `{class: File, ...}`

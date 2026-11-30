@@ -4,11 +4,9 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from .cwl_fields import unread as refused_fields
 from .spans import SourceSpan
 from .subset import EXPRESSION
-from .types import Array, PortDeclaration, Type, Union, Unread, read_typed
-from .unread import UnreadField
+from .types import PortDeclaration, read_typed
 from .values import read_value
 
 if TYPE_CHECKING:
@@ -65,21 +63,12 @@ def named_entries(raw: object) -> tuple[tuple[str, 'Value'], ...]:
             return ()
 
 
-def _schemas(type_: Type, found: tuple[Unread, ...], owner: str) -> tuple[tuple[UnreadField, ...], ...]:
-    """The refusals of what each array of `type_` (or of its members) writes beside `type` and `items`."""
-    places = [((index,), member) for index, member in enumerate(type_.members)] if isinstance(type_, Union) \
-        else [((), type_)]
-    return tuple(refused_fields(owner, [item.key for item in found if item.path == path and item.key is not None])
-                 for path, member in places if isinstance(member, Array))
-
-
 def port_declaration(raw: 'Value', *, output: bool = False) -> PortDeclaration:
     """Preserve one CWL port declaration and expose its recognized fields, with those a workflow boundary may state
-    of it (`kept`) reduced here, where the direction is known."""
+    of it (`kept`) reduced here, where the direction is known. Its `refused` and `schemas` are the reader's."""
     if not isinstance(raw, dict):
         type_, found = read_typed(raw)
-        return PortDeclaration(type_, unread=found, shorthand=True,
-                               schemas=_schemas(type_, found, 'OutputArraySchema' if output else 'InputArraySchema'))
+        return PortDeclaration(type_, unread=found, shorthand=True)
     reserved = {'type', 'format', 'default'}
     if output:
         reserved.add('outputSource')
@@ -95,7 +84,6 @@ def port_declaration(raw: 'Value', *, output: bool = False) -> PortDeclaration:
                 continue
         kept.append((name, deepcopy(value)))
     type_, found = read_typed(raw.get('type'))
-    owner = 'WorkflowOutputParameter' if output else 'WorkflowInputParameter'
     return PortDeclaration(
         type=type_,
         unread=found,
@@ -105,8 +93,6 @@ def port_declaration(raw: 'Value', *, output: bool = False) -> PortDeclaration:
         has_default='default' in raw,
         passthrough=passthrough,
         kept=tuple(kept),
-        refused=refused_fields(owner, (name for name, _ in passthrough)),
-        schemas=_schemas(type_, found, 'OutputArraySchema' if output else 'InputArraySchema'),
     )
 
 

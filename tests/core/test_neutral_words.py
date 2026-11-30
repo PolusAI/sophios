@@ -3,7 +3,8 @@ from typing import Any
 
 import pytest
 
-from sophios.lang.cwl_tool import held, read_text, read_word, write_word
+from sophios.cwl.importer.tool import held, read_text, read_word
+from sophios.lang.wic_tool import write_word
 from sophios.lang.diagnostics import SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.lang.tools import Collect, Computed, Part, Reference, Word

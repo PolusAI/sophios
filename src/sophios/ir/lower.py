@@ -23,6 +23,7 @@ from ..lang.nodes import EdgeRef, InputRecord, InputValue, Step, UnresolvedName,
 from ..lang.parser import step_key
 from ..lang.spans import SourceSpan
 from ..lang.types import Atom, BoundaryDeclaration
+from .foreign import ForeignReader
 from .locations import absolute_paths
 from .resolve import ResolvedDocument, ResolvedStep, graphviz_entry
 from .types import (
@@ -45,7 +46,7 @@ from .types import (
 )
 
 
-def lower(document: ResolvedDocument, here: Namespace = Namespace()) -> PhaseResult:
+def lower(document: ResolvedDocument, here: Namespace = Namespace(), *, reader: ForeignReader) -> PhaseResult:
     """Lower a resolved document to a graph, without consulting its registry again.
 
     An input bound with `!*` becomes an edge when the name was defined *earlier*
@@ -58,6 +59,7 @@ def lower(document: ResolvedDocument, here: Namespace = Namespace()) -> PhaseRes
     Args:
         document (ResolvedDocument): The resolved document.
         here (Namespace): Where this document sits. The root's namespace is empty.
+        reader (ForeignReader): Reads what the document, its steps and its ports carry that no node holds.
 
     Returns:
         PhaseResult: The graph, and any diagnostics raised on the way.
@@ -73,19 +75,19 @@ def lower(document: ResolvedDocument, here: Namespace = Namespace()) -> PhaseRes
 
     for identity, resolved_step in zip(identities, document.steps, strict=True):
         # Lowered before its step, so the child's diagnostics travel with it.
-        child = (lower(resolved_step.process.child, here.child(identity))
+        child = (lower(resolved_step.process.child, here.child(identity), reader=reader)
                  if resolved_step.process.child is not None else None)
-        nodes.append(_resolved_step_node(identity, resolved_step, defined, diagnostics, document.directory))
+        nodes.append(_resolved_step_node(identity, resolved_step, defined, diagnostics, document.directory, reader))
         if child is not None:
             if child.graph is not None:
                 children.append(child.graph)
             for diagnostic in child.diagnostics:
                 diagnostics._append(diagnostic)
 
-    workflow_inputs = _workflow_ports(document, 'inputs')
+    workflow_inputs = _workflow_ports(document, 'inputs', reader)
     relays = {given.name: tuple(binding.sink for node in nodes for binding in node.bindings
                                 if given.name in _input_names(binding)) for given in workflow_inputs}
-    workflow_outputs = _workflow_ports(document, 'outputs')
+    workflow_outputs = _workflow_ports(document, 'outputs', reader)
     output_mapping = []
     for port in workflow_outputs:
         source = _output_port(nodes, port.output_source, diagnostics, document.source.span, str(port.name))
@@ -96,6 +98,7 @@ def lower(document: ResolvedDocument, here: Namespace = Namespace()) -> PhaseRes
         # A graph is built only from a document the phase accepted.
         return PhaseResult(None, diagnostics)
     sidecar = document.source.sidecar
+    needs, unread = reader.document(document.source)
     inlineable = bool(dict(sidecar.entries).get('inlineable', True)) if sidecar is not None else True
     graph = WorkflowGraph(
         namespace=here,
@@ -112,8 +115,8 @@ def lower(document: ResolvedDocument, here: Namespace = Namespace()) -> PhaseRes
         children=tuple(children),
         inlineable=inlineable,
         graphviz=graphviz_entry(sidecar),
-        needs=document.source.needs,
-        unread=document.source.unread,
+        needs=needs,
+        unread=unread,
     )
     return PhaseResult(graph, diagnostics)
 
@@ -132,8 +135,9 @@ def _record_only_inputs(resolved: ResolvedStep, declared: Mapping[AuthoredName, 
 
 
 def _resolved_step_node(identity: StepId, resolved: ResolvedStep, defined: dict[str, PortId],
-                        diagnostics: Diagnostics, directory: Path | None) -> StepNode:
+                        diagnostics: Diagnostics, directory: Path | None, reader: ForeignReader) -> StepNode:
     source = resolved.source
+    needs, unread = reader.step(source)
     declared_inputs = {AuthoredName(port.name): port.declaration for port in resolved.process.inputs}
     declared_outputs = {AuthoredName(port.name): port.declaration for port in resolved.process.outputs}
     extra = _record_only_inputs(resolved, declared_inputs)
@@ -172,7 +176,7 @@ def _resolved_step_node(identity: StepId, resolved: ResolvedStep, defined: dict[
                if source.scatter is not None else None)
     return StepNode(identity, resolved.process.key, inputs, outputs, bindings, (*source.held, *source.passthrough),
                     source.span, scatter, source.guard, _inference_rules(resolved.sidecar),
-                    graphviz=graphviz_entry(resolved.sidecar), needs=source.needs, unread=source.unread)
+                    graphviz=graphviz_entry(resolved.sidecar), needs=needs, unread=unread)
 
 
 def _scatter_ports(source: Step, identity: StepId, inputs: tuple[Port, ...],
@@ -230,15 +234,16 @@ def _with_defaults_resolved(value: InputValue, directory: Path | None) -> InputV
     return value.map_default(lambda default: _resolved_default(default, directory))
 
 
-def _workflow_ports(document: ResolvedDocument, side: str) -> tuple[WorkflowPort, ...]:
+def _workflow_ports(document: ResolvedDocument, side: str, reader: ForeignReader) -> tuple[WorkflowPort, ...]:
     """The ports the document declares under `side`, its `inputs:` or its `outputs:`."""
     declared = getattr(document.source.boundary, side)
     # Asserted, not reduced via `boundary_declaration`: it is already a
     # boundary declaration by where it's written, and reducing it would
     # discard fields the author wrote at the boundary on purpose.
     return tuple(WorkflowPort(AuthoredName(port.name),
-                              BoundaryDeclaration(replace(port.declaration, default=_resolved_default(
-                                  port.declaration.default, document.directory))),
+                              BoundaryDeclaration(replace(
+                                  reader.port(port.declaration, output=side == 'outputs'),
+                                  default=_resolved_default(port.declaration.default, document.directory))),
                               port.output_source, port.has_output_source, span=port.span)
                  for port in declared)
 

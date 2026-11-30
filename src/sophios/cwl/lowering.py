@@ -10,14 +10,38 @@ from typing import Any, Final
 
 from cwl_utils.parser import cwl_v1_2 as _standard
 
-from ..lang.cwl import CWL_VERSION, require
-from ..lang.cwl_tool import write_word
 from ..lang.nodes import ToolDocument
+from ..lang.subset import EXPRESSION, strings
 from ..lang.tools import Placement, ToolNode
-from ..lang.wic_tool import SCRIPT_FILE, Line, read
+from ..lang.wic_tool import SCRIPT_FILE, Line, declared, read, write_word
+from . import CWL_VERSION
 
 _JAVASCRIPT: Final = _standard.InlineJavascriptRequirement.__name__
 _STAGED: Final = _standard.InitialWorkDirRequirement.__name__
+
+
+def require(process: dict[str, Any], section: str, cls: str) -> dict[str, Any] | None:
+    """The entry of the class `cls` in `section` (`requirements` or `hints`) of a process document, added where the
+    document writes that section, a mapping or a list; an entry it wrote is the one returned, with what it says. None
+    for a section, or an entry, of another shape."""
+    written = process.setdefault(section, [])
+    found = None
+    if isinstance(written, dict):
+        found = written[cls] = written.get(cls) or {}
+    elif isinstance(written, list):
+        found = next((item for item in written if isinstance(item, dict) and item.get('class') == cls), None)
+        if found is None:
+            written.append(found := {'class': cls})
+    return found if isinstance(found, dict) else None
+
+
+def declare_javascript(process: dict[str, Any]) -> None:
+    """Declare `InlineJavascriptRequirement` in a tool that holds an expression and declares it nowhere, as a
+    requirement or a hint: one rule, for a tool written in `.wic` and for the Python builder. A `requirements` that is
+    neither a mapping nor a list is left as it is."""
+    if any(map(EXPRESSION.search, strings(process))):
+        if not declared(process, _JAVASCRIPT):
+            require(process, 'requirements', _JAVASCRIPT)
 
 
 def process_of(tool: ToolNode) -> dict[str, Any]:

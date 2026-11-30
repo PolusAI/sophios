@@ -8,8 +8,10 @@ from typing import Final
 import pytest
 import yaml
 
+from sophios.cwl.importer import READER
 from sophios.api.python.workflow import Step as ApiStep, Workflow as ApiWorkflow
-from sophios.compiler import CompileSettings, compile_source
+from sophios.compiler import CompileSettings
+from sophios.targets import compile_source
 from sophios.cwl.io import write_artifacts_to_disk
 from sophios.ir.artifacts import CompilationResult
 from sophios.cwl.artifacts import CompilationArtifact
@@ -17,7 +19,6 @@ from sophios.frontdoor import SourceBundle, bundle_from_disk, bundle_from_source
 from sophios.ir.pipeline import front_end
 from sophios.ir.resolve import RegistryKey, RegistrySnapshot
 from sophios.lang import (
-    CWL_VERSION,
     Diagnostics,
     Document,
     EdgeDef,
@@ -30,6 +31,7 @@ from sophios.lang import (
     render,
 )
 from sophios.lang.diagnostics import Diagnostic, SophiosError
+from sophios.cwl import CWL_VERSION
 from sophios.plugins import get_tools_cwl
 from sophios.lang.aliases import Yaml
 
@@ -83,24 +85,24 @@ def test_the_file_door_reads_each_file_as_written() -> None:
         assert entry is not None and entry.parsed.document == parse(child.read_text(encoding='utf-8'),
                                                                     'child.wic').document
         assert entry.parsed.document != parse(_redump(child.read_text(encoding='utf-8')), 'child.wic').document
-    assert front_end(bundle.parsed, bundle.registry, name=bundle.name).graph is not None
+    assert front_end(bundle.parsed, bundle.registry, reader=READER, name=bundle.name).graph is not None
     own = bundle_from_disk(DOOR / 'own' / 'root.wic', {'global': {'child': DOOR / 'own' / 'child.wic'}},
                            SYNTHETIC_TOOLS).registry
     assert [space for space in ('global', 'gpu') if own.workflow(RegistryKey(space, 'child'))] == ['global']
 
     forward = (DOOR / 'forward.wic').read_text(encoding='utf-8')
     bundle = bundle_from_disk(DOOR / 'forward.wic', {'global': {}}, SYNTHETIC_TOOLS)
-    (undefined,) = _undefined(front_end(bundle.parsed, bundle.registry, name=bundle.name).diagnostics)
+    (undefined,) = _undefined(front_end(bundle.parsed, bundle.registry, reader=READER, name=bundle.name).diagnostics)
     assert undefined.span is not None and undefined.span.start_line == _line_of(forward, '!* later')
-    (dumped,) = _undefined(front_end(parse(_redump(forward), 'forward.wic'), bundle.registry,
+    (dumped,) = _undefined(front_end(parse(_redump(forward), 'forward.wic'), bundle.registry, reader=READER,
                                      name=bundle.name).diagnostics)
     assert dumped.span is not None and dumped.span.start_line != undefined.span.start_line
     document = Document(steps=(
         Step('xform', inputs=(('file', EdgeRef('later', None)),)),
         Step('mk_file', outputs=(OutputBinding('file', EdgeDef('later', None), None),)),
     ))
-    (spanless,) = _undefined(front_end(ParseResult(document, Diagnostics()),
-                                       RegistrySnapshot.from_tools(SYNTHETIC_TOOLS), name='memory').diagnostics)
+    (spanless,) = _undefined(front_end(ParseResult(document, Diagnostics()), RegistrySnapshot.from_tools(SYNTHETIC_TOOLS),
+                                       reader=READER, name='memory').diagnostics)
     assert spanless.span is None and spanless.locator is not None
     assert (spanless.locator.step, spanless.locator.index, spanless.locator.port) == ('xform', 1, 'file')
 

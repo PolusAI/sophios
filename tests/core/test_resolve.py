@@ -8,6 +8,7 @@ from typing import Any, Final
 
 import pytest
 
+from sophios.cwl.importer import READER
 from sophios.ir.resolve import RegistrySnapshot, resolve
 from sophios.lang import EdgeRef, InlineLiteral, PassthroughRef, UnresolvedName, parse
 
@@ -25,7 +26,7 @@ def _resolved(case: Path) -> Any:
     registry = RegistrySnapshot.from_tools(SYNTHETIC_TOOLS, workflows={
         (SYNTHETIC_NS, path.stem): parse(path.read_text(encoding='utf-8'), path.name)
         for path in case.glob('*.wic') if path.name != 'workflow.wic'})
-    result = resolve(parsed.document, registry, name='workflow')
+    result = resolve(parsed.document, registry, reader=READER, name='workflow')
     assert result.document is not None, list(result.diagnostics)
     return result
 

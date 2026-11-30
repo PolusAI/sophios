@@ -3,7 +3,7 @@
 Everything a target needs the meaning of is read here, once, by the standard's own loader: the interface at once, and
 the body (what runs, what it needs) when a target asks. A field the node holds no value of is named in an `unread`,
 for a target that cannot run it to refuse by name; the document itself stays, opaque, in the node's `passthrough`, which
-only the CWL target reads. This module and `lang.cwl` are the only ones that read a tool's CWL.
+only the CWL target reads.
 """
 from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
@@ -13,24 +13,24 @@ from typing import Any, Final
 
 from cwl_utils.parser import cwl_v1_2 as standard
 
-from .cwl import (
-    Process, Written, separate_read_as_false, canonical, fields_set, inherited as loaded_inherited, input_reference,
-    literal, load_process, loader_refusal, ports_named,
-)
-from .cwl_fields import invalid_section, refused_class, unread
-from .diagnostics import SophiosError
-from .needs import FEATURES, Inherited
-from .nodes import Value
-from .ports import named_entries, port_declaration
-from .subset import EXPRESSION
-from .tools import (
+from ...lang.diagnostics import SophiosError
+from ...lang.needs import FEATURES, Inherited
+from ...lang.nodes import Value
+from ...lang.ports import named_entries, port_declaration
+from ...lang.subset import EXPRESSION
+from ...lang.tools import (
     Accelerator, BodyKind, Capture, Collect, Computed, Container, Dirent, Generated, Need, NeedKind, Network,
     Other, Part, Placement, Reference, Resources, Staged, Staging, Stream, Text, ToolBody, ToolInput, ToolNode,
     ToolOutput, ToolPort, Variable, Variables, Word,
 )
-from .unread import ForeignKind, UnreadField
-from .types import read_type
-from .values import read_value
+from ...lang.unread import ForeignKind, UnreadField
+from ...lang.types import read_type
+from ...lang.values import read_value
+from .fields import invalid_section, refused_class, refused_port, unread
+from .loader import (
+    Process, Written, separate_read_as_false, canonical, fields_set, inherited as loaded_inherited, load_process,
+    loader_refusal, ports_named,
+)
 
 #: The vendor's accelerator class, which no field of the standard says.
 CUDA: Final = 'cwltool:CUDARequirement'
@@ -76,25 +76,6 @@ def read_word(text: Value, strip: bool = True) -> Word | None:
     if interpolated and EXPRESSION.search(_INTERPOLATION.sub(' ', text)):
         return None
     return Word(tuple(parts), written)
-
-
-_SUFFIXES: Final = {Part.VALUE: '', Part.PATH: '.path', Part.BASENAME: '.basename'}
-
-
-def write_word(word: Word | Computed) -> str:
-    """`word` as CWL writes it: literal text escaped as cwltool unescapes it where the text holds an expression or
-    the word a reference, a reference as `$(inputs.name)` and its suffix; a `Computed` as it was written."""
-    if isinstance(word, Computed):
-        return word.text
-    text = ''.join(part for part in word.parts if isinstance(part, str))
-    escaped = bool(EXPRESSION.search(text)) or word.text is None
-    pieces: list[str] = []
-    for part in word.parts:
-        if isinstance(part, str):
-            pieces.append(literal(part) if escaped else part)
-        else:
-            pieces.append(input_reference(part.name, _SUFFIXES[part.part]) or '')
-    return ''.join(pieces)
 
 
 def read_text(text: Value, strip: bool = True) -> Text:
@@ -335,7 +316,7 @@ def beside(keys: Iterable[tuple[str, Value]], run_path: str) -> tuple[Process, W
 
 def tool_port(name: str, declaration: Value, *, output: bool) -> ToolPort:
     """The port `name` that writes `declaration`, a type or CWL's port of fields."""
-    return ToolPort(name, port_declaration(declaration, output=output))
+    return ToolPort(name, refused_port(port_declaration(declaration, output=output), output=output))
 
 
 def ports(raw: Value, *, output: bool) -> tuple[ToolPort, ...]:

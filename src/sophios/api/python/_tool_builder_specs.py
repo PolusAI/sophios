@@ -8,9 +8,9 @@ from typing import Any, ClassVar, Final, Self
 
 from cwl_utils.parser import cwl_v1_2 as _cwl_v12
 
-from sophios.lang.cwl import _hold_to_the_standard, canonical_type
+from sophios.cwl.importer.loader import _hold_to_the_standard
 from sophios.lang.types import required
-from sophios.lang.types import Atom
+from sophios.lang.types import Atom, canonical_type
 from sophios.lang.spans import SourceSpan
 
 from ._tool_builder_support import _merge_if_set, _render, _render_doc
@@ -36,7 +36,7 @@ class _CWLNamespace:
 
     __slots__ = ()
 
-    # The standard's own names, as lang.cwl holds them; `.value`, since PyYAML cannot dump an enum member.
+    # The standard's own names, as lang.types holds them; `.value`, since PyYAML cannot dump an enum member.
     null = Atom.NULL.value
     boolean = Atom.BOOLEAN.value
     int = Atom.INT.value

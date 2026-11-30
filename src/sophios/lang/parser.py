@@ -39,12 +39,16 @@ from .nodes import (
     Word,
 )
 from . import wic_tool
-from .cwl import CWL_VERSIONS, SIZE
+from .needs import SIZE
 from .spans import SourceSpan
 from .subset import EXPRESSION
-from .support import STEP_INPUT_RECORD_KEYS
 from .types import SCATTER_METHODS
 from .values import read_value
+from .versions import CWL_VERSIONS
+
+#: The keys that make an untagged mapping in `in:` a step-input record rather than a literal.
+STEP_INPUT_RECORD_KEYS: Final = frozenset({'default', 'label', 'linkMerge', 'loadContents', 'loadListing', 'pickValue',
+                                           'source', 'valueFrom'})
 
 #: A `graphviz: style:` value: one or more styles, comma separated.
 _GRAPHVIZ_STYLE: Final = ('((,\\s*)*(dashed|dotted|solid|invis|bold|tapered|filled|striped|wedged'

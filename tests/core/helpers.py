@@ -25,7 +25,8 @@ import sophios
 import sophios.plugins
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl as types
 from sophios.runtime import preflight
-from sophios.compiler import CompileSettings, compile_source, resolved_view
+from sophios.compiler import CompileSettings
+from sophios.targets import compile_source, resolved_view
 from sophios.frontdoor import bundle_from_disk
 from sophios.ir.backdoor import AppliedView, apply
 from sophios.ir.locations import absolute_paths

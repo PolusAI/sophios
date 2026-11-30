@@ -1,53 +1,22 @@
-"""The CWL substrate the Sophios language compiles onto.
+"""The CWL loader: a CWL tool document read once, whole, by the standard's own classes.
 
-The language spec pins Sophios to one CWL version; that version belongs
-here, in the language definition, not to whichever module emits a document.
-Import `CWL_VERSION` rather than writing a version literal.
+It holds Sophios to the standard at import: the types, scatter methods, merges and picks `lang` names are the ones
+`cwl_utils` enumerates.
 """
 from collections.abc import Mapping, Sequence
 import enum
-from enum import StrEnum
 from pathlib import Path
-import re
-from typing import Any, Final, TypeAlias, TypeGuard
+from typing import Any, TypeAlias, TypeGuard
 
 from cwl_utils.parser import cwl_v1_2 as _standard
 import yaml
 
-from .diagnostics import SophiosError
-from .error_codes import SophiosErrorCode
-from .nodes import Value
-from .subset import EXPRESSION, inputs_read, strings
-from .types import Atom, Merge, Pick, ScatterMethod, expand_shorthand
-
-
-class CwlVersion(StrEnum):
-    """Every CWL version the substrate toolchain actually accepts.
-
-    Deliberately not the CWL spec's full `CWLVersion` enumeration: admitting a
-    version cwltool cannot run would pass validation here and die later in the
-    runner with a worse error. Sophios itself emits exactly one of these,
-    `CWL_VERSION`.
-    """
-
-    V1_0 = 'v1.0'
-    V1_1 = 'v1.1'
-    V1_2 = 'v1.2'
-
-
-#: The version Sophios emits. Every generated document declares this one.
-#:
-#: A plain `str`, not the enum member: PyYAML dispatches representers on
-#: exact type, not `isinstance`, and cannot serialise a `StrEnum` subclass.
-CWL_VERSION: Final[str] = CwlVersion.V1_2.value
-
-#: Every admissible version as plain strings, for JSON Schema `enum` fields.
-CWL_VERSIONS: Final[tuple[str, ...]] = tuple(version.value for version in CwlVersion)
-
-# CWL's own vocabularies, read from the standard's schema as cwl_utils ships it: nothing else spells them.
-
-#: The types that are not arrays, records or enums.
-ATOMIC_TYPES: Final[frozenset[str]] = frozenset(_standard.CWLTypeLoader.symbols)
+from ...lang.diagnostics import SophiosError
+from ...lang.error_codes import SophiosErrorCode
+from ...lang.nodes import Value
+from ...lang.types import Atom, Merge, Pick, ScatterMethod
+from .. import CWL_VERSION
+from ...lang.wic_tool import listed
 
 
 def _hold_to_the_standard(enum: type[enum.Enum], *standard: Sequence[str]) -> None:
@@ -69,9 +38,6 @@ Process: TypeAlias = _standard.CommandLineTool | _standard.Workflow | _standard.
 #: A port's type as the loader leaves it: a name, a schema of the standard's, or a union of them.
 LoadedType: TypeAlias = str | _standard.Saveable | list['LoadedType']
 
-#: What a document's sections hold: the field that names an entry, and the field a bare value in a mapping stands for.
-_NAMED: Final = {'requirements': ('class', 'value'), 'hints': ('class', 'value'),
-                 'inputs': ('id', 'type'), 'outputs': ('id', 'type')}
 #: By section, the place of each requirement or hint a document wrote, in its order: the vendor's class and plain
 #: fields, or `None` for one its process holds.
 Written: TypeAlias = dict[str, dict[str, tuple[str, dict[str, object]] | None]]
@@ -80,19 +46,6 @@ Written: TypeAlias = dict[str, dict[str, tuple[str, dict[str, object]] | None]]
 def _local(identifier: str) -> str:
     """A port's own name, without the document and the process the loader resolves its id against."""
     return identifier.rsplit('#', maxsplit=1)[-1].rsplit('/', maxsplit=1)[-1]
-
-
-def _listed(document: dict[str, Value], section: str) -> list[tuple[str, Value]]:
-    """The entries a document wrote in a section, in the order it wrote them, each with its place (its key in a
-    mapping, its index in a list) and as the list form writes it: the standard sorts a mapping's."""
-    name, bare = _NAMED[section]
-    match document.get(section):
-        case dict() as written:
-            return [(str(key), {name: key, **body} if isinstance(body, dict) else {name: key} if body is None
-                     else {name: key, bare: body}) for key, body in written.items()]
-        case list() as written:
-            return [(str(index), item) for index, item in enumerate(written)]
-    return []
 
 
 def _is_extension(item: Value) -> TypeGuard[dict[str, Any]]:
@@ -125,9 +78,9 @@ def load_process(document: dict[str, Value], run_path: str) -> tuple[Process, Wr
     # Read as the one version Sophios writes: a tool that states an older one is read alike.
     standard = {**document, 'cwlVersion': CWL_VERSION}
     written: Written = {section: {} for section in ('requirements', 'hints')}
-    for section in _NAMED:
+    for section in ('requirements', 'hints', 'inputs', 'outputs'):
         if isinstance(document.get(section), (dict, list)):
-            items = _listed(document, section)
+            items = listed(document, section)
             kept = [item for _, item in items if not _is_extension(item)]
             if section == 'inputs':
                 kept = [{**port, 'inputBinding': separate_read_as_false(port['inputBinding'])}
@@ -171,16 +124,6 @@ def inherited(name: str, body: Mapping[str, object]) -> _standard.Saveable | dic
         raise loader_refusal(error) from error
 
 
-def canonical_type(declared: Value) -> Value:
-    """A written type with its shorthand expanded at every layer, through an array's items."""
-    match expand_shorthand(declared):
-        case ['null', inner] if isinstance(declared, str):
-            return ['null', canonical_type(inner)]
-        case dict() as array if array.get('type') == 'array' and 'items' in array:
-            return {**array, 'items': canonical_type(array['items'])}
-    return declared
-
-
 def canonical(type_: LoadedType) -> Value:
     """A loaded port type as `spell` writes one, so a tool's types and a workflow's read alike: a union
     is a list, an array `{type: array, items}`, and any other schema as the standard writes it."""
@@ -193,56 +136,6 @@ def canonical(type_: LoadedType) -> Value:
             return type_
     # An inline schema's name is the loader's `_:` id, no path: made relative, Windows reads `_:` as a drive.
     return type_.save(top=False, relative_uris=not str(getattr(type_, 'name', '')).startswith('_:'))
-
-
-#: A size, as `needs: ram:` may write one: a whole number, not zero, of mebibytes, gibibytes or tebibytes.
-SIZE: Final = re.compile('([0-9]*[1-9][0-9]*)([MGT])')
-
-
-def declared(process: dict[str, Any], cls: str) -> list[tuple[str, dict[str, Any]]]:
-    """The requirements and hints of a process document of the class `cls`, as the list form writes them, each with
-    its section (`requirements` or `hints`), whether the section is written as a mapping or as a list."""
-    return [(section, item) for section in ('requirements', 'hints') for _, item in _listed(process, section)
-            if isinstance(item, dict) and item.get('class') == cls]
-
-
-def require(process: dict[str, Any], section: str, cls: str) -> dict[str, Any] | None:
-    """The entry of the class `cls` in `section` (`requirements` or `hints`) of a process document, added where the
-    document writes that section, a mapping or a list; an entry it wrote is the one returned, with what it says. None
-    for a section, or an entry, of another shape."""
-    written = process.setdefault(section, [])
-    found = None
-    if isinstance(written, dict):
-        found = written[cls] = written.get(cls) or {}
-    elif isinstance(written, list):
-        found = next((item for item in written if isinstance(item, dict) and item.get('class') == cls), None)
-        if found is None:
-            written.append(found := {'class': cls})
-    return found if isinstance(found, dict) else None
-
-
-def literal(text: str) -> str:
-    """Text as it is written inside a CWL string that holds an expression, which cwltool unescapes: a backslash,
-    and what would start an expression, each behind a backslash."""
-    return text.replace('\\', '\\\\').replace('$(', '\\$(').replace('${', '\\${')
-
-
-def declare_javascript(process: dict[str, Any]) -> None:
-    """Declare `InlineJavascriptRequirement` in a tool that holds an expression and declares it nowhere, as a
-    requirement or a hint: one rule, for a tool written in `.wic` and for the Python builder. A `requirements` that is
-    neither a mapping nor a list is left as it is."""
-    javascript = _standard.InlineJavascriptRequirement.__name__
-    if any(map(EXPRESSION.search, strings(process))):
-        if not declared(process, javascript):
-            require(process, 'requirements', javascript)
-
-
-def input_reference(name: str, field: str = '') -> str | None:
-    """The CWL parameter reference to `field` of the input `name`, in the form CWL has for the name: `$(inputs.name)`
-    for a symbol, `$(inputs["name"])` for any other. It is what `inputs_read` reads back; None for a name neither
-    form holds (one with a quote in it)."""
-    read = next((text for text in (f'inputs.{name}', f'inputs["{name}"]') if inputs_read(text) == (name,)), None)
-    return read and f'$({read}{field})'
 
 
 def fields_set(value: Any) -> list[str]:

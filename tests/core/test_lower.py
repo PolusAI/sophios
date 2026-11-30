@@ -6,6 +6,7 @@ from collections.abc import Callable
 import pytest
 from hypothesis import given
 
+from sophios.cwl.importer import READER
 from sophios.ir.lower import lower
 from sophios.ir.resolve import RegistrySnapshot, resolve
 from sophios.lang.nodes import Document
@@ -39,10 +40,11 @@ def test_a_document_gives_the_diagnostics_its_family_states(family: str,
     for name, diagnostics in expected.items():
         parsed = parse((DATA / family / name).read_text(encoding='utf-8'), name)
         assert parsed.document is not None and not parsed.diagnostics.has_errors, (name, list(parsed.diagnostics))
-        resolved = resolve(parsed.document, RegistrySnapshot.from_tools(tools(parsed.document)), name='probe')
+        registry = RegistrySnapshot.from_tools(tools(parsed.document))
+        resolved = resolve(parsed.document, registry, reader=READER, name='probe')
         found = list(resolved.diagnostics)
         if resolved.document is not None:
-            lowered = lower(resolved.document)
+            lowered = lower(resolved.document, reader=READER)
             assert (lowered.graph is None) is lowered.diagnostics.has_errors, name
             found += lowered.diagnostics
         assert match(diagnostics, [diagnostic(each) for each in found]), (name, found)
@@ -58,12 +60,12 @@ def test_a_well_formed_document_lowers_whole(document: Document) -> None:
     edges and mappings hold naming a port that exists, which a dangling `source:` would not."""
     model = bundle(strat.to_yml(document), 'probe', SYNTHETIC_TOOLS)
     assert model.parsed.document is not None
-    resolved = resolve(model.parsed.document, model.registry, name='probe')
+    resolved = resolve(model.parsed.document, model.registry, reader=READER, name='probe')
     assert resolved.document is not None, [str(each) for each in resolved.diagnostics]
-    result = lower(resolved.document)
+    result = lower(resolved.document, reader=READER)
     assert result.graph is not None, [d.code.value for d in result.diagnostics]
     assert len(result.graph.steps) == len(document.steps)
-    assert lower(resolved.document).graph == result.graph
+    assert lower(resolved.document, reader=READER).graph == result.graph
     assert [b.value for step in result.graph.steps for b in step.bindings] == \
         [value for step in resolved.document.source.steps for _, value in step.inputs]
     graph = result.graph

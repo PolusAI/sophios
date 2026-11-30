@@ -13,7 +13,8 @@ from typing import Final
 
 from .ir.resolve import (RegistrySnapshot, inline_run_name, namespace_of, path_from_root, run_path_name, step_sidecar,
                          version_pins)
-from .lang import CWL_VERSION, Document, ParseResult, Step, ToolDocument, UnresolvedName, Value, parse
+from .lang import Document, ParseResult, Step, ToolDocument, UnresolvedName, Value, parse
+from .cwl import CWL_VERSION
 from .wic_types import StepId, Tool, Tools
 
 

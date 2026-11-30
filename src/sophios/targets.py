@@ -7,7 +7,8 @@ path find a target here, by the name `--target` and `target=` give it, and nowhe
 
 The names alone are `wic_types.TargetName`, which the command line's parser reads without importing a target.
 Below the table are the compile helpers `api`, `sites` and `compute` share: a workflow compiled once, its bound view,
-and the documents a compute service is sent.
+and the documents a compute service is sent. They hand the middle end the CWL importer's reader, which reads what a
+document carries beyond the language.
 """
 import copy
 from collections.abc import Mapping
@@ -20,6 +21,7 @@ from . import compiler
 from .config import SHIPPED_RENAMINGS
 from .cwl import emit, io as cwl_io, post_compile as _cwl_post_compile
 from .cwl.artifacts import CompilationArtifact
+from .cwl.importer import READER
 from .frontdoor import SourceBundle
 from .ir.artifacts import CompilationResult
 from .ir.complete import coerce_job_value
@@ -29,6 +31,7 @@ from .cwl.inputs import name_output_targets, resolve_file_formats
 from .ir.inputs import output_target_inputs
 from .ir.locations import absolute_paths
 from .ir.policy import RunPolicy
+from .ir.resolve import Resolved, resolve as ir_resolve
 from .ir.resolved import ResolvedWorkflow, bind
 from .ir.types import AuthoredName
 from .lang.aliases import Json
@@ -74,12 +77,15 @@ __all__ = [
     'WorkflowSourceInput',
     'bind_workflow_view',
     'compile_settings',
+    'compile_source',
     'compile_workflow_view',
     'for_run',
     'groovy_literal',
     'inline_cwl_artifact',
     'nextflow_pipeline',
     'resolve',
+    'resolve_document',
+    'resolved_view',
     'service_document',
     'service_pipeline',
     'target',
@@ -278,6 +284,22 @@ class CompilableWorkflow(Protocol):
         """Validate and return neutral bundle, bound input values, and declared output names."""
 
 
+def compile_source(bundle: SourceBundle, settings: compiler.CompileSettings) -> CompilationResult:
+    """Compile `bundle` (`compiler.compile_source`), what its documents carry beyond the language read as CWL."""
+    return compiler.compile_source(bundle, settings, reader=READER)
+
+
+def resolved_view(result: CompilationResult) -> ResolvedWorkflow:
+    """The view of `result` a target lowers (`compiler.resolved_view`), its step inputs' other fields read as CWL."""
+    return compiler.resolved_view(result, reader=READER)
+
+
+def resolve_document(bundle: SourceBundle) -> Resolved:
+    """`bundle`'s root document resolved against its registry, what it carries beyond the language read as CWL."""
+    assert bundle.parsed.document is not None  # a bundle whose parse refused nothing
+    return ir_resolve(bundle.parsed.document, bundle.registry, reader=READER, name=bundle.name)
+
+
 def compile_settings(
     inference: Inference,
     lang_version: str | None = None,
@@ -313,7 +335,7 @@ def _bound_values(source: WorkflowSourceInput, view: ResolvedWorkflow) -> dict[s
 
 def bind_workflow_view(source: WorkflowSourceInput, result: CompilationResult) -> ResolvedWorkflow:
     """Bind ``source``'s coerced input values and declared outputs onto ``result``'s resolved view."""
-    base_view = compiler.resolved_view(result)
+    base_view = resolved_view(result)
     values = _bound_values(source, base_view)
     outputs = list(source.declared_outputs) or None
     return bind(base_view, values=values, outputs=outputs)
@@ -330,7 +352,7 @@ def compile_workflow_view(
     """Compile ``workflow`` once and return both the result and its bound ``ResolvedWorkflow`` view."""
     source = workflow._compile_source(tool_registry)
     settings = compile_settings(inference, lang_version, policy)
-    result = compiler.compile_source(source.bundle, settings)
+    result = compile_source(source.bundle, settings)
     return result, bind_workflow_view(source, result)
 
 

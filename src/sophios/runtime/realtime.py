@@ -28,7 +28,7 @@ from typing import Any, Final
 
 import yaml
 
-from .. import compiler, frontdoor
+from .. import compiler, frontdoor, targets
 from ..cwl import emit, io
 from ..cwl.artifacts import CompilationArtifact
 from ..cwl.containers import cwl_containers
@@ -238,13 +238,13 @@ def compile_analyses(declarations: tuple[RunDeclaration, ...],
         source = yaml.dump(_wrapper(declaration), Dumper=io.NoAliasDumper, sort_keys=False, line_break='\n')
         try:
             bundle = frontdoor.bundle_from_source(source, f'{Path(declaration.analysis).stem}_only', yml_paths, tools)
-            result = compiler.compile_source(bundle, settings)
+            result = targets.compile_source(bundle, settings)
         except SophiosError as e:
             raise SophiosError(Diagnostic(
                 Severity.ERROR, SophiosErrorCode.REALTIME_DECLARATION,
                 f'real-time analysis {declaration.analysis!r} does not compile: {diagnostic}',
                 declaration.span) for diagnostic in e.diagnostics) from e
-        view = compiler.resolved_view(result)
+        view = targets.resolved_view(result)
         analyses.append(Analysis(name, declaration, emit.artifact_tree(view),
                                  frozenset(output_target_inputs(view)), tuple(result.diagnostics)))
     return tuple(analyses)

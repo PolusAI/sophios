@@ -14,8 +14,8 @@ from types import MappingProxyType
 from typing import Final, final
 
 from .nodes import Document, OutputBinding, Shape, Step, ToolDocument, WicSidecar, surface_of
-from .cwl import CWL_VERSIONS
 from .parser import SIDECAR_WRAPPER_KEY, Grammar, JsonSchema
+from .versions import CWL_VERSIONS
 
 
 @final

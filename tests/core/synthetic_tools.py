@@ -3,7 +3,7 @@ counterexample reproduces from this repository alone. Each stem reaches a compil
 from collections.abc import Mapping
 from typing import Final, cast
 
-from sophios.lang.cwl import CWL_VERSION
+from sophios.cwl import CWL_VERSION
 from sophios.cwl.artifacts import Cwl
 from sophios.wic_types import StepId, Tool, Tools
 

@@ -24,8 +24,7 @@ from sophios.settings import Inference
 from sophios.api.python._workflow_runtime import _view, compile_workflow_result
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
 from sophios.api.python.workflow import Step, Workflow
-from sophios.lang import cwl_tool
-from sophios.lang.cwl import load_process
+from sophios.cwl.importer import load_process, tool as cwl_tool
 from sophios.lang.diagnostics import Locator, SophiosError
 from sophios.lang.error_codes import SophiosErrorCode as Code
 from sophios.lang.needs import Inherited

@@ -4,7 +4,8 @@ import copy
 import subprocess
 from typing import Any
 
-from sophios.compiler import CompileSettings, compile_source
+from sophios.compiler import CompileSettings
+from sophios.targets import compile_source
 from sophios.ir.artifacts import CompilationResult
 from sophios.ir.policy import RunPolicy
 from sophios.lang.aliases import Yaml

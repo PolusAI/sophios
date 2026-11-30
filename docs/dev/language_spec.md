@@ -53,21 +53,18 @@ CWL one feature at a time.
 
 Sophios-owned syntax (`!ii`, `!&`, `!*`, `!cwl`, the `wic:` block) is
 consumed and never appears in the output. Everything else is CWL, and what
-Sophios does with each field of the five workflow-level CWL v1.2 classes is
-declared in one place, `sophios.lang.SUPPORT_MATRIX`
-(`src/sophios/lang/support.py`). Each field is one of:
+Sophios makes of each field of the CWL v1.2 classes it reads is declared in
+one place, the table of CWL fields (`src/sophios/cwl/importer/fields.py`).
+Each field is one of:
 
-- **native**: Sophios reads it and acts on it, or writes it;
-- **passthrough**: copied out unchanged;
-- **rejected**: reported with a diagnostic, never silently dropped or
-  coerced, positioned at the value (a step's `run` at the step, a workflow
-  output at the document).
+- **lowered**: a node holds its value, which a target writes;
+- **compile-time**: Sophios uses it while compiling, and no target writes it;
+- **rejected**: a foreign item of the kind its row names, which a target that
+  cannot write it refuses at the field.
 
-`support.py` is the source and `tests/core/test_support_matrix.py` the
-check: it reads the fields of each class from `cwl_utils.parser.cwl_v1_2`,
-so a field the schema has and the matrix lacks fails the build. A field
-outside these five classes on a step's tool is passthrough wholesale: Sophios
-does not classify `CommandLineTool` fields.
+`tests/core/test_support_matrix.py` checks the table against the fields
+`cwl_utils.parser.cwl_v1_2` declares for each class, so a field the schema
+has and the table lacks fails the build.
 
 A tool written in `.wic` is the one place Sophios owns a command line: its
 `command:`, `script:`, `docker:`, `needs:`, port lines and output lines are

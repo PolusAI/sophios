@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 import sophios.compiler
+import sophios.targets
 from sophios import cli
 from sophios.api.python.workflow import Inference, RunPolicy, Workflow
 from sophios.lang.diagnostics import Diagnostic, SophiosError, lines
@@ -64,7 +65,7 @@ def _pairs() -> list[tuple[str, Callable[[], Workflow], Path, list[dict[str, Any
 
 def _compile_wic(root: Path, settings: sophios.compiler.CompileSettings) -> CompilationResult:
     """`root` compiled as the command line reads it, with the shipped tools and the `.wic` files beside it."""
-    return sophios.compiler.compile_source(
+    return sophios.targets.compile_source(
         bundle_from_disk(root, {'global': {path.stem: path for path in root.parent.glob('*.wic')}}, shipped_tools()),
         settings)
 
@@ -92,7 +93,7 @@ def _through_the_file(root: Path, settings: sophios.compiler.CompileSettings) ->
     cwl = {**artifact.cwl}
     if named := read_wic(root.read_text(encoding='utf-8'), root.name).get('outputs'):
         cwl['outputs'] = {name: cwl['outputs'][name] for name in named}
-    job = runner_job_inputs(artifact.job_inputs, output_target_inputs(sophios.compiler.resolved_view(result)))
+    job = runner_job_inputs(artifact.job_inputs, output_target_inputs(sophios.targets.resolved_view(result)))
     return cwl, job, _bodies(result.diagnostics)
 
 

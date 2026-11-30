@@ -14,7 +14,7 @@ from ..ir.policy import RunPolicy
 from ..ir.resolved import (
     Entry, InputRef, OutputRef, OutputSource, Raw, ResolvedStep, ResolvedWorkflow, StepValue, Verbatim, spelling,
 )
-from ..lang import CWL_VERSION
+from . import CWL_VERSION
 from ..lang.nodes import Value
 from ..lang.spans import SourceSpan
 from ..lang.subset import written_text

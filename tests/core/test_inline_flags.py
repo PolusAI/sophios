@@ -11,7 +11,8 @@ import yaml
 
 import sophios.main
 from sophios.cwl import post_compile
-from sophios.compiler import CompileSettings, compile_source
+from sophios.compiler import CompileSettings
+from sophios.targets import compile_source
 from sophios.cwl.artifacts import CompilationArtifact
 from sophios.frontdoor import bundle_from_disk
 from sophios.lang.diagnostics import SophiosError

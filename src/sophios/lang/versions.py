@@ -16,6 +16,10 @@ KNOWN_VERSIONS: Final[tuple[str, ...]] = ('0.0.1', '0.1.0')
 #: The version a tool (`command:` or `script:`) is first syntax in.
 TOOLS_SINCE: Final = '0.1.0'
 
+#: The CWL versions a document may declare in its `cwlVersion:`, the ones cwltool runs. A plain `str` each: PyYAML
+#: dispatches representers on exact type and cannot write a `StrEnum` member.
+CWL_VERSIONS: Final[tuple[str, ...]] = ('v1.0', 'v1.1', 'v1.2')
+
 
 def resolve(requested: str | None = None,
             pins: tuple[str, ...] = (),

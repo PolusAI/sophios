@@ -5,6 +5,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from sophios.cwl.importer import READER
 from sophios.lang.unread import ForeignKind
 from sophios.lang.nodes import InputRecord
 from sophios.lang.subset import Boolean, Expr, Number, Op, Ref, Text, parse, written_text
@@ -75,7 +76,7 @@ def test_a_merge_or_pick_the_standard_lacks_is_unknown_and_one_it_has_is_a_meani
     unread = InputRecord(fields=(('default', 1), (field, 'bogus'), ('label', 'x'), ('loadContents', True)))
     assert (unread.merge, unread.pick) in ((Unknown('bogus'), None), (None, Unknown('bogus')))
     assert unread.passthrough == (('label', 'x'), ('loadContents', True))
-    assert [(item.name, item.kind) for item in unread.unread] == [('loadContents', ForeignKind.TOOL_FEATURE)]
+    assert [(item.name, item.kind) for item in READER.record(unread)] == [('loadContents', ForeignKind.TOOL_FEATURE)]
     meant = InputRecord(fields=((field, known), ('label', 'x')))
     assert (meant.merge or meant.pick) is not None and meant.passthrough == (('label', 'x'),)
 

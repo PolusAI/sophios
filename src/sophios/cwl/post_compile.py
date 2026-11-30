@@ -3,7 +3,6 @@ from dataclasses import dataclass, replace
 from typing import Any, Final
 from .artifacts import CompilationArtifact, Cwl
 from ..ir.names import NAMESPACE_SEPARATOR
-from ..lang.cwl import CwlVersion
 from ..lang.diagnostics import Diagnostic, Locator, Severity, SophiosError
 from ..lang.error_codes import SophiosErrorCode
 from ..lang.aliases import Yaml
@@ -18,13 +17,12 @@ DOCUMENT_FIELDS = ('$namespaces', '$schemas', 'cwlVersion')
 #: What a document written for an older CWL version is given by the runner that
 #: loads it as a file, and loses once it is embedded in a newer document:
 #: cwltool upgrades a v1.0 file by adding these two hints (`cwltool/update.py`,
-#: `v1_0to1_1`) and adds nothing for v1.1. Keyed by every `CwlVersion`, so
-#: admitting a new version means deciding what it implies.
+#: `v1_0to1_1`) and adds nothing for v1.1. Keyed by every one of `lang.versions.CWL_VERSIONS`,
+#: so admitting a new version means deciding what it implies.
 IMPLIED_BY_VERSION: Final[dict[str, Cwl]] = {
-    CwlVersion.V1_0.value: {'LoadListingRequirement': {'loadListing': 'deep_listing'},
-                            'NetworkAccess': {'networkAccess': True}},
-    CwlVersion.V1_1.value: {},
-    CwlVersion.V1_2.value: {},
+    'v1.0': {'LoadListingRequirement': {'loadListing': 'deep_listing'}, 'NetworkAccess': {'networkAccess': True}},
+    'v1.1': {},
+    'v1.2': {},
 }
 
 
@@ -88,7 +86,7 @@ def _keeping_version_defaults(process: Cwl, origin: str) -> Cwl:
             SophiosErrorCode.UNSUPPORTED_CWL_VERSION,
             f'{origin} {declared_version}, so it cannot be embedded; '
             f'Sophios embeds {", ".join(IMPLIED_BY_VERSION)}.')
-    if version == CwlVersion.V1_0.value:
+    if version == 'v1.0':
         process = {**process, **{section: _renamed(process[section])
                                  for section in ('hints', 'requirements') if section in process}}
     declared = _classes(process.get('hints')) | _classes(process.get('requirements'))

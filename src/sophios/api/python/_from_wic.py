@@ -9,11 +9,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
-from sophios import compiler
+from sophios import compiler, targets
 from sophios.frontdoor import SourceBundle, bundle_from_disk
 from sophios.ir.declared import ADAPTER
 from sophios.ir.lower import output_step
-from sophios.ir.resolve import RegistrySnapshot, ResolvedDocument, ResolvedStep, resolve
+from sophios.ir.resolve import RegistrySnapshot, ResolvedDocument, ResolvedStep
 from sophios.lang import (InputRecord, Diagnostic, Document, EdgeRef, InlineLiteral, InputValue, PassthroughRef,
                           Severity, SophiosError, SophiosErrorCode, SourceSpan, UnresolvedName, WicSidecar, to_json)
 from sophios.cwl.lowering import process_of
@@ -79,9 +79,9 @@ def workflow_from_wic(path: Path, tool_registry: Tools,
     """
     bundle = bundle_from_disk(path, {namespace: dict(paths) for namespace, paths in workflow_paths.items()},
                               tool_registry)
-    result = compiler.compile_source(bundle, compiler.CompileSettings())
+    result = targets.compile_source(bundle, compiler.CompileSettings())
     assert bundle.parsed.document is not None  # the compile above raised otherwise
-    resolved = resolve(bundle.parsed.document, bundle.registry, name=bundle.name)
+    resolved = targets.resolve_document(bundle)
     assert resolved.document is not None  # the compile above resolved it
     report(tuple(note for note in result.diagnostics
                  if note.code in (SophiosErrorCode.STALE_STEP_KEY, SophiosErrorCode.AMBIGUOUS_OUTPUT_SOURCE)))

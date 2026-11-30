@@ -1,7 +1,7 @@
 """A tool as the middle end and every target but the CWL one hold it: a node of Sophios's own, with no CWL in it.
 
 `ToolNode` is a tool's interface (its ports, whether it is a workflow) and its body. The body, what the tool runs and
-needs, is read once by the front door's readers (`lang.cwl_tool`, `lang.wic_tool`) where they read the tool; what the
+needs, is read once by the front door's reader (`sophios.cwl.importer`) where it reads the tool; what the
 node cannot say stays in `passthrough`, which only the CWL target reads. Nothing here imports the front door or a
 target.
 """

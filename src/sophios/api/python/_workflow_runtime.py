@@ -27,7 +27,8 @@ from sophios.ir.declared import ADAPTER
 from sophios.ir.resolve import RegistrySnapshot
 from sophios.ir.refusals import NotLowered
 from sophios.lang import Diagnostic, Diagnostics, Document, InputRecord, ParseResult, SophiosError, render
-from sophios.lang.cwl import Process, canonical, ports_named, tool_process
+from sophios.cwl.importer import Process, tool_process
+from sophios.cwl.importer.loader import canonical, ports_named
 from sophios.lang.types import SCATTER_METHODS
 from sophios.lang.diagnostics import report
 from sophios.lang import Step as LangStep

@@ -29,6 +29,7 @@ from ..lang.unread import UnreadField
 from .declarations import output_rank, required as needs_value, written_order
 from .names import Names
 from .policy import RunPolicy
+from .foreign import ForeignReader
 from .stepin import step_inputs
 from ..lang.tools import NeedKind, ToolNode
 from ..lang.values import read_value
@@ -303,20 +304,22 @@ class ResolvedWorkflow:
         return {port.name: port.value for port in self.inputs if port.has_value}
 
 
-def resolve(graph: WorkflowGraph, tools: Mapping[StepId, ToolNode], *,
+def resolve(graph: WorkflowGraph, tools: Mapping[StepId, ToolNode], *, reader: ForeignReader,
             policy: RunPolicy = RunPolicy()) -> ResolvedWorkflow:
     """The view of a finished compilation's graph.
 
     Args:
         graph (WorkflowGraph): `CompilationResult.graph`: linked, inferred and completed.
         tools (Mapping[StepId, ToolNode]): The tool every tool step runs, at any depth.
+        reader (ForeignReader): Reads what a step input carries that no node holds.
         policy (RunPolicy): The compilation's run policy.
 
     Returns:
         ResolvedWorkflow: The root workflow, every nested workflow inside its calls.
     """
     names = Names.of(graph)
-    return _workflow(graph, _Level(names, tools, policy, {step.id: step for step in graph.all_steps}, graph, {}))
+    everything = {step.id: step for step in graph.all_steps}
+    return _workflow(graph, _Level(names, tools, policy, reader, everything, graph, {}))
 
 
 def bind(view: ResolvedWorkflow, *, values: Mapping[str, Value] | None = None,
@@ -358,7 +361,7 @@ def _workflow(graph: WorkflowGraph, outer: '_Level', given: Mapping[str, Type] |
     level = replace(outer, graph=graph, inputs={
         port.name: (given or {}).get(port.name, port.declaration.type) for port in inputs},
         outside=(*outer.outside, *graph.needs))
-    ins = step_inputs(graph)
+    ins = step_inputs(graph, level.reader)
     steps = tuple(_step(step, graph.child(step.id), ins[step.id], level) for step in graph.steps)
     outputs = tuple(WorkflowOutput(names.port(port.name), port.declaration, _output_source(port, level.inputs, names),
                                    _output_type(port, level), port.span or graph.span)
@@ -394,13 +397,14 @@ def _output_type(port: WorkflowPort, level: '_Level') -> Type:
 
 @dataclass(frozen=True, slots=True)
 class _Level:
-    """What a step's sources are read against: the spelling, the tools, every step of the tree, the step's own
-    workflow and the type each of its inputs holds; and the requirements and hints written outside the step,
-    outermost first."""
+    """What a step's sources are read against: the spelling, the tools, the reader of what no node holds, every step
+    of the tree, the step's own workflow and the type each of its inputs holds; and the requirements and hints
+    written outside the step, outermost first."""
 
     names: Names
     tools: Mapping[StepId, ToolNode]
     policy: RunPolicy
+    reader: ForeignReader
     everything: Mapping[StepId, StepNode]
     graph: WorkflowGraph
     inputs: Mapping[str, Type]

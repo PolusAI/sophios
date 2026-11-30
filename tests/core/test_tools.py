@@ -18,12 +18,13 @@ from hypothesis import strategies as st
 
 from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs
 from sophios.api.python.workflow import Step, Workflow
-from sophios.compiler import CompileSettings, compile_source
+from sophios.compiler import CompileSettings
+from sophios.targets import compile_source
 from sophios.cwl.io import dump_wic_yaml
 from sophios.cwl.lowering import command_line_tool
 from sophios.frontdoor import bundle_from_disk
 from sophios.lang import SophiosErrorCode, ToolDocument, parse
-from sophios.lang.cwl import canonical_type
+from sophios.lang.types import canonical_type
 from sophios.lang.diagnostics import SophiosError
 from sophios.plugins import get_tools_cwl
 from sophios.cwl.tools import make_tool, validate

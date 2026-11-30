@@ -11,6 +11,7 @@ import yaml
 from hypothesis import given
 
 import sophios.compiler
+import sophios.targets
 from sophios.api.python import _workflow_runtime
 from sophios.api.python.workflow import SophiosError, SophiosErrorCode, Workflow
 from sophios.frontdoor import bundle_from_disk
@@ -19,7 +20,7 @@ from sophios.cwl.post_compile import inline_artifact_runs
 from sophios.runtime import realtime
 from sophios.cwl.inputs import runner_job_inputs
 from sophios.ir.inputs import output_target_inputs
-from sophios.lang.cwl import canonical_type
+from sophios.lang.types import canonical_type
 from sophios.lang import Document, parse, render
 from sophios.lang.aliases import Json
 from sophios.wic_types import StepId, Tool, Tools
@@ -68,7 +69,7 @@ def _long_form(spec: Any) -> Any:
 
 def _compile_file(path: Path, workflow_paths: WorkflowPaths, tools: Tools) -> CompilationResult:
     """`path` compiled as the CLI reads it, with the settings `Workflow.compile()` uses."""
-    return sophios.compiler.compile_source(
+    return sophios.targets.compile_source(
         bundle_from_disk(path, workflow_paths, tools), sophios.compiler.CompileSettings())
 
 
@@ -81,7 +82,7 @@ def _file_door(path: Path, workflow_paths: WorkflowPaths, tools: Tools) -> tuple
     named = _named_outputs(path)
     if named and isinstance(cwl.get('outputs'), dict):
         cwl['outputs'] = {name: spec for name, spec in cwl['outputs'].items() if name in named}
-    job = runner_job_inputs(artifact.job_inputs, output_target_inputs(sophios.compiler.resolved_view(result)))
+    job = runner_job_inputs(artifact.job_inputs, output_target_inputs(sophios.targets.resolved_view(result)))
     # Stale `wic: steps:` keys and ambiguous string `outputSource` spellings exist only in `.wic` text;
     # `Workflow.from_wic` reports them when loading the file, so compiling the resulting Python objects never does.
     compile_notes = [str(note) for note in result.diagnostics if note.code not in (

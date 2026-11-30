@@ -13,7 +13,7 @@ from hypothesis import example, given, strategies as st
 
 from sophios import targets
 from sophios.runtime import backends, local, preflight, setup
-from sophios.compiler import resolved_view
+from sophios.targets import resolved_view
 from sophios.ir.artifacts import CompilationResult
 from sophios.api.python._workflow_runtime import compile_workflow_result
 from sophios.api.python.tool_builder import CommandLineTool, Inputs, Output, Outputs, cwl
