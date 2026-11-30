@@ -35,7 +35,7 @@ from ..lang import (
 from ..lang.diagnostics import Diagnostic, Diagnostics, Locator, SophiosError
 from ..lang.nodes import GraphvizEntry, InputValue, Step, Value
 from ..lang.tools import ToolNode, ToolPort, stem
-from ..lang.types import Atom, PortDeclaration
+from ..lang.types import PortDeclaration, Unknown
 from ..lang.values import read_value
 from ..lang import versions
 from ..lang.versions import Syntax
@@ -255,7 +255,7 @@ def _resolve_document(document: Document, registry: RegistrySnapshot, name: str,
     # Its `wic: steps: (N, name):` body contributes to each step, and the document it makes is checked, before
     # anything is looked up.
     assembled = replace(document, steps=tuple(map(_contributed_step, document.steps, sidecars)))
-    checked, diagnostics = check_document(assembled, name, root=not trail)
+    checked, diagnostics = check_document(assembled, reader.boundary(assembled), name, root=not trail)
     if checked is None:
         return ResolvedDocument(name, assembled, (), version, directory), diagnostics
     return _resolve_steps(checked, sidecars, registry, name, trail, reported, directory, check, reader, diagnostics,
@@ -277,7 +277,7 @@ def _resolve_steps(checked: CheckedDocument, sidecars: tuple[WicSidecar | None, 
 
 def _declaration_process(key: RegistryKey, step: Step) -> ResolvedProcess:
     """The open process a declaration step runs: one input of any type for each input the step binds."""
-    ports = tuple(ToolPort(port, PortDeclaration(Atom.ANY)) for port, _ in step.inputs)
+    ports = tuple(ToolPort(port, PortDeclaration(Unknown())) for port, _ in step.inputs)
     node = ToolNode(run_path=ADAPTER, inputs=ports, outputs=(), workflow=False, namespaces=(), document=None,
                     sealed=None, own=None)
     return ResolvedProcess(key, ADAPTER, tuple(ResolvedPort(port.name, port.declaration) for port in ports), (), node)
@@ -492,17 +492,16 @@ def _workflow_interface(document: Document, key: RegistryKey, diagnostics: Diagn
     which names ports in a file only cwltool reads, so no step could be checked
     against them.
     """
-    for name in document.boundary.listed:
+    boundary = reader.boundary(document)
+    for name in boundary.listed:
         diagnostics.error(SophiosErrorCode.SUBWORKFLOW_INVALID,
                           f'workflow {key.namespace}/{key.name} lists its {name}: with an $import or $include, '
                           'whose ports only cwltool can read; write them as a mapping to call it',
                           document.span)
-    if document.boundary.listed:
+    if boundary.listed:
         return None
-    return (tuple(ResolvedPort(port.name, reader.port(port.declaration, output=False))
-                  for port in document.boundary.inputs),
-            tuple(ResolvedPort(port.name, reader.port(port.declaration, output=True))
-                  for port in document.boundary.outputs))
+    return (tuple(ResolvedPort(port.name, port.declaration) for port in boundary.inputs),
+            tuple(ResolvedPort(port.name, port.declaration) for port in boundary.outputs))
 
 
 #: The two keys a `(N, name)` body contributes to the step it names; every

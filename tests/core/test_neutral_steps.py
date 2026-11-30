@@ -10,7 +10,7 @@ from sophios.ir.types import StepNode
 from sophios.lang.sealed import ForeignKind
 from sophios.lang.nodes import InputRecord, Value
 from sophios.lang.subset import Boolean, Expr, Number, Op, Ref, Text, parse, written_text
-from sophios.lang.types import Unknown
+from sophios.lang.types import UnnamedWay
 
 from .hermetic import compile_hermetic, cwl_tree
 
@@ -70,7 +70,7 @@ def test_a_scatter_method_the_standard_lacks_is_an_unknown_the_scatter_holds() -
                            'scatter': 'name', 'scatterMethod': 'bogus'}]}
     result = compile_hermetic(document)
     step = result.graph.steps[0]
-    assert step.scatter is not None and step.scatter.method == Unknown('bogus')
+    assert step.scatter is not None and step.scatter.method == UnnamedWay('bogus')
     assert step.sealed is not None and 'scatterMethod' not in dict(step.sealed.source) and not step.sealed.items
     assert cwl_tree(result).cwl['steps'][0]['scatterMethod'] == 'bogus'
 
@@ -78,10 +78,10 @@ def test_a_scatter_method_the_standard_lacks_is_an_unknown_the_scatter_holds() -
 @pytest.mark.fast
 @pytest.mark.parametrize('field, known', [('linkMerge', 'merge_flattened'), ('pickValue', 'first_non_null')])
 def test_a_merge_or_pick_the_standard_lacks_is_unknown_and_one_it_has_is_a_meaning(field: str, known: str) -> None:
-    """A step input that merges or picks as no way of the standard does holds an `Unknown` of it, for the target that
+    """A step input that merges or picks as no way of the standard does holds an `UnnamedWay` of it, for the target that
     refuses it by name, and no field; a way of the standard is a meaning and no field."""
     unread = InputRecord(fields=(('default', 1), (field, 'bogus'), ('label', 'x'), ('loadContents', True)))
-    assert (unread.merge, unread.pick) in ((Unknown('bogus'), None), (None, Unknown('bogus')))
+    assert (unread.merge, unread.pick) in ((UnnamedWay('bogus'), None), (None, UnnamedWay('bogus')))
     assert unread.passthrough == (('label', 'x'), ('loadContents', True))
     assert [(item.name, item.kind) for item in READER.record(unread).items] == [
         ('loadContents', ForeignKind.TOOL_FEATURE)]

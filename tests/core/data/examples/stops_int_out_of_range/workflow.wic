@@ -1,0 +1,6 @@
+# A `long` input too large for the 32 bits of a `.cwl` tool's `int` input.
+inputs:
+  big: long
+steps:
+- id: say_int
+  in: {n: !cwl {source: big}}

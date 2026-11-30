@@ -9,7 +9,6 @@ from ...lang.nodes import Port, ToolDocument
 from ...lang.tools import (
     Capture, Container, Need, NeedKind, Placement, Staging, ToolBody, ToolInput, ToolNode, ToolOutput,
 )
-from ...lang.types import Atom, spell
 from ...lang.wic_tool import Line, Plan, read
 from .loader import Process, Written
 from .tool import BodyItems, Items, beside, command, laid, namespaces, read_input, read_output, sealed_node, tool_port
@@ -22,7 +21,7 @@ def _written_port(port: Port, line: Line | None) -> dict[str, Any]:
     """The fields an output port writes of the CWL: its own, with the type its line says unless it writes one."""
     if line is None:
         return dict(port.fields)
-    return {'type': spell(Atom.DIRECTORY if line.directory else Atom.FILE)} | dict(port.fields)
+    return {'type': 'Directory' if line.directory else 'File'} | dict(port.fields)
 
 
 def _merged(read: tuple[ToolInput, Items, Items], slot: Placement | None) -> tuple[ToolInput, Items]:

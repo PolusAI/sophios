@@ -1,0 +1,5 @@
+why: The CWL target converts a number between widths only from one source alone, not one with a default of its own.
+refused:
+  cwl: [cwl-s004]
+outputs:
+  say_int~said: {class: File, basename: said.txt, contents: '2'}

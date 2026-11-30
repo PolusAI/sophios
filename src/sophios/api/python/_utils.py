@@ -11,9 +11,7 @@ from typing import Any, Final
 
 import yaml
 
-from sophios.lang.types import canonical_type
-from sophios.lang.types import required
-from sophios.lang.types import Atom
+from sophios.cwl.types import Name, canonical_type, required
 from sophios.lang.spans import SourceSpan
 
 _PACKAGE_ROOT: Final = Path(__file__).resolve().parents[2]
@@ -41,7 +39,7 @@ def normalize_parameter_type(parameter_type: Any) -> tuple[Any, bool]:
 def contains_any_type(type_obj: Any) -> bool:
     """Return whether a CWL type expression includes the permissive ``Any`` type."""
     match type_obj:
-        case Atom.ANY:
+        case Name.ANY:
             return True
         case list() | tuple() as type_options:
             return any(contains_any_type(type_option) for type_option in type_options)
@@ -57,7 +55,7 @@ def is_array_type(parameter_type: Any) -> bool:
         case {"type": "array"}:
             return True
         case list() as options:
-            return any(is_array_type(option) for option in options if option != Atom.NULL.value)
+            return any(is_array_type(option) for option in options if option != Name.NULL.value)
         case _:
             return False
 

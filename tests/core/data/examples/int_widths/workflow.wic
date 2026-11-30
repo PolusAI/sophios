@@ -1,0 +1,20 @@
+# Numbers cross the 32 bits of a `.cwl` tool's `int` and `float` ports both ways: a `long` into an `int`, which the
+# CWL target checks fits, an `int` into a `long`, either optional, and a `double` into a `float` and back, which it takes
+# as they are.
+inputs:
+  big: long
+  small: int
+  wide: double
+  narrow: float
+  maybe: int?
+steps:
+- id: say_int
+  in: {n: !cwl {source: big}}
+- id: say_long
+  in: {n: !cwl {source: small}}
+- id: say_float
+  in: {n: !cwl {source: wide}}
+- id: say_double
+  in: {n: !cwl {source: narrow}}
+- id: say_maybe_long
+  in: {n: !cwl {source: maybe}}

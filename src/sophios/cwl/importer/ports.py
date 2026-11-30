@@ -1,16 +1,16 @@
-"""Reading one written port declaration: the type and the fields a workflow boundary may state of it, and the ports a
-workflow's `inputs:` and `outputs:` declare. The door reads them; the middle end holds the result."""
+"""Reading one written CWL port declaration: its type, its CWL spelling and the fields a workflow boundary may state of
+it; and the ports a workflow's `inputs:` and `outputs:` declare, which the middle end is handed."""
 from copy import deepcopy
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
-from .spans import SourceSpan
-from .subset import EXPRESSION
-from .types import PortDeclaration, read_typed
-from .values import read_value
-
-if TYPE_CHECKING:
-    from .nodes import Value
+from ...lang.nodes import Boundary, BoundaryPort, Value
+from ...lang.sealed import Sealed
+from ...lang.spans import SourceSpan
+from ...lang.subset import EXPRESSION
+from ...lang.types import PortDeclaration
+from ...lang.values import read_value
+from .fields import CWL, sealed, unread
+from ..types import Array, CwlType, Place, Union, read_type, read_typed
 
 
 #: What a workflow boundary port may state, by direction: the fields the CWL
@@ -24,13 +24,13 @@ _OUTPUT_BOUNDARY_FIELDS: Final = frozenset({'type', 'format', 'label', 'doc', 's
 _INPUT_BOUNDARY_FIELDS: Final = _OUTPUT_BOUNDARY_FIELDS | {'loadContents', 'loadListing'}
 
 
-def _evaluated(entry: 'Value') -> bool:
+def _evaluated(entry: Value) -> bool:
     """Whether a `secondaryFiles` entry holds an expression, as its pattern or as its `required`."""
     texts = entry.values() if isinstance(entry, dict) else (entry,)
     return any(isinstance(text, str) and EXPRESSION.search(text) for text in texts)
 
 
-def _statable_secondary_files(value: 'Value') -> 'Value':
+def _statable_secondary_files(value: Value) -> Value:
     """The `secondaryFiles` entries a workflow boundary can state.
 
     An expression is evaluated by the tool that wrote it, against that tool's
@@ -51,7 +51,7 @@ def _statable_secondary_files(value: 'Value') -> 'Value':
     return [entry for entry in entries if not _evaluated(entry)]
 
 
-def named_entries(raw: object) -> tuple[tuple[str, 'Value'], ...]:
+def named_entries(raw: object) -> tuple[tuple[str, Value], ...]:
     """CWL's map form (`{name: decl}`) or its `id`-keyed list form."""
     match raw:
         case dict():
@@ -63,19 +63,26 @@ def named_entries(raw: object) -> tuple[tuple[str, 'Value'], ...]:
             return ()
 
 
-def port_declaration(raw: 'Value', *, output: bool = False) -> PortDeclaration:
-    """Preserve one CWL port declaration and expose its recognized fields, with those a workflow boundary may state
-    of it (`kept`) reduced here, where the direction is known. Its `sealed` and `schemas` are the reader's."""
-    if not isinstance(raw, dict):
-        type_, found = read_typed(raw)
-        return PortDeclaration(type_, unread=found, shorthand=True)
-    reserved = {'type', 'format', 'default'}
-    if output:
-        reserved.add('outputSource')
-    passthrough = tuple((key, deepcopy(value)) for key, value in raw.items() if key not in reserved)
+def _spelling(written: Value, *, output: bool) -> Sealed | None:
+    """A port's type as CWL wrote it, and the refusal of what each array of it (or of its members) writes beside
+    `type` and `items`; None where it wrote no type."""
+    if written is None:
+        return None
+    tree, found = read_typed(written)
+    owner = 'OutputArraySchema' if output else 'InputArraySchema'
+    places: list[tuple[Place, CwlType]] = [((), tree)]
+    if isinstance(tree, Union):
+        places = [((index,), member) for index, member in enumerate(tree.members)]
+    items = (item for path, member in places if isinstance(member, Array)
+             for item in unread(owner, [each.key for each in found if each.path == path and each.key is not None]))
+    return Sealed(CWL, (('type', deepcopy(written)),), tuple(items))
+
+
+def _kept(fields: tuple[tuple[str, Value], ...], *, output: bool) -> tuple[tuple[str, Value], ...]:
+    """The fields of a port a workflow boundary promoted from it may state, reduced, in order."""
     allowed = _OUTPUT_BOUNDARY_FIELDS if output else _INPUT_BOUNDARY_FIELDS
-    kept: list[tuple[str, 'Value']] = []
-    for name, value in passthrough:
+    kept: list[tuple[str, Value]] = []
+    for name, value in fields:
         if name not in allowed:
             continue
         if name == 'secondaryFiles':
@@ -83,43 +90,36 @@ def port_declaration(raw: 'Value', *, output: bool = False) -> PortDeclaration:
             if not value:
                 continue
         kept.append((name, deepcopy(value)))
-    type_, found = read_typed(raw.get('type'))
+    return tuple(kept)
+
+
+def port_declaration(raw: Value, *, output: bool, promoted: bool) -> PortDeclaration:
+    """One CWL port declaration: its neutral type, its CWL spelling, and the fields no node holds sealed with the
+    refusal of each. A `promoted` port, a tool's, is only ever stated on a workflow boundary, so it keeps only the
+    fields a boundary may state."""
+    owner = 'WorkflowOutputParameter' if output else 'WorkflowInputParameter'
+    if not isinstance(raw, dict):
+        return PortDeclaration(read_type(raw), shorthand=True, sealed=sealed(()),
+                               spelling=_spelling(raw, output=output))
+    reserved = {'type', 'format', 'default'}
+    if output:
+        reserved.add('outputSource')
+    fields = tuple((key, deepcopy(value)) for key, value in raw.items() if key not in reserved)
+    if promoted:
+        fields = _kept(fields, output=output)
+    spelling = _spelling(raw.get('type'), output=output)
     return PortDeclaration(
-        type=type_,
-        unread=found,
+        type=read_type(raw.get('type')),
         format=deepcopy(raw.get('format')),
         has_format='format' in raw,
         default=read_value(deepcopy(raw.get('default'))),
         has_default='default' in raw,
-        passthrough=passthrough,
-        kept=tuple(kept),
+        sealed=Sealed(CWL, fields, unread(owner, (name for name, _ in fields))),
+        spelling=spelling,
     )
 
 
-@dataclass(frozen=True, slots=True)
-class BoundaryPort:
-    """One input or output a workflow document declares, as the middle end reads it. `unread` names, for an output,
-    what it wrote beside its source that Sophios does not read: `linkMerge`, `pickValue` and a list `outputSource`."""
-
-    name: str
-    declaration: PortDeclaration
-    output_source: 'Value' = None
-    has_output_source: bool = False
-    span: SourceSpan | None = None
-    unread: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class Boundary:
-    """The ports a workflow document declares, in the order written, and the sides it wrote as a list holding an
-    `$import` or `$include`, whose ports only the loader of that file can read."""
-
-    inputs: tuple[BoundaryPort, ...] = ()
-    outputs: tuple[BoundaryPort, ...] = ()
-    listed: tuple[str, ...] = ()
-
-
-def read_boundary(passthrough: 'tuple[tuple[str, Value], ...]',
+def read_boundary(passthrough: tuple[tuple[str, Value], ...],
                   port_spans: tuple[tuple[str, str, SourceSpan], ...]) -> Boundary:
     """The ports a document's `inputs:` and `outputs:` declare, read out of the keys it passes through. A side written
     as a list is `listed` and holds no port."""
@@ -135,9 +135,9 @@ def read_boundary(passthrough: 'tuple[tuple[str, Value], ...]',
                     tuple(side for side in ('inputs', 'outputs') if isinstance(written.get(side), list)))
 
 
-def _boundary_port(name: str, raw: 'Value', output: bool, span: SourceSpan | None) -> BoundaryPort:
+def _boundary_port(name: str, raw: Value, output: bool, span: SourceSpan | None) -> BoundaryPort:
     """One port of a document's `inputs:` or `outputs:`; the declaration is read as it is written, whatever it is."""
-    declaration = port_declaration(raw, output=output)
+    declaration = port_declaration(raw, output=output, promoted=False)
     if not (output and isinstance(raw, dict)):
         return BoundaryPort(name, declaration, span=span)
     unread: list[str] = [key for key in ('linkMerge', 'pickValue') if key in raw]

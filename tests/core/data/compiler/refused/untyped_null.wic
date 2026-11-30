@@ -1,0 +1,6 @@
+# wic036 for an output whose type is written as null, as for one that writes no type.
+steps:
+- id: mk_file
+  in: {name: !ii a}
+outputs:
+  o:

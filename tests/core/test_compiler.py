@@ -29,7 +29,8 @@ from .synthetic_tools import SYNTHETIC_NS, SYNTHETIC_TOOLS
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize('folder', examples())
+@pytest.mark.parametrize('folder', [example for example in examples()
+                                    if 'cwl' not in stated(example.values[0]).get('refused', {})])
 def test_an_example_compiles_to_the_cwl_it_states(folder: Path, tmp_path: Path,
                                                   monkeypatch: pytest.MonkeyPatch) -> None:
     """Each example's `compiled` states its CWL's requirements and, step by step in order, what each step reads from

@@ -20,7 +20,7 @@ from sophios.cwl.backdoor.post_compile import inline_artifact_runs
 from sophios.runtime import realtime
 from sophios.cwl.backdoor.inputs import runner_job_inputs
 from sophios.ir.inputs import output_target_inputs
-from sophios.lang.types import canonical_type
+from sophios.cwl.types import canonical_type
 from sophios.lang import Document, parse, render
 from sophios.lang.aliases import Json
 from sophios.wic_types import StepId, Tool, Tools

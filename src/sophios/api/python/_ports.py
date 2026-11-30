@@ -5,7 +5,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
 
 from sophios.lang import EdgeRef, InlineLiteral, InputRecord, InputValue, UnresolvedName
-from sophios.lang.types import PICKS_ONE, layered, read_type, spell
+from sophios.cwl.types import layered, read_typed, spell
+from sophios.lang.types import PICKS_ONE
 from sophios.lang.spans import SourceSpan
 
 from ._utils import (contains_any_type,
@@ -246,7 +247,7 @@ class OutputParameter(_ParameterBase):
         if declared is None:
             return None
         rank = self.parent_obj._output_rank()
-        return spell(layered(read_type(declared), rank))
+        return spell(layered(read_typed(declared)[0], (), rank)[0])
 
     def to_workflow_output(self) -> dict[str, Any]:
         """Serialize this workflow output parameter to CWL. The `outputSource` is addressed through the source's live

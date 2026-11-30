@@ -22,7 +22,7 @@ from ..lang.error_codes import SophiosErrorCode
 from ..lang.nodes import EdgeRef, InputRecord, InputValue, Step, UnresolvedName, Value, WicSidecar
 from ..lang.parser import step_key
 from ..lang.spans import SourceSpan
-from ..lang.types import Atom, BoundaryDeclaration
+from ..lang.types import BoundaryDeclaration, Unknown
 from .foreign import ForeignReader
 from .locations import absolute_paths
 from .resolve import ResolvedDocument, ResolvedStep, graphviz_entry
@@ -160,7 +160,7 @@ def _resolved_step_node(identity: StepId, resolved: ResolvedStep, defined: dict[
     inputs = tuple(Port(PortId(identity, Direction.INPUT, name), declaration.type,
                         declaration, source.span)
                    for name, declaration in declared_inputs.items()) + tuple(
-        Port(PortId(identity, Direction.INPUT, AuthoredName(name)), Atom.ANY, None, source.span)
+        Port(PortId(identity, Direction.INPUT, AuthoredName(name)), Unknown(), None, source.span)
         for name in extra)
     outputs = tuple(Port(PortId(identity, Direction.OUTPUT, name), declaration.type,
                          declaration, source.span)
@@ -235,14 +235,13 @@ def _with_defaults_resolved(value: InputValue, directory: Path | None) -> InputV
 
 def _workflow_ports(document: ResolvedDocument, side: str, reader: ForeignReader) -> tuple[WorkflowPort, ...]:
     """The ports the document declares under `side`, its `inputs:` or its `outputs:`."""
-    declared = getattr(document.source.boundary, side)
+    declared = getattr(reader.boundary(document.source), side)
     # Asserted, not reduced via `boundary_declaration`: it is already a
     # boundary declaration by where it's written, and reducing it would
     # discard fields the author wrote at the boundary on purpose.
     return tuple(WorkflowPort(AuthoredName(port.name),
-                              BoundaryDeclaration(replace(
-                                  reader.port(port.declaration, output=side == 'outputs'),
-                                  default=_resolved_default(port.declaration.default, document.directory))),
+                              BoundaryDeclaration(replace(port.declaration, default=_resolved_default(
+                                  port.declaration.default, document.directory))),
                               port.output_source, port.has_output_source, span=port.span)
                  for port in declared)
 

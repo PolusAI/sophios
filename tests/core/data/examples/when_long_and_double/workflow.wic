@@ -1,0 +1,19 @@
+# A condition reads a `long` and a `double` input as the numbers they are, past the 32 bits of an `int` and in
+# division that is not whole. A step that runs gives ran.txt, one that is skipped null.
+steps:
+- id: past_32_bits            # runs: 3000000000 is more than the largest 32-bit int
+  run: mark
+  in: {n: !ii 3000000000}
+  when: $(inputs.n > 2147483647)
+- id: long_division           # runs: 3000000001 / 2 is not whole
+  run: mark
+  in: {n: !ii 3000000001}
+  when: $(inputs.n / 2 == 1500000000.5)
+- id: double_is_its_number    # runs
+  run: mark
+  in: {d: !ii 1.5}
+  when: $(inputs.d * 2 == 3)
+- id: double_below            # skipped
+  run: mark
+  in: {d: !ii 0.25}
+  when: $(inputs.d > 0.5)

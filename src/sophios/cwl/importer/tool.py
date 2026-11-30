@@ -16,7 +16,6 @@ from cwl_utils.parser import cwl_v1_2 as standard
 from ...lang.diagnostics import SophiosError
 from ...lang.needs import FEATURES, Inherited
 from ...lang.nodes import Value
-from ...lang.ports import named_entries, port_declaration
 from ...lang.subset import EXPRESSION
 from ...lang.tools import (
     Accelerator, BodyKind, Capture, Collect, Computed, Container, Dirent, Generated, Need, NeedKind, Network,
@@ -24,9 +23,10 @@ from ...lang.tools import (
     ToolOutput, ToolPort, Variable, Variables, Word,
 )
 from ...lang.sealed import ForeignItem, ForeignKind, Sealed
-from ...lang.types import read_type
 from ...lang.values import read_value
-from .fields import CWL, invalid_section, refused_class, refused_port, sealed, unread
+from .fields import CWL, invalid_section, refused_class, sealed, unread
+from .ports import named_entries, port_declaration
+from ..types import read_type
 from .loader import (
     Process, Written, separate_read_as_false, canonical, fields_set, inherited as loaded_inherited, load_process,
     loader_refusal, ports_named,
@@ -369,7 +369,7 @@ def beside(keys: Iterable[tuple[str, Value]], run_path: str) -> tuple[Process, W
 
 def tool_port(name: str, declaration: Value, *, output: bool) -> ToolPort:
     """The port `name` that writes `declaration`, a type or CWL's port of fields."""
-    return ToolPort(name, refused_port(port_declaration(declaration, output=output), output=output))
+    return ToolPort(name, port_declaration(declaration, output=output, promoted=True))
 
 
 def ports(raw: Value, *, output: bool) -> tuple[ToolPort, ...]:

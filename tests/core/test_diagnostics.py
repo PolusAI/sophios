@@ -20,10 +20,12 @@ import yaml
 from hypothesis import assume, example, given, strategies as st
 
 from sophios import compiler
+from sophios.cwl.types import read_type
 from sophios.runtime import preflight
 from sophios.lang.diagnostics import Diagnostic, Diagnostics, Locator, Severity, SophiosError
 from sophios.lang.error_codes import EXPLANATIONS, Kind, SophiosErrorCode
 from sophios.lang.spans import SourceSpan
+from sophios.lang.types import type_name
 
 from .budgets import FAST, budget
 from .cases import case_dirs, match, printed
@@ -92,7 +94,8 @@ def test_a_literal_binds_only_as_the_value_it_is(case: Any) -> None:
         [diagnostic] = list(caught.diagnostics)
         assert refused and diagnostic.code is (SophiosErrorCode.LITERAL_TYPE_MISMATCH if value is not None
                                                else SophiosErrorCode.MISSING_REQUIRED_INPUT), diagnostic
-        assert value is None or all(repr(part) in diagnostic.message for part in ('x', name, refused[0])), diagnostic
+        named = type_name(read_type(name))
+        assert value is None or all(repr(part) in diagnostic.message for part in ('x', named, refused[0])), diagnostic
         assert (refused[0].__class__ is not int or _TYPES[name] is not float
                 or 'cannot hold exactly' in diagnostic.message), diagnostic
         return

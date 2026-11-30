@@ -22,8 +22,8 @@ from ..lang.nodes import Value
 from ..lang.spans import SourceSpan
 from ..lang.subset import Expr, check, written_text
 from ..lang.types import (
-    Array, Atom, Merge, Other, Pick, PortDeclaration, ScatterMethod, Type, Unknown, delivered, layered, nullable,
-    spell, without_null,
+    List, Merge, Pick, PortDeclaration, ScatterMethod, Type, Unknown, UnnamedWay, delivered, layered, nullable,
+    without_null,
 )
 from ..lang.sealed import Sealed
 from .declarations import output_rank, required as needs_value, written_order
@@ -87,9 +87,11 @@ class WorkflowOutput:
     name: str
     declaration: PortDeclaration
     output_source: OutputSource
-    #: The type of what its source gives, as a step input's `source_types` are read; `Other()` for no source.
+    #: The type of what its source gives, as a step input's `source_types` are read; `Unknown()` for no source.
     source_type: Type
     span: SourceSpan | None
+    #: The declaration of the port its source reads, as its own document declares it; `None` for no such port.
+    source_declaration: PortDeclaration | None = None
 
     @property
     def source(self) -> Ref | str | None:
@@ -126,11 +128,11 @@ class Entry:
     """`in: {x: src}`, or `in: {x: {source: ..., label: ...}}`: a WorkflowStepInput. `merge`, `pick` and `default` are
     what its fields mean; `sealed` holds the fields no meaning holds, in the order the author wrote them, with the
     refusal of each a target that reads none of them must refuse. A merge or a pick the standard does not have is an
-    `Unknown`, for the target that cannot run it to refuse by name."""
+    `UnnamedWay`, for the target that cannot run it to refuse by name."""
 
     sources: tuple[Ref, ...]
-    merge: Merge | Unknown | None = None
-    pick: Pick | Unknown | None = None
+    merge: Merge | UnnamedWay | None = None
+    pick: Pick | UnnamedWay | None = None
     computes: bool = False
     default: Value = None
     has_default: bool = False
@@ -155,6 +157,8 @@ class StepInput:
     #: The type of each of its sources, in order: what `type` is delivered from.
     source_types: tuple[Type, ...]
     span: SourceSpan | None
+    #: The declaration of each of its sources, in order: the port it reads, as its own document declares it.
+    source_declarations: tuple[PortDeclaration | None, ...] = ()
 
     @property
     def sources(self) -> tuple[Ref, ...]:
@@ -181,12 +185,12 @@ class StepInput:
                 return None
 
     @property
-    def merge(self) -> Merge | Unknown | None:
+    def merge(self) -> Merge | UnnamedWay | None:
         """How its sources join, when it says one."""
         return self.value.merge if isinstance(self.value, Entry) else None
 
     @property
-    def pick(self) -> Pick | Unknown | None:
+    def pick(self) -> Pick | UnnamedWay | None:
         """Which of the non-null values it takes, when it says one."""
         return self.value.pick if isinstance(self.value, Entry) else None
 
@@ -209,10 +213,10 @@ class StepInput:
 @dataclass(frozen=True, slots=True)
 class Scatter:
     """A step's scatter: its inputs, spelled, in written order, and how it combines them. A method the enum does not
-    hold is an `Unknown`, for a target to refuse by name."""
+    hold is an `UnnamedWay`, for a target to refuse by name."""
 
     inputs: tuple[str, ...]
-    method: ScatterMethod | Unknown | None
+    method: ScatterMethod | UnnamedWay | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,7 +357,7 @@ def _workflow(graph: WorkflowGraph, outer: '_Level', given: Mapping[str, Type] |
     ins = step_inputs(graph, level.reader)
     steps = tuple(_step(step, graph.child(step.id), ins[step.id], level) for step in graph.steps)
     outputs = tuple(WorkflowOutput(names.port(port.name), port.declaration, _output_source(port, level.inputs, names),
-                                   _output_type(port, level), port.span or graph.span)
+                                   _output_type(port, level), port.span or graph.span, _output_declaration(port, level))
                     for port in graph.workflow_outputs)
     return ResolvedWorkflow(graph.name, inputs, outputs, steps, graph.namespaces, graph.needs, graph.sealed,
                             level.policy, graph.inlineable, graph.span)
@@ -375,13 +379,26 @@ def _output_source(port: WorkflowPort, inputs: Collection[str], names: Names) ->
 def _output_type(port: WorkflowPort, level: '_Level') -> Type:
     """The type of what an output's source gives: a step output's or a workflow input's as a step input reads it."""
     if not port.has_output_source:
-        return Other()
+        return Unknown()
     match port.output_source:
         case StepOutputRef() as ref:
             return _source_type(ref, level)
         case str() as text if text in level.inputs:
             return level.inputs[text]
-    return Other()
+    return Unknown()
+
+
+def _output_declaration(port: WorkflowPort, level: '_Level') -> PortDeclaration | None:
+    """The declaration of the port an output's source reads: a step output's or a workflow input's."""
+    if not port.has_output_source:
+        return None
+    match port.output_source:
+        case StepOutputRef() as ref:
+            return _source_declaration(ref, level)
+        case str() as text if text in level.inputs:
+            return next((each.declaration for each in level.graph.workflow_inputs
+                         if level.names.port(each.name) == text), None)
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -465,7 +482,7 @@ def _step_input(name: PortName, value: EmittedValue, step: StepNode, called: Map
             form = Raw(text)
     source_types = tuple(_source_type(ref, level) for ref in refs)
     return StepInput(spelled_name, declared, form, _delivered_type(source_types, record, declared),
-                     source_types, span)
+                     source_types, span, tuple(_source_declaration(ref, level) for ref in refs))
 
 
 def _ref(ref: PortName | StepOutputRef, names: Names) -> Ref:
@@ -484,7 +501,19 @@ def _source_type(ref: PortName | StepOutputRef, level: _Level) -> Type:
             declared = next(candidate for candidate in producer.outputs if candidate.id.port == port)
             produced = layered(declared.type, output_rank(producer))
             return nullable(produced) if _may_skip(producer, port, level) else produced
-    return level.inputs.get(level.names.port(ref), Atom.ANY)
+    return level.inputs.get(level.names.port(ref), Unknown())
+
+
+def _source_declaration(ref: PortName | StepOutputRef, level: _Level) -> PortDeclaration | None:
+    """The declaration of the port a source reads: a step output's, as what its step runs declares it, or a workflow
+    input's of this level."""
+    match ref:
+        case StepOutputRef(step=producer_id, port=port):
+            producer = level.everything[producer_id]
+            return next(candidate.declaration for candidate in producer.outputs if candidate.id.port == port)
+    spelled = level.names.port(ref)
+    return next((port.declaration for port in level.graph.workflow_inputs
+                 if level.names.port(port.name) == spelled), None)
 
 
 def _may_skip(producer: StepNode, port: PortName, level: _Level) -> bool:
@@ -502,15 +531,15 @@ def _may_skip(producer: StepNode, port: PortName, level: _Level) -> bool:
 
 
 def _delivered_type(produced: tuple[Type, ...], record: Record | None, declared: PortDeclaration | None) -> Type:
-    """What a step input holds after its sources, its merge, its pick and its `default`: `Any` after a `valueFrom`;
-    the declared type where no source says more; sources of different types merge as `Any`."""
+    """What a step input holds after its sources, its merge, its pick and its `default`: `Unknown` after a
+    `valueFrom`; the declared type where no source says more; sources of different types merge as `Unknown`."""
     if record is not None and record.computed:
-        return Atom.ANY
+        return Unknown()
     if not produced:
-        return declared.type if declared is not None else Atom.ANY
+        return declared.type if declared is not None else Unknown()
     alike = all(item == produced[0] for item in produced)
     merge, pick = (record.merge, record.pick) if record is not None else (None, None)
-    merged = delivered(produced[0] if alike else Atom.ANY, sources=len(produced),
+    merged = delivered(produced[0] if alike else Unknown(), sources=len(produced),
                        merge=merge if isinstance(merge, Merge) else None, pick=pick if isinstance(pick, Pick) else None)
     return without_null(merged)[0] if record is not None and record.has_default else merged
 
@@ -518,7 +547,7 @@ def _delivered_type(produced: tuple[Type, ...], record: Record | None, declared:
 def _seen(port: StepInput, scatter: Scatter | None) -> Type:
     """What a `when` reads of a step input: its value, or one element of it in each job of a scatter."""
     match port.type:
-        case Array(items=items) if items is not None and scatter is not None and port.name in scatter.inputs:
+        case List(items=items) if scatter is not None and port.name in scatter.inputs:
             return items
     return port.type
 
@@ -527,7 +556,7 @@ def _condition(guard: Guard, inputs: tuple[StepInput, ...], scatter: Scatter | N
     if guard.expr is None:
         return Condition(None, None, guard.problem, guard.written)
     try:
-        typed = check(guard.expr, {port.name: spell(_seen(port, scatter)) for port in inputs})
+        typed = check(guard.expr, {port.name: _seen(port, scatter) for port in inputs})
     except ValueError as error:
         return Condition(guard.expr, None, str(error), guard.written)
     return Condition(guard.expr, typed, None, guard.written)

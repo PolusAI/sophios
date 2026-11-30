@@ -1,0 +1,6 @@
+# A `long` input with a default of its own into a `.cwl` tool's 32-bit `int` input.
+inputs:
+  big: long
+steps:
+- id: say_int
+  in: {n: !cwl {source: big, default: 1}}

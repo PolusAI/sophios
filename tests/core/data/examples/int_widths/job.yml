@@ -1,0 +1,5 @@
+big: 2147483647
+small: -2147483648
+wide: 0.5
+narrow: 1.5
+maybe: 7

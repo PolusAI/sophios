@@ -16,8 +16,9 @@ tools each step runs, the diagnostics, the root's language version and the
 run declarations, which it carries and does not read.
 
 1. **Parse** (`sophios.lang`) turns YAML into the versioned AST. Unknown CWL
-   stays opaque, and a workflow's declared ports and namespaces are read there into neutral fields of the `Document`
-   (`sophios.lang.ports`), so the phases below read no CWL. A document with `command:` or `script:` is read as a
+   stays opaque, and a workflow's namespaces are read there into neutral fields of the `Document`; its declared
+   ports are CWL, which the CWL importer's reader reads (`sophios.cwl.importer.ports`) and hands to the middle end
+   as `ForeignReader.boundary`, so the phases below read no CWL. A document with `command:` or `script:` is read as a
    `ToolDocument`, a place for each word and port; `lang/wic_tool.py` reads what its lines mean and refuses
    (`wic058`) the line a tool cannot mean. The front door (`sophios.frontdoor`) parses each `.wic`
    file once, follows the steps to the files they reach, registers inline
@@ -133,24 +134,30 @@ omitted call argument stays omitted and remains available to Infer. A wrapper
 output maps to its concrete producing port rather than becoming a second
 producer.
 
-A port's type is a neutral `Type` (`sophios.lang.types`: an atom, an array, a
-union, a record, an enum, or `Other` for a name no door resolved), read from
-its spelling once, by the door; what a spelling says that no node holds (a key of a schema) is an `Unread` item on
-the port, and the CWL target spells the type again with it. A step's scatter method, merge and pick are enums, and
-a name they lack is an `Unknown` of it, which a target that cannot run it refuses by name; a `when` is the safe subset's
+A port's type is a neutral `Type` (`sophios.lang.types`: one `int`, one `float`, `bool`, `string` and `null`; a
+`File` with a format, an encoding and companions; a `Directory` of a format or holding files of one type; a
+`List`, a `Bag` or a `Map`; a union, a record, an enum; or `Unknown`), read from its spelling once, by the door.
+The CWL importer reads CWL's names into it through `sophios.cwl.types`, which both CWL packages share, `int` and
+`long` one `int`, and keeps the spelling it read in the port's `spelling`, a `Sealed` of its own, so the CWL target
+writes the type back as it was read, inside the list layers a scatter adds; a type no port spelled it writes in CWL's
+widest names, and one CWL has no type of (a File's format, encoding or companions, a Directory's, an open record) it
+does not write. Where a step input's one source reaches it only as a number of another width, which cwltool does not
+connect, the CWL target reads it through a `valueFrom` that checks a value for a 32-bit `int` fits, and refuses
+(`cwl-s004`) any other edge or workflow output that crosses widths. A step's scatter method, merge
+and pick are enums, and a name they lack is an `UnnamedWay` of it, which a target that cannot run it refuses by
+name; a `when` is the safe subset's
 tree and the inputs it reads, with the text the author wrote, which only a diagnostic quotes. What the enums or the
 subset do not hold rides in the step's `Sealed`, which the CWL target writes back. The step's own keys are
 read into these where the document is read (`Step`); the middle end only copies them. A parsed `.wic` node keeps the
 keys it holds no value of as its `passthrough`, what the author wrote, which only the readers read: the
 `ForeignReader` seals a `Document`'s, a `Step`'s and a step input's `InputRecord`'s into the middle end's node as one
 `Sealed`, its source those keys verbatim and in written order, and the CWL target writes back a `Sealed` source of
-its own dialect and nothing else. Two more stay beside a `Sealed` of items only: a port's `PortDeclaration`, whose
-fields the boundary rules rewrite (a promoted port's `doc` and `label`, the fields a boundary keeps), and a `.wic`
-tool's `ToolDocument`, the tool's own document, which the CWL target spells from. The
-reference relation (`sophios.lang.types.relation`) rejects a reference
-only when it proves the endpoint types `DISJOINT`; `UNKNOWN`, which covers
-`Any`, named schemas and opaque records and enums, is deferred to the
-runner's validation of the emitted CWL. Scatter contributes its array rank
+its own dialect and nothing else. A port's `PortDeclaration` seals its fields the same way, a tool's port only
+those a workflow boundary promoted from it may state, and Complete adds a promoted port's `doc` and `label` to them;
+a `.wic` tool's `ToolDocument` is the tool's own document, which the CWL target spells from. One judge,
+`sophios.lang.types.assignable`, checks every edge: Link rejects a reference only when it answers `NO`; `UNKNOWN`,
+which covers `Unknown` and a record or an enum against anything else, is deferred to the runner's validation of what
+the target writes. Scatter contributes its array rank
 on both endpoints.
 
 ## Inference
@@ -158,10 +165,9 @@ on both endpoints.
 Infer reads a complete graph and an explicit `InferencePolicy` (disabled,
 naming conventions and their renames, format rules, insertion, strictness). For each required unbound input it
 scans the earlier steps backwards and takes, in the most recent step with a match, the first declared match by
-`types_match` and the format rule, recording the alternatives so that a
-`wic043` note can count what else fitted. `types_match` is a candidate
-heuristic and has no authority to reject an authored reference; that is the
-relation above.
+type (the same one, or a union sharing a member) and the format rule, recording the alternatives so
+that a `wic043` note can count what else fitted. The match is a candidate heuristic and has no authority to reject
+an authored reference; that is `assignable` above.
 
 Insertion adds an ordinary step: when no output matches an input, the tools
 named `insert_steps_automatically_*` are read, and one that has an output

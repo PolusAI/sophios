@@ -1,0 +1,5 @@
+# Inference pairs an output with an input of its own type, or a union sharing a member: a list of strings is not
+# inferred into a list of optional strings it could feed, which is left to the job.
+steps:
+- id: give_strs
+- id: take_maybe_strs

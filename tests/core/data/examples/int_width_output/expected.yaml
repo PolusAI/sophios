@@ -1,0 +1,6 @@
+why: An `int` published as a `long` workflow output, which cwltool does not connect and no `outputSource` converts.
+refused:
+  cwl: [cwl-s004]
+# Every output of workflow.wic, by its name.
+outputs:
+  total: 3

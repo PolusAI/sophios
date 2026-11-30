@@ -24,7 +24,7 @@ from sophios.cwl.backdoor.io import dump_wic_yaml
 from sophios.cwl.backdoor.lowering import command_line_tool
 from sophios.frontdoor import bundle_from_disk
 from sophios.lang import SophiosErrorCode, ToolDocument, parse
-from sophios.lang.types import canonical_type
+from sophios.cwl.types import canonical_type
 from sophios.lang.diagnostics import SophiosError
 from sophios.plugins import get_tools_cwl
 from sophios.cwl.tools import make_tool, validate

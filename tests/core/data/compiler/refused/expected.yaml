@@ -1,6 +1,8 @@
 # Each root is refused, every diagnostic by code, severity, step and port, and what it names.
 untyped_no_source.wic:
   refused: [{code: UNTYPED_OUTPUT, severity: error, message: {contains: ["'o'", "has no `outputSource:` to take one"]}}]
+untyped_null.wic:
+  refused: [{code: UNTYPED_OUTPUT, severity: error}]
 untyped_misspelled.wic:
   refused: [{code: UNTYPED_OUTPUT, severity: error, message: {contains: ["`outputSource: mk_file/fiel`",  # codespell:ignore fiel
                                                                          "Did you mean 'mk_file/file'?"]}}]

@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 from ..lang import SophiosErrorCode, Value
 from ..lang.diagnostics import Diagnostics, Locator
-from ..lang.types import PortDeclaration, Type, layered, permits_format, types_match
+from ..lang.types import PortDeclaration, Type, Union, layered, permits_format
 from .complete import call_interfaces, promote_outputs
 from .declarations import feeding_declaration, input_rank, output_rank, required
 from .names import Names
@@ -251,7 +251,7 @@ def _candidate(steps: Sequence[StepNode], position: int, sink: Port, policy: Inf
         for output in reversed(producer.outputs):
             output_type = layered(output.type, output_rank(producer))
             output_formats = _formats(output.declaration)
-            if (types_match(sink_type, output_type)
+            if (_inferable(sink_type, output_type)
                     and _formats_match(sink_formats, output_formats, output_type)):
                 matches.append(output)
         if matches and chosen is None:
@@ -387,6 +387,15 @@ def _converter(steps: Sequence[StepNode], tool: ToolDefinition, policy: Inferenc
     rules = tuple((port.name, format_rules.get(str(port.declaration.format), 'default'))
                   for port in declared[1] if port.declaration.has_format)
     return StepNode(identity, tool.key, inputs, outputs, inference_rules=rules, synthesized=True)
+
+
+def _inferable(sink: Type, output: Type) -> bool:
+    """Whether `output` may be inferred into `sink`: the same type, or a union sharing a member."""
+    if sink == output:
+        return True
+    sinks = sink.members if isinstance(sink, Union) else (sink,)
+    outputs = output.members if isinstance(output, Union) else (output,)
+    return (isinstance(sink, Union) or isinstance(output, Union)) and any(member in sinks for member in outputs)
 
 
 def _formats(declaration: PortDeclaration | None) -> tuple[Value, ...]:

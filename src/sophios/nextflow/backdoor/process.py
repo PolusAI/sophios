@@ -18,7 +18,9 @@ from ...lang.tools import (
     Arg, Collect, Computed, Dirent, Generated, NeedKind, Part, Placement, Reference, Staged, Staging, Stream, Text,
     ToolBody, ToolInput, ToolOutput, Variables, Word,
 )
-from ...lang.types import Array, Atom, Enum, Record, Type, Union, without_null, written_type
+from ...lang.types import (
+    Atom, Bag, Directory, Enum, File, List, Record, Type, Union, Unknown, type_name, without_null,
+)
 from . import groovy
 from .names import clashes, identifier
 from .pieces import Command, Gpus, Image, Output, Piece, Resources, Taken
@@ -26,11 +28,10 @@ from .pieces import Command, Gpus, Image, Output, Piece, Resources, Taken
 #: What runs a process's containers.
 Engine = Literal['docker', 'singularity']
 
-_PATHS: Final = frozenset({Atom.FILE, Atom.DIRECTORY})
 #: What a value of an input is, inside text, as CWL writes it there too.
-_IN_TEXT: Final = frozenset({Atom.STRING, Atom.BOOLEAN, Atom.INT, Atom.LONG, Atom.FLOAT, Atom.DOUBLE})
-#: What a bound value or each item of a bound list is, as one command-line word.
-_WORD: Final = frozenset({Atom.STRING, Atom.INT, Atom.LONG, Atom.FLOAT, Atom.DOUBLE, Atom.FILE, Atom.DIRECTORY})
+_IN_TEXT: Final = frozenset({Atom.STRING, Atom.BOOL, Atom.INT, Atom.FLOAT})
+#: What a bound scalar or each item of a bound list is, as one command-line word, besides a File or Directory.
+_WORD: Final = frozenset({Atom.STRING, Atom.INT, Atom.FLOAT})
 #: What the names of the pipeline's own files in a task directory start with: each input's stage folder and the
 #: entrypoint file.
 _OWN_PREFIX: Final = '.sophios'
@@ -53,11 +54,16 @@ _TASK_HOME: Final = 'export HOME="$PWD"'
 
 
 def _is_path(type_: Type) -> bool:
-    return isinstance(type_, Atom) and type_ in _PATHS
+    return isinstance(type_, (File, Directory))
 
 
 def _is_paths(type_: Type) -> bool:
-    return isinstance(type_, Array) and type_.items is not None and _is_path(without_null(type_.items)[0])
+    return isinstance(type_, (List, Bag)) and _is_path(without_null(type_.items)[0])
+
+
+def _is_word(type_: Type) -> bool:
+    """Whether a value of `type_` is one command-line word."""
+    return type_ in _WORD or _is_path(type_)
 
 
 @dataclass(slots=True)
@@ -127,13 +133,13 @@ class _Body:
             return "''"
         inner, optional = without_null(port.type)
         if reference.part is not Part.VALUE and not _is_path(inner):
-            described = written_type(inner)
+            described = type_name(inner)
             self.refuse(SophiosErrorCode.NF_TOOL_TEXT,
                         f'{where}: input {port.name} is of type {described}, which has no {reference.part.value}')
             return "''"
         if reference.part is Part.VALUE and not (inner in _IN_TEXT or isinstance(inner, Enum)):
             self.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
-                        f'{where}: input {port.name} is of type {written_type(inner)}, which CWL writes in text as JSON')
+                        f'{where}: input {port.name} is of type {type_name(inner)}, which CWL writes in text as JSON')
             return "''"
         value = self.value(port.name, where)
         if optional:
@@ -154,7 +160,7 @@ class _Body:
         inner = without_null(port.type)[0]
         if inner in _IN_TEXT and inner is not Atom.STRING:
             self.refuse(SophiosErrorCode.NF_TOOL_TEXT,
-                        f'{where}: input {port.name} is of type {written_type(inner)}, not a string')
+                        f'{where}: input {port.name} is of type {type_name(inner)}, not a string')
 
 
 def _whole(text: Text | None) -> Reference | None:
@@ -230,7 +236,9 @@ def _always_word(lowering: _Body, text: Text) -> bool:
 def _one_word(port: ToolInput) -> bool:
     """Whether a value of `port` is always one word: it is required and neither a flag nor a list."""
     inner, optional = without_null(port.type)
-    return not optional and isinstance(inner, Atom) and inner is not Atom.BOOLEAN
+    if optional or inner is Atom.BOOL:
+        return False
+    return isinstance(inner, (Atom, Unknown)) or _is_path(inner)
 
 
 def _default(lowering: _Body, port: ToolInput) -> str:
@@ -379,27 +387,25 @@ def _inputs(lowering: _Body, entries: dict[str, _Entry]) -> tuple[str, ...]:
 
 def _of_directories(type_: Type) -> bool:
     """Whether `type_` is a Directory or a list of them."""
-    if isinstance(type_, Array) and type_.items is not None:
-        return without_null(type_.items)[0] is Atom.DIRECTORY
-    return type_ is Atom.DIRECTORY
+    if isinstance(type_, (List, Bag)):
+        return isinstance(without_null(type_.items)[0], Directory)
+    return isinstance(type_, Directory)
 
 
 def _unstaged(type_: Type) -> str | None:
     """Why a task given a value of `type_` as it is would not run as under CWL; None when it would."""
     match type_:
-        case Atom.ANY:
-            return 'is Any, which may be a File the task would not have staged'
-        case Atom.FILE | Atom.DIRECTORY:
+        case File() | Directory():
             return 'holds a File or Directory where the task would not have it staged'
         case Record():
             return 'is a record, whose fields the target does not bind or stage'
-        case Array(items=items) if items is not None:
+        case List(items=items) | Bag(items=items):
             return _unstaged(items)
         case Union(members=members):
             return next((reason for reason in map(_unstaged, members) if reason is not None), None)
-        case Atom() | Enum() | Array():
+        case Atom() | Enum():
             return None
-    return f'is of type {written_type(type_)}'
+    return f'is of type {type_name(type_)}, which may be a File the task would not have staged'
 
 
 def _task_name(lowering: _Body, text: Text, where: str) -> str:
@@ -616,7 +622,7 @@ def _bound(lowering: _Body, port: ToolInput, placement: Placement, shell: bool) 
     given = f'{value} != [] && {value} != null'
     if placement.value_from is None:
         words = _words(lowering, value, port.type, placement, shell, where)
-    elif isinstance(without_null(port.type)[0], Array):
+    elif isinstance(without_null(port.type)[0], (List, Bag)):
         _refuse_optional_list(lowering, port, where)
         given = f'{value} != null'
         words = _value_from(lowering, placement, placement.value_from, shell, where)
@@ -652,7 +658,7 @@ def _value_from(lowering: _Body, placement: Placement, text: Text, shell: bool, 
     """The words of a `valueFrom`: a whole reference is the input's value, of its type; other text is one string."""
     reference = _whole(text)
     port = lowering.port(reference.name) if reference is not None and reference.part is Part.VALUE else None
-    if port is not None and isinstance(without_null(port.type)[0], Array):
+    if port is not None and isinstance(without_null(port.type)[0], (List, Bag)):
         return _listed(lowering, port, placement, shell, where)
     if port is not None:
         value = lowering.value(port.name, where)
@@ -666,7 +672,7 @@ def _listed(lowering: _Body, port: ToolInput, placement: Placement, shell: bool,
     then each item."""
     _refuse_optional_list(lowering, port, where)
     inner = without_null(port.type)[0]
-    if not isinstance(inner, Array) or inner.items not in _WORD:
+    if not isinstance(inner, (List, Bag)) or not _is_word(inner.items):
         lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
                         f'{where}: a list of {_items(inner)} is not a list of command-line words')
         return []
@@ -678,8 +684,8 @@ def _listed(lowering: _Body, port: ToolInput, placement: Placement, shell: bool,
 
 def _items(type_: Type) -> str:
     """What a list of `type_` holds, named in a message."""
-    if isinstance(type_, Array) and type_.items is not None:
-        return written_type(type_.items)
+    if isinstance(type_, (List, Bag)):
+        return type_name(type_.items)
     return 'no type'
 
 
@@ -688,27 +694,27 @@ def _words(lowering: _Body, value: str, type_: Type, placement: Placement, shell
     inner = without_null(type_)[0]
     quoted = not (shell and placement.shell_quote is False)
     prefix = placement.prefix
-    if inner is Atom.BOOLEAN:
+    if inner is Atom.BOOL:
         if not prefix:
             return []
         return [f'if( {value} == true ) {_append(groovy.string(prefix), quoted)}']
-    if isinstance(inner, Array) and inner.items in _WORD and not quoted:
+    if isinstance(inner, (List, Bag)) and _is_word(inner.items) and not quoted:
         lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
                         f'{where}: shellQuote is false on a list, whose items cwltool quotes and the pipeline would not')
         return []
-    if isinstance(inner, Array) and inner.items in _WORD:
+    if isinstance(inner, (List, Bag)) and _is_word(inner.items):
         lines = [f'if( {value} ) {{']
         if prefix:
             lines.append(f'    {_append(groovy.string(prefix), quoted)}')
         lines.append(f'    {value}.each {{ sophiosItem -> {_append("sophiosItem.toString()", quoted)} }}')
         return [*lines, '}']
-    if isinstance(inner, Array):
+    if isinstance(inner, (List, Bag)):
         lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
                         f'{where}: a list of {_items(inner)} is not a list of command-line words')
         return []
-    if inner not in _WORD:
+    if not _is_word(inner):
         lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
-                        f'{where}: a value of type {written_type(inner)} is not a command-line word')
+                        f'{where}: a value of type {type_name(inner)} is not a command-line word')
         return []
     return _scalar(f'{value}.toString()', placement, quoted)
 
@@ -772,7 +778,7 @@ def _stdin(lowering: _Body, entries: dict[str, _Entry]) -> str | None:
         return lowering.text(text, 'stdin')
     reference = _whole(text)
     port = lowering.port(reference.name) if reference is not None and reference.part is Part.PATH else None
-    if port is None or without_null(port.type)[0] is not Atom.FILE:
+    if port is None or not isinstance(without_null(port.type)[0], File):
         lowering.refuse(SophiosErrorCode.NF_TOOL_TEXT, f'stdin {_spelled(text)} is not the path of a File input')
         return "''"
     if port.name in entries and entries[port.name].writable:
@@ -808,7 +814,7 @@ def _output(lowering: _Body, port: ToolOutput) -> Output:
         lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
                         f'{where}: loadContents gives a File its contents, which the pipeline does not')
         return Output(port.name, '', '', name)
-    directory = inner is Atom.DIRECTORY or (isinstance(inner, Array) and inner.items is Atom.DIRECTORY)
+    directory = isinstance(inner, Directory) or (isinstance(inner, (List, Bag)) and isinstance(inner.items, Directory))
     if capture.output_eval is Collect.FIRST and _is_path(inner):
         _refuse_collecting_glob(lowering, pattern, where)
         return Output(port.name, glob, '1..*', name, Taken.FIRST, directory)
@@ -823,7 +829,7 @@ def _output(lowering: _Body, port: ToolOutput) -> Output:
         _refuse_collecting_glob(lowering, pattern, where)
         return Output(port.name, glob, '0..*', name, directory=directory)
     lowering.refuse(SophiosErrorCode.NF_TOOL_SHAPE,
-                    f'{where}: a {written_type(port.type)} output is not what its glob collects')
+                    f'{where}: a {type_name(port.type)} output is not what its glob collects')
     return Output(port.name, '', '', name)
 
 
@@ -896,9 +902,9 @@ def _refuse_unmatched_glob(lowering: _Body, glob: Text, where: str) -> None:
 
 def _folders(body: ToolBody, entries: dict[str, _Entry]) -> frozenset[str]:
     """The inputs that are output folders: a Directory staged writable whose name a Directory output's glob holds."""
-    globbed = {name for port in body.outputs if without_null(port.type)[0] is Atom.DIRECTORY
+    globbed = {name for port in body.outputs if isinstance(without_null(port.type)[0], Directory)
                and port.capture is not None and isinstance(port.capture.glob, Word) for name in port.capture.glob.names}
-    return frozenset(port.name for port in body.inputs if port.name in globbed and port.type is Atom.DIRECTORY
+    return frozenset(port.name for port in body.inputs if port.name in globbed and isinstance(port.type, Directory)
                      and port.name in entries and entries[port.name].writable)
 
 

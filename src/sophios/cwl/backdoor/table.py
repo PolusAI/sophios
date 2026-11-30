@@ -17,12 +17,12 @@ from ...lang.nodes import Value
 from ...lang.sealed import Sealed
 from ...lang.subset import boolean_problem, written_text
 from ...lang.tools import ToolNode
-from ...lang.types import PortDeclaration
+from ...lang.types import Atom, PortDeclaration, declares_type, without_null
 from ...lang.values import write_value
 from .lowering import process_of
-from .pieces import BindingPiece, CallPiece, Note, Piece, PortPiece, ProcessPiece, ScatterPiece, TolerantPiece, \
-    WhenPiece
-from .spelling import written_type
+from .pieces import BindingPiece, BoundaryPiece, CallPiece, Note, Piece, PortPiece, ProcessPiece, ScatterPiece, \
+    TolerantPiece, WhenPiece
+from .spelling import crosses_width, port_type, scalar_width
 
 #: The language whose sealed source this door writes back.
 _DIALECT: Final = 'cwl'
@@ -45,7 +45,15 @@ def _workflow_input(given: WorkflowInput) -> Pieces[Piece]:
     return (PortPiece(_port(given.declaration)),)
 
 
-def _workflow_output(output: WorkflowOutput) -> Pieces[Piece]:
+def _workflow_output(output: WorkflowOutput) -> Pieces[Piece] | Refusals:
+    """A workflow output; `cwl-s004` where its source reaches it only as a number of another width, which no
+    `outputSource` converts."""
+    source = output.source_declaration
+    if source is not None and declares_type(output.declaration) and crosses_width(source, output.declaration):
+        code = SophiosErrorCode.CWL_NUMBER_WIDTH
+        refusal = Diagnostic(Severity.ERROR, code, f'workflow output {output.name}: {port_type(source)!r} into '
+                             f'{port_type(output.declaration)!r}, numbers of two widths', fix=code.explanation.fix)
+        return Refusals((refusal,))
     return (PortPiece(_port(output.declaration, output.output_source)),)
 
 
@@ -70,8 +78,41 @@ def _tool_step(step: ResolvedStep) -> Pieces[Piece] | Refusals:
     return (ProcessPiece(process_of(tool)),)
 
 
-def _edge(given: StepInput) -> Pieces[Piece]:
-    return (BindingPiece(_binding(given.value)),)
+def _edge(given: StepInput) -> Pieces[Piece] | Refusals:
+    """One `in:` entry; one whose source reaches its input only as a number of another width read at the input's
+    width, and `cwl-s004` where it is no one source into one unscattered number. A `valueFrom` makes the value, whose
+    type cwltool does not check."""
+    declared = given.declared
+    if declared is None or given.computes:
+        return (BindingPiece(_binding(given.value)),)
+    sources = [declaration for declaration in given.source_declarations if declaration is not None]
+    if not any(crosses_width(declaration, declared) for declaration in sources):
+        return (BindingPiece(_binding(given.value)),)
+    source = _one_number(given)
+    given_width = scalar_width(sources[0])
+    taken_width = scalar_width(declared)
+    if source is None or given_width is None or taken_width is None:
+        code = SophiosErrorCode.CWL_NUMBER_WIDTH
+        refusal = Diagnostic(Severity.ERROR, code, f'step input {given.name}: {port_type(sources[0])!r} into '
+                             f'{port_type(declared)!r}, numbers of two widths', fix=code.explanation.fix)
+        return Refusals((refusal,))
+    return (BoundaryPiece(spelling(source), taken_width.value),)
+
+
+def _one_number(given: StepInput) -> InputRef | OutputRef | None:
+    """The one source of a step input that is that source alone, both of them scalar numbers of one kind: no merge,
+    pick, default, field beside them or scatter; None for any other input."""
+    entry = given.value
+    if not isinstance(entry, Entry) or len(entry.sources) != 1 or given.declared is None:
+        return None
+    if entry.merge is not None or entry.pick is not None or entry.has_default:
+        return None
+    if own_source(entry.sealed):
+        return None
+    number = without_null(given.declared.type)[0]
+    if number not in (Atom.INT, Atom.FLOAT) or without_null(given.source_types[0])[0] is not number:
+        return None
+    return entry.sources[0]
 
 
 def _scatter(step: ResolvedStep) -> Pieces[Piece]:
@@ -130,8 +171,8 @@ def _binding(value: StepValue) -> str | dict[str, Value]:
 def _port(declaration: PortDeclaration, source: OutputSource = None) -> Value:
     """A workflow input or output, without assigning meaning to opaque fields."""
     if declaration.shorthand:
-        return written_type(declaration.type, declaration.unread)
-    known: dict[str, Value] = {'type': written_type(declaration.type, declaration.unread)}
+        return port_type(declaration)
+    known: dict[str, Value] = {'type': port_type(declaration)}
     if declaration.has_format:
         known['format'] = deepcopy(declaration.format)
     if declaration.has_default:
@@ -143,7 +184,7 @@ def _port(declaration: PortDeclaration, source: OutputSource = None) -> Value:
             known['outputSource'] = spelling(source)
         case Verbatim(value=value):
             known['outputSource'] = deepcopy(value)
-    known.update({name: deepcopy(value) for name, value in declaration.passthrough})
+    known.update({name: deepcopy(value) for name, value in own_source(declaration.sealed)})
     return known
 
 

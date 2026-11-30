@@ -1,12 +1,13 @@
 """The CWL reader of the keys a document, a step, a step input or a port carries that no node of the language holds:
 what each asks of the tools beneath it, and the keys sealed, with the refusal of each, by the table of CWL fields."""
+from dataclasses import replace
 from typing import Final
 
 from ...lang.needs import Inherited
-from ...lang.nodes import Document, InputRecord, Step
+from ...lang.nodes import Boundary, Document, InputRecord, Step, Value
 from ...lang.sealed import ForeignItem, ForeignKind, Sealed
-from ...lang.types import PortDeclaration
-from .fields import CWL, refused_port, unread
+from .fields import CWL, unread
+from .ports import read_boundary
 from .tool import split
 
 
@@ -36,9 +37,32 @@ class CwlReader:
             key for key, value in record.passthrough
             if (value is not None or key != 'valueFrom') and key not in ('linkMerge', 'pickValue'))))
 
-    def port(self, declaration: PortDeclaration, *, output: bool) -> PortDeclaration:
-        """`declaration` with the refusal of each field it passes through and of each array schema's own fields."""
-        return refused_port(declaration, output=output)
+    def boundary(self, document: Document) -> Boundary:
+        """The ports `document`'s `inputs:` and `outputs:` declare, read as CWL ports."""
+        return read_boundary(document.passthrough, document.port_spans)
+
+    def documented(self, own: Sealed | None, fed: Sealed) -> Sealed | None:
+        """`own` with the `doc` and `label` of `fed` each added on a line of its own, where it does not end with them
+        already; `own` as it is where either is not CWL."""
+        sealed = own or Sealed(fed.dialect)
+        if sealed.dialect != CWL or fed.dialect != CWL:
+            return own
+        additions = dict(fed.source)
+        values = dict(sealed.source)
+        for key in ('doc', 'label'):
+            addition = _text(additions.get(key, ''))
+            if not addition:
+                continue
+            existing = _text(values.get(key, ''))
+            if existing == addition or (isinstance(existing, str) and existing.endswith(f'\n{addition}')):
+                continue
+            values[key] = f'{existing}\n{addition}' if existing else addition
+        return replace(sealed, source=tuple(values.items()))
+
+
+def _text(value: Value) -> Value:
+    """A `doc` written as a list of lines, as one text."""
+    return '\n'.join(map(str, value)) if isinstance(value, list) else value
 
 
 #: The one reader of CWL.

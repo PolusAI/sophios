@@ -574,6 +574,13 @@ class SophiosErrorCode(StrEnum):
         'cwl-s003',
         'A step whose tool is a process of another language, which a CWL runner does not run.',
         'Write the tool as CWL or `.wic`, or compile with the `--target` of its language.')
+    CWL_NUMBER_WIDTH = _explained(
+        'cwl-s004',
+        "An edge that joins a `.cwl` tool's 32-bit `int` or `float` port with a `long` or `double` one, which "
+        'cwltool does not connect, and not as one source into one unscattered step input, the one edge the CWL '
+        'target converts: a workflow output, or an input with a merge, pick, default or scatter.',
+        'Declare both ports of one width (a workflow output may leave out its type and take its source\'s), or '
+        'bind the input to its one number source alone.')
 
     @property
     def is_language(self) -> bool:

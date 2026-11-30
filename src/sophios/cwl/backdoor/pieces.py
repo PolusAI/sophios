@@ -22,6 +22,15 @@ class BindingPiece:
 
 
 @dataclass(frozen=True, slots=True)
+class BoundaryPiece:
+    """One `in:` entry whose one source and input are numbers of two widths, which cwltool does not connect: the
+    source as written, read as the CWL number `taken` (checked to fit where it is the 32-bit `int`)."""
+
+    source: str
+    taken: str
+
+
+@dataclass(frozen=True, slots=True)
 class ScatterPiece:
     """A step's `scatter:` inputs, and the `scatterMethod` the scatter holds, if it holds one."""
 
@@ -63,4 +72,5 @@ class Note:
     diagnostic: Diagnostic
 
 
-Piece: TypeAlias = PortPiece | BindingPiece | ScatterPiece | WhenPiece | ProcessPiece | TolerantPiece | CallPiece | Note
+Piece: TypeAlias = (PortPiece | BindingPiece | BoundaryPiece | ScatterPiece | WhenPiece | ProcessPiece | TolerantPiece
+                    | CallPiece | Note)

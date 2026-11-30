@@ -155,6 +155,24 @@ Codes in parentheses are the codes Sophios prints with each diagnostic.
 - wic018, two tags that disagree, is retired: files of two versions compile
   together.
 
+### Types
+
+- The compiler holds one integer and one floating-point type: `int` and `long`
+  are one `int`, `float` and `double` one `float`. An edge from an `int` port to
+  a `long` one, or a `float` to a `double`, which was wic023, now compiles. The
+  CWL target reads the number through a `valueFrom` on the step input, as
+  cwltool connects no two widths, and stops the run at that step when a `long`
+  does not fit a 32-bit `int`; Nextflow takes the number as it is. A `.cwl`
+  tool's ports keep the width they declare.
+- An edge of two widths that is not one source into one unscattered input (one
+  with a merge, a pick, a default or a scatter), and a workflow
+  output declared at another width than its source, are cwl-s004 on the CWL
+  target, where cwltool rejected the CWL: declare both ports of one width.
+- Inference may now pair an `int` output with a `long` input, and a `when` may
+  read a `long` or `double` input as the number it is.
+- Messages name a type as the compiler means it (`int`, `list<string>`,
+  `File?`); the CWL Sophios writes keeps the names your files use.
+
 ### Real-time analysis
 
 - A real-time analysis runs, and its declaration is read, only where

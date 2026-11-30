@@ -7,14 +7,14 @@ CWL is copied, never inspected.
 """
 from collections.abc import Mapping
 from copy import deepcopy
-from typing import TypeVar
+from typing import Final, TypeVar
 
 from ...ir.backdoor import AppliedView, Key, apply
 from ...ir.names import NAMESPACE_SEPARATOR
 from ...ir.namespaces import EDAM_NAMESPACE
 from ...ir.policy import RunPolicy
 from ...ir.refusals import NotLowered
-from ...ir.resolved import ResolvedStep, ResolvedWorkflow
+from ...ir.resolved import ResolvedStep, ResolvedWorkflow, StepInput
 from ...lang.diagnostics import Diagnostic
 from ...lang.nodes import Value
 from ...lang.spans import SourceSpan
@@ -23,12 +23,15 @@ from ...lang.types import PortDeclaration
 from ...lang.values import write_value
 from .. import CWL_VERSION
 from .artifacts import CompilationArtifact, Cwl, Inlining
-from .pieces import BindingPiece, CallPiece, Note, Piece, PortPiece, ProcessPiece, ScatterPiece, TolerantPiece, \
-    WhenPiece
+from .pieces import BindingPiece, BoundaryPiece, CallPiece, Note, Piece, PortPiece, ProcessPiece, ScatterPiece, \
+    TolerantPiece, WhenPiece
 from .policy import effective_when, tolerant_tool
 from .table import CWL, own_source
 
 T = TypeVar('T')
+#: The bounds of CWL's 32-bit `int`.
+_INT_MIN: Final = -2**31
+_INT_MAX: Final = 2**31 - 1
 _Pieces = Mapping[Key, tuple[Piece, ...]]
 _Ports = tuple[tuple[str, Value], ...]
 
@@ -119,8 +122,11 @@ def _document(pieces: _Pieces, workflow: ResolvedWorkflow, inputs: _Ports, outpu
               root: str) -> Cwl:
     """The CWL `workflow` is written as: known keys in one fixed order, then the author's other keys in the order
     they were written."""
+    steps: list[Value] = []
+    for step, when in zip(workflow.steps, whens, strict=True):
+        steps.append(_step(pieces, step, when, root))
     document: dict[str, Value] = {
-        'steps': [_step(pieces, step, when, root) for step, when in zip(workflow.steps, whens, strict=True)],
+        'steps': steps,
         'cwlVersion': CWL_VERSION,
         'class': 'Workflow',
     }
@@ -133,7 +139,7 @@ def _document(pieces: _Pieces, workflow: ResolvedWorkflow, inputs: _Ports, outpu
     document.update((key, None) for key, _ in others if key == '$schemas')  # its place, filled below
     document['inputs'] = dict(inputs)
     document['outputs'] = dict(outputs)
-    if requirements := _requirements(workflow, whens):
+    if requirements := _requirements(pieces, workflow, whens):
         document['requirements'] = requirements
     # The `requirements:` mapping the author wrote is in the one written above.
     document.update({key: deepcopy(value) for key, value in others
@@ -146,8 +152,7 @@ def _step(pieces: _Pieces, step: ResolvedStep, when: Value, root: str) -> dict[s
     is the step's outputs whatever it runs."""
     known: dict[str, Value] = {
         'id': step.local,
-        'in': {entry.name: _lowered(pieces, Key('edge', step.name, entry.name), BindingPiece).written
-               for entry in step.inputs},
+        'in': {entry.name: _binding(pieces, step, entry) for entry in step.inputs},
         # The file the step's process is written to, beside every other document of the tree.
         'run': f'{_file(root, step)}.cwl',
         'out': list(step.outputs),
@@ -172,21 +177,43 @@ def _step(pieces: _Pieces, step: ResolvedStep, when: Value, root: str) -> dict[s
     return known
 
 
-def _requirements(workflow: ResolvedWorkflow, whens: list[Value]) -> dict[str, Value]:
-    """The requirements the author wrote and the ones `workflow`'s calls, scatters, `when`s and step-input records
-    imply, by class."""
+def _binding(pieces: _Pieces, step: ResolvedStep, entry: StepInput) -> Value:
+    """What `step`'s `in:` writes for `entry`: its binding, or its one source read through a `valueFrom` that gives it
+    as a number of the input's width."""
+    key = Key('edge', step.name, entry.name)
+    boundary = _piece(pieces, key, BoundaryPiece)
+    if boundary is None:
+        return _lowered(pieces, key, BindingPiece).written
+    return {'source': boundary.source, 'valueFrom': _width(f'{step.local}/{entry.name}', boundary.taken)}
+
+
+def _width(input_: str, taken: str) -> str:
+    """The `valueFrom` that takes a number as the width `taken` of `input_`: cwltool checks no types through one. A
+    value for the 32-bit `int` is checked to fit; any other is taken as it is."""
+    if taken != 'int':
+        return '$(self)'
+    return (f'${{ if (self !== null && (self < {_INT_MIN} || self > {_INT_MAX})) '
+            f'{{ throw "{input_}: " + self + " does not fit the 32-bit int"; }} return self; }}')
+
+
+def _requirements(pieces: _Pieces, workflow: ResolvedWorkflow, whens: list[Value]) -> dict[str, Value]:
+    """The requirements the author wrote and the ones `workflow`'s calls, scatters, `when`s, step-input records and
+    numbers read at another width imply, by class."""
     entries = [entry for step in workflow.steps for entry in step.inputs]
     value_from = [str(text) for entry in entries for key, text in own_source(entry.sealed) if key == 'valueFrom']
+    widths = any(_piece(pieces, Key('edge', step.name, entry.name), BoundaryPiece) is not None
+                 for step in workflow.steps for entry in step.inputs)
     requirements = {each.name: deepcopy(each.written) for each in workflow.needs if not each.hint}
     for requirement, needed in (
             ('SubworkflowFeatureRequirement', any(isinstance(step.run, ResolvedWorkflow) for step in workflow.steps)),
             ('ScatterFeatureRequirement',
              any(step.scatter is not None and step.scatter.inputs for step in workflow.steps)),
             ('InlineJavascriptRequirement',
-             any(when is not None for when in whens) or any('$(' in text or '${' in text for text in value_from)),
+             widths or any(when is not None for when in whens) or any('$(' in text or '${' in text
+                                                                      for text in value_from)),
             ('MultipleInputFeatureRequirement',
              any(len(entry.sources) > 1 or entry.merge is not None for entry in entries)),
-            ('StepInputExpressionRequirement', bool(value_from))):
+            ('StepInputExpressionRequirement', widths or bool(value_from))):
         # An authored body is kept; an authored `Class:` with no body is `{}`, as CWL needs.
         if needed and requirements.get(requirement) is None:
             requirements[requirement] = {}

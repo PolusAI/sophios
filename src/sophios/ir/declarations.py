@@ -64,15 +64,13 @@ def boundary_declaration(port: Port, rank: int) -> BoundaryDeclaration:
 
     Returns:
         BoundaryDeclaration: The port's declaration reduced to what a
-        workflow boundary may say, its type layered.
+        workflow boundary may say, its type layered. The refusals of its
+        spelling's own schemas hold only where no layer is added.
     """
     declaration = port.declaration or PortDeclaration(port.type, shorthand=True)
-    inside = ('items',) * rank
-    kept = {name for name, _ in declaration.kept}
-    sealed = declaration.sealed
-    if sealed is not None:
-        sealed = replace(sealed, items=tuple(item for item in sealed.items if item.name in kept))
+    spelling = declaration.spelling
+    if spelling is not None and rank > 0:
+        spelling = replace(spelling, items=())
     return BoundaryDeclaration(replace(
-        declaration, type=layered(declaration.type, rank), passthrough=declaration.kept, shorthand=False, default=None,
-        has_default=False, unread=tuple(replace(item, path=(*inside, *item.path)) for item in declaration.unread),
-        sealed=sealed, schemas=declaration.schemas if rank == 0 else None))
+        declaration, type=layered(declaration.type, rank), shorthand=False, default=None, has_default=False,
+        spelling=spelling))

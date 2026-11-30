@@ -183,9 +183,9 @@ def _workflow(workflow: ResolvedWorkflow, owner: str | None, backdoor: BackDoor[
 
 def _declared(declaration: PortDeclaration, owner: str | None, span: SourceSpan | None, backdoor: BackDoor[P],
               found: _Found[P]) -> None:
-    """The foreign items of a port's own fields, then those of its array schemas."""
+    """The foreign items of a port's own fields, then those of its type's spelling."""
     _foreign(declaration.sealed, owner, span, backdoor, found)
-    _foreign(declaration.schemas, owner, span, backdoor, found)
+    _foreign(declaration.spelling, owner, span, backdoor, found)
 
 
 def _own(sealed: Sealed | None, needs: tuple[Inherited, ...], owner: str | None, span: SourceSpan | None,

@@ -9,8 +9,7 @@ from typing import Any, ClassVar, Final, Self
 from cwl_utils.parser import cwl_v1_2 as _cwl_v12
 
 from sophios.cwl.importer.loader import _hold_to_the_standard
-from sophios.lang.types import required
-from sophios.lang.types import Atom, canonical_type
+from sophios.cwl.types import Name, canonical_type, required
 from sophios.lang.spans import SourceSpan
 
 from ._tool_builder_support import _merge_if_set, _render, _render_doc
@@ -36,16 +35,16 @@ class _CWLNamespace:
 
     __slots__ = ()
 
-    # The standard's own names, as lang.types holds them; `.value`, since PyYAML cannot dump an enum member.
-    null = Atom.NULL.value
-    boolean = Atom.BOOLEAN.value
-    int = Atom.INT.value
-    long = Atom.LONG.value
-    float = Atom.FLOAT.value
-    double = Atom.DOUBLE.value
-    string = Atom.STRING.value
-    file = Atom.FILE.value
-    directory = Atom.DIRECTORY.value
+    # The standard's own names, as the CWL importer holds them; `.value`, since PyYAML cannot dump an enum member.
+    null = Name.NULL.value
+    boolean = Name.BOOLEAN.value
+    int = Name.INT.value
+    long = Name.LONG.value
+    float = Name.FLOAT.value
+    double = Name.DOUBLE.value
+    string = Name.STRING.value
+    file = Name.FILE.value
+    directory = Name.DIRECTORY.value
 
     def optional(self, type_: Any) -> list[Any]:
         """Make a type optional: the union `["null", type_]`.
@@ -112,7 +111,7 @@ class _CWLNamespace:
 
 cwl = _CWLNamespace()
 # Every atomic type but `Any`, which a port names by its string: a name more or less fails at import.
-_hold_to_the_standard(Atom, [value for name, value in vars(_CWLNamespace).items()
+_hold_to_the_standard(Name, [value for name, value in vars(_CWLNamespace).items()
                              if not name.startswith('_') and isinstance(value, str)], ['Any'])
 
 

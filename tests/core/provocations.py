@@ -5,6 +5,7 @@ test_lang_parser's census fails."""
 import os
 import sys
 import tempfile
+from pathlib import Path
 from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
@@ -144,6 +145,25 @@ def _provoke_nextflow_refusal(code: SophiosErrorCode) -> None:
         if isinstance(refused, NotLowered):
             raise SophiosError(refused.diagnostics)
 
+
+def _provoke_cwl_refusal(code: SophiosErrorCode) -> None:
+    """The first example of tests/core/data/examples whose statement names `code` among the CWL back door's refusals
+    of it, compiled and refused; raised as Sophios raises any error."""
+    from sophios.ir.refusals import NotLowered
+
+    from .helpers import example_workflow, examples, stated
+
+    for example in examples():
+        folder = example.values[0]
+        if str(code) in stated(folder).get('refused', {}).get('cwl', []):
+            with tempfile.TemporaryDirectory() as directory:
+                try:
+                    example_workflow(folder, Path(directory) / 'example').compile(target='cwl')
+                except NotLowered as refused:
+                    raise SophiosError(refused.diagnostics) from refused
+
+
+COMPILED[SophiosErrorCode.CWL_NUMBER_WIDTH] = partial(_provoke_cwl_refusal, SophiosErrorCode.CWL_NUMBER_WIDTH)
 
 #: The Nextflow codes a fixture states by name, which provoke themselves.
 _STATED_NEXTFLOW: Final = (SophiosErrorCode.NF_WHEN_SUBSET, SophiosErrorCode.NF_CONDITIONAL_CALL)

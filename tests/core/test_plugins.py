@@ -20,8 +20,8 @@ from sophios.runtime import preflight
 from sophios.compiler import CompileSettings
 from sophios.targets import compile_source
 from sophios.frontdoor import bundle_from_disk
-from sophios.lang.types import read_type
-from sophios.lang.types import optional, spell
+from sophios.cwl.types import read_type, read_typed, spell
+from sophios.lang.types import optional
 from sophios.cwl.backdoor.policy import tolerant_tool
 from sophios.ir.policy import RunPolicy
 from sophios.cwl import CWL_VERSION
@@ -150,7 +150,7 @@ def _declared(outputs: Any) -> list[tuple[str, Yaml]]:
 
 def _admits(declared: Any) -> list[Any]:
     """What a port of type `declared` admits besides null, as the IR reads the type."""
-    canonical = spell(read_type(declared))
+    canonical = spell(read_typed(declared)[0])
     return [member for member in (canonical if isinstance(canonical, list) else [canonical]) if member != 'null']
 
 

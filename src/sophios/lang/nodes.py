@@ -11,10 +11,9 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, TypeAlias
 
-from .ports import Boundary, read_boundary
 from .spans import SourceSpan
 from .subset import Guard, read_guard
-from .types import Merge, Pick, ScatterMethod, Unknown, named
+from .types import Merge, Pick, PortDeclaration, ScatterMethod, UnnamedWay, named
 from .values import FileValue
 
 
@@ -165,13 +164,13 @@ class InputRecord:
     span: SourceSpan | None = surface(Shape.INTERNAL, default=None)
 
     @property
-    def merge(self) -> Merge | Unknown | None:
-        """How its sources join, from `linkMerge`: None when it says none, an `Unknown` of one the standard does not
+    def merge(self) -> Merge | UnnamedWay | None:
+        """How its sources join, from `linkMerge`: None when it says none, an `UnnamedWay` of one the standard does not
         have, for a target to refuse by name."""
         return named(Merge, dict(self.fields).get('linkMerge'))
 
     @property
-    def pick(self) -> Pick | Unknown | None:
+    def pick(self) -> Pick | UnnamedWay | None:
         """Which of the non-null values it takes, from `pickValue`; as `merge` is."""
         return named(Pick, dict(self.fields).get('pickValue'))
 
@@ -269,8 +268,8 @@ class Step:
     #: What `interpreted` says that the middle end holds: the inputs a `scatter:` lists, in the order written (None
     #: without one), the method it combines them with, and the `when`.
     scatter: tuple[Any, ...] | None = surface(Shape.INTERNAL, init=False, compare=False, repr=False, default=None)
-    method: ScatterMethod | Unknown | None = surface(Shape.INTERNAL, init=False, compare=False, repr=False,
-                                                     default=None)
+    method: ScatterMethod | UnnamedWay | None = surface(Shape.INTERNAL, init=False, compare=False, repr=False,
+                                                        default=None)
     guard: Guard | None = surface(Shape.INTERNAL, init=False, compare=False, repr=False, default=None)
     #: What `interpreted` says that no node holds, in the order written, for the keys it passes through to follow: a
     #: method with nothing to scatter, or none the enum has and no scatter to hold it, and a `when` the subset does not
@@ -350,6 +349,30 @@ class WicSidecar:
 
 
 @dataclass(frozen=True, slots=True)
+class BoundaryPort:
+    """One input or output a workflow document declares, as the middle end reads it. `unread` names, for an output,
+    what it wrote beside its source that Sophios does not read: `linkMerge`, `pickValue` and a list `outputSource`."""
+
+    name: str
+    declaration: PortDeclaration
+    output_source: Value = None
+    has_output_source: bool = False
+    span: SourceSpan | None = None
+    unread: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Boundary:
+    """The ports a workflow document declares, in the order written, and the sides it wrote as a list holding an
+    `$import` or `$include`, whose ports only the loader of that file can read. The reader of the document's language
+    makes it."""
+
+    inputs: tuple[BoundaryPort, ...] = ()
+    outputs: tuple[BoundaryPort, ...] = ()
+    listed: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class Document:
     """A parsed Sophios document.
 
@@ -373,10 +396,7 @@ class Document:
     #: needs and its refusals from.
     carried: tuple[tuple[str, 'Value'], ...] = surface(
         Shape.INTERNAL, init=False, compare=False, repr=False, default=())
-    #: The ports it declares, in the order written, and the sides it wrote as a list holding an `$import` or
-    #: `$include`, whose ports only the loader of that file can read; the namespaces it names. Derived from
-    #: `passthrough`.
-    boundary: Boundary = surface(Shape.INTERNAL, init=False, compare=False, repr=False, default=Boundary())
+    #: The namespaces it names. Derived from `passthrough`.
     namespaces: tuple[tuple[str, str], ...] = surface(
         Shape.INTERNAL, init=False, compare=False, repr=False, default=())
 
@@ -385,7 +405,6 @@ class Document:
                         if key not in ('inputs', 'outputs', '$namespaces', 'cwlVersion', 'class'))
         namespaces = dict(self.passthrough).get('$namespaces')
         object.__setattr__(self, 'carried', carried)
-        object.__setattr__(self, 'boundary', read_boundary(self.passthrough, self.port_spans))
         object.__setattr__(self, 'namespaces', tuple((str(key), value) for key, value in namespaces.items())
                            if isinstance(namespaces, dict) else ())
 

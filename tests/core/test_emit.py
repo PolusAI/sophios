@@ -22,8 +22,7 @@ from sophios.targets import resolved_view
 from sophios.cwl.backdoor.io import dump_wic_yaml
 from sophios.cwl.backdoor.artifacts import CompilationArtifact
 from sophios.ir.complete import coerce_job_value, complete
-from sophios.lang.ports import port_declaration
-from sophios.lang.types import read_type
+from sophios.cwl.importer.ports import port_declaration
 from sophios.cwl.backdoor import artifact_tree
 from sophios.ir.infer import infer
 from sophios.ir.link import link
@@ -34,7 +33,7 @@ from sophios.ir.resolved import (Entry, InputRef, OutputRef, ResolvedStep, Resol
                                  WorkflowOutput, resolve as resolve_view)
 from sophios.ir.types import AuthoredName, WorkflowGraph
 from sophios.lang.sealed import Sealed
-from sophios.lang.types import Atom, PortDeclaration
+from sophios.lang.types import Atom, File, PortDeclaration
 from sophios.cwl import CWL_VERSION
 from sophios.lang.diagnostics import SophiosError
 from sophios.lang.aliases import Yaml
@@ -118,7 +117,7 @@ def test_a_drawn_workflow_compiles_by_every_law(workflow: Yaml) -> None:
 
     front = front_end(model.parsed, model.registry, reader=READER, name='oracle')
     assert front.graph is not None, list(front.diagnostics)
-    linked = link(complete(front.graph))
+    linked = link(complete(front.graph, reader=READER))
     assert linked.graph is not None, list(linked.diagnostics)
     inferred = infer(linked.graph)
     assert inferred.graph is not None, list(inferred.diagnostics)
@@ -162,8 +161,8 @@ def test_a_hand_built_view_emits_without_a_compiler_adapter() -> None:
     Hand-built, so this states the document the compiler ships: the `run:` path, the file beside the root named by
     the root and the step, and nothing of the compiler's own: no format says `edam:`, so no EDAM namespace either.
     """
-    message = PortDeclaration(read_type('string'))
-    file = PortDeclaration(read_type('File'))
+    message = PortDeclaration(Atom.STRING)
+    file = PortDeclaration(File())
     step = ResolvedStep('write', 'write', Tool('write.cwl', {'class': 'CommandLineTool'}).node,
                         (StepInput('message', None, Entry((InputRef('message'),)), Atom.STRING, (Atom.STRING,), None),),
                         ('file',), None, None, ('message',), None)
@@ -323,7 +322,7 @@ _TAKEN: Final[tuple[tuple[str, Yaml, Any], ...]] = (
 def test_a_job_value_is_its_own_normal_form(raw: Any, fmt: Yaml, value: Any) -> None:
     """Coercing a coerced job value changes nothing, which is what lets a
     child's job value be lifted a level and coerced against the outer port."""
-    declaration = port_declaration({'type': raw, **fmt})
+    declaration = port_declaration({'type': raw, **fmt}, output=False, promoted=False)
     name = AuthoredName('x')
     try:
         once = coerce_job_value(name, declaration, value)

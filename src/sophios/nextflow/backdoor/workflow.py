@@ -15,7 +15,7 @@ from ...ir.resolved import (
 from ...lang.nodes import Value
 from ...lang.subset import Expr
 from ...lang.tools import ToolNode
-from ...lang.types import Array, Atom, Merge, Pick, ScatterMethod, Type, lists, optional, without_null
+from ...lang.types import Atom, Bag, List, Merge, Pick, ScatterMethod, Type, lists, optional, without_null
 from . import groovy
 from .condition import decided
 from .names import PROCESS_RESERVED, distinct, identifier
@@ -61,7 +61,7 @@ def _taken(taken: Taken, label: str) -> str:
 def _in_a_task(step: ResolvedStep, port: StepInput) -> Type:
     """The type of a step input's value in one task: one element of it where the step scatters it."""
     scattered = step.scatter.inputs if step.scatter is not None else ()
-    if port.name in scattered and isinstance(port.type, Array) and port.type.items is not None:
+    if port.name in scattered and isinstance(port.type, (List, Bag)):
         return port.type.items
     return port.type
 
@@ -70,7 +70,7 @@ def _of_values(type_: Type) -> bool:
     """Whether `type_` is a list of items that are each a value: none of them optional, or a list, which may be
     empty."""
     inner = without_null(type_)[0]
-    if not isinstance(inner, Array) or inner.items is None:
+    if not isinstance(inner, (List, Bag)):
         return False
     return not optional(inner.items) and not lists(inner.items)
 

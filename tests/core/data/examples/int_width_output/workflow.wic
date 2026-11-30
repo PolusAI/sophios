@@ -1,0 +1,10 @@
+# A workflow output declared `long` over an `int` workflow input: no `outputSource` converts a width.
+inputs:
+  word: string
+  count: int
+outputs:
+  total: {type: long, outputSource: count}
+steps:
+- id: say
+  in:
+    word: !cwl {source: word}

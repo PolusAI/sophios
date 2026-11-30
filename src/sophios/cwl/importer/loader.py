@@ -1,7 +1,7 @@
 """The CWL loader: a CWL tool document read once, whole, by the standard's own classes.
 
-It holds Sophios to the standard at import: the types, scatter methods, merges and picks `lang` names are the ones
-`cwl_utils` enumerates.
+It holds Sophios to the standard at import: the type names the importer reads, and the scatter methods, merges and
+picks `lang` names, are the ones `cwl_utils` enumerates.
 """
 from collections.abc import Mapping, Sequence
 import enum
@@ -14,8 +14,9 @@ import yaml
 from ...lang.diagnostics import SophiosError
 from ...lang.error_codes import SophiosErrorCode
 from ...lang.nodes import Value
-from ...lang.types import Atom, Merge, Pick, ScatterMethod
+from ...lang.types import Merge, Pick, ScatterMethod
 from .. import CWL_VERSION
+from ..types import Name
 from ...lang.wic_tool import listed
 
 
@@ -26,7 +27,7 @@ def _hold_to_the_standard(enum: type[enum.Enum], *standard: Sequence[str]) -> No
         raise TypeError(f"{enum.__name__} is not the CWL standard's: {sorted(values ^ symbols)}")
 
 
-_hold_to_the_standard(Atom, _standard.CWLTypeLoader.symbols, _standard.AnyLoader.symbols)
+_hold_to_the_standard(Name, _standard.CWLTypeLoader.symbols, _standard.AnyLoader.symbols)
 _hold_to_the_standard(ScatterMethod, _standard.ScatterMethodLoader.symbols)
 _hold_to_the_standard(Merge, _standard.LinkMergeMethodLoader.symbols)
 _hold_to_the_standard(Pick, _standard.PickValueMethodLoader.symbols)

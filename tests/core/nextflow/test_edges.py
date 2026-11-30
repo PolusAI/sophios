@@ -12,20 +12,20 @@ from sophios.ir.refusals import NotLowered
 from sophios.ir.resolved import Entry, InputRef, StepInput, WorkflowOutput, bind
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.lang.nodes import Value
-from sophios.lang.types import Array, Atom, Merge, Pick, PortDeclaration, Record, Type, Union, nullable
+from sophios.lang.types import Atom, List, Map, Merge, Pick, PortDeclaration, Record, Type, Union, Unknown, nullable
 from sophios.nextflow.backdoor import NEXTFLOW
 from sophios.nextflow.backdoor.pieces import Publish
 
 from .testkit import compiled_case
 
 _TEXT = Atom.STRING
-_TEXTS = Array(Atom.STRING)
+_TEXTS = List(Atom.STRING)
 
 
 def _port(types: tuple[Type, ...], merge: Merge | None, pick: Pick | None, default: Value, has_default: bool) -> StepInput:
     sources = tuple(InputRef(f'source{index}') for index in range(len(types)))
     entry = Entry(sources, merge, pick, False, default, has_default)
-    return StepInput('words', None, entry, Atom.ANY, types, None)
+    return StepInput('words', None, entry, Unknown(), types, None)
 
 
 @pytest.mark.fast
@@ -35,9 +35,9 @@ def _port(types: tuple[Type, ...], merge: Merge | None, pick: Pick | None, defau
     ((_TEXTS,), None, None, ['d'], True, True),                             # a default that would replace one
     ((nullable(_TEXT), _TEXT), None, None, None, False, True),              # a join that would hold none
     ((_TEXT, _TEXT), Merge.FLATTENED, None, 'd', True, True),               # a default beside a join
-    ((Atom.ANY,), None, None, ['d'], True, True),                           # a default beside what may be a list
-    ((Atom.ANY, Atom.ANY), None, Pick.FIRST, None, False, True),            # a pick over what may be lists
-    ((Atom.ANY, _TEXT), Merge.FLATTENED, None, None, False, True),          # a flattening of what may be a list
+    ((Unknown(),), None, None, ['d'], True, True),                           # a default beside what may be a list
+    ((Unknown(), Unknown()), None, Pick.FIRST, None, False, True),            # a pick over what may be lists
+    ((Unknown(), _TEXT), Merge.FLATTENED, None, None, False, True),          # a flattening of what may be a list
     ((nullable(_TEXT), _TEXT), None, Pick.FIRST, None, False, False),
     ((_TEXTS, _TEXTS), Merge.FLATTENED, None, None, False, False),
     ((nullable(_TEXT),), None, None, 'd', True, False),
@@ -56,9 +56,10 @@ def test_a_step_input_is_refused_where_none_would_be_read_wrongly(types: tuple[T
 
 @pytest.mark.fast
 @pytest.mark.parametrize('type_, floats', [
-    (Array(Array(Atom.FLOAT)), True),                                 # each float of a list of lists a number
-    (nullable(Union((Atom.INT, Atom.DOUBLE))), True),
-    (Array(Atom.STRING), False),
+    (List(List(Atom.FLOAT)), True),                                   # each float of a list of lists a number
+    (nullable(Union((Atom.INT, Atom.FLOAT))), True),
+    (List(Atom.STRING), False),
+    (Map(Atom.FLOAT), None),                                          # a map, which the pipeline does not publish
     (Record((('a', Atom.FLOAT),)), None),                             # a record, whose fields are not published
     (Union((Atom.FLOAT, Atom.STRING)), None),                         # text, or a float the parameters hold as text
 ])

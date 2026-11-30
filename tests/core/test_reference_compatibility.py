@@ -9,9 +9,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from sophios.api.python.workflow import _python_api_types_match
-from sophios.lang.types import ATOMIC_TYPES
-from sophios.lang.types import read_type
-from sophios.lang.types import TypeRelation, relation
+from sophios.cwl.types import read_type
+from sophios.lang.types import Verdict, assignable
 from sophios.lang.diagnostics import SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.lang.aliases import Yaml
@@ -21,12 +20,14 @@ from .synthetic_tools import clt
 
 from .budgets import budget
 from .hermetic import ORACLE, compile_hermetic
-from .reference_model import ReferenceExpectation, reference_expectation
+from .reference_model import ATOMIC_TYPES, ReferenceExpectation, reference_expectation
 from .strategies import cwl_types, pinned
 
 _CASES: Final = (
     ('same atom', 'string', 'string', ReferenceExpectation.OVERLAPS),
     ('different atoms', 'string', 'File', ReferenceExpectation.DISJOINT),
+    ('two widths of one number', 'int', 'long', ReferenceExpectation.OVERLAPS),
+    ('an int and a float', 'int', 'double', ReferenceExpectation.DISJOINT),
     ('nullable shorthand', 'string', 'string?', ReferenceExpectation.OVERLAPS),
     ('union overlap', 'string', ['null', 'string'], ReferenceExpectation.OVERLAPS),
     ('union disjoint', ['int', 'boolean'], 'string', ReferenceExpectation.DISJOINT),
@@ -48,6 +49,7 @@ _CASES: Final = (
     ('nested Any', {'type': 'array', 'items': 'Any'},
      {'type': 'array', 'items': 'string'}, ReferenceExpectation.UNKNOWN),
     ('record', {'type': 'record', 'fields': []}, 'string', ReferenceExpectation.UNKNOWN),
+    ('same record', {'type': 'record', 'fields': []}, {'type': 'record', 'fields': []}, ReferenceExpectation.OVERLAPS),
     ('enum', {'type': 'enum', 'symbols': ['a']}, 'string', ReferenceExpectation.UNKNOWN),
     ('named schema', 'example.org#Thing', 'string', ReferenceExpectation.UNKNOWN),
     ('missing cross-scope type', None, 'string', ReferenceExpectation.UNKNOWN),
@@ -92,16 +94,29 @@ def test_the_versioned_judge_matches_the_independent_model(
 
     cwltool checks the boundary from outside; production never calls it. Where it reads the declarations, it refuses
     what Sophios calls disjoint and takes what Sophios calls overlapping, but for values that meet only in null,
-    which cwltool refuses and Sophios, which refuses only what is provably disjoint, lets through."""
+    which cwltool refuses and Sophios, which refuses only what is provably disjoint, lets through; and for numbers of
+    two widths, which the CWL target converts with a step of its own."""
     source, sink, expected = case
     before = copy.deepcopy((source, sink))
-    found = relation(read_type(source), read_type(sink))
+    found = assignable(read_type(source), read_type(sink))
     assert (source, sink) == before, 'observing a passthrough declaration mutated it'
-    assert found.name == reference_expectation(source, sink).name == (expected or found).name
-    if found is not TypeRelation.UNKNOWN and _loaded(source) and _loaded(sink):
+    assert found.name == _VERDICTS[reference_expectation(source, sink)].name == (
+        _VERDICTS[expected] if expected else found).name
+    if found is not Verdict.UNKNOWN and _loaded(source) and _loaded(sink):
         refused = check_types(copy.deepcopy(source), copy.deepcopy(sink), None, None, None) == 'exception'
-        assert refused is (found is TypeRelation.DISJOINT) or refused and 'null' in repr((source, sink)), found
-    assert relation(read_type(_RECURSIVE), read_type(_STR_ARR)) is TypeRelation.UNKNOWN
+        bridged = 'null' in repr((source, sink)) or _widths(source) != _widths(sink)
+        assert refused is (found is Verdict.NO) or refused and bridged, found
+    assert assignable(read_type(_RECURSIVE), read_type(_STR_ARR)) is Verdict.UNKNOWN
+
+
+#: The verdict of the judge each expectation of the model is.
+_VERDICTS: Final = {ReferenceExpectation.OVERLAPS: Verdict.YES, ReferenceExpectation.DISJOINT: Verdict.NO,
+                    ReferenceExpectation.UNKNOWN: Verdict.UNKNOWN}
+
+
+def _widths(declared: Any) -> set[str]:
+    """The widths of number a declaration names, anywhere in it."""
+    return {width for width in ('int', 'long', 'float', 'double') if repr(width) in repr(declared)}
 
 
 #: A cyclic Python value, which the total raw judge must call unknown rather than recurse on forever.

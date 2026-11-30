@@ -1,0 +1,16 @@
+why: A `when` reads a `long` or a `double` input as the number it is, on both targets.
+# Every output of workflow.wic, by step and port, in the order of its steps.
+outputs:
+  past_32_bits~ran: {class: File, basename: ran.txt, contents: "ran\n"}
+  long_division~ran: {class: File, basename: ran.txt, contents: "ran\n"}
+  double_is_its_number~ran: {class: File, basename: ran.txt, contents: "ran\n"}
+  double_below~ran: null
+# The CWL workflow.wic compiles to: its requirements, and of each step, in order, what it reads from another
+# step or from a workflow input, and its scatter and when; a literal an input is given is left out.
+compiled:
+  requirements: {exact: {InlineJavascriptRequirement: {}}}
+  steps:
+    past_32_bits: {when: $(inputs.n > 2147483647)}
+    long_division: {when: $(inputs.n / 2 == 1500000000.5)}
+    double_is_its_number: {when: $(inputs.d * 2 == 3)}
+    double_below: {when: $(inputs.d > 0.5)}

@@ -10,7 +10,7 @@ from typing import Final
 from ..lang.diagnostics import Diagnostics, Locator
 from ..lang.error_codes import SophiosErrorCode
 from ..lang.names import check_written_name
-from ..lang.nodes import Document, EdgeRef, InputRecord, Step
+from ..lang.nodes import Boundary, Document, EdgeRef, InputRecord, Step
 
 #: Held only here: what tells a `CheckedDocument` that `check` made it.
 _CHECKED: Final = object()
@@ -28,8 +28,9 @@ class CheckedDocument:
             raise TypeError('only sophios.ir.check.check makes a CheckedDocument')
 
 
-def check(document: Document, name: str, *, root: bool) -> tuple[CheckedDocument | None, Diagnostics]:
-    """`document`, the workflow `name`, as a `CheckedDocument` when it keeps every rule of its own nodes, and each rule
+def check(document: Document, boundary: Boundary, name: str, *, root: bool) \
+        -> tuple[CheckedDocument | None, Diagnostics]:
+    """`document`, the workflow `name` that declares `boundary`, as a `CheckedDocument` when it keeps every rule of its own nodes, and each rule
     it breaks: a step has an id (wic007) that Sophios can write (wic045), as are the workflow's ports and the root's
     name; every name it binds or defines is written (wic027); an edge name has one producer (wic026); `scatter:` is an
     input name or a list of them (wic032); and a workflow output names one step/port (wic038)."""
@@ -37,7 +38,7 @@ def check(document: Document, name: str, *, root: bool) -> tuple[CheckedDocument
     defined: set[str] = set()
     for index, step in enumerate(document.steps, start=1):
         _check_step(step, index, defined, diagnostics)
-    for side, ports in (('inputs', document.boundary.inputs), ('outputs', document.boundary.outputs)):
+    for side, ports in (('inputs', boundary.inputs), ('outputs', boundary.outputs)):
         for port in ports:
             if (problem := check_written_name(port.name)) is not None:
                 diagnostics.error(SophiosErrorCode.INVALID_NAME, f'workflow {side[:-1]} {port.name!r} {problem}',

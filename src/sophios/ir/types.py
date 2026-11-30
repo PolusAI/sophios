@@ -12,7 +12,7 @@ from ..lang.needs import Inherited
 from ..lang.nodes import GraphvizEntry, InputValue, Value
 from ..lang.spans import SourceSpan
 from ..lang.subset import Guard
-from ..lang.types import BoundaryDeclaration, Merge, Pick, PortDeclaration, ScatterMethod, Type, Unknown
+from ..lang.types import BoundaryDeclaration, Merge, Pick, PortDeclaration, ScatterMethod, Type, UnnamedWay
 from ..lang.sealed import Sealed
 from ..lang.versions import NEWEST
 
@@ -155,8 +155,8 @@ class Record:
     what it means by them, and the fields no meaning holds, sealed."""
 
     sources: tuple['PortName | StepOutputRef', ...]
-    merge: Merge | Unknown | None = None
-    pick: Pick | Unknown | None = None
+    merge: Merge | UnnamedWay | None = None
+    pick: Pick | UnnamedWay | None = None
     #: Whether a `valueFrom` is written, and whether it is one that is not null.
     computed: bool = False
     computes: bool = False
@@ -232,10 +232,10 @@ class Binding:
 @dataclass(frozen=True, slots=True)
 class Scatter:
     """A step's scatter: the ports it runs once per element of, in the order written, and how it combines them. A
-    method the enum does not hold is an `Unknown`, for a target to refuse by name."""
+    method the enum does not hold is an `UnnamedWay`, for a target to refuse by name."""
 
     ports: tuple[PortName, ...]
-    method: ScatterMethod | Unknown | None = None
+    method: ScatterMethod | UnnamedWay | None = None
 
 
 @dataclass(frozen=True, slots=True)

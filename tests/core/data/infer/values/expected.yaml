@@ -9,3 +9,6 @@ a_list_literal_under_scatter_is_unchanged:
 falsy_defaults_satisfy_inputs:
   edges: {exact: {}}
   inputs: [defaulted~nulled]
+a_list_feeds_only_its_own_items_by_inference:
+  edges: {exact: {}}
+  inputs: [take_maybe_strs~words]

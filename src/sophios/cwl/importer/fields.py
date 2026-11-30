@@ -11,13 +11,12 @@ REJECTED: a foreign item of its kind, which a target that cannot write it refuse
 `FIELDS` is keyed by the `cwl_utils.parser.cwl_v1_2` class whose fields each part classifies, or by
 cwltool's extension class as a tool names it, such as `cwltool:CUDARequirement`.
 """
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Final, Iterable, Mapping
 
 from ...lang.sealed import ForeignItem, ForeignKind, Sealed
-from ...lang.types import Array, PortDeclaration, Union
 
 #: The dialect of what the CWL reader seals.
 CWL: Final = 'cwl'
@@ -352,21 +351,3 @@ def refused_class(name: str) -> ForeignItem | None:
     if name in consumed(rows):
         return None
     return _refusal('CommandLineTool', name, rows, f'{name} is a requirement no node holds')
-
-
-def _schemas(declaration: PortDeclaration, owner: str) -> Sealed:
-    """The refusals of what each array of a port's type (or of its members) writes beside `type` and `items`."""
-    type_ = declaration.type
-    places = [((index,), member) for index, member in enumerate(type_.members)] if isinstance(type_, Union) \
-        else [((), type_)]
-    return sealed(item for path, member in places if isinstance(member, Array)
-                  for item in unread(owner, [each.key for each in declaration.unread
-                                             if each.path == path and each.key is not None]))
-
-
-def refused_port(declaration: PortDeclaration, *, output: bool) -> PortDeclaration:
-    """`declaration`, a port a tool or a workflow boundary declares, with the refusal of each field it passes through
-    and of each array schema's fields beside `type` and `items`."""
-    owner = 'WorkflowOutputParameter' if output else 'WorkflowInputParameter'
-    return replace(declaration, sealed=sealed(unread(owner, (name for name, _ in declaration.passthrough))),
-                   schemas=_schemas(declaration, 'OutputArraySchema' if output else 'InputArraySchema'))

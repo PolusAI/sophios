@@ -18,8 +18,8 @@ from ...lang.error_codes import SophiosErrorCode
 from ...lang.nodes import Value
 from ...lang.tools import Accelerator, Computed, Container, Need, Network, Resources as Asked, ToolNode
 from ...lang.types import (
-    Array, Atom, Enum, Merge, Other, Pick, Type, TypeRelation, Union, Unknown, lists, optional, relation, without_null,
-    written_type,
+    Atom, Bag, Directory, Enum, File, List, Merge, Pick, Type, Union, Unknown, UnnamedWay, Verdict, assignable, lists,
+    optional, type_name, without_null,
 )
 from ...lang.values import FileKind, FileValue, Location
 from . import groovy
@@ -86,9 +86,9 @@ def _unread_field(value: FileValue) -> str | None:
 def _carried(type_: Type) -> Carried:
     """How a value of `type_` reaches a process: a File or Directory as one path, a list of them as paths."""
     inner = without_null(type_)[0]
-    if inner in (Atom.FILE, Atom.DIRECTORY):
+    if isinstance(inner, (File, Directory)):
         return Carried.PATH
-    if isinstance(inner, Array) and without_null(inner.items or Atom.ANY)[0] in (Atom.FILE, Atom.DIRECTORY):
+    if isinstance(inner, (List, Bag)) and isinstance(without_null(inner.items)[0], (File, Directory)):
         return Carried.PATHS
     return Carried.VALUE
 
@@ -134,8 +134,8 @@ def _has_file(value: Value) -> bool:
 def _depth(type_: Type) -> int:
     """The list levels of `type_`, outermost first, through each `null` it allows."""
     inner = without_null(type_)[0]
-    if isinstance(inner, Array):
-        return 1 + _depth(inner.items or Atom.ANY)
+    if isinstance(inner, (List, Bag)):
+        return 1 + _depth(inner.items)
     return 0
 
 
@@ -150,23 +150,23 @@ def _workflow_output(output: WorkflowOutput) -> Pieces[Piece] | Refusals:
     floats = _floats(declared)
     if floats is None:
         return _refused(SophiosErrorCode.NF_OUTPUT_TYPE,
-                        f'workflow output {output.name} is of type {written_type(declared)}')
+                        f'workflow output {output.name} is of type {type_name(declared)}')
     given = output.source_type
-    if relation(given, declared) is TypeRelation.DISJOINT or unchecked(given, declared):
+    if assignable(given, declared) is Verdict.NO or unchecked(given, declared):
         return _refused(SophiosErrorCode.NF_OUTPUT_TYPE, f'workflow output {output.name} is of type '
-                        f'{written_type(declared)}, and its source gives {written_type(given)}')
+                        f'{type_name(declared)}, and its source gives {type_name(given)}')
     return (Publish(_depth(declared), floats),)
 
 
 def _floats(type_: Type) -> bool | None:
     """Whether a published value of `type_` holds floats, which a parameter gives as text; None for a type the
-    pipeline does not publish as cwltool does: Any, a record, or a union of a float and a string."""
+    pipeline does not publish as cwltool does: `Unknown`, a record, a map, or a union of a float and a string."""
     match type_:
-        case Atom.FLOAT | Atom.DOUBLE:
+        case Atom.FLOAT:
             return True
-        case Atom.NULL | Atom.BOOLEAN | Atom.INT | Atom.LONG | Atom.STRING | Atom.FILE | Atom.DIRECTORY | Enum():
+        case Atom() | File() | Directory() | Enum():
             return False
-        case Array(items=items) if items is not None:
+        case List(items=items) | Bag(items=items):
             return _floats(items)
         case Union(members=members):
             each = [_floats(member) for member in members]
@@ -182,8 +182,8 @@ def _textual(type_: Type) -> bool:
     """Whether a value of `type_` may be text that is no number."""
     if isinstance(type_, Union):
         return any(_textual(member) for member in type_.members)
-    if isinstance(type_, Array):
-        return _textual(type_.items or Atom.ANY)
+    if isinstance(type_, (List, Bag)):
+        return _textual(type_.items)
     return type_ is Atom.STRING or isinstance(type_, Enum)
 
 
@@ -193,7 +193,7 @@ def _edge(port: StepInput) -> Pieces[Piece] | Refusals:
     if not isinstance(port.value, Entry):
         return _refused(SophiosErrorCode.NF_FOREIGN_EXPRESSION,
                         f'step input {port.name}: {json.dumps(port.expression)}')
-    if isinstance(port.merge, Unknown) or isinstance(port.pick, Unknown):
+    if isinstance(port.merge, UnnamedWay) or isinstance(port.pick, UnnamedWay):
         return _refused(SophiosErrorCode.NF_JOIN, f'step input {port.name} joins its sources in no way CWL names')
     ambiguous = _ambiguous(port)
     if ambiguous is not None:
@@ -247,7 +247,7 @@ def _may_list(type_: Type) -> bool:
     """Whether a value of `type_` may be a list: it is one, or nothing says it is not."""
     if isinstance(type_, Union):
         return any(_may_list(member) for member in type_.members)
-    return isinstance(type_, (Array, Other)) or type_ is Atom.ANY
+    return isinstance(type_, (List, Bag, Unknown))
 
 
 def _tool_step(step: ResolvedStep) -> Pieces[Piece] | Refusals:
@@ -277,7 +277,7 @@ def _binding(step: ResolvedStep, port: StepInput) -> list[Diagnostic]:
         return []
     taken = port.declared.type
     if step.scatter is not None and port.name in step.scatter.inputs:
-        taken = Array(taken)
+        taken = List(taken)
     refused: list[Diagnostic] = []
     unsourced = not port.sources or any(optional(type_) for type_ in port.source_types)
     if port.has_default and unsourced and not holds(taken, port.default):
@@ -298,7 +298,7 @@ def _unchecked(port: StepInput, taken: Type) -> Diagnostic:
     """The refusal of a step input whose source is of a type nothing judges, such as `Any`, where the input it reaches
     states its type: the pipeline does not check the value, and cwltool does."""
     return _error(SophiosErrorCode.NF_INPUT_VALUE, f'step input {port.name}: a source of a type that states nothing, '
-                  f'such as Any, reaches an input of type {written_type(taken)}, which the pipeline does not check '
+                  f'such as Unknown, reaches an input of type {type_name(taken)}, which the pipeline does not check '
                   'its value against')
 
 
@@ -320,19 +320,19 @@ def _fits_shape(port: StepInput, taken: Type) -> bool:
     items: list[Type] = []
     for type_ in port.source_types:
         inner = without_null(type_)[0]
-        if port.merge is Merge.FLATTENED and isinstance(inner, Array):
-            items.append(inner.items or Atom.ANY)
+        if port.merge is Merge.FLATTENED and isinstance(inner, (List, Bag)):
+            items.append(inner.items)
         else:
             items.append(type_)
     if port.pick in (Pick.FIRST, Pick.ONLY):
         return all(fits(item, taken) for item in items)
-    return all(fits(Array(item), taken) for item in items)
+    return all(fits(List(item), taken) for item in items)
 
 
 def _scatter(step: ResolvedStep) -> Pieces[Piece] | Refusals:
     """A scatter: its jobs are made at run time from its inputs' values, each scattered input a list."""
     assert step.scatter is not None  # apply asks only of a scattered step
-    if isinstance(step.scatter.method, Unknown):
+    if isinstance(step.scatter.method, UnnamedWay):
         return _refused(SophiosErrorCode.NF_SCATTER_SHAPE, f'scatterMethod {json.dumps(step.scatter.method.value)}')
     if not step.scatter.inputs:
         return _refused(SophiosErrorCode.NF_SCATTER_SHAPE, 'a scatter over no input')
@@ -345,7 +345,7 @@ def _scatter(step: ResolvedStep) -> Pieces[Piece] | Refusals:
         port = ports.get(name)
         if port is None:
             return _refused(SophiosErrorCode.NF_SCATTER_SHAPE, f'a scatter over {name}, which the step does not bind')
-        if port.sources and not isinstance(without_null(port.type)[0], Array):
+        if port.sources and not isinstance(without_null(port.type)[0], (List, Bag)):
             return _refused(SophiosErrorCode.NF_SCATTER_SHAPE, f'a scatter over {name}, which is not typed a list')
     return ()
 

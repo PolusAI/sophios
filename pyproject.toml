@@ -278,8 +278,9 @@ layers = [
 name = "The CWL importer reads into lang and nothing else"
 type = "forbidden"
 source_modules = ["sophios.cwl.importer"]
-# Every sophios package but lang, and the importer's siblings in sophios.cwl: the layers contract is exhaustive,
-# so a new top-level package lands there first and is added here too.
+# Every sophios package but lang, and the importer's siblings in sophios.cwl but `types`, the CWL type tree both CWL
+# packages share: the layers contract is exhaustive, so a new top-level package lands there first and is added here
+# too.
 forbidden_modules = [
     "sophios.contrib",
     "sophios.main",

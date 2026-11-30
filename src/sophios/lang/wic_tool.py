@@ -26,7 +26,6 @@ from .spans import SourceSpan
 from .subset import EXPRESSION, inputs_read, strings
 from .tools import Computed, Generated, Part, Placement, Reference, Resources, Stream
 from .tools import Word as Phrase
-from .types import ATOMIC_TYPES, canonical_type, required
 
 #: The file a `script:` is written to in the working directory: no glob matches a dot file.
 SCRIPT_FILE: Final = '.script.sh'
@@ -169,10 +168,31 @@ def read(tool: ToolDocument, refused: Diagnostics | None = None) -> Plan:
     return plan
 
 
+#: The names of the types that are no array, record or enum, as a tool's CWL port writes them.
+_TYPE_NAMES: Final = frozenset({'null', 'boolean', 'int', 'long', 'float', 'double', 'string', 'File', 'Directory'})
+
+
+def _canonical(written: Value) -> Value:
+    """A type a tool's CWL port writes, its `T?` and `T[]` shorthand expanded at every layer, through an array's
+    items."""
+    if not isinstance(written, str):
+        return written
+    if written.endswith('[]') and len(written) > 2:
+        return {'type': 'array', 'items': _canonical(written[:-2])}
+    if written.endswith('?') and len(written) > 1:
+        return ['null', _canonical(written[:-1])]
+    return written
+
+
 def _one(written: Value) -> tuple[Value, bool, bool]:
     """A port's type as what one value of it is, without `?` and `[]`; whether it is an array; whether it may be
     null."""
-    one, optional = required(canonical_type(written))
+    one = _canonical(written)
+    optional = False
+    if isinstance(one, list) and 'null' in one:
+        rest = [member for member in one if member != 'null']
+        one = rest[0] if len(rest) == 1 else rest
+        optional = True
     array = isinstance(one, dict) and one.get('type') == 'array'
     return (one.get('items') if isinstance(one, dict) and array else one), array, optional
 
@@ -365,7 +385,7 @@ class _Reading:
                         f'output, and one is written beside it: {_WRITTEN}', port.span)
         elif stream:
             return Line(Stream(text))
-        elif not named and (not text.strip() or not isinstance(kind := _one(text)[0], str) or kind in ATOMIC_TYPES):
+        elif not named and (not text.strip() or not isinstance(kind := _one(text)[0], str) or kind in _TYPE_NAMES):
             self.refuse(f'{text!r} is {"a type" if text.strip() else "empty"}, and an output line says where the '
                         'output is: `stdout`, `stderr` or a pattern such as `{name}.txt`; an output with a type of '
                         'its own is a CWL port (`type:`, `outputBinding:`)', port.span)

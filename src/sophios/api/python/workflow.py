@@ -11,10 +11,10 @@ from typing import Any, ClassVar, Final, Literal, overload
 import graphviz
 
 from sophios.lang import EdgeRef, InputRecord, InputValue, UnresolvedName, Value, nodes
-from sophios.lang.types import TypeRelation, relation
+from sophios.lang.types import Verdict, assignable
 from sophios.cwl.importer import Process
 from sophios.lang.types import ScatterMethod
-from sophios.lang.types import read_type
+from sophios.cwl.types import read_type
 from sophios.lang.diagnostics import Diagnostic, SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.lang.names import check_written_name
@@ -141,8 +141,7 @@ def _python_api_types_match(parameter_type: Any, candidate_type: Any) -> bool:
     the compiler, which knows the scatter.
     """
     def proven_disjoint(sink_type: Any) -> bool:
-        return relation(read_type(candidate_type),
-                        read_type(sink_type)) is TypeRelation.DISJOINT
+        return assignable(read_type(candidate_type), read_type(sink_type)) is Verdict.NO
 
     return not (proven_disjoint(parameter_type)
                 and proven_disjoint({'type': 'array', 'items': parameter_type}))

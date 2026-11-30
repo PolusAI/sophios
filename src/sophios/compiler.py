@@ -65,7 +65,7 @@ def compile_source(bundle: SourceBundle,
     authored, declarations = extract(front.graph)
     _check_unresolved_names(authored, settings.allow_raw_cwl)
 
-    prepared = complete(authored)
+    prepared = complete(authored, reader=reader)
     linked = link(prepared)
     if linked.graph is None:
         raise SophiosError(linked.diagnostics)

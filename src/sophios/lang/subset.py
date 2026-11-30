@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Final, TypeAlias
 from cwl_utils.errors import SubstitutionError
 from cwl_utils.expression import scanner
 
-from .types import read_type, written_type
+from .types import Atom, Type, type_name, without_null
 
 if TYPE_CHECKING:
     from .nodes import Value
@@ -30,7 +30,9 @@ NULL = "null"
 #: Where a CWL expression starts: a parameter reference or a JavaScript expression, `$(`, or a function body, `${`.
 EXPRESSION: Final = re.compile(r'\$[({]')
 
-_SCALAR_TYPES = {"int": NUMBER, "float": NUMBER, "boolean": BOOLEAN, "string": STRING}
+#: What the subset makes of each port type it reads.
+_SCALAR_TYPES: Final[Mapping[Type, str]] = {Atom.INT: NUMBER, Atom.FLOAT: NUMBER, Atom.BOOL: BOOLEAN,
+                                            Atom.STRING: STRING}
 _UNARY = frozenset({"!", "-", "+"})
 # JavaScript precedence, loosest first; every level is left-associative.
 _BINARY_LEVELS: tuple[frozenset[str], ...] = (
@@ -283,10 +285,10 @@ def _call_arity(call: str, args: tuple[Expr, ...]) -> None:
 _LITERAL_TYPES = {Text: STRING, Boolean: BOOLEAN, Null: NULL}
 
 
-def check(node: Expr, input_types: Mapping[str, object]) -> str:
+def check(node: Expr, input_types: Mapping[str, Type]) -> str:
     """Return the node's subset type, or raise naming the ill-typed construct.
 
-    ``input_types`` maps each visible input to its CWL type. An optional
+    ``input_types`` maps each visible input to its type. An optional
     input may appear only beside ``null`` in an equality, because
     JavaScript arithmetic would coerce its absence to 0.
     """
@@ -297,14 +299,14 @@ def check(node: Expr, input_types: Mapping[str, object]) -> str:
         case Text() | Boolean() | Null():
             return _LITERAL_TYPES[type(node)]
         case Ref(name=name):
-            declared = input_types.get(name)
             if name not in input_types:
                 raise ValueError(f"inputs.{name} is not an input of this tool")
+            declared = input_types[name]
             if _optional_scalar(declared) is not None:
                 raise ValueError(f"optional inputs.{name} may only be compared with null")
-            if not isinstance(declared, str) or declared not in _SCALAR_TYPES:
-                raise ValueError(f"inputs.{name} has type {_written(declared)}; only inputs of type "
-                                 "int, float, boolean or string are admitted")
+            if declared not in _SCALAR_TYPES:
+                raise ValueError(f"inputs.{name} has type {type_name(declared)}; only inputs of type "
+                                 "int, float, bool or string are admitted")
             return _SCALAR_TYPES[declared]
         case Op(op="==" | "!=" | "===" | "!==" as op, args=args):
             left, right = (_equality_operand(child, input_types) for child in args)
@@ -327,24 +329,17 @@ def check(node: Expr, input_types: Mapping[str, object]) -> str:
             raise ValueError(f"unsupported construct {op!r}")
 
 
-def _written(declared: object) -> str:
-    """`declared`, a CWL type as written, named as an author writes it."""
-    if isinstance(declared, (str, list, dict)):
-        return written_type(read_type(declared))
-    return str(declared)
-
-
-def _optional_scalar(declared: object) -> str | None:
-    match declared:
-        case list() as members if "null" in members and len(members) == 2:
-            inner = next(member for member in members if member != "null")
-            return inner if isinstance(inner, str) and inner in _SCALAR_TYPES else None
-        case str() as text if text.endswith("?") and text[:-1] in _SCALAR_TYPES:
-            return text[:-1]
+def _optional_scalar(declared: Type | None) -> Type | None:
+    """The scalar an optional input holds when it is not null; None for any other type."""
+    if declared is None:
+        return None
+    inner, absent = without_null(declared)
+    if absent and inner in _SCALAR_TYPES:
+        return inner
     return None
 
 
-def _equality_operand(node: Expr, input_types: Mapping[str, object]) -> str:
+def _equality_operand(node: Expr, input_types: Mapping[str, Type]) -> str:
     if isinstance(node, Ref) and _optional_scalar(input_types.get(node.name)) is not None:
         return "optional"
     return check(node, input_types)

@@ -14,16 +14,19 @@ import re
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import Any, Final
+from typing import Final
 
 from ..lang.nodes import InlineLiteral, InputRecord, UnresolvedName, Value
 from ..lang.diagnostics import Locator, SophiosError
 from ..lang.spans import SourceSpan
 from ..lang.error_codes import SophiosErrorCode
-from ..lang.types import (Array, Atom, BoundaryDeclaration, Other, PortDeclaration, Type, Union, optional, spell,
-                          typed)
+from ..lang.types import (
+    Atom, Bag, BoundaryDeclaration, Directory, File, List, PortDeclaration, Type, Union, declares_type, optional,
+    type_name,
+)
 from ..lang.values import FileKind, FileValue, Location, read_value, write_value
 from .declarations import feeding_declaration, input_rank, produced_declaration
+from .foreign import ForeignReader
 from .names import Names, authored_path
 from .types import (
     AuthoredName,
@@ -39,16 +42,17 @@ from .types import (
 )
 
 
-def complete(graph: WorkflowGraph) -> WorkflowGraph:
-    """`graph` and every graph beneath it, each with the boundary its steps determine, for Link to compose.
+def complete(graph: WorkflowGraph, *, reader: ForeignReader) -> WorkflowGraph:
+    """`graph` and every graph beneath it, each with the boundary its steps determine, for Link to compose; `reader`
+    reads the documentation a workflow input takes of the port it feeds.
 
     A value a step input holds is lifted to a workflow input and the job, an
     output left untyped takes the type of the step output it names, and every
     step output is promoted. Run once, on what Lower built: Infer keeps the
     boundary current for what it adds (`call_interfaces`, `promote_outputs`).
     """
-    children = tuple(complete(child) for child in graph.children)
-    current = _lift_values(call_interfaces(replace(graph, children=children)))
+    children = tuple(complete(child, reader=reader) for child in graph.children)
+    current = _lift_values(call_interfaces(replace(graph, children=children)), reader)
     return promote_outputs(_materialize_outputs(current))
 
 
@@ -76,7 +80,7 @@ def call_interfaces(graph: WorkflowGraph) -> WorkflowGraph:
     return replace(graph, steps=tuple(steps))
 
 
-def _lift_values(graph: WorkflowGraph) -> WorkflowGraph:
+def _lift_values(graph: WorkflowGraph, reader: ForeignReader) -> WorkflowGraph:
     """Lift each value a step input holds to a workflow input of `graph` and its job: a job value a child
     holds for an input its call leaves unbound, which Emit renders from `input_mapping` alone as a relay back
     into the call's port, then each literal an input is bound to. A workflow input a step reads takes the
@@ -107,22 +111,22 @@ def _lift_values(graph: WorkflowGraph) -> WorkflowGraph:
             value = binding.value
             for source in value.sources if isinstance(value, InputRecord) else (value,):
                 if isinstance(source, UnresolvedName):
-                    _merge_boundary_documentation(workflow_inputs, AuthoredName(source.name), port.declaration)
+                    _document_from(workflow_inputs, AuthoredName(source.name), port.declaration, reader)
             if isinstance(value, InlineLiteral):
                 lift(step, port, value.value, value.span)
     return replace(graph, workflow_inputs=tuple(workflow_inputs), job_bindings=tuple(job_bindings),
                    input_mapping=tuple(input_mapping))
 
 
-def _produced_type(graph: WorkflowGraph, port_id: PortId) -> Type:
-    """The boundary type the output `port_id` produces, scatter layers included.
+def _produced(graph: WorkflowGraph, port_id: PortId) -> BoundaryDeclaration:
+    """The boundary declaration of what the output `port_id` produces, scatter layers included.
 
     `port_id` is a step of `graph`: Link has not yet redirected an output into
     a child, which is why `compile_source` completes a graph before it links it.
     """
     step = next(item for item in graph.steps if item.id == port_id.step)
     port = next(item for item in step.outputs if item.id == port_id)
-    return produced_declaration(step, port).type
+    return produced_declaration(step, port)
 
 
 def _untyped_output(graph: WorkflowGraph, output: WorkflowPort) -> SophiosError:
@@ -154,11 +158,12 @@ def _materialize_outputs(graph: WorkflowGraph) -> WorkflowGraph:
     outputs = []
     for output in graph.workflow_outputs:
         producer = resolved.get(output.name)
-        if not typed(output.declaration.type):
+        if not declares_type(output.declaration):
             if producer is None:
                 raise _untyped_output(graph, output)
+            produced = _produced(graph, producer)
             output = replace(output, declaration=BoundaryDeclaration(replace(
-                output.declaration, type=_produced_type(graph, producer))))
+                output.declaration, type=produced.type, spelling=produced.spelling)))
         if producer is not None:
             output = replace(output, output_source=StepOutputRef(producer.step, producer.port))
         outputs.append(output)
@@ -180,32 +185,19 @@ def promote_outputs(graph: WorkflowGraph) -> WorkflowGraph:
     return replace(graph, workflow_outputs=tuple(outputs), output_mapping=tuple(output_mapping))
 
 
-def _merge_boundary_documentation(ports: list[WorkflowPort], name: PortName,
-                                  source: PortDeclaration | None) -> None:
-    if source is None:
+def _document_from(ports: list[WorkflowPort], name: PortName, fed: PortDeclaration | None,
+                   reader: ForeignReader) -> None:
+    """The workflow input `name` with the documentation of the port `fed` it feeds added to its own, as `reader`
+    reads their sealed fields."""
+    if fed is None or fed.sealed is None:
         return
-    additions = dict(source.passthrough)
     for index, port in enumerate(ports):
         if port.name != name:
             continue
         declaration = port.declaration
-        values = dict(declaration.passthrough)
-        for key in ('doc', 'label'):
-            addition = _as_text(additions.get(key, ''))
-            if not addition:
-                continue
-            existing = _as_text(values.get(key, ''))
-            if existing == addition or (isinstance(existing, str)
-                                        and existing.endswith(f'\n{addition}')):
-                continue
-            values[key] = f'{existing}\n{addition}' if existing else addition
         ports[index] = replace(port, declaration=replace(
-            declaration, passthrough=tuple(values.items())))
+            declaration, sealed=reader.documented(declaration.sealed, fed.sealed)))
         return
-
-
-def _as_text(value: Any) -> Any:
-    return '\n'.join(value) if isinstance(value, list) else value
 
 
 def coerce_job_value(name: PortName, declaration: PortDeclaration, value: Value, *, scatter_rank: int = 0,
@@ -231,7 +223,7 @@ def coerce_job_value(name: PortName, declaration: PortDeclaration, value: Value,
         if optional(declaration.type):
             return None
         raise SophiosError.error(SophiosErrorCode.MISSING_REQUIRED_INPUT,
-                                 f'Required input of type {spell(declaration.type)} '
+                                 f'Required input of type {type_name(declaration.type)} '
                                  'was not provided.', span=span, locator=locator)
     if scatter_rank and not isinstance(value, list):
         raise SophiosError.error(
@@ -259,43 +251,50 @@ class _Mismatch(Exception):
 def _coerce_type(type_: Type, value: Value, fmt: Value) -> Value:
     if isinstance(type_, Union):
         non_null = [member for member in type_.members if member is not Atom.NULL]
-        arrays = [member for member in non_null if isinstance(member, Array)]
-        scalars = [member for member in non_null if member not in arrays]
-        if arrays and not isinstance(value, list):
+        collections = [member for member in non_null if isinstance(member, (List, Bag))]
+        scalars = [member for member in non_null if member not in collections]
+        if collections and not isinstance(value, list):
             # A scalar that already is a scalar member's type takes that member;
-            # any other scalar is wrapped into the array. `False` given to
-            # `boolean | string[]` is the boolean, not `['false']`.
-            type_ = _scalar_member_for(scalars, value) or arrays[0]
-        elif arrays:
-            type_ = arrays[0]
+            # any other scalar is wrapped into the list. `False` given to
+            # `bool | list<string>` is the bool, not `['false']`.
+            type_ = _scalar_member_for(scalars, value) or collections[0]
+        elif collections:
+            type_ = collections[0]
         elif len(non_null) == 1:
             type_ = non_null[0]
         else:
             type_ = Union(tuple(non_null))
-    if isinstance(type_, Array):
+    if isinstance(type_, (List, Bag)):
         values = value if isinstance(value, list) else [value]
-        return [_coerce_type(Other() if type_.items is None else type_.items, item, fmt) for item in values]
-    return _coerce_scalar(type_.value if isinstance(type_, Atom) else None, value, fmt)
+        return [_coerce_type(type_.items, item, fmt) for item in values]
+    return _coerce_scalar(_kind(type_), value, fmt)
+
+
+def _kind(type_: Type) -> str | None:
+    """The name of the scalar `type_` is, which a literal is coerced to; None for a type no literal is judged by."""
+    match type_:
+        case Atom():
+            return type_.value
+        case File():
+            return 'File'
+        case Directory():
+            return 'Directory'
+    return None
 
 
 def _scalar_member_for(members: Sequence[Type], value: Value) -> Type | None:
     """The scalar member of a union whose type `value` already is, or None.
 
-    A bool is a `boolean`, an int an `int` or `long`, a float a `float` or
-    `double`, text a `string`, and a `File` or `Directory` object its class.
-    No conversion counts (an int into a float, a number into text), and an enum
-    or record member is not a type name, so neither matches.
+    A bool is a `bool`, an int an `int`, a float a `float`, text a `string`,
+    and a `File` or `Directory` object its class. No conversion counts (an int
+    into a float, a number into text), and an enum or record member is not a
+    scalar, so neither matches.
     """
     for member in members:
-        if isinstance(member, Atom):
-            name: str | None = member.value
-        elif isinstance(member, Other):
-            name = member.name
-        else:
-            name = None
-        if isinstance(name, str) and (_PYTHON_TYPE.get(name) is type(value)
-                                      or isinstance(value, FileValue) and value.kind == name):
-            return member if name else None
+        name = _kind(member)
+        if name is not None and (_PYTHON_TYPE.get(name) is type(value)
+                                 or isinstance(value, FileValue) and value.kind == name):
+            return member
     return None
 
 
@@ -323,13 +322,13 @@ def _coerce_scalar(kind: str | None, value: Value, fmt: Value) -> Value:
         return result
     if kind == 'string':
         return _coerce_string(value)
-    if kind in ('int', 'long'):
+    if kind == 'int':
         if isinstance(value, int) and not isinstance(value, bool):
             return value
         raise _Mismatch(kind, value)
-    if kind in ('float', 'double'):
+    if kind == 'float':
         return _coerce_float(kind, value)
-    if kind == 'boolean':
+    if kind == 'bool':
         if isinstance(value, bool):
             return value
         raise _Mismatch(kind, value)
@@ -378,12 +377,12 @@ _KINDS: Final = {str: 'text', bool: 'a boolean', int: 'an int', float: 'a float'
 
 #: The Python type each scalar port type is, named when a value of another type is passed.
 _PYTHON_TYPE: Final[Mapping[object, type]] = {
-    'int': int, 'long': int, 'float': float, 'double': float, 'boolean': bool, 'string': str}
+    'int': int, 'float': float, 'bool': bool, 'string': str}
 
 
 def _what_is_wrong(raw: str, value: Value) -> str:
     """What `value` is, for a message; for a float port, the cause and the fix."""
-    if raw in ('float', 'double'):
+    if raw == 'float':
         if isinstance(value, int) and not isinstance(value, bool):
             return 'is an int that a float cannot hold exactly.'
         scientific = _UNSIGNED_EXPONENT.fullmatch(value) if isinstance(value, str) else None

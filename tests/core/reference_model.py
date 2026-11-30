@@ -7,8 +7,7 @@ from typing import Any, Final
 
 from sophios.ir.declarations import input_rank, output_rank
 from sophios.ir.types import DerivedName, Port, PortId, PortName, StepNode
-from sophios.lang.types import PortDeclaration, layered, spell
-from sophios.lang.types import ATOMIC_TYPES
+from sophios.lang.types import Bag, File, List, PortDeclaration, Type, Union, layered
 
 
 class ReferenceExpectation(Enum):
@@ -20,6 +19,10 @@ class ReferenceExpectation(Enum):
 
 
 _UNKNOWN: Final = object()
+#: CWL's types that are no array, record or enum, nor `Any`.
+ATOMIC_TYPES: Final = frozenset({'null', 'boolean', 'int', 'long', 'float', 'double', 'string', 'File', 'Directory'})
+#: One integer and one floating-point type, whatever width CWL writes.
+_WIDTHS: Final = {'long': 'int', 'double': 'float'}
 
 
 def _variants(declared: Any,
@@ -32,7 +35,7 @@ def _variants(declared: Any,
             return [('atom', 'null'), *_variants(declared[:-1], active)]
         if declared == 'Any' or declared not in ATOMIC_TYPES:
             return [_UNKNOWN]
-        return [('atom', declared)]
+        return [('atom', _WIDTHS.get(declared, declared))]
 
     if isinstance(declared, list):
         if not declared or id(declared) in active:
@@ -40,6 +43,8 @@ def _variants(declared: Any,
         nested = active | {id(declared)}
         return [variant for member in declared for variant in _variants(member, nested)]
 
+    if isinstance(declared, dict) and declared.get('type') in ('record', 'enum') and id(declared) not in active:
+        return [(str(declared['type']), repr(declared))]
     if isinstance(declared, dict):
         if id(declared) in active or declared.get('type') != 'array' or 'items' not in declared:
             return [_UNKNOWN]
@@ -53,6 +58,10 @@ def _variant_relation(source: Any, sink: Any) -> ReferenceExpectation:
         return ReferenceExpectation.UNKNOWN
     source_kind, source_value = source
     sink_kind, sink_value = sink
+    if source_kind in ('record', 'enum') or sink_kind in ('record', 'enum'):
+        # a record or an enum is judged against one written the same, and nothing else
+        same = source == sink
+        return ReferenceExpectation.OVERLAPS if same else ReferenceExpectation.UNKNOWN
     if source_kind != sink_kind:
         return ReferenceExpectation.DISJOINT
     if source_kind == 'atom':
@@ -83,7 +92,7 @@ def may_reference(source: Any, sink: Any) -> bool:
 def inference_choice(steps: tuple[StepNode, ...], position: int, sink: Port) -> PortId | None:
     """Independent, deliberately small model of default candidate selection: the most recent earlier step with an
     output whose type and format fit, the first such output declared, among those exposed through the same steps."""
-    sink_type = spell(layered(sink.type, input_rank(steps[position], sink.id.port)))
+    sink_type = layered(sink.type, input_rank(steps[position], sink.id.port))
     sink_formats = _formats(sink.declaration)
     for producer in reversed(steps[:position]):
         matches = [output for output in producer.outputs
@@ -104,11 +113,11 @@ def _exposed_through(name: PortName) -> list[object]:
     return steps
 
 
-def _types_match(sink: Any, source: Any) -> bool:
+def _types_match(sink: Type, source: Type) -> bool:
     if sink == source:
         return True
-    sink_members = sink if isinstance(sink, list) else [sink]
-    source_members = source if isinstance(source, list) else [source]
+    sink_members = sink.members if isinstance(sink, Union) else (sink,)
+    source_members = source.members if isinstance(source, Union) else (source,)
     return any(member in sink_members for member in source_members)
 
 
@@ -118,7 +127,7 @@ def _formats(declaration: PortDeclaration | None) -> tuple[Any, ...]:
     return tuple(declaration.format) if isinstance(declaration.format, list) else (declaration.format,)
 
 
-def _formats_match(sink: tuple[Any, ...], source: tuple[Any, ...], source_type: Any) -> bool:
+def _formats_match(sink: tuple[Any, ...], source: tuple[Any, ...], source_type: Type) -> bool:
     if not sink:
         return True
     if source:
@@ -126,17 +135,17 @@ def _formats_match(sink: tuple[Any, ...], source: tuple[Any, ...], source_type: 
     return not _permits_format(source_type)
 
 
-def _permits_format(value: Any) -> bool:
-    if value == 'File':
+def _permits_format(value: Type) -> bool:
+    if isinstance(value, File):
         return True
-    if isinstance(value, list):
-        return any(_permits_format(item) for item in value)
-    if isinstance(value, dict) and value.get('type') == 'array':
-        return _permits_format(value.get('items'))
+    if isinstance(value, Union):
+        return any(_permits_format(item) for item in value.members)
+    if isinstance(value, (List, Bag)):
+        return _permits_format(value.items)
     return False
 
 
-def _source_type(step: StepNode, port: Port) -> Any:
+def _source_type(step: StepNode, port: Port) -> Type:
     """CWL v1.2: `nested_crossproduct` nests one array per scattered input; every other method yields one flat array.
     Rank is `output_rank`."""
-    return spell(layered(port.type, output_rank(step)))
+    return layered(port.type, output_rank(step))

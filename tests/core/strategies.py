@@ -17,7 +17,9 @@ from sophios.ir.resolved import (
 from sophios.lang import Grammar
 from sophios.lang.needs import Inherited
 from sophios.lang.tools import ToolNode
-from sophios.lang.types import Atom, Other, PortDeclaration, ScatterMethod
+from sophios.lang.types import (
+    Atom, Bag, Directory, Enum, File, List, Map, PortDeclaration, Record, ScatterMethod, Type, Union, Unknown, optional,
+)
 from sophios.lang.sealed import ForeignItem, ForeignKind, Sealed
 from sophios.wic_types import Tool
 
@@ -263,6 +265,41 @@ def cwl_types(*atoms: Any) -> SearchStrategy[Any]:
         max_leaves=5)
 
 
+#: Slash paths of a few segments, so one is often a prefix of another.
+formats = st.lists(st.sampled_from(['image', 'tiff', 'ome']), min_size=1, max_size=3).map('/'.join)
+
+
+def _union(members: list[Type]) -> Type:
+    """The union of distinct `members`, `null` first and none itself a union; one member alone is itself."""
+    flat: list[Type] = []
+    for member in members:
+        for each in member.members if isinstance(member, Union) else (member,):
+            if each not in flat:
+                flat.append(each)
+    if len(flat) == 1:
+        return flat[0]
+    return Union((*[Atom.NULL] * (Atom.NULL in flat), *(each for each in flat if each is not Atom.NULL)))
+
+
+def _composite(inner: SearchStrategy[Type]) -> SearchStrategy[Type]:
+    """The types built of `inner`: collections, unions, records, and a Directory of one."""
+    return (st.builds(List, inner) | st.builds(Bag, inner.filter(lambda each: not optional(each) and each != Atom.NULL))
+            | st.builds(Map, inner) | st.lists(inner, min_size=2, max_size=3).map(_union)
+            | st.builds(Record, st.lists(st.tuples(identifiers, inner), max_size=2,
+                                         unique_by=lambda field: field[0]).map(tuple), st.booleans())
+            | st.builds(Directory, of=inner))
+
+
+#: A neutral type: every node, each File with or without a format, an encoding and companions, each Directory with
+#: or without a format, and Unknown.
+neutral_types: Final = st.recursive(
+    st.sampled_from(Atom)
+    | st.builds(File, st.none() | formats, st.none() | st.just('gzip'), st.just(()) | st.just(('.bai',)))
+    | st.builds(Directory, st.none() | formats)
+    | st.builds(Enum, st.lists(identifiers, min_size=1, max_size=2, unique=True).map(tuple)) | st.just(Unknown()),
+    _composite, max_leaves=4)
+
+
 #: Names as an author writes a port, step or workflow: both cases (a and A meet where case does not count), digits,
 #: _ . -, each character Sophios or a file system refuses in a name, and a letter outside ASCII; and the names Python
 #: treats apart: keywords, a leading _, dunders, a port collection's attributes.
@@ -335,7 +372,7 @@ def _foreign(draw: st.DrawFn, step: str | None, held: list[tuple[str, str | None
 
 
 def _declaration(draw: st.DrawFn, step: str | None, held: list[tuple[str, str | None]]) -> PortDeclaration:
-    return PortDeclaration(Atom.STRING, sealed=_foreign(draw, step, held), schemas=_foreign(draw, step, held))
+    return PortDeclaration(Atom.STRING, sealed=_foreign(draw, step, held), spelling=_foreign(draw, step, held))
 
 
 @st.composite
@@ -344,7 +381,7 @@ def _workflow(draw: st.DrawFn, owner: str | None, policy: RunPolicy,
     """A workflow whose steps are named under `owner`, appending to `held` each construct it holds and its step."""
     inputs = tuple(WorkflowInput(name, _declaration(draw, owner, held))
                    for name in draw(st.lists(identifiers, max_size=2, unique=True)))
-    outputs = tuple(WorkflowOutput(name, _declaration(draw, owner, held), None, Other(), None)
+    outputs = tuple(WorkflowOutput(name, _declaration(draw, owner, held), None, Unknown(), None)
                     for name in draw(st.lists(identifiers, max_size=2, unique=True)))
     if owner is None:
         held += [('workflow_input', owner)] * len(inputs) + [('workflow_output', owner)] * len(outputs)

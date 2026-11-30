@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from ..lang import InputRecord, SophiosErrorCode
 from ..lang.diagnostics import Diagnostics, Locator
-from ..lang.types import Other, Type, TypeRelation, delivered, layered, relation, spell
+from ..lang.types import Type, Unknown, Verdict, assignable, delivered, layered, type_name
 from .declarations import boundary_declaration, input_rank, output_rank
 from .names import Names
 from .types import (
@@ -114,20 +114,20 @@ def _merging(graph: WorkflowGraph) -> dict[PortId, InputRecord | None]:
 
 def _check_workflow_inputs(graph: WorkflowGraph, merging: dict[PortId, InputRecord | None],
                            diagnostics: Diagnostics) -> None:
-    """Apply the same conservative relation to typed workflow-input references."""
+    """Judge each typed workflow-input reference as an edge is judged."""
     declarations = {port.name: port.declaration.type
                     for port in graph.workflow_inputs}
     for name, sinks in graph.input_mapping:
-        source_type = declarations.get(name, Other())
+        source_type = declarations.get(name, Unknown())
         for sink in sinks:
             if sink in merging:
                 continue
             sink_type = _effective_type(graph, sink, producing=False)
-            if relation(source_type, sink_type) is TypeRelation.DISJOINT:
+            if assignable(source_type, sink_type) is Verdict.NO:
                 diagnostics.error(
                     SophiosErrorCode.INCOMPATIBLE_INPUT_REFERENCE,
                     f"workflow input '{Names.of(graph).port(name)}' is provably disjoint: "
-                    f'{spell(source_type)!r} cannot feed {spell(sink_type)!r}.',
+                    f'{type_name(source_type)!r} cannot feed {type_name(sink_type)!r}.',
                     _port(graph, sink).span,
                     _locator(graph, sink),
                 )
@@ -137,7 +137,7 @@ def _check_workflow_inputs(graph: WorkflowGraph, merging: dict[PortId, InputReco
 
 def _reject_if_disjoint(graph: WorkflowGraph, edge: Edge, diagnostics: Diagnostics,
                         record: InputRecord | None = None) -> bool:
-    """Diagnose one edge only when the language relation proves rejection, judged in its own scope.
+    """Diagnose one edge only when `assignable` proves it cannot carry its value, judged in its own scope.
 
     Ancestor scatter layers that wrap both endpoints alike are excluded; they
     would inflate the comparison unevenly. Where `record` merges or picks, the
@@ -148,11 +148,11 @@ def _reject_if_disjoint(graph: WorkflowGraph, edge: Edge, diagnostics: Diagnosti
     if record is not None:
         produced = delivered(produced, sources=len(record.sources), merge=record.merge, pick=record.pick)
     consumed = _effective_type(scope, edge.sink, producing=False)
-    if relation(produced, consumed) is not TypeRelation.DISJOINT:
+    if assignable(produced, consumed) is not Verdict.NO:
         return False
     diagnostics.error(
         SophiosErrorCode.INCOMPATIBLE_INPUT_REFERENCE,
-        f'edge is provably disjoint: {spell(produced)!r} cannot feed {spell(consumed)!r}.',
+        f'edge is provably disjoint: {type_name(produced)!r} cannot feed {type_name(consumed)!r}.',
         edge.span, _locator(graph, edge.sink),
     )
     return True

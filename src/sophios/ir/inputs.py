@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
 
 from .resolved import InputRef, ResolvedWorkflow, Through, tool_steps
 from ..lang.subset import inputs_read
 from ..lang.tools import Computed, Dirent, NeedKind, Staging, Text, ToolBody, ToolNode, Word
-from ..lang.types import required, spell
+from ..lang.types import Directory, Type, Union, without_null
 
 
 def output_target_inputs(view: ResolvedWorkflow) -> set[str]:
@@ -37,11 +36,11 @@ def _output_target_inputs(run: ToolNode) -> set[str]:
     writable_inputs = _writable_staged_inputs(body)
     target_inputs: set[str] = set()
     for output in body.outputs:
-        if _is_directory(spell(output.type)) and output.capture is not None:
+        if _is_directory(output.type) and output.capture is not None:
             for input_name in _names(output.capture.glob if output.capture.glob is not None
                                      else output.capture.unread_glob):
                 if input_name in writable_inputs and input_name in inputs \
-                        and _is_directory(spell(inputs[input_name].type)):
+                        and _is_directory(inputs[input_name].type):
                     target_inputs.add(input_name)
     return target_inputs
 
@@ -63,6 +62,8 @@ def _writable_staged_inputs(body: ToolBody) -> set[str]:
             for name in _names(entry.entry)}
 
 
-def _is_directory(value_type: Any) -> bool:
-    inner, _ = required(value_type)
-    return inner == "Directory" or isinstance(inner, list) and "Directory" in inner
+def _is_directory(value_type: Type) -> bool:
+    """Whether a value of `value_type` may be a Directory, `null` aside."""
+    inner, _ = without_null(value_type)
+    members = inner.members if isinstance(inner, Union) else (inner,)
+    return any(isinstance(member, Directory) for member in members)
