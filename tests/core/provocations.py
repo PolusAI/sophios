@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 from collections.abc import Callable
+from dataclasses import replace
 from functools import partial
 from typing import Any, Final
 from unittest import mock
@@ -13,6 +14,7 @@ from unittest import mock
 import pytest
 
 from sophios.lang import SophiosError, SophiosErrorCode, resolve_lang_version
+from sophios.lang.sealed import ForeignKind
 
 
 def _provoke_invalid_inference() -> None:
@@ -79,6 +81,25 @@ def _provoke_site_unreachable() -> None:
         sites.Machine('ssh://provoke', runs='/r').attach('provoke-20261109T000000-00000000')
 
 
+def _provoke_cwl_foreign(kind: ForeignKind) -> None:
+    """A tool sealed in Nextflow with one item of `kind`, written as CWL."""
+    from sophios.cwl.backdoor import artifact_tree
+    from sophios.ir.policy import RunPolicy
+    from sophios.ir.refusals import NotLowered
+    from sophios.ir.resolved import ResolvedStep, ResolvedWorkflow
+    from sophios.lang.sealed import ForeignItem, Sealed
+    from sophios.wic_types import Tool
+
+    echo = Tool('echo.cwl', {'class': 'CommandLineTool', 'cwlVersion': 'v1.2', 'baseCommand': 'echo',
+                             'inputs': {}, 'outputs': {}}).node
+    item = ForeignItem(kind, 'directive', 'process', 'a directive')
+    step = ResolvedStep('t', 't', replace(echo, sealed=Sealed('nextflow', (), (item,))), (), (), None, None, (), None)
+    try:
+        artifact_tree(ResolvedWorkflow('root', (), (), (step,), (), (), None, RunPolicy(), True, None))
+    except NotLowered as refused:
+        raise SophiosError(refused.diagnostics) from refused
+
+
 #: Codes neither a parsed document nor a fixture family states: each callable raises SophiosError carrying its code.
 COMPILED: Final[dict[SophiosErrorCode, Callable[[], object]]] = {
     SophiosErrorCode.UNKNOWN_LANG_VERSION: partial(resolve_lang_version, '9.9.9'),
@@ -95,6 +116,9 @@ COMPILED: Final[dict[SophiosErrorCode, Callable[[], object]]] = {
     # touch declares no memory.
     SophiosErrorCode.SITE_DEFAULT_MEMORY: _provoke_site,
     SophiosErrorCode.SITE_SLURM: partial(_provoke_site, site='Slurm'),
+    SophiosErrorCode.CWL_FOREIGN_EXPRESSION: partial(_provoke_cwl_foreign, ForeignKind.EXPRESSION),
+    SophiosErrorCode.CWL_FOREIGN_FEATURE: partial(_provoke_cwl_foreign, ForeignKind.TOOL_FEATURE),
+    SophiosErrorCode.CWL_FOREIGN_PROCESS: partial(_provoke_cwl_foreign, ForeignKind.PROCESS),
 }
 
 

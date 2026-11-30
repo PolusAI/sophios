@@ -5,7 +5,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from sophios.cwl.artifacts import CompilationArtifact
+from sophios.cwl.backdoor.artifacts import CompilationArtifact
 from sophios.lang.aliases import Yaml
 from sophios.wic_types import Tools
 

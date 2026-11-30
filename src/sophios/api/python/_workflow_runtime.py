@@ -17,7 +17,7 @@ import graphviz
 import yaml
 
 from sophios import drawing, settings as sophios_settings, targets
-from sophios.cwl import io as cwl_io, post_compile as pc
+from sophios.cwl.backdoor import io as cwl_io, post_compile as pc
 from sophios.ir.artifacts import CompilationResult
 from sophios.frontdoor import SourceBundle
 from sophios.ir.locations import absolute_paths
@@ -41,7 +41,7 @@ from sophios.targets import (
 )
 from sophios.runtime import backends, local, preflight, realtime, setup
 from sophios.runtime.realtime import declaration_document
-from sophios.cwl.inputs import runner_job_inputs
+from sophios.cwl.backdoor.inputs import runner_job_inputs
 from sophios.ir.inputs import output_target_inputs
 from sophios.runtime.local import RunHandle
 # Re-exported by `workflow`, which reaches the run settings only through this adapter.

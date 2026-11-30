@@ -16,7 +16,7 @@ from sophios.ir.lower import output_step
 from sophios.ir.resolve import RegistrySnapshot, ResolvedDocument, ResolvedStep
 from sophios.lang import (InputRecord, Diagnostic, Document, EdgeRef, InlineLiteral, InputValue, PassthroughRef,
                           Severity, SophiosError, SophiosErrorCode, SourceSpan, UnresolvedName, WicSidecar, to_json)
-from sophios.cwl.lowering import process_of
+from sophios.cwl.backdoor.lowering import process_of
 from sophios.lang.values import write_value
 from sophios.lang.diagnostics import report
 from sophios.runtime import realtime

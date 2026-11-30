@@ -7,7 +7,7 @@ import pytest
 
 from sophios.compiler import CompileSettings
 from sophios.targets import compile_source
-from sophios.cwl.artifacts import CompilationArtifact
+from sophios.cwl.backdoor.artifacts import CompilationArtifact
 from sophios.frontdoor import bundle_from_disk
 
 from .cases import DATA

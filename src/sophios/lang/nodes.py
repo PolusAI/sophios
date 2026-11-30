@@ -428,7 +428,7 @@ class ToolDocument:
 
     Each of its own keys is read into what it says, and Python builds the same node from its objects; `passthrough`
     holds every other key, CWL that stays beside the lines the tool is read from (`sophios.lang.wic_tool`) and
-    written with (`sophios.cwl.lowering`).
+    written with (`sophios.cwl.backdoor.lowering`).
     """
 
     #: The words of `command:`, each text or one input; None when the tool says no command.

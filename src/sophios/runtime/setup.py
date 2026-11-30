@@ -11,11 +11,11 @@ from functools import partial
 from pathlib import Path
 import tempfile
 
-from ..cwl import io as cwl_io
+from ..cwl.backdoor import io as cwl_io
 from . import entrypoints, preflight
-from ..cwl.artifacts import CompilationArtifact
+from ..cwl.backdoor.artifacts import CompilationArtifact
 from ..runners import RunSettings
-from ..cwl.inputs import EmptyDirectory, directory_literal, runner_job_inputs
+from ..cwl.backdoor.inputs import EmptyDirectory, directory_literal, runner_job_inputs
 from ..lang.aliases import Yaml
 from ..lang.tools import ContainerImage
 

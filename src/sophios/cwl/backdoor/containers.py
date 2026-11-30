@@ -6,7 +6,7 @@ from urllib.parse import urldefrag
 
 import cwl_utils.parser as cwl
 
-from ..lang.tools import ContainerImage
+from ...lang.tools import ContainerImage
 
 
 def cwl_containers(documents: Sequence[Path]) -> tuple[ContainerImage, ...]:

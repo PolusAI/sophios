@@ -16,9 +16,9 @@ from schema_salad.fetcher import DefaultFetcher
 
 from .importer import tool_process
 from ..utils import strip_terminal_codes
-from .artifacts import Cwl
+from .backdoor.artifacts import Cwl
 from ..lang.aliases import Yaml
-from .io import dump_wic_yaml
+from .backdoor.io import dump_wic_yaml
 
 
 #: The keys schema-salad resolves against the document that writes them.

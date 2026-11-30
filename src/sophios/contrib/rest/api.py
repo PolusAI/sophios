@@ -9,8 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 import yaml
 
 from sophios import compiler, config as sophios_config
-from sophios.cwl.post_compile import inline_artifact_runs
-from sophios.cwl.inputs import runner_job_inputs
+from sophios.cwl.backdoor.post_compile import inline_artifact_runs
+from sophios.cwl.backdoor.inputs import runner_job_inputs
 from sophios.ir.inputs import output_target_inputs
 from sophios.lang.aliases import Json
 from sophios.wic_types import Tools

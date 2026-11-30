@@ -21,8 +21,8 @@ from sophios.ir.artifacts import CompilationResult
 from sophios.ir.declared import RunDeclaration
 from sophios.ir.refusals import NotLowered
 from . import cli, compiler, config, drawing, plugins, targets
-from .cwl import post_compile as pc
-from .cwl.containers import cwl_containers
+from .cwl.backdoor import post_compile as pc
+from .cwl.backdoor.containers import cwl_containers
 from .runtime import backends, local, preflight, realtime, setup
 from .runners import RunSettings
 from . import frontdoor

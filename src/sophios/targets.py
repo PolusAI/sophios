@@ -19,15 +19,17 @@ from typing import Any, Final, Generic, NamedTuple, Protocol, TypeVar
 
 from . import compiler
 from .config import SHIPPED_RENAMINGS
-from .cwl import emit, io as cwl_io, post_compile as _cwl_post_compile
-from .cwl.artifacts import CompilationArtifact
+from .cwl.backdoor import (
+    CWL, assemble as cwl_assemble, io as cwl_io, notes as cwl_notes, post_compile as _cwl_post_compile,
+)
+from .cwl.backdoor.artifacts import CompilationArtifact
 from .cwl.importer import READER
 from .frontdoor import SourceBundle
 from .ir.artifacts import CompilationResult
 from .ir.complete import coerce_job_value
 from .ir.declared import RunDeclaration
 from .ir.infer import InferencePolicy
-from .cwl.inputs import name_output_targets, resolve_file_formats
+from .cwl.backdoor.inputs import name_output_targets, resolve_file_formats
 from .ir.inputs import output_target_inputs
 from .ir.locations import absolute_paths
 from .ir.policy import RunPolicy
@@ -141,7 +143,7 @@ class Target(Protocol[ModelT]):
 
 
 class _Cwl:
-    """CWL: it refuses nothing, and its model is the CWL it emits from the view."""
+    """CWL: the resolved view, applied by the CWL back door's table, and the CWL it assembles of it."""
 
     name = 'cwl'
     write_option = 'generate_cwl_workflow'
@@ -155,8 +157,11 @@ class _Cwl:
         return values
 
     def lower(self, view: ResolvedWorkflow) -> Lowered[CompilationArtifact]:
-        """The artifact tree emitted from the view, and `wic056` at each `when` that cannot give `true` or `false`."""
-        return Lowered(emit.artifact_tree(view), compiler.cwl_notes(view), view)
+        """The artifact tree the back door's table lowers the view into, and the notes the table made."""
+        applied = apply(view, CWL)
+        if isinstance(applied, NotLowered):
+            raise applied
+        return Lowered(cwl_assemble(applied), cwl_notes(applied), view)
 
     def clear(self, basepath: Path) -> None:
         """Nothing: a write replaces every document it names."""

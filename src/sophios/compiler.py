@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .config import SHIPPED_RENAMINGS
 from .cwl import tools
-from .cwl.io import dump_wic_yaml
+from .cwl.backdoor.io import dump_wic_yaml
 
 from .ir.complete import complete
 from .ir.artifacts import CompilationResult
@@ -22,14 +22,13 @@ from .ir.foreign import ForeignReader
 from .ir.resolve import RegistrySnapshot, ToolCheck, ToolDefinition, version_pins
 from .ir.names import NAMESPACE_SEPARATOR, Names
 from .ir.policy import RunPolicy
-from .ir.resolved import ResolvedStep, ResolvedWorkflow, resolve
+from .ir.resolved import ResolvedWorkflow, resolve
 from .ir.types import RegistryKey, StepId, StepNode, WorkflowGraph
 from .lang import versions
 from .lang.diagnostics import Diagnostic, Diagnostics, Locator, Severity, SophiosError
 from .lang.nodes import InputRecord, ToolDocument, UnresolvedName
 from .lang.tools import ToolNode
 from .lang.parser import step_key
-from .lang.subset import boolean_problem
 from .lang.error_codes import SophiosErrorCode
 from .wic_types import Tool
 
@@ -138,30 +137,6 @@ def resolved_view(result: CompilationResult, *, reader: ForeignReader) -> Resolv
     the graph and its tools, never from an emitted document.
     """
     return resolve(result.graph, result.tools, reader=reader, policy=result.policy)
-
-
-def cwl_notes(view: ResolvedWorkflow) -> tuple[Diagnostic, ...]:
-    """The notes the CWL target makes of a compilation, read through its `view`; it never refuses one and never
-    changes its CWL: `wic056` at each step whose authored `when` cannot give `true` or `false`, which cwltool stops
-    the run at. The view's values and kept outputs change none of them."""
-    return tuple(
-        Diagnostic(Severity.NOTE, SophiosErrorCode.WHEN_NOT_BOOLEAN,
-                   f'when {problem}: cwltool stops the run when it gives anything but true or false',
-                   step.span, Locator(step=step.name))
-        for step, problem in non_boolean_whens(view))
-
-
-def non_boolean_whens(workflow: ResolvedWorkflow) -> tuple[tuple[ResolvedStep, str], ...]:
-    """Each step of `workflow` at any depth, a call among them, in graph order, whose `when` cannot give `true` or
-    `false`, with why (`boolean_problem`): the one check of a `when` every target shares."""
-    found: list[tuple[ResolvedStep, str]] = []
-    for step in workflow.steps:
-        if step.condition is not None and (
-                problem := boolean_problem(step.quoted_when, step.condition.type)) is not None:
-            found.append((step, problem))
-        if isinstance(step.run, ResolvedWorkflow):
-            found.extend(non_boolean_whens(step.run))
-    return tuple(found)
 
 
 def _tools(graph: WorkflowGraph, descriptions: '_Descriptions') -> Iterator[tuple[StepId, ToolNode]]:

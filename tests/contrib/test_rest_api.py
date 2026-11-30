@@ -14,7 +14,7 @@ import yaml
 from core.budgets import budget
 from core.cases import match
 from core.helpers import ADAPTERS, search_config
-from sophios.cwl.containers import cwl_containers
+from sophios.cwl.backdoor.containers import cwl_containers
 from sophios.runtime import preflight
 from sophios.contrib.converter import update_payload_missing_inputs_outputs, wfb_to_wic
 from sophios.contrib.rest import api

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from sophios.cwl.io import dump_wic_yaml
+from sophios.cwl.backdoor.io import dump_wic_yaml
 from sophios.lang.diagnostics import Diagnostic
 from sophios.lang.aliases import Json
 from sophios.targets import NextflowPipeline, write_pipeline

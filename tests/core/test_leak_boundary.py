@@ -10,7 +10,7 @@ import yaml
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
-from sophios.cwl import post_compile
+from sophios.cwl.backdoor import post_compile
 from sophios.lang import Grammar, parse
 from sophios.cwl import CWL_VERSION
 from sophios.lang.aliases import Yaml

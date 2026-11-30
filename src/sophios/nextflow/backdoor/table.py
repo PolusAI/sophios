@@ -541,7 +541,7 @@ def _network(need: Need) -> Pieces[Piece] | Refusals:
 
 #: The Nextflow target's answer for every construct.
 NEXTFLOW: Final[BackDoor[Piece]] = BackDoor(
-    dialect='nextflow',
+    dialect=None,
     workflow_input=_workflow_input,
     workflow_output=_workflow_output,
     call=_call,

@@ -7,8 +7,8 @@ from collections.abc import Callable, Collection, Mapping
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, TypeAlias
 
-from ..edam import resolve_file_format
-from ..lang.aliases import Json
+from ...edam import resolve_file_format
+from ...lang.aliases import Json
 
 
 #: An empty directory of a given name, as a runner takes one in a job.

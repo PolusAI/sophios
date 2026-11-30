@@ -7,8 +7,8 @@ import warnings
 from typing import Any
 
 from sophios.cwl import tools
-from sophios.cwl.io import dump_wic_yaml
-from sophios.cwl import lowering
+from sophios.cwl.backdoor.io import dump_wic_yaml
+from sophios.cwl.backdoor import lowering
 from sophios.lang.nodes import ToolDocument
 
 

@@ -69,7 +69,7 @@ has and the table lacks fails the build.
 A tool written in `.wic` is the one place Sophios owns a command line: its
 `command:`, `script:`, `docker:`, `needs:`, port lines and output lines are
 Sophios-owned syntax that `sophios.lang.wic_tool` reads, and the CWL target
-(`sophios.cwl.lowering`) spells as a `CommandLineTool`; every other key of the document is CWL,
+(`sophios.cwl.backdoor.lowering`) spells as a `CommandLineTool`; every other key of the document is CWL,
 copied. A line adds CWL and never changes CWL that is there: a place a line
 writes that the author wrote too is `wic058`, found by one walk over a table
 of owned places, and `script:` owns the whole command line. The result means

@@ -22,7 +22,7 @@ from sophios.targets import compile_source
 from sophios.frontdoor import bundle_from_disk
 from sophios.lang.types import read_type
 from sophios.lang.types import optional, spell
-from sophios.cwl.policy import tolerant_tool
+from sophios.cwl.backdoor.policy import tolerant_tool
 from sophios.ir.policy import RunPolicy
 from sophios.cwl import CWL_VERSION
 from sophios.lang.diagnostics import SophiosError

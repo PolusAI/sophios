@@ -10,11 +10,11 @@ from typing import Any, Final
 
 from cwl_utils.parser import cwl_v1_2 as _standard
 
-from ..lang.nodes import ToolDocument
-from ..lang.subset import EXPRESSION, strings
-from ..lang.tools import Placement, ToolNode
-from ..lang.wic_tool import SCRIPT_FILE, Line, declared, read, write_word
-from . import CWL_VERSION
+from ...lang.nodes import ToolDocument
+from ...lang.subset import EXPRESSION, strings
+from ...lang.tools import Placement, ToolNode
+from ...lang.wic_tool import SCRIPT_FILE, Line, declared, read, write_word
+from .. import CWL_VERSION
 
 _JAVASCRIPT: Final = _standard.InlineJavascriptRequirement.__name__
 _STAGED: Final = _standard.InitialWorkDirRequirement.__name__

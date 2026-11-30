@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from hypothesis import given, settings, strategies as st
 
+from sophios.cwl.backdoor import CWL
 from sophios.ir.backdoor import AppliedView, BackDoor, Expand, Refuse, Refusals, apply
 from sophios.ir.policy import RunPolicy
 from sophios.ir.refusals import NotLowered
@@ -16,6 +17,7 @@ from sophios.lang.diagnostics import Diagnostic, Severity, SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.lang.needs import Inherited
 from sophios.lang.sealed import ForeignItem, ForeignKind, Sealed
+from sophios.lang.tools import ToolNode
 from sophios.nextflow.backdoor.table import NEXTFLOW
 from sophios.wic_types import Tool
 
@@ -47,6 +49,12 @@ def _door(answer: Callable[[str], Any]) -> BackDoor[str]:
 
 def _unscattered(step: ResolvedStep) -> tuple[ResolvedStep, ...]:
     return (replace(step, scatter=None),)
+
+
+def _one_step(tool: ToolNode) -> ResolvedWorkflow:
+    """A root workflow whose one step runs `tool`."""
+    step = ResolvedStep('t', 't', tool, (), (), None, None, (), None)
+    return ResolvedWorkflow('root', (), (), (step,), (), (), None, RunPolicy(), True, None)
 
 
 def _steps(view: ResolvedWorkflow) -> list[ResolvedStep]:
@@ -131,13 +139,23 @@ def test_a_tool_its_loader_refused_is_reported_not_raised(drawn: tuple[ResolvedW
 
 
 @pytest.mark.fast
-def test_sealed_content_of_the_back_doors_own_dialect_is_its_own_to_write() -> None:
-    """A tool feature sealed in Nextflow is no refusal of the Nextflow door, and is one of a door of another dialect."""
-    item = ForeignItem(ForeignKind.TOOL_FEATURE, 'directive', 'process', 'a directive')
-    tool = replace(_ECHO, sealed=Sealed('nextflow', (), (item,)))
-    step = ResolvedStep('t', 't', tool, (), (), None, None, (), None)
-    root = ResolvedWorkflow('root', (), (), (step,), (), (), None, RunPolicy(), True, None)
-    assert isinstance(apply(root, NEXTFLOW), AppliedView)
-    refused = apply(root, replace(NEXTFLOW, dialect='cwl'))
+@pytest.mark.parametrize('items', [(), (ForeignItem(ForeignKind.TOOL_FEATURE, 'directive', 'process', 'a directive'),)])
+def test_the_cwl_door_refuses_a_tool_sealed_in_another_language(items: tuple) -> None:
+    """It refuses the tool's process and each item it cannot run, each with a fix."""
+    tool = replace(_ECHO, sealed=Sealed('nextflow', (('script', 'echo hi'),), items))
+    refused = apply(_one_step(tool), CWL)
     assert isinstance(refused, NotLowered)
-    assert [each.code for each in refused.diagnostics] == [SophiosErrorCode.NF_FOREIGN_FEATURE]
+    expected = {SophiosErrorCode.CWL_FOREIGN_PROCESS} | {SophiosErrorCode.CWL_FOREIGN_FEATURE for _ in items}
+    assert {each.code for each in refused.diagnostics} == expected
+    assert all(each.fix for each in refused.diagnostics)
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize('dialect', ['cwl', 'nextflow'])
+def test_the_nextflow_door_refuses_a_tool_its_loader_refused_whatever_sealed_it(dialect: str) -> None:
+    """It writes no sealed source back, so no tool's body is another runner's to judge."""
+    loader = SophiosError([Diagnostic(Severity.ERROR, SophiosErrorCode.INVALID_TOOL, 'refused')])
+    tool = replace(_ECHO, sealed=Sealed(dialect), own=None, refused=loader)
+    refused = apply(_one_step(tool), NEXTFLOW)
+    assert isinstance(refused, NotLowered)
+    assert {each.code for each in refused.diagnostics} == {SophiosErrorCode.INVALID_TOOL}

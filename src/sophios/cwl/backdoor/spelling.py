@@ -1,6 +1,6 @@
 """A neutral type, spelled as CWL writes one."""
-from ..lang.nodes import Value
-from ..lang.types import Array, Atom, Type, Unread, Union, spell
+from ...lang.nodes import Value
+from ...lang.types import Array, Atom, Type, Unread, Union, spell
 
 
 def written_type(type_: Type, unread: tuple[Unread, ...] = ()) -> Value:

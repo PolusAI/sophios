@@ -16,9 +16,9 @@ from sophios.api.python import _workflow_runtime
 from sophios.api.python.workflow import SophiosError, SophiosErrorCode, Workflow
 from sophios.frontdoor import bundle_from_disk
 from sophios.ir.artifacts import CompilationResult
-from sophios.cwl.post_compile import inline_artifact_runs
+from sophios.cwl.backdoor.post_compile import inline_artifact_runs
 from sophios.runtime import realtime
-from sophios.cwl.inputs import runner_job_inputs
+from sophios.cwl.backdoor.inputs import runner_job_inputs
 from sophios.ir.inputs import output_target_inputs
 from sophios.lang.types import canonical_type
 from sophios.lang import Document, parse, render

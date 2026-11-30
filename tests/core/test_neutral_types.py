@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from hypothesis import given
 
-from sophios.cwl.spelling import written_type
+from sophios.cwl.backdoor.spelling import written_type
 from sophios.lang.types import (Array, Atom, Enum, Merge, Other, Pick, Record, TypeRelation, Unread, Union,
                                 delivered, layered, read_type, read_typed, relation, spell)
 

@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 import yaml
 
-from sophios.compiler import CompileSettings, cwl_notes
+from sophios.compiler import CompileSettings
 from sophios.targets import compile_source, resolved_view
-from sophios.cwl.io import write_artifacts_to_disk
+from sophios.cwl.backdoor.io import write_artifacts_to_disk
 from sophios.frontdoor import bundle_from_disk
 from sophios.ir.backdoor import apply
 from sophios.ir.refusals import NotLowered
@@ -18,6 +18,7 @@ from sophios.ir.resolved import bind
 from sophios.lang.diagnostics import SophiosError
 from sophios.ir.inputs import output_target_inputs
 from sophios.nextflow.backdoor import NEXTFLOW
+from sophios.targets import target
 from sophios.lang.aliases import Yaml
 from sophios.wic_types import StepId, Tool, Tools
 
@@ -73,7 +74,7 @@ def _compiled_as_stated(folder: Path, root: str, expected: Yaml, out: Path) -> N
         assert match(expected['refused'], [diagnostic(found) for found in caught.value.diagnostics]), root
         return
     result = compile_source(bundled, options)
-    notes = [*result.diagnostics, *cwl_notes(resolved_view(result))]
+    notes = [*result.diagnostics, *target('cwl').lower(resolved_view(result)).notes]
     assert match(expected.get('notes', []), [diagnostic(found) for found in notes]), root
     write_artifacts_to_disk(cwl_tree(result), out, output_targets=output_target_inputs(resolved_view(result)))
     if 'nextflow' in expected:

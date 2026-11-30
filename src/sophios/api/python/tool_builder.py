@@ -63,7 +63,7 @@ from ._tool_builder_support import (
     validate_cwl_document,
 )
 from ._utils import caller_span
-from ...cwl.lowering import declare_javascript
+from ...cwl.backdoor.lowering import declare_javascript
 from ...cwl import CWL_VERSION
 from ...lang.diagnostics import SophiosError
 from ...lang.error_codes import SophiosErrorCode

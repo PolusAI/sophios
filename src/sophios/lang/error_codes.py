@@ -39,7 +39,7 @@ class Explanation:
 
 
 #: What a code of each range is about, unless the code says otherwise.
-_KIND_OF_RANGE: Final = {'wic': Kind.DOCUMENT, 'api': Kind.CALL, 'nf-': Kind.TARGET}
+_KIND_OF_RANGE: Final = {'wic': Kind.DOCUMENT, 'api': Kind.CALL, 'nf-': Kind.TARGET, 'cwl': Kind.TARGET}
 _explanations: dict[str, Explanation] = {}
 
 
@@ -563,6 +563,19 @@ class SophiosErrorCode(StrEnum):
         "where a name is taken, a name inside the task directory, the File input's `.path` as `stdin`, and a "
         '`prefix` beside `separate`.',
         kind=Kind.DOCUMENT)
+    CWL_FOREIGN_EXPRESSION = _explained(
+        'cwl-s001',
+        'An expression written in another language, which a CWL document does not evaluate.',
+        'Write the expression as CWL, or compile with the `--target` of its language.')
+    CWL_FOREIGN_FEATURE = _explained(
+        'cwl-s002',
+        'A field of another language that changes how a tool runs or what it makes, which the CWL target does not '
+        'run.',
+        'Remove the field, or compile with the `--target` of its language.')
+    CWL_FOREIGN_PROCESS = _explained(
+        'cwl-s003',
+        'A step whose tool is a process of another language, which a CWL runner does not run.',
+        'Write the tool as CWL or `.wic`, or compile with the `--target` of its language.')
 
     @property
     def is_language(self) -> bool:

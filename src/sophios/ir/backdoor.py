@@ -56,8 +56,8 @@ class Refuse:
 class BackDoor(Generic[P]):
     """A target's answer for every construct of the view: the closed list, each field required."""
 
-    #: The language the target writes: sealed content of this dialect is its own, written back as it was read.
-    dialect: str
+    #: The language whose sealed source the target writes back as it was read; None while it writes none back.
+    dialect: str | None
     #: Each input and output of the root workflow.
     workflow_input: Lower[WorkflowInput, P] | Refuse
     workflow_output: Lower[WorkflowOutput, P] | Refuse
@@ -216,8 +216,10 @@ def _step(step: ResolvedStep, policy: RunPolicy, backdoor: BackDoor[P], found: _
     try:
         body = step.run.body(step.inherited)
     except SophiosError as refused:
-        found.refused.extend(refused.diagnostics)
-        return
+        sealed = step.run.sealed
+        if sealed is None or sealed.dialect != backdoor.dialect:
+            found.refused.extend(refused.diagnostics)
+        return  # a tool whose source the door writes back is its runner's to judge
     if body.kind is BodyKind.COMMAND:
         _ask(backdoor.command, body, Key('command', name), _named('command', None), step.span, found)
     for kind in NeedKind:
@@ -253,7 +255,7 @@ def _need_entry(backdoor: BackDoor[P], kind: NeedKind) -> Lower[Need, P] | Refus
 
 def _foreign(sealed: Sealed | None, owner: str | None, span: SourceSpan | None, backdoor: BackDoor[P],
              found: _Found[P]) -> None:
-    """Ask about each item of `sealed`, unless it is in the back door's own dialect, whose source it writes back."""
+    """Ask about each item of `sealed`, unless it is in the dialect whose source the back door writes back."""
     if sealed is None or sealed.dialect == backdoor.dialect:
         return
     for item in sealed.items:

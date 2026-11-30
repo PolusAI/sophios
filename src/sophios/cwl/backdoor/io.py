@@ -8,14 +8,14 @@ import yaml
 from ruamel.yaml import YAML as _RuamelYAML
 from ruamel.yaml.nodes import ScalarNode as _RuamelScalarNode
 
-from .. import auto_gen_header
+from ... import auto_gen_header
 from .artifacts import CompilationArtifact
-from ..ir.locations import absolute_paths
-from ..lang.values import read_value, write_value
-from ..lang.diagnostics import SophiosError
-from ..lang.error_codes import SophiosErrorCode
+from ...ir.locations import absolute_paths
+from ...lang.values import read_value, write_value
+from ...lang.diagnostics import SophiosError
+from ...lang.error_codes import SophiosErrorCode
 from .inputs import EmptyDirectory, directory_literal, runner_job_inputs
-from ..lang.aliases import Json, Yaml
+from ...lang.aliases import Json, Yaml
 
 
 # snakeyaml (a cromwell dependency) refuses to parse yaml files with more than

@@ -5,7 +5,8 @@ the catalog, one row per code; `sophios --explain <code>` prints the same row.
 
 Every problem Sophios reports carries a code: `wic0NN` for a document or for
 what running it needs from this machine or a [site](sites.md), `api0NN` for a Python API call, and
-`nf-sNNN` for what the [Nextflow target](nextflow.md) refuses. A
+`nf-sNNN` for what the [Nextflow target](nextflow.md) refuses, and `cwl-sNNN` for what the CWL target
+refuses. A
 diagnostic reads `file:line:col: error [code] message (step, port)`; the
 position and the step are there when Sophios knows them. A note reports a
 choice Sophios made and stops nothing.
@@ -19,9 +20,9 @@ The kind says what to change:
 - `target`: nothing in the workflow; the target cannot run it yet. Change the
   construct the message names, or compile with `--target cwl`.
 
-An `nf-sNNN` code is a refusal of the Nextflow target, and its fix says what
-to change so that the target runs the workflow; when the target learns a
-construct, its code is retired.
+An `nf-sNNN` or `cwl-sNNN` code is a refusal of the Nextflow or the CWL target,
+and its fix says what to change so that the target runs the workflow; when the
+target learns a construct, its code is retired.
 
 `wic040` to `wic042` and `wic047` to `wic054` are not assigned. Section numbers (§) refer to the
 [`.wic` reference](wic-reference.md). [Checks and errors](checks-and-errors.md)

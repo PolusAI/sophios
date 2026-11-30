@@ -49,7 +49,7 @@ run declarations, which it carries and does not read.
    `cwl/importer/fields.py`, is the reader's, which the compiler hands the middle end as its `ForeignReader`), for a
    target that cannot run it to refuse item by item and look nothing up, and the document stays in
    the node, opaque, for the CWL target to write back: a `.cwl` as it was read, a `.wic` tool spelled as a `CommandLineTool` from its `Plan`
-   (`cwl/lowering.py`). The Nextflow target lowers the node and reads no CWL.
+   (`cwl/backdoor/lowering.py`). The Nextflow target lowers the node and reads no CWL.
    A value is JSON plus a `FileValue` (`sophios.lang.values`): each door that meets a `{class: File, ...}`
    mapping (a literal, a default, a job, the Python API) reads it into the kind, the location, the companions, the
    format and the fields no other part holds. The CWL target writes it back as a CWL File or Directory, and the Nextflow target
@@ -69,7 +69,7 @@ run declarations, which it carries and does not read.
    and reports `wic031` where a prefix is bound two ways by the sources that
    count.
 7. **Emit** projects the resolved view of the final graph to CWL v1.2 documents and job inputs. The
-   CWL target runs it after the compile (`cwl.emit.artifact_tree`); a compile
+   CWL target runs it after the compile (`cwl.backdoor.artifact_tree`); a compile
    emits for no target. It does not reopen source, consult registries, or revisit a decision.
 
 A completion step, run once before Link, gives each workflow the boundary its
@@ -164,7 +164,7 @@ can be plausible, which is why every choice between equals is reported.
 
 ## Post-compile rewrites
 
-`sophios.cwl.post_compile` rewrites the emitted artifact tree after compilation,
+`sophios.cwl.backdoor.post_compile` rewrites the emitted artifact tree after compilation,
 never the source:
 
 - `flatten_subworkflows` (`--cwl_inline_subworkflows`) changes the shape: it
@@ -181,7 +181,7 @@ semantics.
 
 Partial failure is no rewrite. `--partial_failure_enable` and its success
 codes are compile input, a `RunPolicy` (`sophios.ir.policy`), and
-`cwl.emit.artifact_tree`, run by the CWL target, writes for it: each step's `when` through
+`cwl.backdoor.assemble`, run by the CWL target, writes for it: each step's `when` through
 `effective_when` and each tool through `tolerant_tool`. A real-time
 analysis, compiled under the same options, is written for it too.
 
@@ -233,8 +233,12 @@ AppliedView[Piece] ──assemble(applied, engine)──► NextflowPipeline   (
 only Nextflow: `table.py` is the table, `NEXTFLOW`; `process.py` lowers a
 command into a process; `workflow.py` wires the entry workflow; `outputs.py`
 copies and records the outputs; `settings.py` writes the configuration and
-the parameters; `groovy.py` holds the helpers every pipeline defines. The CWL
-target emits its documents from the view (`cwl.emit.artifact_tree`).
+the parameters; `groovy.py` holds the helpers every pipeline defines.
+
+`cwl/backdoor/` is the CWL target's door: `table.py` is the table, `CWL`,
+which writes nothing for what a process already says and refuses what
+another language sealed; `assemble.py` writes the documents from the pieces
+it lowered, in one fixed key order.
 
 ### Adding a construct
 

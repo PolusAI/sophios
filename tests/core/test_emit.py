@@ -17,14 +17,14 @@ from schema_salad.utils import yaml_no_ts
 
 from sophios.cwl.importer import READER
 from sophios import compute
-from sophios.cwl import post_compile
+from sophios.cwl.backdoor import post_compile
 from sophios.targets import resolved_view
-from sophios.cwl.io import dump_wic_yaml
-from sophios.cwl.artifacts import CompilationArtifact
+from sophios.cwl.backdoor.io import dump_wic_yaml
+from sophios.cwl.backdoor.artifacts import CompilationArtifact
 from sophios.ir.complete import coerce_job_value, complete
 from sophios.lang.ports import port_declaration
 from sophios.lang.types import read_type
-from sophios.cwl.emit import artifact_tree
+from sophios.cwl.backdoor import artifact_tree
 from sophios.ir.infer import infer
 from sophios.ir.link import link
 from sophios.ir.pipeline import front_end

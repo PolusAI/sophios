@@ -13,7 +13,7 @@ import pytest
 
 import sophios.cli
 import sophios.compiler
-from sophios.cwl import io as cwl_io, post_compile
+from sophios.cwl.backdoor import io as cwl_io, post_compile
 from sophios import runners
 from sophios.runtime import backends, local, realtime, setup
 import sophios.utils
@@ -22,12 +22,12 @@ from sophios import plugins, targets
 from sophios.cli import get_args
 from sophios.runners import RunSettings
 from sophios.utils_yaml import Key
-from sophios.cwl.post_compile import apply_inline_options, inline_artifact_runs
+from sophios.cwl.backdoor.post_compile import apply_inline_options, inline_artifact_runs
 from sophios.lang import ParseResult, parse
 from sophios.lang.diagnostics import Diagnostics, SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.ir.artifacts import CompilationResult
-from sophios.cwl.artifacts import CompilationArtifact
+from sophios.cwl.backdoor.artifacts import CompilationArtifact
 from sophios.ir.names import Names
 from sophios.ir.resolve import ResolvedDocument
 from sophios.ir.types import WorkflowGraph

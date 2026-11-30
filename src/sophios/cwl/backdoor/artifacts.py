@@ -3,7 +3,7 @@ workflows it calls."""
 from dataclasses import dataclass
 from typing import Any, TypeAlias
 
-from ..lang.spans import SourceSpan
+from ...lang.spans import SourceSpan
 
 #: A CWL document or job, as a plain mapping.
 Cwl: TypeAlias = dict[str, Any]

@@ -25,8 +25,8 @@ from types import MappingProxyType
 from typing import Any, Final, Protocol
 
 from . import preflight, setup
-from ..cwl.artifacts import CompilationArtifact
-from ..cwl.containers import cwl_containers
+from ..cwl.backdoor.artifacts import CompilationArtifact
+from ..cwl.backdoor.containers import cwl_containers
 from ..lang.diagnostics import Diagnostic, SophiosError
 from ..ir.backdoor import AppliedView
 from ..lang.values import FileKind, FileValue, Location
@@ -34,7 +34,7 @@ from ..nextflow.backdoor.pieces import Piece
 from ..runners import Cwltool, Nextflow, Runner, RunSettings, Toil
 from ..targets import (NEXTFLOW_CONFIG, NEXTFLOW_MAIN, NEXTFLOW_OUTPUT_MARKER, NEXTFLOW_PARAMS, Lowered,
                        nextflow_pipeline, write_pipeline)
-from ..cwl.inputs import directory_literal
+from ..cwl.backdoor.inputs import directory_literal
 from ..ir.inputs import output_target_inputs
 from ..utils import strip_terminal_codes
 from ..lang.aliases import Json

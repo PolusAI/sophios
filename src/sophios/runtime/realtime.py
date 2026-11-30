@@ -29,9 +29,9 @@ from typing import Any, Final
 import yaml
 
 from .. import compiler, frontdoor, targets
-from ..cwl import emit, io
-from ..cwl.artifacts import CompilationArtifact
-from ..cwl.containers import cwl_containers
+from ..cwl.backdoor import artifact_tree, io
+from ..cwl.backdoor.artifacts import CompilationArtifact
+from ..cwl.backdoor.containers import cwl_containers
 from ..ir.declared import RunDeclaration
 from ..lang.diagnostics import Diagnostic, Diagnostics, Locator, Severity, SophiosError
 from ..lang.error_codes import SophiosErrorCode
@@ -245,7 +245,7 @@ def compile_analyses(declarations: tuple[RunDeclaration, ...],
                 f'real-time analysis {declaration.analysis!r} does not compile: {diagnostic}',
                 declaration.span) for diagnostic in e.diagnostics) from e
         view = targets.resolved_view(result)
-        analyses.append(Analysis(name, declaration, emit.artifact_tree(view),
+        analyses.append(Analysis(name, declaration, artifact_tree(view),
                                  frozenset(output_target_inputs(view)), tuple(result.diagnostics)))
     return tuple(analyses)
 

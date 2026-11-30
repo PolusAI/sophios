@@ -6,8 +6,8 @@ from pathlib import Path
 import tempfile
 from typing import Any, Iterable, Iterator
 
-from ..cwl.artifacts import CompilationArtifact
-from ..cwl.artifacts import Cwl
+from ..cwl.backdoor.artifacts import CompilationArtifact
+from ..cwl.backdoor.artifacts import Cwl
 from . import preflight
 
 

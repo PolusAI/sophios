@@ -20,7 +20,7 @@ from hypothesis import example, given, strategies as st
 from sophios.compiler import CompileSettings
 from sophios.runtime import realtime, local
 from sophios.runtime.backends import RunRequest
-from sophios.cwl.io import NoAliasDumper
+from sophios.cwl.backdoor.io import NoAliasDumper
 from sophios.runtime.realtime import Declaration
 from sophios.lang.diagnostics import SophiosError
 from sophios.lang.error_codes import SophiosErrorCode

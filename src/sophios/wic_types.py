@@ -3,8 +3,8 @@ from functools import cached_property
 from pathlib import Path
 from typing import Final, Literal, NamedTuple, TypeAlias, TypedDict, get_args
 
-from .cwl.lowering import command_line_tool
-from .cwl.artifacts import Cwl
+from .cwl.backdoor.lowering import command_line_tool
+from .cwl.backdoor.artifacts import Cwl
 from .cwl.importer import Process, Written, load_process, node, read_tool, tool_text, wic_node
 from .lang.diagnostics import SophiosError
 from .lang.error_codes import SophiosErrorCode

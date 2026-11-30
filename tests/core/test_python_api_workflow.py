@@ -22,7 +22,7 @@ import yaml
 
 import sophios.api.python._workflow_runtime as python_runtime
 import sophios.plugins
-from sophios.cwl import post_compile
+from sophios.cwl.backdoor import post_compile
 from sophios.runtime import local, preflight
 from sophios.runtime.backends import RunRequest
 from sophios.api.python import nextflow

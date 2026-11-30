@@ -19,8 +19,8 @@ from sophios.api.python.workflow import Inference, RunPolicy, Workflow
 from sophios.lang.diagnostics import Diagnostic, SophiosError, lines
 from sophios.ir.artifacts import CompilationResult
 from sophios.frontdoor import bundle_from_disk
-from sophios.cwl.post_compile import inline_artifact_runs
-from sophios.cwl.inputs import runner_job_inputs
+from sophios.cwl.backdoor.post_compile import inline_artifact_runs
+from sophios.cwl.backdoor.inputs import runner_job_inputs
 from sophios.ir.inputs import output_target_inputs
 from sophios.lang.aliases import Json
 
