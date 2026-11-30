@@ -245,6 +245,7 @@ ignore-words = "codespellwords.txt"
 # `(_version)` is optional: setuptools-scm writes it only in a built checkout.
 [tool.importlinter]
 root_package = "sophios"
+include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Core never imports contrib"
@@ -271,4 +272,80 @@ layers = [
     "edam | ir | utils",
     "lang",
     "(_version) | utils_yaml",
+]
+
+[[tool.importlinter.contracts]]
+name = "The CWL importer reads into lang and nothing else"
+type = "forbidden"
+source_modules = ["sophios.cwl.importer"]
+# Every sophios package but lang, and the importer's siblings in sophios.cwl: the layers contract is exhaustive,
+# so a new top-level package lands there first and is added here too.
+forbidden_modules = [
+    "sophios.contrib",
+    "sophios.main",
+    "sophios.api",
+    "sophios.cli",
+    "sophios.compute",
+    "sophios.sites",
+    "sophios.drawing",
+    "sophios.plugins",
+    "sophios.runtime",
+    "sophios.targets",
+    "sophios.compiler",
+    "sophios.settings",
+    "sophios.config",
+    "sophios.frontdoor",
+    "sophios.runners",
+    "sophios.wic_types",
+    "sophios.cwl.backdoor",
+    "sophios.cwl.tools",
+    "sophios.nextflow",
+    "sophios.edam",
+    "sophios.ir",
+    "sophios.utils",
+    "sophios.utils_yaml",
+]
+# lang's own imports (it reads utils_yaml) are the layering's business: only the importer's direct imports count.
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Only sophios.cwl imports the CWL libraries"
+type = "forbidden"
+# Every package but cwl.
+source_modules = [
+    "sophios.contrib",
+    "sophios.main",
+    "sophios.api",
+    "sophios.cli",
+    "sophios.compute",
+    "sophios.sites",
+    "sophios.drawing",
+    "sophios.plugins",
+    "sophios.runtime",
+    "sophios.targets",
+    "sophios.compiler",
+    "sophios.settings",
+    "sophios.config",
+    "sophios.frontdoor",
+    "sophios.runners",
+    "sophios.wic_types",
+    "sophios.nextflow",
+    "sophios.edam",
+    "sophios.ir",
+    "sophios.utils",
+    "sophios.lang",
+    "sophios.utils_yaml",
+]
+forbidden_modules = ["cwl_utils", "cwltool", "schema_salad"]
+# A module reaching sophios.cwl, which imports them, is the layering doing its job: only direct imports count.
+allow_indirect_imports = true
+# An external package is one module to import-linter, so a module's imports of one package are one line.
+ignore_imports = [
+    # The CommandLineTool builder writes CWL with the standard's classes.
+    "sophios.api.python.tool_builder -> cwl_utils",
+    "sophios.api.python._tool_builder_specs -> cwl_utils",
+    # A local CWL run starts cwltool as the runner.
+    "sophios.runtime.local -> cwltool",
+    # Temporary: lang/subset.py tells a whole `$(...)` field with cwl_utils' scanner until lang.predicates replaces it.
+    "sophios.lang.subset -> cwl_utils",
 ]

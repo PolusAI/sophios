@@ -36,7 +36,7 @@ line below it.
 
 ## Import boundaries
 
-`lint-imports` checks the two rules of `[tool.importlinter]` in
+`lint-imports` checks the rules of `[tool.importlinter]` in
 `pyproject.toml`, which [Architecture](architecture.md#layers) lists layer by
 layer:
 
@@ -45,6 +45,9 @@ layer:
   from the layers below its own, and modules that share a layer never import
   each other;
 - the core never imports `sophios.contrib`; contrib may import the core.
+- `sophios.cwl.importer` reads into `sophios.lang` and imports nothing else
+  of `sophios`;
+- only `sophios.cwl` imports `cwl_utils`, `cwltool` and `schema_salad`.
 
 A change that needs to cross one of these lines is a design change, not a
 lint exception.

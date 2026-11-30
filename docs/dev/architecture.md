@@ -387,8 +387,9 @@ point downward only. Modules that share a layer are siblings, written
 | `utils_yaml` | the YAML tags Sophios owns |
 
 The core never imports `sophios.contrib`, which may import the core.
-`lint-imports` checks both rules, from `[tool.importlinter]` in
-`pyproject.toml`, in CI. A change that needs an import upward or between
+`lint-imports` checks both rules, and the CWL boundaries
+[Coding standards](codingstandards.md#import-boundaries) lists, from
+`[tool.importlinter]` in `pyproject.toml`, in CI. A change that needs an import upward or between
 siblings moves the code to the layer it belongs in.
 
 ## Compatibility contract
