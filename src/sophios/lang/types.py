@@ -11,7 +11,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final, NewType, TypeAlias, TypeVar
 
-from .unread import UnreadField
+from .sealed import Sealed
 
 if TYPE_CHECKING:
     from .nodes import Value
@@ -108,10 +108,10 @@ class PortDeclaration:
     unread: tuple[Unread, ...] = ()
     #: The fields of `passthrough` a workflow boundary promoted from this port may state, already reduced, in order.
     kept: 'tuple[tuple[str, Value], ...]' = ()
-    #: The fields of `passthrough` that earn a refusal, and for each array of the type (or of the members of a union
-    #: it is) the fields its schema writes beside `type` and `items` that do.
-    refused: tuple[UnreadField, ...] = ()
-    schemas: tuple[tuple[UnreadField, ...], ...] = ()
+    #: The fields of `passthrough` that earn a refusal; and those each array of the type (or of the members of a union
+    #: it is) writes beside `type` and `items`, which a boundary keeps only where it adds no array.
+    sealed: Sealed | None = None
+    schemas: Sealed | None = None
 
 
 #: A `PortDeclaration` reduced to what a workflow boundary may state. Only

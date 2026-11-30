@@ -33,6 +33,7 @@ from sophios.ir.resolve import RegistrySnapshot, resolve
 from sophios.ir.resolved import (Entry, InputRef, OutputRef, ResolvedStep, ResolvedWorkflow, StepInput, WorkflowInput,
                                  WorkflowOutput, resolve as resolve_view)
 from sophios.ir.types import AuthoredName, WorkflowGraph
+from sophios.lang.sealed import Sealed
 from sophios.lang.types import Atom, PortDeclaration
 from sophios.cwl import CWL_VERSION
 from sophios.lang.diagnostics import SophiosError
@@ -164,12 +165,12 @@ def test_a_hand_built_view_emits_without_a_compiler_adapter() -> None:
     message = PortDeclaration(read_type('string'))
     file = PortDeclaration(read_type('File'))
     step = ResolvedStep('write', 'write', Tool('write.cwl', {'class': 'CommandLineTool'}).node,
-                        (StepInput('message', None, Entry((InputRef('message'),), ()), Atom.STRING, (Atom.STRING,), None),),
-                        ('file',), None, None, (), ('message',), None)
+                        (StepInput('message', None, Entry((InputRef('message'),)), Atom.STRING, (Atom.STRING,), None),),
+                        ('file',), None, None, ('message',), None)
     view = ResolvedWorkflow(
         'handmade', (WorkflowInput('message', message, 'hello', True),),
         (WorkflowOutput('file', file, OutputRef('write', 'file'), file.type, None),), (step,),
-        (), (), (), (), RunPolicy(), True, None)
+        (), (), None, RunPolicy(), True, None)
     artifact = artifact_tree(view)
     assert artifact.cwl == {
         'steps': [{'id': 'write', 'in': {'message': 'message'},
@@ -189,8 +190,8 @@ def test_a_scatter_method_with_nothing_to_scatter_is_written_only_when_it_says_s
         method: str | None, written: Yaml) -> None:
     """The method of a step with no `scatter` is a key as written, and `null` writes no key."""
     step = ResolvedStep('write', 'write', Tool('write.cwl', {'class': 'CommandLineTool'}).node, (), (), None, None,
-                        (('scatterMethod', method), ('label', 'hi')), (), None)
-    view = ResolvedWorkflow('handmade', (), (), (step,), (), (), (), (), RunPolicy(), True, None)
+                        (), None, sealed=Sealed('cwl', (('scatterMethod', method), ('label', 'hi'))))
+    view = ResolvedWorkflow('handmade', (), (), (step,), (), (), None, RunPolicy(), True, None)
     assert artifact_tree(view).cwl['steps'][0] == {
         'id': 'write', 'in': {}, 'run': 'handmade~write.cwl', 'out': [], **written, 'label': 'hi'}
 

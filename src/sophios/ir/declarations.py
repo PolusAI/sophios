@@ -69,8 +69,10 @@ def boundary_declaration(port: Port, rank: int) -> BoundaryDeclaration:
     declaration = port.declaration or PortDeclaration(port.type, shorthand=True)
     inside = ('items',) * rank
     kept = {name for name, _ in declaration.kept}
+    sealed = declaration.sealed
+    if sealed is not None:
+        sealed = replace(sealed, items=tuple(item for item in sealed.items if item.name in kept))
     return BoundaryDeclaration(replace(
         declaration, type=layered(declaration.type, rank), passthrough=declaration.kept, shorthand=False, default=None,
         has_default=False, unread=tuple(replace(item, path=(*inside, *item.path)) for item in declaration.unread),
-        refused=tuple(item for item in declaration.refused if item.name in kept),
-        schemas=declaration.schemas if rank == 0 else ()))
+        sealed=sealed, schemas=declaration.schemas if rank == 0 else None))

@@ -24,7 +24,7 @@ _TEXTS = Array(Atom.STRING)
 
 def _port(types: tuple[Type, ...], merge: Merge | None, pick: Pick | None, default: Value, has_default: bool) -> StepInput:
     sources = tuple(InputRef(f'source{index}') for index in range(len(types)))
-    entry = Entry(sources, (), merge, pick, False, default, has_default)
+    entry = Entry(sources, merge, pick, False, default, has_default)
     return StepInput('words', None, entry, Atom.ANY, types, None)
 
 

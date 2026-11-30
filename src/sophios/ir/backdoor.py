@@ -4,7 +4,7 @@ A back door is a `BackDoor`: one required field per construct, each a `Lower`, a
 expands first, then lowers every node and collects every refusal, so what a target refuses and what it lowers are one
 walk. Nothing here knows a target.
 """
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Generic, TypeAlias, TypeVar
 
@@ -12,9 +12,9 @@ from ..lang.diagnostics import Diagnostic, Locator, Severity, SophiosError
 from ..lang.error_codes import SophiosErrorCode
 from ..lang.needs import Inherited
 from ..lang.spans import SourceSpan
-from ..lang.tools import BodyKind, Dirent, Need, NeedKind, Placement, Staging, ToolBody, Variables
+from ..lang.sealed import ForeignItem, ForeignKind, Sealed
+from ..lang.tools import BodyKind, Need, NeedKind, ToolBody
 from ..lang.types import PortDeclaration
-from ..lang.unread import ForeignKind, UnreadField
 from .policy import RunPolicy
 from .refusals import NotLowered
 from .resolved import ResolvedStep, ResolvedWorkflow, StepInput, WorkflowInput, WorkflowOutput
@@ -56,6 +56,8 @@ class Refuse:
 class BackDoor(Generic[P]):
     """A target's answer for every construct of the view: the closed list, each field required."""
 
+    #: The language the target writes: sealed content of this dialect is its own, written back as it was read.
+    dialect: str
     #: Each input and output of the root workflow.
     workflow_input: Lower[WorkflowInput, P] | Refuse
     workflow_output: Lower[WorkflowOutput, P] | Refuse
@@ -79,16 +81,16 @@ class BackDoor(Generic[P]):
     accelerator: Lower[Need, P] | Refuse
     network: Lower[Need, P] | Refuse
     shell: Lower[Need, P] | Refuse
-    inert: Lower[UnreadField, P] | Refuse
-    expression: Lower[UnreadField, P] | Refuse
-    tool_feature: Lower[UnreadField, P] | Refuse
-    process: Lower[UnreadField, P] | Refuse
+    inert: Lower[ForeignItem, P] | Refuse
+    expression: Lower[ForeignItem, P] | Refuse
+    tool_feature: Lower[ForeignItem, P] | Refuse
+    process: Lower[ForeignItem, P] | Refuse
 
 
 @dataclass(frozen=True, slots=True)
 class Key:
     """A node of the view: its construct (a `BackDoor` field), the qualified step it belongs to (None for the root
-    workflow's own), and its name there; a foreign item's is its path there, `run.inputs.a.placement.loadContents`."""
+    workflow's own), and its name there; a foreign item's is its field's name."""
 
     construct: str
     step: str | None
@@ -163,52 +165,43 @@ def _named(construct: str, name: str | None) -> str:
 
 def _workflow(workflow: ResolvedWorkflow, owner: str | None, backdoor: BackDoor[P], found: _Found[P]) -> None:
     """Ask about `workflow`, the root when `owner` is None; a called workflow's own inputs and outputs are its call's,
-    which the `call` entry reads, and only their foreign items are asked about here, under `run` of the call."""
-    place = 'workflow'
-    if owner is not None:
-        place = 'run'
+    which the `call` entry reads, and only their foreign items are asked about here, under the call."""
     for given in workflow.inputs:
         if owner is None:
             key = Key('workflow_input', owner, given.name)
             _ask(backdoor.workflow_input, given, key, _named(key.construct, given.name), given.span, found)
-        _foreign(_declared(f'{place}.inputs.{given.name}', given.declaration), owner, given.span, backdoor, found)
+        _declared(given.declaration, owner, given.span, backdoor, found)
     for output in workflow.outputs:
         if owner is None:
             key = Key('workflow_output', owner, output.name)
             _ask(backdoor.workflow_output, output, key, _named(key.construct, output.name), output.span, found)
-        _foreign(_declared(f'{place}.outputs.{output.name}', output.declaration), owner, output.span, backdoor, found)
-    _foreign(_own(place, workflow.unread, workflow.needs), owner, workflow.span, backdoor, found)
+        _declared(output.declaration, owner, output.span, backdoor, found)
+    _own(workflow.sealed, workflow.needs, owner, workflow.span, backdoor, found)
     for step in workflow.steps:
         _step(step, workflow.policy, backdoor, found)
 
 
-#: A foreign item and where it is written, as a path from its step (or from its workflow, for the workflow's own).
-_Placed: TypeAlias = tuple[str, UnreadField]
+def _declared(declaration: PortDeclaration, owner: str | None, span: SourceSpan | None, backdoor: BackDoor[P],
+              found: _Found[P]) -> None:
+    """The foreign items of a port's own fields, then those of its array schemas."""
+    _foreign(declaration.sealed, owner, span, backdoor, found)
+    _foreign(declaration.schemas, owner, span, backdoor, found)
 
 
-def _declared(place: str, declaration: PortDeclaration) -> Iterator[_Placed]:
-    for item in declaration.refused:
-        yield place, item
-    for index, schema in enumerate(declaration.schemas):
-        for item in schema:
-            yield f'{place}.schemas.{index}', item
-
-
-def _own(place: str, unread: tuple[UnreadField, ...], needs: tuple[Inherited, ...]) -> Iterator[_Placed]:
-    """The foreign items of a workflow's or a step's own keys and of the needs it writes, each need by its position."""
-    for item in unread:
-        yield place, item
-    for index, need in enumerate(needs):
-        for item in need.unread:
-            yield f'{place}.needs.{index}', item
+def _own(sealed: Sealed | None, needs: tuple[Inherited, ...], owner: str | None, span: SourceSpan | None,
+         backdoor: BackDoor[P], found: _Found[P]) -> None:
+    """The foreign items of a workflow's or a step's own keys, then those of each need it writes."""
+    _foreign(sealed, owner, span, backdoor, found)
+    for need in needs:
+        _foreign(need.sealed, owner, span, backdoor, found)
 
 
 def _step(step: ResolvedStep, policy: RunPolicy, backdoor: BackDoor[P], found: _Found[P]) -> None:
     name = step.name
-    _foreign(_own('step', step.unread, step.needs), name, step.span, backdoor, found)
+    _own(step.sealed, step.needs, name, step.span, backdoor, found)
     for port in step.inputs:
         _ask(backdoor.edge, port, Key('edge', name, port.name), _named('edge', port.name), port.span, found)
-        _foreign(((f'inputs.{port.name}', item) for item in port.unread), name, port.span, backdoor, found)
+        _foreign(port.sealed, name, port.span, backdoor, found)
     if step.scatter is not None:
         _ask(backdoor.scatter, step, Key('scatter', name), _named('scatter', None), step.span, found)
     if step.condition is not None:
@@ -232,7 +225,9 @@ def _step(step: ResolvedStep, policy: RunPolicy, backdoor: BackDoor[P], found: _
         entry = _need_entry(backdoor, kind)
         if need is not None and entry is not None:
             _ask(entry, need, Key(kind.value, name), _named(kind.value, need.name), step.span, found)
-    _foreign(_body_fields(body), name, step.span, backdoor, found)
+    _foreign(step.run.sealed, name, step.span, backdoor, found)
+    for each in body.needs:
+        _foreign(each.sealed, name, step.span, backdoor, found)
 
 
 def _need_entry(backdoor: BackDoor[P], kind: NeedKind) -> Lower[Need, P] | Refuse | None:
@@ -256,61 +251,18 @@ def _need_entry(backdoor: BackDoor[P], kind: NeedKind) -> Lower[Need, P] | Refus
             return None
 
 
-def _body_fields(body: ToolBody) -> Iterator[_Placed]:
-    """Every foreign item of a tool body, its needs' included, each at its path under `run`; a need's is its
-    position among the body's needs, which tells a requirement from a hint of its class and from an inherited one."""
-    for item in body.unread:
-        yield 'run', item
-    for port in body.inputs:
-        place = f'run.inputs.{port.name}'
-        for item in port.unread:
-            yield place, item
-        for index, schema in enumerate(port.schemas):
-            for item in schema:
-                yield f'{place}.schemas.{index}', item
-        if port.placement is not None:
-            for item in port.placement.unread:
-                yield f'{place}.placement', item
-    for index, argument in enumerate(body.arguments):
-        if isinstance(argument, Placement):
-            for item in argument.unread:
-                yield f'run.arguments.{index}', item
-    for output in body.outputs:
-        place = f'run.outputs.{output.name}'
-        for item in output.unread:
-            yield place, item
-        if output.capture is not None:
-            for item in output.capture.unread:
-                yield f'{place}.capture', item
-    for index, need in enumerate(body.needs):
-        yield from _need_fields(f'run.needs.{index}', need)
-
-
-def _need_fields(place: str, need: Need) -> Iterator[_Placed]:
-    for item in need.unread:
-        yield place, item
-    if need.refusal is not None:
-        yield place, need.refusal
-    if isinstance(need.body, Variables):
-        for variable in need.body.entries:
-            for item in variable.unread:
-                yield f'{place}.variables.{variable.name}', item
-    if isinstance(need.body, Staging):
-        for index, entry in enumerate(need.body.entries or ()):
-            if isinstance(entry, Dirent):
-                for item in entry.unread:
-                    yield f'{place}.staging.{index}', item
-
-
-def _foreign(items: Iterable[_Placed], owner: str | None, span: SourceSpan | None, backdoor: BackDoor[P],
+def _foreign(sealed: Sealed | None, owner: str | None, span: SourceSpan | None, backdoor: BackDoor[P],
              found: _Found[P]) -> None:
-    for place, item in items:
+    """Ask about each item of `sealed`, unless it is in the back door's own dialect, whose source it writes back."""
+    if sealed is None or sealed.dialect == backdoor.dialect:
+        return
+    for item in sealed.items:
         construct, entry = _foreign_entry(backdoor, item.kind)
-        key = Key(construct, owner, f'{place}.{item.name}')
+        key = Key(construct, owner, item.name)
         _ask(entry, item, key, f'{item.owner} {item.name}: {item.note}', span, found)
 
 
-def _foreign_entry(backdoor: BackDoor[P], kind: ForeignKind) -> tuple[str, Lower[UnreadField, P] | Refuse]:
+def _foreign_entry(backdoor: BackDoor[P], kind: ForeignKind) -> tuple[str, Lower[ForeignItem, P] | Refuse]:
     match kind:
         case ForeignKind.INERT:
             return 'inert', backdoor.inert

@@ -6,8 +6,9 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from sophios.cwl.importer import READER
-from sophios.lang.unread import ForeignKind
-from sophios.lang.nodes import InputRecord
+from sophios.ir.types import StepNode
+from sophios.lang.sealed import ForeignKind
+from sophios.lang.nodes import InputRecord, Value
 from sophios.lang.subset import Boolean, Expr, Number, Op, Ref, Text, parse, written_text
 from sophios.lang.types import Unknown
 
@@ -18,6 +19,12 @@ def _steps(**fields: object) -> dict[str, Any]:
     """Two calls of `mk_file`, the second written with `fields`."""
     return {'steps': [{'id': 'mk_file', 'in': {'name': {'wic_inline_input': 'a.txt'}}},
                       {'id': 'mk_file', 'in': {'name': {'wic_inline_input': 'b.txt'}}, **fields}]}
+
+
+def _source(step: StepNode) -> tuple[tuple[str, Value], ...]:
+    """What `step` carries sealed, verbatim."""
+    assert step.sealed is not None
+    return step.sealed.source
 
 
 def _second(document: dict[str, Any]) -> dict[str, Any]:
@@ -33,13 +40,13 @@ def test_a_when_the_subset_reads_is_written_from_its_tree_and_one_it_does_not_as
     result = compile_hermetic(_steps(when='$(inputs.name  ==  "a")'))
     guard = result.graph.steps[1].guard
     assert guard is not None and guard.expr == Op('==', (Ref('name'), Text('a'))) and guard.reads == ('name',)
-    assert not result.graph.steps[1].passthrough
+    assert not _source(result.graph.steps[1])
     assert cwl_tree(result).cwl['steps'][1]['when'] == '$(inputs.name == "a")'
     for text in ('true', "${ return inputs.name == 'a'; }", '$(inputs.name ** 2)'):
         result = compile_hermetic(_steps(when=text))
         guard = result.graph.steps[1].guard
         assert guard is not None and guard.expr is None and guard.reads in ((), ('name',))
-        assert dict(result.graph.steps[1].passthrough)['when'] == text
+        assert dict(_source(result.graph.steps[1]))['when'] == text
         assert cwl_tree(result).cwl['steps'][1]['when'] == text
 
 
@@ -49,9 +56,9 @@ def test_a_scatter_method_the_standard_lacks_is_unread_and_written_back() -> Non
     it was."""
     result = compile_hermetic(_steps(scatterMethod='bogus'))
     assert result.graph.steps[1].scatter is None
-    assert dict(result.graph.steps[1].passthrough) == {'scatterMethod': 'bogus'}
-    assert [(item.name, item.kind) for item in result.graph.steps[1].unread] == [
-        ('scatterMethod', ForeignKind.TOOL_FEATURE)]
+    sealed = result.graph.steps[1].sealed
+    assert sealed is not None and dict(sealed.source) == {'scatterMethod': 'bogus'}
+    assert [(item.name, item.kind) for item in sealed.items] == [('scatterMethod', ForeignKind.TOOL_FEATURE)]
     assert _second(_steps(scatterMethod='bogus'))['scatterMethod'] == 'bogus'
 
 
@@ -64,7 +71,7 @@ def test_a_scatter_method_the_standard_lacks_is_an_unknown_the_scatter_holds() -
     result = compile_hermetic(document)
     step = result.graph.steps[0]
     assert step.scatter is not None and step.scatter.method == Unknown('bogus')
-    assert 'scatterMethod' not in dict(step.passthrough) and not step.unread
+    assert step.sealed is not None and 'scatterMethod' not in dict(step.sealed.source) and not step.sealed.items
     assert cwl_tree(result).cwl['steps'][0]['scatterMethod'] == 'bogus'
 
 
@@ -76,7 +83,8 @@ def test_a_merge_or_pick_the_standard_lacks_is_unknown_and_one_it_has_is_a_meani
     unread = InputRecord(fields=(('default', 1), (field, 'bogus'), ('label', 'x'), ('loadContents', True)))
     assert (unread.merge, unread.pick) in ((Unknown('bogus'), None), (None, Unknown('bogus')))
     assert unread.passthrough == (('label', 'x'), ('loadContents', True))
-    assert [(item.name, item.kind) for item in READER.record(unread)] == [('loadContents', ForeignKind.TOOL_FEATURE)]
+    assert [(item.name, item.kind) for item in READER.record(unread).items] == [
+        ('loadContents', ForeignKind.TOOL_FEATURE)]
     meant = InputRecord(fields=((field, known), ('label', 'x')))
     assert (meant.merge or meant.pick) is not None and meant.passthrough == (('label', 'x'),)
 

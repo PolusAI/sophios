@@ -25,7 +25,7 @@ from ..lang.types import (
     Array, Atom, Merge, Other, Pick, PortDeclaration, ScatterMethod, Type, Unknown, delivered, layered, nullable,
     spell, without_null,
 )
-from ..lang.unread import UnreadField
+from ..lang.sealed import Sealed
 from .declarations import output_rank, required as needs_value, written_order
 from .names import Names
 from .policy import RunPolicy
@@ -124,18 +124,17 @@ class Raw:
 @dataclass(frozen=True, slots=True)
 class Entry:
     """`in: {x: src}`, or `in: {x: {source: ..., label: ...}}`: a WorkflowStepInput. `merge`, `pick` and `default` are
-    what its fields mean; `passthrough` holds the fields no meaning holds, in the order the author wrote them, and
-    `unread` holds, with its refusal, each of those a target that reads none of them must refuse. A merge or a pick
-    the standard does not have is an `Unknown`, for the target that cannot run it to refuse by name."""
+    what its fields mean; `sealed` holds the fields no meaning holds, in the order the author wrote them, with the
+    refusal of each a target that reads none of them must refuse. A merge or a pick the standard does not have is an
+    `Unknown`, for the target that cannot run it to refuse by name."""
 
     sources: tuple[Ref, ...]
-    passthrough: tuple[tuple[str, Value], ...]
     merge: Merge | Unknown | None = None
     pick: Pick | Unknown | None = None
     computes: bool = False
     default: Value = None
     has_default: bool = False
-    unread: tuple[UnreadField, ...] = ()
+    sealed: Sealed | None = None
 
 
 #: What a step's `in:` entry says, in the form it was written.
@@ -167,18 +166,10 @@ class StepInput:
                 return ()
 
     @property
-    def passthrough(self) -> tuple[tuple[str, Value], ...]:
-        """The fields of its mapping no meaning holds, in written order."""
-        match self.value:
-            case Entry(passthrough=passthrough):
-                return passthrough
-            case Raw():
-                return ()
-
-    @property
-    def unread(self) -> tuple[UnreadField, ...]:
-        """The fields of its mapping a target that reads none of them must refuse, each with its refusal."""
-        return self.value.unread if isinstance(self.value, Entry) else ()
+    def sealed(self) -> Sealed | None:
+        """The fields of its mapping no meaning holds, each a target that reads none of them must refuse with its
+        refusal."""
+        return self.value.sealed if isinstance(self.value, Entry) else None
 
     @property
     def expression(self) -> str | None:
@@ -227,12 +218,14 @@ class Scatter:
 @dataclass(frozen=True, slots=True)
 class Condition:
     """A step's authored `when`: its safe-subset tree, where the subset reads the text, and the tree's type over the
-    step inputs. The text the subset does not read rides unread in the step's `passthrough`."""
+    step inputs; and the text as the author wrote it, which the step's `sealed` holds too where the subset does not
+    read it."""
 
     expr: Expr | None
     type: str | None
     #: Why there is no tree, or why it does not type, in the subset's words.
     problem: str | None
+    written: Value = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,18 +242,15 @@ class ResolvedStep:
     outputs: tuple[str, ...]
     scatter: Scatter | None
     condition: Condition | None
-    #: Every other step key, verbatim and in written order: label, doc, requirements, hints, ... A scatter method no
-    #: scatter holds and a `when` the subset does not read are first.
-    passthrough: tuple[tuple[str, Value], ...]
     #: The inputs its process must be given a value for (no default, not optional; one it does not declare counts),
     #: spelled, in the order the process declares them.
     required_inputs: tuple[str, ...]
     span: SourceSpan | None
     #: What the step asks of its tool: its own requirements, then its hints.
     needs: tuple[Inherited, ...] = ()
-    #: Its other keys that nothing reads (label, doc, ...), each with its refusal; a scatter method with nothing to
-    #: scatter is first.
-    unread: tuple[UnreadField, ...] = ()
+    #: Every other step key, verbatim and in written order (label, doc, requirements, hints, ...), each a target must
+    #: answer with its refusal. A scatter method no scatter holds and a `when` the subset does not read are first.
+    sealed: Sealed | None = None
     #: A tool step's requirements and hints from outside its tool, as cwltool gives them to it: for each class,
     #: the innermost requirement written on an enclosing workflow, a call or the step, else the innermost such hint;
     #: requirements first. A call's is empty: its workflow's steps inherit.
@@ -268,12 +258,12 @@ class ResolvedStep:
 
     @property
     def quoted_when(self) -> Value:
-        """Its `when` as a diagnostic quotes it: formatted from its tree, else the unread `when` in `passthrough`."""
+        """Its `when` as a diagnostic quotes it: formatted from its tree, else as the author wrote it."""
         if self.condition is None:
             return None
         if self.condition.expr is not None:
             return written_text(self.condition.expr)
-        return dict(self.passthrough).get('when')
+        return self.condition.written
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,12 +276,11 @@ class ResolvedWorkflow:
     steps: tuple[ResolvedStep, ...]
     #: `$namespaces`.
     namespaces: tuple[tuple[str, Value], ...]
-    #: Every other top-level key, verbatim and in written order: requirements, hints, `$schemas`, doc, ...
-    passthrough: tuple[tuple[str, Value], ...]
     #: What it asks of the tools beneath it: its own requirements, then its hints.
     needs: tuple[Inherited, ...]
-    #: Its other keys that nothing reads (`$schemas`, doc, ...), each with its refusal.
-    unread: tuple[UnreadField, ...]
+    #: Every other top-level key, verbatim and in written order (requirements, hints, `$schemas`, doc, ...), each a
+    #: target must answer with its refusal.
+    sealed: Sealed | None
     #: The compilation's; the same object at every depth.
     policy: RunPolicy
     #: False when the workflow is marked `wic: inlineable: false`.
@@ -366,8 +355,8 @@ def _workflow(graph: WorkflowGraph, outer: '_Level', given: Mapping[str, Type] |
     outputs = tuple(WorkflowOutput(names.port(port.name), port.declaration, _output_source(port, level.inputs, names),
                                    _output_type(port, level), port.span or graph.span)
                     for port in graph.workflow_outputs)
-    return ResolvedWorkflow(graph.name, inputs, outputs, steps, graph.namespaces, graph.passthrough, graph.needs,
-                            graph.unread, level.policy, graph.inlineable, graph.span)
+    return ResolvedWorkflow(graph.name, inputs, outputs, steps, graph.namespaces, graph.needs, graph.sealed,
+                            level.policy, graph.inlineable, graph.span)
 
 
 def _output_source(port: WorkflowPort, inputs: Collection[str], names: Names) -> OutputSource:
@@ -442,7 +431,7 @@ def _step(step: StepNode, child: WorkflowGraph | None, ins: tuple[tuple[PortName
     condition = _condition(step.guard, inputs, scatter) if step.guard is not None else None
     needed = tuple(names.port(port.id.port) for port in step.inputs if needs_value(port.declaration))
     return ResolvedStep(names.step(step.id), names.qualified(step.id), run, inputs, outputs, scatter, condition,
-                        step.passthrough, needed, step.span, step.needs, step.unread,
+                        needed, step.span, step.needs, step.sealed,
                         _inherited(within.outside) if isinstance(run, ToolNode) else ())
 
 
@@ -465,12 +454,12 @@ def _step_input(name: PortName, value: EmittedValue, step: StepNode, called: Map
             form = Raw(str(ref))
         case Source(ref=ref):
             refs = (ref,)
-            form = Entry((_ref(ref, level.names),), ())
+            form = Entry((_ref(ref, level.names),))
         case Record(sources=sources) as record:
             refs = sources
-            form = Entry(tuple(_ref(ref, level.names) for ref in sources), record.passthrough,
+            form = Entry(tuple(_ref(ref, level.names) for ref in sources),
                          record.merge, record.pick, record.computes, record.default,
-                         record.has_default, record.unread)
+                         record.has_default, record.sealed)
         case Expression(text=text):
             refs = ()
             form = Raw(text)
@@ -536,12 +525,12 @@ def _seen(port: StepInput, scatter: Scatter | None) -> Type:
 
 def _condition(guard: Guard, inputs: tuple[StepInput, ...], scatter: Scatter | None) -> Condition:
     if guard.expr is None:
-        return Condition(None, None, guard.problem)
+        return Condition(None, None, guard.problem, guard.written)
     try:
         typed = check(guard.expr, {port.name: spell(_seen(port, scatter)) for port in inputs})
     except ValueError as error:
-        return Condition(guard.expr, None, str(error))
-    return Condition(guard.expr, typed, None)
+        return Condition(guard.expr, None, str(error), guard.written)
+    return Condition(guard.expr, typed, None, guard.written)
 
 
 @dataclass(frozen=True, slots=True)

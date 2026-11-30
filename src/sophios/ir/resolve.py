@@ -272,7 +272,7 @@ def _declaration_process(key: RegistryKey, step: Step) -> ResolvedProcess:
     """The open process a declaration step runs: one input of any type for each input the step binds."""
     ports = tuple(ToolPort(port, PortDeclaration(Atom.ANY)) for port, _ in step.inputs)
     node = ToolNode(run_path=ADAPTER, inputs=ports, outputs=(), workflow=False, namespaces=(), document=None,
-                    passthrough=(), own=None)
+                    sealed=None, own=None)
     return ResolvedProcess(key, ADAPTER, tuple(ResolvedPort(port.name, port.declaration) for port in ports), (), node)
 
 

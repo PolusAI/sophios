@@ -65,7 +65,7 @@ def named_entries(raw: object) -> tuple[tuple[str, 'Value'], ...]:
 
 def port_declaration(raw: 'Value', *, output: bool = False) -> PortDeclaration:
     """Preserve one CWL port declaration and expose its recognized fields, with those a workflow boundary may state
-    of it (`kept`) reduced here, where the direction is known. Its `refused` and `schemas` are the reader's."""
+    of it (`kept`) reduced here, where the direction is known. Its `sealed` and `schemas` are the reader's."""
     if not isinstance(raw, dict):
         type_, found = read_typed(raw)
         return PortDeclaration(type_, unread=found, shorthand=True)

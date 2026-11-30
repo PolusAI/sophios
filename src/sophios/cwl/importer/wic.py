@@ -12,7 +12,7 @@ from ...lang.tools import (
 from ...lang.types import Atom, spell
 from ...lang.wic_tool import Line, Plan, read
 from .loader import Process, Written
-from .tool import beside, command, held, laid, namespaces, read_input, read_output, tool_port
+from .tool import BodyItems, Items, beside, command, laid, namespaces, read_input, read_output, sealed_node, tool_port
 
 _STAGED: Final = 'InitialWorkDirRequirement'
 _JAVASCRIPT: Final = 'InlineJavascriptRequirement'
@@ -25,9 +25,14 @@ def _written_port(port: Port, line: Line | None) -> dict[str, Any]:
     return {'type': spell(Atom.DIRECTORY if line.directory else Atom.FILE)} | dict(port.fields)
 
 
-def _merged(found: ToolInput, slot: Placement | None) -> ToolInput:
-    """An input as the CWL beside the lines says it, with where the line places it over its own binding."""
-    return found if slot is None else replace(found, placement=laid(found.placement, slot))
+def _merged(read: tuple[ToolInput, Items, Items], slot: Placement | None) -> tuple[ToolInput, Items]:
+    """An input as the CWL beside the lines says it, with where the line places it over its own binding; and its
+    foreign items."""
+    found, own, placed = read
+    if slot is None:
+        return found, (*own, *placed)
+    placement, placed = laid(found.placement, placed, slot)
+    return replace(found, placement=placement), (*own, *placed)
 
 
 def _place(document: ToolDocument, section: str, name: str, found: list[Need]) -> str:
@@ -42,7 +47,7 @@ def _needs(document: ToolDocument, plan: Plan, own: tuple[Need, ...]) -> tuple[N
     hints = [need for need in own if need.hint]
     if plan.resources is not None:
         requirements.append(Need(_place(document, 'requirements', 'ResourceRequirement', requirements),
-                                 'ResourceRequirement', False, NeedKind.RESOURCES, True, (), plan.resources))
+                                 'ResourceRequirement', False, NeedKind.RESOURCES, True, plan.resources))
     if plan.script is not None:
         for index, need in enumerate(requirements):
             if need.name == _STAGED:
@@ -51,33 +56,40 @@ def _needs(document: ToolDocument, plan: Plan, own: tuple[Need, ...]) -> tuple[N
                 break
         else:
             requirements.append(Need(_place(document, 'requirements', _STAGED, requirements), _STAGED, False,
-                                     NeedKind.STAGING, True, (), Staging((plan.script,))))
+                                     NeedKind.STAGING, True, Staging((plan.script,))))
     if plan.javascript:
         requirements.append(Need(_place(document, 'requirements', _JAVASCRIPT, requirements), _JAVASCRIPT, False,
                                  NeedKind.OTHER))
     if document.docker is not None:
         hints.append(Need(_place(document, 'hints', 'DockerRequirement', hints), 'DockerRequirement', True,
-                          NeedKind.CONTAINER, True, (), Container(document.docker, None)))
+                          NeedKind.CONTAINER, True, Container(document.docker, None)))
     return (*requirements, *hints)
 
 
-def _output(process: Process, port: Port, line: Line | None) -> ToolOutput:
-    """An output as the CWL beside the lines says it, with what its line collects."""
-    found = read_output(process, port.name, _written_port(port, line))
-    return found if line is None else replace(found, capture=Capture(line.stream, line.glob))
+def _output(process: Process, port: Port, line: Line | None) -> tuple[ToolOutput, Items]:
+    """An output as the CWL beside the lines says it, with what its line collects in place of its binding; and its
+    foreign items."""
+    found, own, captured = read_output(process, port.name, _written_port(port, line))
+    if line is None:
+        return found, (*own, *captured)
+    return replace(found, capture=Capture(line.stream, line.glob)), own
 
 
-def _body(document: ToolDocument, plan: Plan, process: Process, written: Written) -> ToolBody:
-    """The body of the tool: its lines over the CWL beside them, which `process` is."""
-    own = command(process, written)
+def _body(document: ToolDocument, plan: Plan, process: Process, written: Written) -> tuple[ToolBody, BodyItems]:
+    """The body of the tool: its lines over the CWL beside them, which `process` is; and its foreign items."""
+    own, items = command(process, written)
     slots = dict(plan.placed)
-    return replace(
+    inputs = [_merged(read_input(process, port.name, dict(port.fields)), slots.get(port.name))
+              for port in document.inputs]
+    outputs = [_output(process, port, line) for port, line in zip(document.outputs, plan.outputs)]
+    body = replace(
         own, base=plan.base[0] if len(plan.base) == 1 else plan.base or None,
         arguments=(*plan.arguments, *own.arguments),
-        inputs=tuple(_merged(read_input(process, port.name, dict(port.fields)), slots.get(port.name))
-                     for port in document.inputs),
-        outputs=tuple(_output(process, port, line) for port, line in zip(document.outputs, plan.outputs)),
+        inputs=tuple(found for found, _ in inputs),
+        outputs=tuple(found for found, _ in outputs),
         needs=_needs(document, plan, own.needs))
+    return body, replace(items, inputs=tuple(item for _, each in inputs for item in each),
+                         outputs=tuple(item for _, each in outputs for item in each))
 
 
 def wic_node(document: ToolDocument, run_path: str) -> ToolNode:
@@ -93,5 +105,5 @@ def wic_node(document: ToolDocument, run_path: str) -> ToolNode:
         tuple(tool_port(port.name, dict(port.fields), output=False) for port in document.inputs),
         tuple(tool_port(port.name, _written_port(port, line), output=True)
               for port, line in zip(document.outputs, plan.outputs)),
-        False, namespaces(dict(document.passthrough).get('$namespaces')), document, (),
-        *held(lambda: _body(document, plan, *load())))
+        False, namespaces(dict(document.passthrough).get('$namespaces')), document,
+        *sealed_node((), lambda: _body(document, plan, *load())))

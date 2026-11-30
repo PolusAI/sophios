@@ -2,8 +2,8 @@
 
 `ToolNode` is a tool's interface (its ports, whether it is a workflow) and its body. The body, what the tool runs and
 needs, is read once by the front door's reader (`sophios.cwl.importer`) where it reads the tool; what the
-node cannot say stays in `passthrough`, which only the CWL target reads. Nothing here imports the front door or a
-target.
+node cannot say stays `sealed`, which only the back door of its dialect reads. Nothing here imports the front door or
+a target.
 """
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -11,8 +11,8 @@ from enum import StrEnum
 from .diagnostics import SophiosError
 from .needs import FEATURES, Inherited
 from .nodes import ToolDocument, Value
+from .sealed import Sealed
 from .types import PortDeclaration, Type
-from .unread import UnreadField
 
 
 def stem(reference: str) -> str:
@@ -115,8 +115,7 @@ class Collect(StrEnum):
 @dataclass(frozen=True, slots=True)
 class Placement:
     """Where a value lands on a command line: an input's binding, or an argument's. Each value is as written, never
-    coerced; `unread` names the written fields it holds no value of, each with the refusal it earns. A `value_from`
-    no word holds is `Computed`, the text as written, which no target interprets."""
+    coerced. A `value_from` no word holds is `Computed`, the text as written, which no target interprets."""
 
     position: int | Computed | None = None
     prefix: str | None = None
@@ -124,7 +123,6 @@ class Placement:
     item_separator: str | None = None
     shell_quote: bool | None = None
     value_from: Text | None = None
-    unread: tuple[UnreadField, ...] = ()
 
 
 #: A command line word: bare text, or text and where it lands.
@@ -141,23 +139,20 @@ class Capture:
     glob: Text | None = None
     load_contents: bool | None = None
     output_eval: Collect | None = None
-    unread: tuple[UnreadField, ...] = ()
     unread_glob: str | list[str] | None = None
     unread_eval: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class ToolInput:
-    """An input of the body: its name as the tool names it, its type, its default (None for none) and its binding;
-    `schemas` holds the written fields of each array schema the type is made of. A type written `stdin` is a `File`
-    that the command reads as its input stream (`stdin`), which only a target that runs the tool as CWL feeds it."""
+    """An input of the body: its name as the tool names it, its type, its default (None for none) and its binding.
+    A type written `stdin` is a `File` that the command reads as its input stream (`stdin`), which only a target that
+    runs the tool as CWL feeds it."""
 
     name: str
     type: Type
     default: Value = None
     placement: Placement | None = None
-    unread: tuple[UnreadField, ...] = ()
-    schemas: tuple[tuple[UnreadField, ...], ...] = ()
     stdin: bool = False
 
 
@@ -168,7 +163,6 @@ class ToolOutput:
     name: str
     type: Type
     capture: Capture | None = None
-    unread: tuple[UnreadField, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,7 +189,6 @@ class Variable:
 
     name: str
     value: Text
-    unread: tuple[UnreadField, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,7 +205,6 @@ class Dirent:
     entry: Text
     entryname: Text | None = None
     writable: bool | None = None
-    unread: tuple[UnreadField, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,17 +264,16 @@ class Network:
 class Need:
     """One requirement or hint of a tool, in the order it was written. `place` is where it is written (its key in a
     mapping, its index in a list) and `name` what it is called there, which a refusal prints; `understood` is False
-    for a hint no class of the standard reads. `unread` names the written fields no value of `body` holds, each with
-    the refusal it earns; `refusal` is the one a tool's class earns where a target cannot run it at all."""
+    for a hint no class of the standard reads. `sealed` holds what it writes that no value of `body` holds, its class
+    among them where a target cannot run that class at all."""
 
     place: str
     name: str
     hint: bool
     kind: NeedKind
     understood: bool = True
-    unread: tuple[UnreadField, ...] = ()
     body: Container | Variables | Staging | Resources | Accelerator | Network | None = None
-    refusal: UnreadField | None = None
+    sealed: Sealed | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,7 +281,6 @@ class ToolBody:
     """What a tool runs, and what it needs to run it, in the order the tool wrote them."""
 
     kind: BodyKind
-    unread: tuple[UnreadField, ...]
     base: str | tuple[str, ...] | None
     arguments: tuple[Arg, ...]
     stdin: Text | None
@@ -325,11 +315,10 @@ class ToolPort:
 class ToolNode:
     """A tool: where it is, its interface, and its body.
 
-    `document` is the tool as `.wic` says it, when it is written there; `passthrough` is the document of a tool
-    written in CWL as it was read, opaque: which of the two a tool has is how the CWL target writes it. Neither is
-    read by the middle end or by any other target, which read the body, that the front door read once where it read the
-    tool. A tool the standard's loader refuses has no body, and holds the loader's refusal for a target that needs the
-    body to raise.
+    `document` is the tool as `.wic` says it, when it is written there; else the source of `sealed` is the document of
+    a tool written in a foreign language as it was read: which of the two a tool has is how its dialect's target writes
+    it. The items of `sealed` are what its body writes that no node holds, its needs' apart. A tool the standard's
+    loader refuses has no body, and holds the loader's refusal for a target that needs the body to raise.
     """
 
     run_path: str
@@ -339,7 +328,7 @@ class ToolNode:
     workflow: bool
     namespaces: tuple[tuple[str, Value], ...]
     document: ToolDocument | None
-    passthrough: tuple[tuple[str, Value], ...]
+    sealed: Sealed | None
     own: ToolBody | None
     refused: SophiosError | None = None
 

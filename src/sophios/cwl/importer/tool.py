@@ -1,15 +1,15 @@
 """The CWL reader at the front door: a CWL process document becomes the neutral tool node.
 
 Everything a target needs the meaning of is read here, once, by the standard's own loader: the interface at once, and
-the body (what runs, what it needs) when a target asks. A field the node holds no value of is named in an `unread`,
-for a target that cannot run it to refuse by name; the document itself stays, opaque, in the node's `passthrough`, which
-only the CWL target reads.
+the body (what runs, what it needs) when a target asks. A field the node holds no value of is a foreign item of the
+node's `Sealed`, for a target that cannot run it to refuse by name; the document itself stays, opaque, as the source of
+the tool's, which only the CWL target reads.
 """
 from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import re
-from typing import Any, Final
+from typing import Any, Final, TypeAlias, TypeVar
 
 from cwl_utils.parser import cwl_v1_2 as standard
 
@@ -23,10 +23,10 @@ from ...lang.tools import (
     Other, Part, Placement, Reference, Resources, Staged, Staging, Stream, Text, ToolBody, ToolInput, ToolNode,
     ToolOutput, ToolPort, Variable, Variables, Word,
 )
-from ...lang.unread import ForeignKind, UnreadField
+from ...lang.sealed import ForeignItem, ForeignKind, Sealed
 from ...lang.types import read_type
 from ...lang.values import read_value
-from .fields import invalid_section, refused_class, refused_port, unread
+from .fields import CWL, invalid_section, refused_class, refused_port, sealed, unread
 from .loader import (
     Process, Written, separate_read_as_false, canonical, fields_set, inherited as loaded_inherited, load_process,
     loader_refusal, ports_named,
@@ -41,6 +41,25 @@ _KINDS: Final = {
     'NetworkAccess': NeedKind.NETWORK, 'ShellCommandRequirement': NeedKind.SHELL,
 }
 _STREAMS: Final = {stream.value: stream for stream in Stream}
+
+#: Foreign items, in the order they are written.
+Items: TypeAlias = tuple[ForeignItem, ...]
+T = TypeVar('T')
+
+
+@dataclass(frozen=True, slots=True)
+class BodyItems:
+    """The foreign items of a tool body, its needs' apart, by where they are written."""
+
+    process: Items = ()
+    inputs: Items = ()
+    arguments: Items = ()
+    outputs: Items = ()
+
+    @property
+    def items(self) -> Items:
+        """Every item, in the order a back door is asked about them."""
+        return (*self.process, *self.inputs, *self.arguments, *self.outputs)
 
 
 _INPUT_EXPRESSION: Final = re.compile(
@@ -100,20 +119,20 @@ def _position(value: Any) -> Any:
     return value
 
 
-def _unread(value: Any, owner: str) -> tuple[UnreadField, ...]:
+def _unread(value: Any, owner: str) -> Items:
     """The fields `value` writes that earn a refusal, those of a CWL `owner` that no node of Sophios holds."""
     return unread(owner, fields_set(value))
 
 
-def _placement(binding: Any) -> Placement:
+def _placement(binding: Any) -> tuple[Placement, Items]:
     """A binding, a `CommandLineBinding` or the `InputBinding` of a process that is no tool, which writes only its
-    `loadContents`."""
+    `loadContents`; and its foreign items."""
     written = getattr(binding, 'valueFrom', None)
-    return Placement(
+    placement = Placement(
         _position(getattr(binding, 'position', None)), getattr(binding, 'prefix', None),
         getattr(binding, 'separate', None), getattr(binding, 'itemSeparator', None),
-        getattr(binding, 'shellQuote', None), None if written is None else read_text(written),
-        _unread(binding, 'CommandLineBinding'))
+        getattr(binding, 'shellQuote', None), None if written is None else read_text(written))
+    return placement, _unread(binding, 'CommandLineBinding')
 
 
 def _members(written: Any) -> list[Any]:
@@ -121,75 +140,94 @@ def _members(written: Any) -> list[Any]:
     return written if isinstance(written, list) else [written]
 
 
-def _input(name: str, port: Any) -> ToolInput:
+def _input(name: str, port: Any) -> tuple[ToolInput, Items, Items]:
+    """An input, the foreign items of its port and of its array schemas, and those of its binding."""
     binding = getattr(port, 'inputBinding', None)
-    return ToolInput(
-        name, read_type(canonical(port.type_)), read_value(port.default),
-        None if binding is None else _placement(binding),
-        _unread(port, 'CommandInputParameter'),
-        tuple(_unread(member, 'CommandInputArraySchema') for member in _members(port.type_)
-              if isinstance(member, (standard.CommandInputArraySchema, standard.CommandOutputArraySchema))),
-        'stdin' in _members(canonical(port.type_)))
+    placement: Placement | None = None
+    placed: Items = ()
+    if binding is not None:
+        placement, placed = _placement(binding)
+    schemas = (item for member in _members(port.type_)
+               if isinstance(member, (standard.CommandInputArraySchema, standard.CommandOutputArraySchema))
+               for item in _unread(member, 'CommandInputArraySchema'))
+    found = ToolInput(name, read_type(canonical(port.type_)), read_value(port.default), placement,
+                      stdin='stdin' in _members(canonical(port.type_)))
+    return found, (*_unread(port, 'CommandInputParameter'), *schemas), placed
 
 
-def _output(name: str, port: Any) -> ToolOutput:
+def _output(name: str, port: Any) -> tuple[ToolOutput, Items, Items]:
+    """An output, the foreign items of its port, and those of its binding."""
     written = canonical(port.type_)
     stream = _STREAMS.get(written) if isinstance(written, str) else None
     binding = getattr(port, 'outputBinding', None)
     capture = None
+    captured: Items = ()
     if binding is not None or stream is not None:
         glob = getattr(binding, 'glob', None)
         collect = getattr(binding, 'outputEval', None)
         text = read_text(glob) if isinstance(glob, str) and glob else None
         collected = _COLLECTS.get(collect.strip()) if isinstance(collect, str) else None
         capture = Capture(stream, text, getattr(binding, 'loadContents', None), collected,
-                          () if binding is None else _unread(binding, 'CommandOutputBinding'),
-                          glob if text is None else None, collect if collected is None else None)
-    return ToolOutput(name, read_type(written), capture, _unread(port, 'CommandOutputParameter'))
+                          unread_glob=glob if text is None else None,
+                          unread_eval=collect if collected is None else None)
+    if binding is not None:
+        captured = _unread(binding, 'CommandOutputBinding')
+    return ToolOutput(name, read_type(written), capture), _unread(port, 'CommandOutputParameter'), captured
 
 
-def _staged(item: Any) -> Staged:
+def _staged(item: Any) -> tuple[Staged, Items]:
     match item:
         case str():
-            return read_text(item)
+            return read_text(item), ()
         case standard.Dirent():
             entryname = None if item.entryname is None else read_text(item.entryname)
-            return Dirent(read_text(item.entry, strip=False), entryname, item.writable, _unread(item, 'Dirent'))
+            return Dirent(read_text(item.entry, strip=False), entryname, item.writable), _unread(item, 'Dirent')
         case standard.File() if (isinstance(item.basename, str) and isinstance(item.contents, str)
                                  and set(fields_set(item)) <= {'class', 'basename', 'contents'}):
-            return Generated(item.basename, item.contents)
-    return Other()
+            return Generated(item.basename, item.contents), ()
+    return Other(), ()
 
 
-def _body_of(each: Any) -> Any:
-    """What a requirement of the standard holds, by its class."""
+def _body_of(each: Any) -> tuple[Any, Items]:
+    """What a requirement of the standard holds, by its class, and the foreign items of its entries."""
     match each:
         case standard.DockerRequirement():
-            return Container(each.dockerPull, each.dockerImageId)
+            return Container(each.dockerPull, each.dockerImageId), ()
         case standard.EnvVarRequirement():
-            return Variables(tuple(
-                Variable(entry.envName, read_text(entry.envValue), _unread(entry, 'EnvironmentDef'))
-                for entry in each.envDef))
+            variables = Variables(tuple(Variable(entry.envName, read_text(entry.envValue)) for entry in each.envDef))
+            return variables, tuple(item for entry in each.envDef for item in _unread(entry, 'EnvironmentDef'))
         case standard.InitialWorkDirRequirement():
-            return Staging(tuple(map(_staged, each.listing)) if isinstance(each.listing, list) else None)
+            if not isinstance(each.listing, list):
+                return Staging(None), ()
+            staged = [_staged(item) for item in each.listing]
+            return Staging(tuple(entry for entry, _ in staged)), tuple(item for _, items in staged for item in items)
         case standard.ResourceRequirement():
-            return Resources(*map(_amount, (each.coresMin, each.coresMax, each.ramMin, each.ramMax)))
+            return Resources(*map(_amount, (each.coresMin, each.coresMax, each.ramMin, each.ramMax))), ()
         case standard.NetworkAccess():
-            return Network(each.networkAccess)
+            return Network(each.networkAccess), ()
 
-    return None
+    return None, ()
+
+
+def _class_items(own: Items, name: str) -> Items:
+    """The foreign items of a need's own fields, then its class's where a target cannot run that class at all."""
+    refused = refused_class(name)
+    if refused is None:
+        return own
+    return (*own, refused)
 
 
 def _need(place: str, hint: bool, each: Any) -> Need:
     """The need one requirement or hint of the loader is, `place` being where it is written."""
     if not isinstance(each, standard.ProcessRequirement):
         name = str(each.get('class') if isinstance(each, dict) else each)
-        ignored = UnreadField(name, 'CommandLineTool', f'{name} is a hint no class of the standard reads',
-                              ForeignKind.INERT)
-        return Need(place, name, hint, NeedKind.OTHER, False, refusal=ignored)
+        ignored = ForeignItem(ForeignKind.INERT, name, 'CommandLineTool',
+                              f'{name} is a hint no class of the standard reads')
+        return Need(place, name, hint, NeedKind.OTHER, False, sealed=sealed((ignored,)))
     name = type(each).__name__
-    return Need(place, name, hint, _KINDS.get(name, NeedKind.OTHER), True, _unread(each, name), _body_of(each),
-                refused_class(name))
+    body, entries = _body_of(each)
+    items = (*_class_items(_unread(each, name), name), *entries)
+    return Need(place, name, hint, _KINDS.get(name, NeedKind.OTHER), True, body, sealed(items))
 
 
 def _accelerator(fields: Mapping[str, Any]) -> Accelerator:
@@ -202,7 +240,7 @@ def _accelerator(fields: Mapping[str, Any]) -> Accelerator:
 def _vendor(place: str, hint: bool, name: str, fields: Mapping[str, Any]) -> Need:
     """The need a vendor's requirement or hint is: no class of the standard holds it."""
     return Need(place, name, hint, NeedKind.ACCELERATOR if name == CUDA else NeedKind.OTHER, True,
-                unread(name, fields), _accelerator(fields) if name == CUDA else None, refused_class(name))
+                _accelerator(fields) if name == CUDA else None, sealed(_class_items(unread(name, fields), name)))
 
 
 def _needs(process: Process, written: Written) -> tuple[Need, ...]:
@@ -219,38 +257,52 @@ def _needs(process: Process, written: Written) -> tuple[Need, ...]:
     return tuple(found)
 
 
-def command(process: Process, written: Written) -> ToolBody:
-    """The body a loaded process says. The ports it declares are its own, and a tool written in `.wic` that carries
-    its CWL beside its lines loads it as one of no ports, which its lines then give."""
-    inputs = tuple(_input(name, port) for name, port in ports_named(process.inputs).items())
+def _argument(argument: Any) -> tuple[Text | Placement, Items]:
+    """An argument of the command line, and the foreign items of its binding."""
+    if isinstance(argument, standard.CommandLineBinding):
+        return _placement(argument)
+    return read_text(argument), ()
+
+
+def command(process: Process, written: Written) -> tuple[ToolBody, BodyItems]:
+    """The body a loaded process says, and its foreign items. The ports it declares are its own, and a tool written in
+    `.wic` that carries its CWL beside its lines loads it as one of no ports, which its lines then give."""
+    read_inputs = [_input(name, port) for name, port in ports_named(process.inputs).items()]
+    inputs = tuple(found for found, _, _ in read_inputs)
+    input_items = tuple(item for _, own, placed in read_inputs for item in (*own, *placed))
     needs = _needs(process, written)
     if not isinstance(process, standard.CommandLineTool):
-        whole = UnreadField('class', process.class_, f'a {process.class_} is not a command line', ForeignKind.PROCESS)
-        return ToolBody(BodyKind.OTHER, (whole,), None, (), None, None, None, inputs, (), needs)
-    outputs = tuple(_output(name, port) for name, port in ports_named(process.outputs).items())
+        whole = ForeignItem(ForeignKind.PROCESS, 'class', process.class_, f'a {process.class_} is not a command line')
+        return (ToolBody(BodyKind.OTHER, None, (), None, None, None, inputs, (), needs),
+                BodyItems((whole,), input_items))
+    read_outputs = [_output(name, port) for name, port in ports_named(process.outputs).items()]
+    outputs = tuple(found for found, _, _ in read_outputs)
+    output_items = tuple(item for _, own, captured in read_outputs for item in (*own, *captured))
     stdin, stdout, stderr = (None if stream is None else read_text(stream)
                              for stream in (process.stdin, process.stdout, process.stderr))
     base = tuple(process.baseCommand) if isinstance(process.baseCommand, list) else process.baseCommand
-    arguments = tuple(_placement(argument) if isinstance(argument, standard.CommandLineBinding) else read_text(argument)
-                      for argument in process.arguments or ())
-    return ToolBody(BodyKind.COMMAND, _unread(process, 'CommandLineTool'), base, arguments,
-                    stdin, stdout, stderr, inputs, outputs, needs)
+    read_arguments = [_argument(argument) for argument in process.arguments or ()]
+    arguments = tuple(argument for argument, _ in read_arguments)
+    argument_items = tuple(item for _, items in read_arguments for item in items)
+    body = ToolBody(BodyKind.COMMAND, base, arguments, stdin, stdout, stderr, inputs, outputs, needs)
+    return body, BodyItems(_unread(process, 'CommandLineTool'), input_items, argument_items, output_items)
 
 
-def laid(read: Placement | None, slot: Placement) -> Placement:
+def laid(read: Placement | None, placed: Items, slot: Placement) -> tuple[Placement, Items]:
     """The binding the CWL beside the lines writes, with the place a line gives over it: the `position`, and what else
-    the line says of it (a `prefix`, `separate`, an `item_separator`). As for any binding, a field the node holds but
-    no target lowers (`itemSeparator`) is named `unread`."""
+    the line says of it (a `prefix`, `separate`, an `item_separator`); and the binding's foreign items `placed`, with,
+    as for any binding, a field the node holds but no target lowers (`itemSeparator`)."""
     given = {name: value for name in ('position', 'prefix', 'separate', 'item_separator')
              if (value := getattr(slot, name)) is not None}
     placement = replace(read or Placement(), **given)
-    if slot.item_separator is not None and not any(item.name == 'itemSeparator' for item in placement.unread):
-        placement = replace(placement, unread=(*placement.unread, *unread('CommandLineBinding', ('itemSeparator',))))
-    return placement
+    if slot.item_separator is not None and not any(item.name == 'itemSeparator' for item in placed):
+        placed = (*placed, *unread('CommandLineBinding', ('itemSeparator',)))
+    return placement, placed
 
 
-def read_input(process: Process, name: str, fields: Mapping[str, Any]) -> ToolInput:
-    """The input `name` that writes `fields`, as the loader of `process` reads it."""
+def read_input(process: Process, name: str, fields: Mapping[str, Any]) -> tuple[ToolInput, Items, Items]:
+    """The input `name` that writes `fields`, as the loader of `process` reads it; the foreign items of its port and
+    array schemas, and those of its binding."""
     binding = fields.get('inputBinding')
     written = {**fields, 'inputBinding': separate_read_as_false(binding)} if binding is not None else dict(fields)
     try:
@@ -261,8 +313,9 @@ def read_input(process: Process, name: str, fields: Mapping[str, Any]) -> ToolIn
     return _input(name, loaded)
 
 
-def read_output(process: Process, name: str, fields: Mapping[str, Any]) -> ToolOutput:
-    """The output `name` that writes `fields`, as the loader of `process` reads it."""
+def read_output(process: Process, name: str, fields: Mapping[str, Any]) -> tuple[ToolOutput, Items, Items]:
+    """The output `name` that writes `fields`, as the loader of `process` reads it; the foreign items of its port,
+    and those of its binding."""
     try:
         loaded = standard.CommandOutputParameter.fromDoc(
             {'id': name, **fields}, str(process.id), process.loadingOptions)
@@ -284,8 +337,7 @@ def read_inherited(name: str, written: Value, hint: bool) -> tuple[Need | None, 
         return None, refusal
 
 
-def split(passthrough: 'tuple[tuple[str, Value], ...]', owner: str
-          ) -> tuple[tuple[Inherited, ...], tuple[UnreadField, ...]]:
+def split(passthrough: 'tuple[tuple[str, Value], ...]', owner: str) -> tuple[tuple[Inherited, ...], Sealed]:
     """The requirements then the hints a step or a workflow (`owner`) writes as a mapping, in the order written; and
     the refusal of every other key, a `requirements` or `hints` of another shape among them."""
     found: list[Inherited] = []
@@ -293,13 +345,14 @@ def split(passthrough: 'tuple[tuple[str, Value], ...]', owner: str
     for key, value in passthrough:
         if key in ('requirements', 'hints') and isinstance(value, dict):
             found.extend(Inherited(str(name), body, key == 'hints', *read_inherited(str(name), body, key == 'hints'),
-                                   unread=unread(str(name), body) if str(name) in FEATURES and isinstance(body, dict)
-                                   else ()) for name, body in value.items())
+                                   sealed=sealed(unread(str(name), body))
+                                   if str(name) in FEATURES and isinstance(body, dict) else None)
+                         for name, body in value.items())
         else:
             other.append(key)
     return (tuple(sorted(found, key=lambda each: each.hint)),
-            (*unread(owner, other), *(invalid_section(owner, section) for section in ('requirements', 'hints')
-                                      if section in other)))
+            sealed((*unread(owner, other), *(invalid_section(owner, section) for section in ('requirements', 'hints')
+                                             if section in other))))
 
 
 def beside(keys: Iterable[tuple[str, Value]], run_path: str) -> tuple[Process, Written]:
@@ -329,7 +382,7 @@ def namespaces(raw: Value) -> tuple[tuple[str, Value], ...]:
     return tuple((str(prefix), uri) for prefix, uri in raw.items()) if isinstance(raw, dict) else ()
 
 
-def held(body: Callable[[], ToolBody]) -> tuple[ToolBody | None, SophiosError | None]:
+def held(body: Callable[[], T]) -> tuple[T | None, SophiosError | None]:
     """The body `body` reads, or the standard's loader's refusal (`api004`): a compile that never needs the body is
     not stopped by it, as it was not when the body was read on asking."""
     try:
@@ -338,11 +391,23 @@ def held(body: Callable[[], ToolBody]) -> tuple[ToolBody | None, SophiosError | 
         return None, refusal
 
 
+def sealed_node(source: 'tuple[tuple[str, Value], ...]', body: Callable[[], tuple[ToolBody, BodyItems]]
+                ) -> tuple[Sealed, ToolBody | None, SophiosError | None]:
+    """The tool's sealed CWL (`source`, and the foreign items of the body `body` reads), the body, and the standard's
+    loader's refusal of it, as `held` holds it; a refused body has no items."""
+    read, refused = held(body)
+    if read is None:
+        return Sealed(CWL, source), None, refused
+    own, items = read
+    return Sealed(CWL, source, items.items), own, refused
+
+
 def node(cwl: dict[str, Any], run_path: str, load: Callable[[], tuple[Process, Written]]) -> ToolNode:
     """The tool the CWL process `cwl` says, whose body is read through `load` (the standard's loader, once, shared by
     every reader of the tool) and a body the standard's loader refuses held as its refusal, with the loader's message,
     for a target that needs the body to raise; held as it was read, for the CWL target to write back."""
+    source = tuple((key, deepcopy(value)) for key, value in cwl.items())
     return ToolNode(
         run_path, ports(cwl.get('inputs', {}), output=False), ports(cwl.get('outputs', {}), output=True),
         cwl.get('class') == 'Workflow', namespaces(cwl.get('$namespaces')), None,
-        tuple((key, deepcopy(value)) for key, value in cwl.items()), *held(lambda: command(*load())))
+        *sealed_node(source, lambda: command(*load())))

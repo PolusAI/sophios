@@ -1,6 +1,7 @@
 """The construct table, judged on drawn views: `apply` asks the back door about every construct a view holds, once, and
 either lowers them all or refuses with every refusal at once."""
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import fields, replace
 from typing import Any
 
@@ -10,12 +11,12 @@ from hypothesis import given, settings, strategies as st
 from sophios.ir.backdoor import AppliedView, BackDoor, Expand, Refuse, Refusals, apply
 from sophios.ir.policy import RunPolicy
 from sophios.ir.refusals import NotLowered
-from sophios.ir.resolved import Entry, InputRef, ResolvedStep, ResolvedWorkflow, StepInput, WorkflowInput
+from sophios.ir.resolved import ResolvedStep, ResolvedWorkflow
 from sophios.lang.diagnostics import Diagnostic, Severity, SophiosError
 from sophios.lang.error_codes import SophiosErrorCode
 from sophios.lang.needs import Inherited
-from sophios.lang.types import Atom, PortDeclaration
-from sophios.lang.unread import ForeignKind, UnreadField
+from sophios.lang.sealed import ForeignItem, ForeignKind, Sealed
+from sophios.nextflow.backdoor.table import NEXTFLOW
 from sophios.wic_types import Tool
 
 from .strategies import views
@@ -23,7 +24,7 @@ from .strategies import views
 _CODE = SophiosErrorCode.NF_FOREIGN_FEATURE
 _ECHO = Tool('echo.cwl', {'class': 'CommandLineTool', 'cwlVersion': 'v1.2', 'baseCommand': 'echo', 'inputs': {},
                           'outputs': {}}).node
-_CONSTRUCTS = tuple(each.name for each in fields(BackDoor))
+_CONSTRUCTS = tuple(each.name for each in fields(BackDoor) if each.name != 'dialect')
 
 
 def _lowering(construct: str) -> Any:
@@ -37,6 +38,11 @@ def _refusal(construct: str, by_lower: set[str]) -> Any:
         refusal = Diagnostic(Severity.ERROR, _CODE, construct, fix=f'fix-{construct}')
         return lambda node: Refusals((refusal,))
     return Refuse(_CODE, f'fix-{construct}')
+
+
+def _door(answer: Callable[[str], Any]) -> BackDoor[str]:
+    """A back door of a dialect no view seals, whose answer for each construct `answer` makes."""
+    return BackDoor(dialect='door', **{construct: answer(construct) for construct in _CONSTRUCTS})
 
 
 def _unscattered(step: ResolvedStep) -> tuple[ResolvedStep, ...]:
@@ -57,7 +63,7 @@ def test_a_back_door_that_refuses_everything_reports_each_construct_once(drawn: 
     """Every construct the view holds is refused once, by the table or by its `Lower`, in one `NotLowered` with its
     code and its own fix, naming its step."""
     view, held = drawn
-    backdoor: BackDoor[str] = BackDoor(**{construct: _refusal(construct, by_lower) for construct in _CONSTRUCTS})
+    backdoor = _door(lambda construct: _refusal(construct, by_lower))
     refused = apply(view, backdoor)
     assert isinstance(refused, NotLowered)
     reported = [each.to_json() for each in refused.diagnostics]
@@ -72,12 +78,12 @@ def test_a_back_door_that_refuses_everything_reports_each_construct_once(drawn: 
 def test_a_back_door_that_lowers_everything_lowers_each_construct_once(drawn: tuple[ResolvedWorkflow, list]) -> None:
     """Every node is lowered once, by the field of its construct, and keyed by its construct and step."""
     view, held = drawn
-    backdoor: BackDoor[str] = BackDoor(**{construct: _lowering(construct) for construct in _CONSTRUCTS})
+    backdoor = _door(_lowering)
     applied = apply(view, backdoor)
     assert isinstance(applied, AppliedView)
     assert applied.view == view
-    assert all(pieces == (key.construct,) for key, pieces in applied.pieces.items())
-    assert Counter((key.construct, key.step) for key in applied.pieces) == Counter(held)
+    assert all(set(pieces) == {key.construct} for key, pieces in applied.pieces.items())
+    assert Counter((piece, key.step) for key, pieces in applied.pieces.items() for piece in pieces) == Counter(held)
 
 
 @pytest.mark.fast
@@ -86,7 +92,7 @@ def test_a_back_door_that_lowers_everything_lowers_each_construct_once(drawn: tu
 def test_an_expanded_construct_is_rewritten_before_anything_is_lowered(drawn: tuple[ResolvedWorkflow, list]) -> None:
     """A scatter the table expands away is lowered by nobody, and every other construct still is, once."""
     view, held = drawn
-    backdoor: BackDoor[str] = BackDoor(**{construct: _lowering(construct) for construct in _CONSTRUCTS})
+    backdoor = _door(_lowering)
     applied = apply(view, replace(backdoor, scatter=Expand(_unscattered)))
     assert isinstance(applied, AppliedView)
     assert all(step.scatter is None for step in _steps(applied.view))
@@ -100,7 +106,7 @@ def test_an_expanded_construct_is_rewritten_before_anything_is_lowered(drawn: tu
 def test_an_expand_that_leaves_its_construct_is_a_defect(drawn: tuple[ResolvedWorkflow, list]) -> None:
     """A rewrite that gives back a scattered step is never lowered as if it were expanded."""
     view, held = drawn
-    backdoor: BackDoor[str] = BackDoor(**{construct: _lowering(construct) for construct in _CONSTRUCTS})
+    backdoor = _door(_lowering)
     leaving = replace(backdoor, scatter=Expand(lambda step: (step,)))
     if any(construct == 'scatter' for construct, _ in held):
         with pytest.raises(ValueError):
@@ -117,23 +123,21 @@ def test_a_tool_its_loader_refused_is_reported_not_raised(drawn: tuple[ResolvedW
     view, _ = drawn
     loader = SophiosError([Diagnostic(Severity.ERROR, SophiosErrorCode.INVALID_TOOL, 'refused')])
     refused_body = Inherited('EnvVarRequirement', {}, False, refused=loader)
-    step = ResolvedStep('t', 't', _ECHO, (), (), None, None, (), (), None, inherited=(refused_body,))
-    backdoor: BackDoor[str] = BackDoor(**{construct: _lowering(construct) for construct in _CONSTRUCTS})
+    step = ResolvedStep('t', 't', _ECHO, (), (), None, None, (), None, inherited=(refused_body,))
+    backdoor = _door(_lowering)
     refused = apply(replace(view, steps=(*view.steps, step)), backdoor)
     assert isinstance(refused, NotLowered)
     assert {each.code for each in refused.diagnostics} == {SophiosErrorCode.INVALID_TOOL}
 
 
 @pytest.mark.fast
-def test_a_call_and_its_workflow_key_their_foreign_items_apart() -> None:
-    """A call's input and its workflow's input of one name, each with a foreign item of one name, are two nodes."""
-    item = UnreadField('loadContents', 'Owner', 'unread', ForeignKind.TOOL_FEATURE)
-    called = ResolvedWorkflow('call', (WorkflowInput('file', PortDeclaration(Atom.STRING, refused=(item,))),), (), (),
-                              (), (), (), (), RunPolicy(), True, None)
-    edge = StepInput('file', None, Entry((InputRef('x'),), (), unread=(item,)), Atom.STRING, (Atom.STRING,), None)
-    call = ResolvedStep('call', 'call', called, (edge,), (), None, None, (), (), None)
-    root = ResolvedWorkflow('root', (), (), (call,), (), (), (), (), RunPolicy(), True, None)
-    backdoor: BackDoor[str] = BackDoor(**{construct: _lowering(construct) for construct in _CONSTRUCTS})
-    applied = apply(root, backdoor)
-    assert isinstance(applied, AppliedView)
-    assert Counter(key.construct for key in applied.pieces)['tool_feature'] == 2
+def test_sealed_content_of_the_back_doors_own_dialect_is_its_own_to_write() -> None:
+    """A tool feature sealed in Nextflow is no refusal of the Nextflow door, and is one of a door of another dialect."""
+    item = ForeignItem(ForeignKind.TOOL_FEATURE, 'directive', 'process', 'a directive')
+    tool = replace(_ECHO, sealed=Sealed('nextflow', (), (item,)))
+    step = ResolvedStep('t', 't', tool, (), (), None, None, (), None)
+    root = ResolvedWorkflow('root', (), (), (step,), (), (), None, RunPolicy(), True, None)
+    assert isinstance(apply(root, NEXTFLOW), AppliedView)
+    refused = apply(root, replace(NEXTFLOW, dialect='cwl'))
+    assert isinstance(refused, NotLowered)
+    assert [each.code for each in refused.diagnostics] == [SophiosErrorCode.NF_FOREIGN_FEATURE]

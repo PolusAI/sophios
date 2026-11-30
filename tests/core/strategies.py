@@ -18,7 +18,7 @@ from sophios.lang import Grammar
 from sophios.lang.needs import Inherited
 from sophios.lang.tools import ToolNode
 from sophios.lang.types import Atom, Other, PortDeclaration, ScatterMethod
-from sophios.lang.unread import ForeignKind, UnreadField
+from sophios.lang.sealed import ForeignItem, ForeignKind, Sealed
 from sophios.wic_types import Tool
 
 
@@ -323,19 +323,19 @@ def _tool(name: str) -> tuple[ToolNode, tuple[str, ...]]:
 
 
 #: Foreign items as the front door leaves them on a workflow, a step, an edge or a port declaration, of every kind.
-_FOREIGN_ITEM = st.builds(UnreadField, identifiers, st.just('Owner'), st.just('unread'), st.sampled_from(ForeignKind))
+_FOREIGN_ITEM = st.builds(ForeignItem, st.sampled_from(ForeignKind), identifiers, st.just('Owner'), st.just('unread'))
 _FOREIGN = st.lists(_FOREIGN_ITEM, max_size=2, unique_by=lambda item: item.name)
 
 
-def _foreign(draw: st.DrawFn, step: str | None, held: list[tuple[str, str | None]]) -> tuple[UnreadField, ...]:
-    """Foreign items of a node of `step`, each appended to `held` as the construct its kind is."""
+def _foreign(draw: st.DrawFn, step: str | None, held: list[tuple[str, str | None]]) -> Sealed:
+    """Foreign CWL of a node of `step`, each of its items appended to `held` as the construct its kind is."""
     items = tuple(draw(_FOREIGN))
     held += [(item.kind.value.replace(' ', '_'), step) for item in items]
-    return items
+    return Sealed('cwl', (), items)
 
 
 def _declaration(draw: st.DrawFn, step: str | None, held: list[tuple[str, str | None]]) -> PortDeclaration:
-    return PortDeclaration(Atom.STRING, refused=_foreign(draw, step, held), schemas=(_foreign(draw, step, held),))
+    return PortDeclaration(Atom.STRING, sealed=_foreign(draw, step, held), schemas=_foreign(draw, step, held))
 
 
 @st.composite
@@ -348,10 +348,10 @@ def _workflow(draw: st.DrawFn, owner: str | None, policy: RunPolicy,
                     for name in draw(st.lists(identifiers, max_size=2, unique=True)))
     if owner is None:
         held += [('workflow_input', owner)] * len(inputs) + [('workflow_output', owner)] * len(outputs)
-    needs = (Inherited('EnvVarRequirement', {}, False, unread=_foreign(draw, owner, held)),)
-    unread = _foreign(draw, owner, held)
+    needs = (Inherited('EnvVarRequirement', {}, False, sealed=_foreign(draw, owner, held)),)
+    sealed = _foreign(draw, owner, held)
     steps = tuple(draw(_step(owner, f's{index}', policy, held)) for index in range(draw(st.integers(1, 3))))
-    return ResolvedWorkflow(owner or 'root', inputs, outputs, steps, (), (), needs, unread, policy, True, None)
+    return ResolvedWorkflow(owner or 'root', inputs, outputs, steps, (), needs, sealed, policy, True, None)
 
 
 @st.composite
@@ -360,7 +360,7 @@ def _step(draw: st.DrawFn, owner: str | None, local: str, policy: RunPolicy,
     """A step `local` of the workflow `owner`: a tool step, or at the root a call one deep."""
     name = local if owner is None else f'{owner}~{local}'
     ports = draw(st.lists(identifiers, max_size=2, unique=True))
-    edges = tuple(StepInput(port, None, Entry((InputRef('x'),), (), unread=_foreign(draw, name, held)), Atom.STRING,
+    edges = tuple(StepInput(port, None, Entry((InputRef('x'),), sealed=_foreign(draw, name, held)), Atom.STRING,
                             (Atom.STRING,), None) for port in ports)
     held += [('edge', name)] * len(edges)
     method = draw(st.none() | st.sampled_from(ScatterMethod))
@@ -370,8 +370,8 @@ def _step(draw: st.DrawFn, owner: str | None, local: str, policy: RunPolicy,
         held.append(('scatter', name))
     if condition is not None:
         held.append(('when', name))
-    needs = (Inherited('EnvVarRequirement', {}, True, unread=_foreign(draw, name, held)),)
-    unread = _foreign(draw, name, held)
+    needs = (Inherited('EnvVarRequirement', {}, True, sealed=_foreign(draw, name, held)),)
+    sealed = _foreign(draw, name, held)
     run: ToolNode | ResolvedWorkflow
     if owner is None and draw(st.booleans()):
         held.append(('call', name))
@@ -381,7 +381,7 @@ def _step(draw: st.DrawFn, owner: str | None, local: str, policy: RunPolicy,
         held += [(construct, name) for construct in ('tool_step', *constructs)]
         if policy.partial_failure:
             held.append(('tolerate', name))
-    return ResolvedStep(local, name, run, edges, (), scatter, condition, (), (), None, needs, unread)
+    return ResolvedStep(local, name, run, edges, (), scatter, condition, (), None, needs, sealed)
 
 
 @st.composite

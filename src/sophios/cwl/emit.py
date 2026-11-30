@@ -16,6 +16,7 @@ from ..ir.resolved import (
 )
 from . import CWL_VERSION
 from ..lang.nodes import Value
+from ..lang.sealed import Sealed
 from ..lang.spans import SourceSpan
 from ..lang.subset import written_text
 from ..lang.tools import ToolNode
@@ -24,6 +25,11 @@ from ..lang.values import write_value
 from .lowering import process_of
 from .policy import effective_when, tolerant_tool
 from .spelling import written_type
+
+
+def _source(sealed: Sealed | None) -> tuple[tuple[str, Value], ...]:
+    """The keys `sealed` holds, verbatim and in written order; none without one."""
+    return () if sealed is None else sealed.source
 
 
 def artifact_tree(view: ResolvedWorkflow) -> CompilationArtifact:
@@ -49,7 +55,7 @@ def _when(step: ResolvedStep) -> Value:
     read, as written; None without one."""
     if step.condition is None:
         return None
-    return written_text(step.condition.expr) if step.condition.expr is not None else dict(step.passthrough)['when']
+    return written_text(step.condition.expr) if step.condition.expr is not None else step.condition.written
 
 
 def _child(step: ResolvedStep, root: str, namespace: tuple[str, ...], policy: RunPolicy) -> CompilationArtifact:
@@ -81,13 +87,14 @@ def _document(workflow: ResolvedWorkflow, whens: list[Value], root: str) -> Cwl:
         namespaces[EDAM_NAMESPACE[0]] = EDAM_NAMESPACE[1]
     if namespaces:
         document['$namespaces'] = deepcopy(namespaces)
-    document.update((key, None) for key, _ in workflow.passthrough if key == '$schemas')  # its place, filled below
+    others = _source(workflow.sealed)
+    document.update((key, None) for key, _ in others if key == '$schemas')  # its place, filled below
     document['inputs'] = {port.name: _port(port.declaration) for port in workflow.inputs}
     document['outputs'] = {port.name: _port(port.declaration, port.output_source) for port in workflow.outputs}
     if requirements := _requirements(workflow, whens):
         document['requirements'] = requirements
     # The `requirements:` mapping the author wrote is in the one written above.
-    document.update({key: deepcopy(value) for key, value in workflow.passthrough
+    document.update({key: deepcopy(value) for key, value in others
                      if key != 'requirements' or not isinstance(value, dict)})
     return document
 
@@ -102,7 +109,7 @@ def _step(step: ResolvedStep, when: Value, root: str) -> dict[str, Value]:
         'run': f'{_file(root, step)}.cwl',
         'out': list(step.outputs),
     }
-    others = dict(step.passthrough)
+    others = dict(_source(step.sealed))
     # A `scatterMethod` the scatter does not hold is the first of the step's other keys, and is written before `when`,
     # which the other keys hold too where the subset does not read it.
     method = step.scatter.method.value if step.scatter is not None and step.scatter.method is not None else \
@@ -123,8 +130,7 @@ def _binding(value: StepValue) -> str | dict[str, Value]:
     match value:
         case Raw(text=text):
             return text
-        case Entry(sources=sources, passthrough=passthrough, merge=merge, pick=pick, default=default,
-                   has_default=has_default):
+        case Entry(sources=sources, merge=merge, pick=pick, default=default, has_default=has_default, sealed=sealed):
             known: dict[str, Value] = {}
             if sources:
                 texts: list[Value] = [spelling(source) for source in sources]
@@ -136,7 +142,7 @@ def _binding(value: StepValue) -> str | dict[str, Value]:
                 known['pickValue'] = pick.value
             if has_default:
                 known['default'] = write_value(default)
-            known.update({key: deepcopy(field) for key, field in passthrough})
+            known.update({key: deepcopy(field) for key, field in _source(sealed)})
             return known['source'] if list(known) == ['source'] and isinstance(known['source'], str) else known
 
 
@@ -164,7 +170,7 @@ def _requirements(workflow: ResolvedWorkflow, whens: list[Value]) -> dict[str, V
     """The requirements the author wrote and the ones `workflow`'s calls, scatters, `when`s and step-input records
     imply, by class."""
     entries = [entry for step in workflow.steps for entry in step.inputs]
-    value_from = [str(text) for entry in entries for key, text in entry.passthrough if key == 'valueFrom']
+    value_from = [str(text) for entry in entries for key, text in _source(entry.sealed) if key == 'valueFrom']
     requirements = {each.name: deepcopy(each.written) for each in workflow.needs if not each.hint}
     for requirement, needed in (
             ('SubworkflowFeatureRequirement', any(isinstance(step.run, ResolvedWorkflow) for step in workflow.steps)),

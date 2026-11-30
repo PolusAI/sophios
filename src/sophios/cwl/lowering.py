@@ -48,7 +48,8 @@ def process_of(tool: ToolNode) -> dict[str, Any]:
     """The CWL process a tool is written as: the document it was read from, or the spelling of the `.wic` it says."""
     if tool.document is not None:
         return command_line_tool(tool.document)
-    return {key: deepcopy(value) for key, value in tool.passthrough}
+    assert tool.sealed is not None  # a tool read from CWL, which only a declaration step's adapter is not
+    return {key: deepcopy(value) for key, value in tool.sealed.source}
 
 
 def command_line_tool(tool: ToolDocument) -> dict[str, Any]:

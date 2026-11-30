@@ -13,7 +13,7 @@ from ..lang.nodes import GraphvizEntry, InputValue, Value
 from ..lang.spans import SourceSpan
 from ..lang.subset import Guard
 from ..lang.types import BoundaryDeclaration, Merge, Pick, PortDeclaration, ScatterMethod, Type, Unknown
-from ..lang.unread import UnreadField
+from ..lang.sealed import Sealed
 
 
 class Direction(StrEnum):
@@ -151,10 +151,9 @@ class Expression:
 @dataclass(frozen=True, slots=True)
 class Record:
     """A step input that says more than where its value comes from: its resolved sources, in the authored order,
-    what it means by them, and the fields no meaning holds, verbatim."""
+    what it means by them, and the fields no meaning holds, sealed."""
 
     sources: tuple['PortName | StepOutputRef', ...]
-    passthrough: tuple[tuple[str, Value], ...]
     merge: Merge | Unknown | None = None
     pick: Pick | Unknown | None = None
     #: Whether a `valueFrom` is written, and whether it is one that is not null.
@@ -162,8 +161,8 @@ class Record:
     computes: bool = False
     default: Value = None
     has_default: bool = False
-    #: The fields of `passthrough` a target that reads none of them must refuse, each with its refusal.
-    unread: tuple[UnreadField, ...] = ()
+    #: The fields no meaning holds, verbatim, and the refusal of each a target that reads none of them must refuse.
+    sealed: Sealed | None = None
 
 
 #: What a step's `in:` entry can be: a closed set of the shapes a target
@@ -242,7 +241,7 @@ class Scatter:
 class StepNode:
     """A step occurrence, with the ports it exposes and what its inputs bind
     to. Its scatter and its condition are the two things the compiler reads of
-    what the author wrote beside it; `passthrough` holds the rest, opaque.
+    what the author wrote beside it; `sealed` holds the rest, opaque.
     """
 
     id: StepId
@@ -252,9 +251,6 @@ class StepNode:
     inputs: tuple[Port, ...] = ()
     outputs: tuple[Port, ...] = ()
     bindings: tuple[Binding, ...] = ()
-    #: What the author wrote beside the step that the compiler does not read, in written order. A scatter method with
-    #: no scatter to hold it and a `when` the subset does not read are the first of them.
-    passthrough: tuple[tuple[str, Value], ...] = ()
     span: SourceSpan | None = None
     scatter: Scatter | None = None
     guard: Guard | None = None
@@ -264,9 +260,10 @@ class StepNode:
     graphviz: GraphvizEntry = GraphvizEntry()
     #: What it asks of its tool: its own requirements, then its hints, as written.
     needs: tuple[Inherited, ...] = ()
-    #: The other keys it wrote that nothing reads, each with its refusal, a scatter method with nothing to scatter
-    #: first.
-    unread: tuple[UnreadField, ...] = ()
+    #: What the author wrote beside the step that the compiler does not read, in written order, each key a target must
+    #: answer with its refusal. A scatter method with no scatter to hold it and a `when` the subset does not read are
+    #: the first of them.
+    sealed: Sealed | None = None
 
 
 #: The three mappings the compiler threads through its recursion, as pairs
@@ -292,7 +289,6 @@ class WorkflowGraph:
     explicit_edge_defs: EdgeMapping = ()
     input_mapping: InputMapping = ()
     output_mapping: PortMapping = ()
-    passthrough: tuple[tuple[str, Value], ...] = ()
     span: SourceSpan | None = None
     name: str = ''
     workflow_inputs: tuple[WorkflowPort, ...] = ()
@@ -311,8 +307,8 @@ class WorkflowGraph:
     graphviz: GraphvizEntry = GraphvizEntry()
     #: What it asks of the tools beneath it: its own requirements, then its hints, as written.
     needs: tuple[Inherited, ...] = ()
-    #: The other keys it carries that nothing reads, each with its refusal.
-    unread: tuple[UnreadField, ...] = ()
+    #: The other keys it carries, verbatim and in written order, each a target must answer with its refusal.
+    sealed: Sealed | None = None
 
     @property
     def edges(self) -> tuple[Edge, ...]:

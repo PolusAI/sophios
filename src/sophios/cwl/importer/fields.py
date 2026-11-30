@@ -1,7 +1,7 @@
 """The table of CWL fields: what the CWL reader makes of each field, one row for each.
 
 It is the CWL reader's: where the front door reads a CWL value, a field no node holds a value of is named in an
-`UnreadField` item that carries the row's note and its kind, so a target answers it by its kind and looks nothing up.
+`ForeignItem` that carries the row's note and its kind, so a target answers it by its kind and looks nothing up.
 Every row gives a field one of three states; a rejected one also a one-line note, which its refusal says.
 
 LOWERED: a node holds its value, which a target writes.
@@ -16,8 +16,11 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final, Iterable, Mapping
 
+from ...lang.sealed import ForeignItem, ForeignKind, Sealed
 from ...lang.types import Array, PortDeclaration, Union
-from ...lang.unread import ForeignKind, UnreadField
+
+#: The dialect of what the CWL reader seals.
+CWL: Final = 'cwl'
 
 
 class State(StrEnum):
@@ -312,16 +315,21 @@ def consumed(rows: Mapping[str, Row]) -> frozenset[str]:
 _DOCUMENT_KEYS: Final = frozenset({'$namespaces', '$schemas', 'sophios:lang_version'})
 
 
-def _refusal(owner: str, name: str, rows: Mapping[str, Row], otherwise: str) -> UnreadField:
+def sealed(items: Iterable[ForeignItem]) -> Sealed:
+    """What a CWL node writes that no node holds, as its items; its source is the node's own."""
+    return Sealed(CWL, (), tuple(items))
+
+
+def _refusal(owner: str, name: str, rows: Mapping[str, Row], otherwise: str) -> ForeignItem:
     """The item for the field `name` of `owner`: its row's note and kind, or the note `otherwise` and a tool feature
     where the table rejects no row of it."""
     row = rows.get(name)
     if row is not None and row.state is State.REJECTED:
-        return UnreadField(name, owner, row.note, row.kind)
-    return UnreadField(name, owner, otherwise, ForeignKind.TOOL_FEATURE)
+        return ForeignItem(row.kind, name, owner, row.note)
+    return ForeignItem(ForeignKind.TOOL_FEATURE, name, owner, otherwise)
 
 
-def unread(owner: str, names: Iterable[str]) -> tuple[UnreadField, ...]:
+def unread(owner: str, names: Iterable[str]) -> tuple[ForeignItem, ...]:
     """The fields among `names`, written in a CWL `owner`, that earn a refusal: each one its table rejects or holds no
     row of, by name; a class the table has no fields of earns none."""
     rows = FIELDS.get(owner)
@@ -333,12 +341,12 @@ def unread(owner: str, names: Iterable[str]) -> tuple[UnreadField, ...]:
         for name in sorted(set(names) - kept))
 
 
-def invalid_section(owner: str, section: str) -> UnreadField:
+def invalid_section(owner: str, section: str) -> ForeignItem:
     """The item for a `requirements` or `hints` of `owner` that is neither a mapping nor a list."""
-    return UnreadField(section, owner, f'CWL {owner} {section} must be a mapping or list', ForeignKind.TOOL_FEATURE)
+    return ForeignItem(ForeignKind.TOOL_FEATURE, section, owner, f'CWL {owner} {section} must be a mapping or list')
 
 
-def refused_class(name: str) -> UnreadField | None:
+def refused_class(name: str) -> ForeignItem | None:
     """The item for a requirement or hint of the class `name` on a tool, or None where the table lowers it."""
     rows = REQUIREMENT_CLASSES['CommandLineTool']
     if name in consumed(rows):
@@ -346,18 +354,19 @@ def refused_class(name: str) -> UnreadField | None:
     return _refusal('CommandLineTool', name, rows, f'{name} is a requirement no node holds')
 
 
-def _schemas(declaration: PortDeclaration, owner: str) -> tuple[tuple[UnreadField, ...], ...]:
+def _schemas(declaration: PortDeclaration, owner: str) -> Sealed:
     """The refusals of what each array of a port's type (or of its members) writes beside `type` and `items`."""
     type_ = declaration.type
     places = [((index,), member) for index, member in enumerate(type_.members)] if isinstance(type_, Union) \
         else [((), type_)]
-    return tuple(unread(owner, [item.key for item in declaration.unread if item.path == path and item.key is not None])
-                 for path, member in places if isinstance(member, Array))
+    return sealed(item for path, member in places if isinstance(member, Array)
+                  for item in unread(owner, [each.key for each in declaration.unread
+                                             if each.path == path and each.key is not None]))
 
 
 def refused_port(declaration: PortDeclaration, *, output: bool) -> PortDeclaration:
     """`declaration`, a port a tool or a workflow boundary declares, with the refusal of each field it passes through
     and of each array schema's fields beside `type` and `items`."""
     owner = 'WorkflowOutputParameter' if output else 'WorkflowInputParameter'
-    return replace(declaration, refused=unread(owner, (name for name, _ in declaration.passthrough)),
+    return replace(declaration, sealed=sealed(unread(owner, (name for name, _ in declaration.passthrough))),
                    schemas=_schemas(declaration, 'OutputArraySchema' if output else 'InputArraySchema'))

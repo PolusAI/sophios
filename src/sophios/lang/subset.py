@@ -12,12 +12,15 @@ from dataclasses import dataclass
 from itertools import chain
 import math
 import re
-from typing import Any, Final, TypeAlias
+from typing import TYPE_CHECKING, Any, Final, TypeAlias
 
 from cwl_utils.errors import SubstitutionError
 from cwl_utils.expression import scanner
 
 from .types import read_type, written_type
+
+if TYPE_CHECKING:
+    from .nodes import Value
 
 NUMBER = "number"
 BOOLEAN = "boolean"
@@ -454,22 +457,24 @@ def inputs_read(value: Any) -> tuple[str, ...]:
 @dataclass(frozen=True, slots=True)
 class Guard:
     """A step's condition: its tree when the safe subset reads the text, the inputs the text reads, and, where there
-    is no tree, why, in the subset's words."""
+    is no tree, why, in the subset's words; `written` is the text as the author wrote it."""
 
     expr: Expr | None
     reads: tuple[str, ...]
     problem: str | None = None
+    written: 'Value' = None
 
 
-def read_guard(written: object) -> Guard:
+def read_guard(written: 'Value') -> Guard:
     """A step's `when` read: its tree where the safe subset reads the text, the inputs the text reads, and where there
     is no tree, why, in the subset's words."""
     reads = inputs_read(written)
     if not isinstance(written, str):
-        return Guard(None, reads, 'a when is a string')
+        return Guard(None, reads, 'a when is a string', written)
     if not is_safe_subset_text(written):
-        return Guard(None, reads, 'the safe JavaScript subset requires the whole field to be one $( … ) reference')
+        return Guard(None, reads, 'the safe JavaScript subset requires the whole field to be one $( … ) reference',
+                     written)
     try:
-        return Guard(parse(written), reads, None)
+        return Guard(parse(written), reads, None, written)
     except ValueError as error:
-        return Guard(None, reads, str(error))
+        return Guard(None, reads, str(error), written)

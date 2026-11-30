@@ -93,12 +93,11 @@ def lower(document: ResolvedDocument, here: Namespace = Namespace(), *, reader: 
         source = _output_port(nodes, port.output_source, diagnostics, document.source.span, str(port.name))
         if source is not None:
             output_mapping.append((port.name, source))
-    opaque = document.source.carried
     if diagnostics.has_errors:
         # A graph is built only from a document the phase accepted.
         return PhaseResult(None, diagnostics)
     sidecar = document.source.sidecar
-    needs, unread = reader.document(document.source)
+    needs, sealed = reader.document(document.source)
     inlineable = bool(dict(sidecar.entries).get('inlineable', True)) if sidecar is not None else True
     graph = WorkflowGraph(
         namespace=here,
@@ -106,7 +105,6 @@ def lower(document: ResolvedDocument, here: Namespace = Namespace(), *, reader: 
         explicit_edge_defs=tuple(defined.items()),
         input_mapping=tuple((name, sinks) for name, sinks in relays.items() if sinks),
         output_mapping=tuple(output_mapping),
-        passthrough=opaque,
         span=document.source.span,
         name=document.name,
         workflow_inputs=workflow_inputs,
@@ -116,7 +114,7 @@ def lower(document: ResolvedDocument, here: Namespace = Namespace(), *, reader: 
         inlineable=inlineable,
         graphviz=graphviz_entry(sidecar),
         needs=needs,
-        unread=unread,
+        sealed=sealed,
     )
     return PhaseResult(graph, diagnostics)
 
@@ -137,7 +135,7 @@ def _record_only_inputs(resolved: ResolvedStep, declared: Mapping[AuthoredName, 
 def _resolved_step_node(identity: StepId, resolved: ResolvedStep, defined: dict[str, PortId],
                         diagnostics: Diagnostics, directory: Path | None, reader: ForeignReader) -> StepNode:
     source = resolved.source
-    needs, unread = reader.step(source)
+    needs, sealed = reader.step(source)
     declared_inputs = {AuthoredName(port.name): port.declaration for port in resolved.process.inputs}
     declared_outputs = {AuthoredName(port.name): port.declaration for port in resolved.process.outputs}
     extra = _record_only_inputs(resolved, declared_inputs)
@@ -174,9 +172,9 @@ def _resolved_step_node(identity: StepId, resolved: ResolvedStep, defined: dict[
     scatter = (Scatter(_scatter_ports(source, identity, inputs, diagnostics,
                                       calls_workflow=resolved.process.child is not None), source.method)
                if source.scatter is not None else None)
-    return StepNode(identity, resolved.process.key, inputs, outputs, bindings, (*source.held, *source.passthrough),
-                    source.span, scatter, source.guard, _inference_rules(resolved.sidecar),
-                    graphviz=graphviz_entry(resolved.sidecar), needs=needs, unread=unread)
+    return StepNode(identity, resolved.process.key, inputs, outputs, bindings, source.span, scatter, source.guard,
+                    _inference_rules(resolved.sidecar),
+                    graphviz=graphviz_entry(resolved.sidecar), needs=needs, sealed=sealed)
 
 
 def _scatter_ports(source: Step, identity: StepId, inputs: tuple[Port, ...],
