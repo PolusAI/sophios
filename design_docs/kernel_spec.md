@@ -415,6 +415,9 @@ integer arithmetic overflow `INT_OVERFLOW`, or `unbox` type mismatch).
   - `/`/`%` by `0`, out-of-bounds `List` index, missing `Map` key (`KEY_NOT_FOUND`), math domain errors, or non-finite
     floats yield `Fail(EvalError(...))`.
 - **`call(t, args)`:** Evaluate all args (complete by §3.2 elaboration) and invoke `executor.execute(t, args)`:
+  - Leaf tasks run in an isolated workdir where colliding `Stage` target paths fail loudly (never silently overwrite),
+    and unnamed `Stdout`/`Stderr` captures use fixed basenames `stdout` / `stderr` (never runner-invented hashes). All
+    other OS/argv formatting details stay runner-native.
   - `exit_code == 0` with all captures valid ⇒ `Ok(RecordVal(outputs))`:
     - `Glob` into `List(File)` / `List(Dir)` sorts matched entries in **Unicode code-point order of their relative
       POSIX path** (locale-independent; empty list `[]` if 0 matches).
@@ -543,9 +546,17 @@ a distroless image surface naturally at Stage 5 `E501` exit `127`).
 > (Stage 3 `E303` for static literals, Stage 4/5 for runtime inputs) and target integer overflow raises `EvalError`
 > (`E504`), never silently wrapping or truncating.
 
+> **Normative vs. Door-Owned Boundary:** The spec governs **what** every back door must satisfy: Representation
+> Injectivity (`B.check_type`), One-Way Target Soundness (`decode_B(Wire_out) ≈ dynamics`, §5.4), standard runnable
+> target output (no proprietary keys), and loud refusal (`E303`) for anything the door cannot lower soundly. The CWL
+> and Nextflow encoding table below is a **non-normative 0.8.0 design sketch**, not frozen law: each `doors/<target>/`
+> owns its lowering mechanics and capability table (verified against `kernel/dynamics.py`), may adopt cleaner sound
+> encodings (avoiding JS refusals wherever a sound non-JS lowering exists), and adding a new door (e.g. WDL) touches
+> neither core code nor this spec.
+
 - `widen(e, _)` and `box(e)` erase to `e` on both targets.
 
-| Kernel Construct / Feature | `doors/cwl/backdoor` | `doors/nextflow/backdoor` |
+| Kernel Construct / Feature | `doors/cwl/backdoor` *(0.8.0 sketch)* | `doors/nextflow/backdoor` *(0.8.0 sketch)* |
 |---|---|---|
 | Core scalars, `File`, `Dir(fmt \| of)`, `List`, `Record`, & injective `Sum` (`Opt(τ)` iff `null ∉ encode_B(τ)`, `Enum`, `File \| Dir`, `File \| List`, `Int \| String`, `Bool \| List`) | Native CWL v1.2 (`long` 64-bit, `double` IEEE-754, `record`, `Directory` with `of` erased; JS `Int` domain `±(2^53 - 1)`) | Native Groovy (`Long` 64-bit, `Double` IEEE-754—never `BigDecimal`, `Map` for `Record`, staged `path` with `of` erased; `null` for values, `NO_FILE` sentinel for optional paths so `Opt(List)` stays injective) |
 | Non-injective `Sum` (e.g. `Opt(Opt(τ))`, `List(Int) \| List(String)`, `String \| Enum`) | `E303` (`B.check_type`) | `E303` (`B.check_type`) |
@@ -637,8 +648,9 @@ a distroless image surface naturally at Stage 5 `E501` exit `127`).
   - Reusing any binder name in the same workflow raises `E202 duplicate_name` (no shadowing).
   - Under `map:`, `out: { port: !& xs }` binds `xs` to the lifted `List(...)` (`List(Opt(τ))` with `on_failure: tolerate`,
     which defaults to `{1}`). Adding `drop_nulls: true` filters `List(Opt(τ)) → List(τ)` via §2.5 desugaring.
-    *(In `0.8.0`, `on_failure: tolerate` is supported on task steps—including under `map:` and `when:`—while
-    `on_failure: tolerate` on a subworkflow call is refused at Stage 3 with `E303 target_limit`.)*
+    *(The `0.2.0` surface and Kernel allow `on_failure: tolerate` on any step—including subworkflows, `map:`, and
+    `when:`; whether a given target lowers subworkflow `tolerate` or refuses it with Stage 3 `E303 target_limit` is a
+    door capability choice, not a surface rule.)*
   - Steps are lexically ordered in YAML order (matching the Kernel `let`-telescope): forward references raise `E201`.
   - In `match:`, arm keys match exact `Sum` labels (`Some:` / `Null: null` on `Opt(τ)`, `Fast:` / `Accurate:` on `Enum`,
     `File:` / `Dir:` on `File | Dir`); `Null: null` returns `inj(Null, record({}))` with no special `skip` keyword.
