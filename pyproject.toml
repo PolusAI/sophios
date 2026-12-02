@@ -270,5 +270,5 @@ layers = [
     "cwl | nextflow",
     "edam | ir | utils",
     "lang",
-    "(_version) | utils_yaml",
+    "(_version) | diagnostics | kernel | utils_yaml",
 ]
