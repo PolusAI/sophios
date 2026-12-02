@@ -1,0 +1,923 @@
+"""Closed Abstract Binding Tree (ABT), values, tasks, and predicates (PFPL style).
+
+Pure Python standard library: zero YAML, zero I/O, zero filenames or diagnostics.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, fields, is_dataclass
+import math
+from types import MappingProxyType
+from typing import Any, Literal, TypeAlias, assert_never
+
+from .types import (
+    ANY,
+    BOOL,
+    FLOAT,
+    INT,
+    STRING,
+    AnyT,
+    BoolT,
+    DirT,
+    Encoding,
+    FileT,
+    FloatT,
+    IntT,
+    ListT,
+    MapT,
+    RecordT,
+    StringT,
+    SumT,
+    Type,
+    VALID_ENCODINGS,
+    canonical_pairs,
+    subformat,
+)
+
+
+# ---------------------------------------------------------------------------
+# Canonical values
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class BoolVal:
+    """Boolean canonical value."""
+
+    value: bool
+
+
+@dataclass(frozen=True, slots=True)
+class IntVal:
+    """Exact mathematical integer value (Z); rejects Python bool instances."""
+
+    value: int
+
+    def __post_init__(self) -> None:
+        if isinstance(self.value, bool):
+            raise TypeError("IntVal cannot wrap a bool; use BoolVal")
+
+
+@dataclass(frozen=True, slots=True)
+class FloatVal:
+    """Finite IEEE-754 binary64 floating-point value (rejects NaN and infinities)."""
+
+    value: float
+
+    def __post_init__(self) -> None:
+        if isinstance(self.value, bool) or not math.isfinite(self.value):
+            raise ValueError(f"FloatVal requires a finite float, got {self.value!r}")
+
+
+@dataclass(frozen=True, slots=True)
+class StringVal:
+    """Unicode string value."""
+
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
+class FileVal:
+    """Immutable file value carrying observable content metadata (basename, sha256, companions)."""
+
+    loc: str
+    basename: str
+    sha256: str = ""
+    fmt: str | None = None
+    enc: Encoding | None = None
+    companions: tuple[tuple[str, FileVal], ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.enc is not None and self.enc not in VALID_ENCODINGS:
+            raise ValueError(f"Unsupported FileVal.enc: {self.enc!r}")
+        object.__setattr__(self, "companions", tuple(sorted(self.companions, key=lambda pair: pair[0])))
+
+    @property
+    def companion_map(self) -> Mapping[str, FileVal]:
+        """Read-only mapping from companion suffix to companion FileVal."""
+        return MappingProxyType(dict(self.companions))
+
+
+@dataclass(frozen=True, slots=True)
+class DirVal:
+    """Immutable directory value carrying a sorted relative POSIX tree (`None` marks a directory)."""
+
+    loc: str
+    entries: tuple[tuple[str, str | None], ...] = ()
+    fmt: str | None = None
+
+    def __post_init__(self) -> None:
+        if len(self.entries) != len({path for path, _ in self.entries}):
+            raise ValueError("DirVal entry paths must be distinct")
+        object.__setattr__(self, "entries", tuple(sorted(self.entries, key=lambda pair: pair[0])))
+
+
+@dataclass(frozen=True, slots=True)
+class ListVal:
+    """Ordered homogeneous list value."""
+
+    items: tuple[Val, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MapVal:
+    """String-keyed immutable map value (canonicalized by sorted keys)."""
+
+    items: tuple[tuple[str, Val], ...] = ()
+
+    def __init__(self, entries: Mapping[str, Val] | tuple[tuple[str, Val], ...] = ()) -> None:
+        object.__setattr__(self, "items", canonical_pairs(entries, "MapVal"))
+
+    @property
+    def entries(self) -> Mapping[str, Val]:
+        """Read-only mapping view of map entries."""
+        return MappingProxyType(dict(self.items))
+
+
+@dataclass(frozen=True, slots=True)
+class RecordVal:
+    """Closed labeled product value (canonicalized by sorted field names)."""
+
+    items: tuple[tuple[str, Val], ...] = ()
+
+    def __init__(self, fields: Mapping[str, Val] | tuple[tuple[str, Val], ...] = ()) -> None:
+        object.__setattr__(self, "items", canonical_pairs(fields, "RecordVal"))
+
+    @property
+    def fields(self) -> Mapping[str, Val]:
+        """Read-only mapping view of record fields."""
+        return MappingProxyType(dict(self.items))
+
+
+@dataclass(frozen=True, slots=True)
+class InjVal:
+    """Canonical labeled sum value carrying exact tag and payload."""
+
+    label: str
+    payload: Val
+
+
+@dataclass(frozen=True, slots=True)
+class DynVal:
+    """Dynamic boundary value for Any."""
+
+    payload: Val
+
+
+Val: TypeAlias = (
+    BoolVal | IntVal | FloatVal | StringVal | FileVal | DirVal
+    | ListVal | MapVal | RecordVal | InjVal | DynVal
+)
+
+UNIT_VAL = RecordVal(())
+
+
+def val_has_type(val: Val, typ: Type) -> bool:
+    """Return True iff canonical value val inhabits type typ."""
+    match (val, typ):
+        case (
+            (BoolVal(), BoolT())
+            | (IntVal(), IntT())
+            | (FloatVal(), FloatT())
+            | (StringVal(), StringT())
+            | (DynVal(), AnyT())
+        ):
+            return True
+        case (FileVal(fmt=vf, enc=ve, companions=vc), FileT(tf, te, tc)):
+            return subformat(vf, tf) and (te is None or ve == te) and tc <= {s for s, _ in vc}
+        case (DirVal(fmt=vf), DirT(fmt=tf)):
+            return subformat(vf, tf)
+        case (ListVal(items), ListT(elem_t)):
+            return all(val_has_type(item, elem_t) for item in items)
+        case (MapVal(items), MapT(val_t)):
+            return all(val_has_type(item, val_t) for _, item in items)
+        case (RecordVal(v_items), RecordT(t_items)):
+            return len(v_items) == len(t_items) and all(
+                k1 == k2 and val_has_type(v, t) for (k1, v), (k2, t) in zip(v_items, t_items)
+            )
+        case (InjVal(label, payload), SumT() as sum_t):
+            arm_t = sum_t.arms.get(label)
+            return arm_t is not None and val_has_type(payload, arm_t)
+        case _:
+            return False
+
+
+def infer_val_type(val: Val, of_type: Type | None = None) -> Type | None:
+    """Infer exact literal type, or check val against full explicit type of_type when given."""
+    if of_type is not None:
+        return of_type if val_has_type(val, of_type) else None
+    match val:
+        case BoolVal():
+            return BOOL
+        case IntVal():
+            return INT
+        case FloatVal():
+            return FLOAT
+        case StringVal():
+            return STRING
+        case FileVal(fmt=fmt, enc=enc, companions=comps):
+            return FileT(fmt=fmt, enc=enc, companions=frozenset(s for s, _ in comps))
+        case DirVal(fmt=fmt):
+            return DirT(fmt=fmt)
+        case ListVal(items):
+            if not items:
+                return None
+            elem_ts = [infer_val_type(i) for i in items]
+            first_t = elem_ts[0]
+            return ListT(first_t) if first_t is not None and all(t == first_t for t in elem_ts[1:]) else None
+        case MapVal(items):
+            if not items:
+                return None
+            val_ts = [infer_val_type(v) for _, v in items]
+            first_t = val_ts[0]
+            return MapT(first_t) if first_t is not None and all(t == first_t for t in val_ts[1:]) else None
+        case RecordVal(items):
+            inferred = [(k, infer_val_type(v)) for k, v in items]
+            if any(t is None for _, t in inferred):
+                return None
+            return RecordT(tuple((k, t) for k, t in inferred if t is not None))
+        case InjVal():
+            return None
+        case DynVal():
+            return ANY
+        case _:
+            assert_never(val)
+
+
+# ---------------------------------------------------------------------------
+# Pure terminating predicates
+# ---------------------------------------------------------------------------
+
+CmpOp: TypeAlias = Literal["==", "!=", "<", "<=", ">", ">="]
+ArithOp: TypeAlias = Literal["+", "-", "*", "/", "%"]
+MathFn: TypeAlias = Literal["abs", "floor", "ceil", "round", "sqrt", "min", "max", "pow"]
+
+
+@dataclass(frozen=True, slots=True)
+class PLit:
+    """Literal value inside a predicate."""
+
+    value: Val
+    of: Type | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PVar:
+    """Lexically bound variable reference inside a predicate."""
+
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class PField:
+    """Record field projection inside a predicate."""
+
+    target: Pred
+    field: str
+
+
+@dataclass(frozen=True, slots=True)
+class PIndex:
+    """List (Int) or Map (String) indexing inside a predicate."""
+
+    target: Pred
+    index: Pred
+
+
+@dataclass(frozen=True, slots=True)
+class PIsTag:
+    """Exact Sum arm label test inside a predicate."""
+
+    target: Pred
+    label: str
+
+
+@dataclass(frozen=True, slots=True)
+class PNot:
+    """Boolean negation."""
+
+    operand: Pred
+
+
+@dataclass(frozen=True, slots=True)
+class PAnd:
+    """Short-circuiting boolean conjunction."""
+
+    left: Pred
+    right: Pred
+
+
+@dataclass(frozen=True, slots=True)
+class POr:
+    """Short-circuiting boolean disjunction."""
+
+    left: Pred
+    right: Pred
+
+
+@dataclass(frozen=True, slots=True)
+class PCmp:
+    """Strict comparison operator."""
+
+    op: CmpOp
+    left: Pred
+    right: Pred
+
+
+@dataclass(frozen=True, slots=True)
+class PArith:
+    """Exact arithmetic operator."""
+
+    op: ArithOp
+    left: Pred
+    right: Pred
+
+
+@dataclass(frozen=True, slots=True)
+class PMath:
+    """Pure math function application."""
+
+    fn: MathFn
+    args: tuple[Pred, ...]
+
+
+Pred: TypeAlias = PLit | PVar | PField | PIndex | PIsTag | PNot | PAnd | POr | PCmp | PArith | PMath
+
+
+# ---------------------------------------------------------------------------
+# Tasks, command words, staging, capture, and hardware needs
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class PortRef:
+    """Reference to a task input port (or a field of a Record port)."""
+
+    port: str
+    field: str | None = None
+
+
+Template: TypeAlias = tuple[str | PortRef, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Needs:
+    """Task hardware and environment requirements (stored in Bytes and Seconds)."""
+
+    cores: int | None = None
+    memory_bytes: int | None = None
+    disk_bytes: int | None = None
+    gpus: int | None = None
+    time_seconds: int | None = None
+    network: bool | None = None
+    env: tuple[tuple[str, Template], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class LitWord:
+    """Literal argv word."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class HoleWord:
+    """Single argv hole referencing a task input port."""
+
+    ref: PortRef
+
+
+@dataclass(frozen=True, slots=True)
+class JoinWord:
+    """Concatenation of adjacent literal and hole parts into one argv word."""
+
+    parts: tuple[LitWord | HoleWord, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OptFlagWord:
+    """Conditional argv words emitted when a Bool or Opt port is active."""
+
+    port: str
+    words: tuple[Word, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RepeatWord:
+    """Repeated argv words emitted once per element of a List port."""
+
+    port: str
+    words: tuple[Word, ...]
+
+
+Word: TypeAlias = LitWord | HoleWord | JoinWord | OptFlagWord | RepeatWord
+
+
+@dataclass(frozen=True, slots=True)
+class StageInput:
+    """Stage an input file or directory into the task workdir."""
+
+    port: str
+    as_name: Template
+    writable: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class StageText:
+    """Materialize templated text into a file in the task workdir."""
+
+    name: Template
+    content: Template
+
+
+Stage: TypeAlias = StageInput | StageText
+
+
+@dataclass(frozen=True, slots=True)
+class GlobCapture:
+    """Capture files/directories matching a glob pattern (sorted in code-point order)."""
+
+    pattern: Template
+
+
+@dataclass(frozen=True, slots=True)
+class PathCapture:
+    """Capture a file/directory at an exact relative path."""
+
+    path: Template
+
+
+@dataclass(frozen=True, slots=True)
+class StdoutCapture:
+    """Capture task stdout as a File."""
+
+
+@dataclass(frozen=True, slots=True)
+class StderrCapture:
+    """Capture task stderr as a File."""
+
+
+@dataclass(frozen=True, slots=True)
+class TextOfCapture:
+    """Capture UTF-8 text (<= 64 KiB) from a path, stdout, or stderr as String."""
+
+    source: Template | StdoutCapture | StderrCapture
+
+
+Capture: TypeAlias = GlobCapture | PathCapture | StdoutCapture | StderrCapture | TextOfCapture
+
+
+@dataclass(frozen=True, slots=True)
+class Command:
+    """Direct OS execve of a named program with optional container."""
+
+    program: Word
+    args: tuple[Word, ...] = ()
+    container: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Entrypoint:
+    """Container OCI ENTRYPOINT invocation (container required by construction)."""
+
+    container: str
+    args: tuple[Word, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.container.strip():
+            raise ValueError("Entrypoint requires a non-empty container reference")
+
+
+ExecCmd: TypeAlias = Command | Entrypoint
+
+
+@dataclass(frozen=True, slots=True)
+class PortDecl:
+    """Input port declaration with exact type and optional surface default."""
+
+    name: str
+    typ: Type
+    default: Val | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OutputDecl:
+    """Task output port declaration with exact type and optional capture spec."""
+
+    name: str
+    typ: Type
+    capture: Capture | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ExecTask:
+    """Pure OS execve task (named Command or container Entrypoint)."""
+
+    name: str
+    inputs: tuple[PortDecl, ...]
+    outputs: tuple[OutputDecl, ...]
+    cmd: ExecCmd
+    stdin: PortRef | None = None
+    stdout: Template | None = None
+    stderr: Template | None = None
+    stage: tuple[Stage, ...] = ()
+    needs: Needs = Needs()
+    labels: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptTask:
+    """Interpreter script task (default bash -euo pipefail)."""
+
+    name: str
+    inputs: tuple[PortDecl, ...]
+    outputs: tuple[OutputDecl, ...]
+    body: Template
+    interp: tuple[str, ...] = ("bash", "-euo", "pipefail")
+    container: str | None = None
+    stage: tuple[Stage, ...] = ()
+    needs: Needs = Needs()
+    labels: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class OpaqueTask:
+    """Foreign-dialect task kept verbatim with typed port boundary."""
+
+    name: str
+    dialect: str
+    payload: object
+    inputs: tuple[PortDecl, ...]
+    outputs: tuple[OutputDecl, ...]
+    container: str | None = None
+    needs: Needs = Needs()
+    labels: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class CodeTask:
+    """Reserved Python @task / Flyte 2 task slot (rejected by Stage 3 E302 in 0.8.0)."""
+
+    name: str
+    runtime: str
+    fn_ref: str
+    inputs: tuple[PortDecl, ...]
+    outputs: tuple[OutputDecl, ...]
+    container: str | None = None
+    needs: Needs = Needs()
+    labels: frozenset[str] = frozenset()
+
+
+Task: TypeAlias = ExecTask | ScriptTask | OpaqueTask | CodeTask
+
+
+# ---------------------------------------------------------------------------
+# Pure erasable metadata, expressions, bindings, and workflows
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class StepMeta:
+    """100% pure erasable step metadata (zero effect on Statics or Dynamics)."""
+
+    step_id: str
+    labels: frozenset[str] = frozenset()
+    origin: object | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Var:
+    """Lexically bound variable reference."""
+
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Lit:
+    """Literal value expression (`of` optionally supplies the full expected Type)."""
+
+    value: Val
+    of: Type | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RecordExpr:
+    """Labeled record construction."""
+
+    fields: tuple[tuple[str, Expr], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FieldExpr:
+    """Record field projection."""
+
+    target: Expr
+    field: str
+
+
+@dataclass(frozen=True, slots=True)
+class ListExpr:
+    """Explicitly typed list construction (handles empty lists)."""
+
+    items: tuple[Expr, ...]
+    of: Type
+
+
+@dataclass(frozen=True, slots=True)
+class InjExpr:
+    """Labeled Sum introduction."""
+
+    label: str
+    payload: Expr
+    as_type: SumT
+
+
+@dataclass(frozen=True, slots=True)
+class WidenExpr:
+    """Erasable File/Dir metadata refinement coercion."""
+
+    expr: Expr
+    to_type: Type
+
+
+@dataclass(frozen=True, slots=True)
+class BoxExpr:
+    """Dynamic introduction (tau -> Any)."""
+
+    expr: Expr
+
+
+@dataclass(frozen=True, slots=True)
+class UnboxExpr:
+    """Dynamic elimination (Any -> tau; checked in dynamics)."""
+
+    expr: Expr
+    to_type: Type
+
+
+@dataclass(frozen=True, slots=True)
+class CallExpr:
+    """Task or subworkflow invocation with complete explicit argument bindings."""
+
+    target: Task | Workflow
+    args: tuple[tuple[str, Expr], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CaseArm:
+    """Single exhaustive Sum elimination arm with explicit binder."""
+
+    label: str
+    binder: str
+    body: Expr
+
+
+@dataclass(frozen=True, slots=True)
+class CaseExpr:
+    """Exhaustive labeled Sum elimination."""
+
+    scrutinee: Expr
+    arms: tuple[CaseArm, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class GuardExpr:
+    """Predicate-guarded evaluation returning Opt(tau)."""
+
+    pred: Pred
+    body: Expr
+
+
+@dataclass(frozen=True, slots=True)
+class ChooseBranch:
+    """Single predicate-to-expression branch in ChooseExpr."""
+
+    pred: Pred
+    body: Expr
+
+
+@dataclass(frozen=True, slots=True)
+class ChooseExpr:
+    """Ordered predicate branch with mandatory default (all arms share exact type)."""
+
+    branches: tuple[ChooseBranch, ...]
+    default: Expr
+
+
+@dataclass(frozen=True, slots=True)
+class TolerateExpr:
+    """Catch TaskFailed(exit in codes) -> Inj(Null, unit); explicit non-zero codes only."""
+
+    codes: frozenset[int]
+    body: Expr
+
+
+@dataclass(frozen=True, slots=True)
+class AfterExpr:
+    """Lexically bound order-only dependency edge."""
+
+    deps: tuple[str, ...]
+    body: Expr
+
+
+@dataclass(frozen=True, slots=True)
+class MapExpr:
+    """Order-preserving parallel map with explicit lexical binder."""
+
+    binder: str
+    body: Expr
+    over: Expr
+
+
+@dataclass(frozen=True, slots=True)
+class ZipExpr:
+    """Lockstep zip of equal-length lists into List(Record{_0, _1, ...})."""
+
+    lists: tuple[Expr, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ProductExpr:
+    """Lexicographic Cartesian product into List(Record{_0, _1, ...})."""
+
+    lists: tuple[Expr, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FlattenExpr:
+    """Flatten List(List(tau)) -> List(tau)."""
+
+    expr: Expr
+
+
+@dataclass(frozen=True, slots=True)
+class GroupByExpr:
+    """Order-preserving grouping of List(Record) by an Int or String key field."""
+
+    expr: Expr
+    key: str
+
+
+@dataclass(frozen=True, slots=True)
+class JoinExpr:
+    """Inner join of two List(Record) values on matching Int or String key fields."""
+
+    left: Expr
+    right: Expr
+    left_key: str
+    right_key: str
+
+
+@dataclass(frozen=True, slots=True)
+class LoopExpr:
+    """Reserved bounded local loop (rejected by Stage 3 E302 in 0.8.0)."""
+
+    init: Expr
+    max_iters: int
+    binder: str
+    until: Pred
+    body: Expr
+
+
+Expr: TypeAlias = (
+    Var | Lit | RecordExpr | FieldExpr | ListExpr | InjExpr | WidenExpr | BoxExpr | UnboxExpr
+    | CallExpr | CaseExpr | GuardExpr | ChooseExpr | TolerateExpr | AfterExpr
+    | MapExpr | ZipExpr | ProductExpr | FlattenExpr | GroupByExpr | JoinExpr | LoopExpr
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Binding:
+    """Single let-telescope binding: `let var = [meta] expr`."""
+
+    var: str
+    expr: Expr
+    meta: StepMeta
+
+
+@dataclass(frozen=True, slots=True)
+class Workflow:
+    """Closed lexically scoped workflow ABT."""
+
+    name: str
+    inputs: tuple[PortDecl, ...]
+    bindings: tuple[Binding, ...]
+    outputs: tuple[tuple[str, Expr], ...]
+
+
+# ---------------------------------------------------------------------------
+# Pure ABT structural utilities: metadata erasure & alpha-equivalence
+# ---------------------------------------------------------------------------
+
+
+def erase_meta(wf: Workflow) -> Workflow:
+    """Erase StepMeta labels and origin while preserving step_id, order, and semantics."""
+    erased_bindings = tuple(
+        Binding(b.var, _erase_obj(b.expr), StepMeta(b.meta.step_id))  # type: ignore[arg-type]
+        for b in wf.bindings
+    )
+    erased_outputs = tuple((name, _erase_obj(expr)) for name, expr in wf.outputs)
+    return Workflow(wf.name, wf.inputs, erased_bindings, erased_outputs)  # type: ignore[arg-type]
+
+
+def _erase_obj(node: object) -> object:
+    match node:
+        case Workflow():
+            return erase_meta(node)
+        case tuple():
+            return tuple(_erase_obj(item) for item in node)
+        case _ if is_dataclass(node) and not isinstance(node, type) and isinstance(node, (Expr, CaseArm, ChooseBranch)):
+            cls: Any = type(node)
+            return cls(**{f.name: _erase_obj(getattr(node, f.name)) for f in fields(node)})
+        case _:
+            return node
+
+
+def alpha_equiv(wf1: Workflow, wf2: Workflow) -> bool:
+    """Return True iff two workflows are identical up to alpha-renaming of bound Vars."""
+    if wf1.inputs != wf2.inputs or len(wf1.bindings) != len(wf2.bindings) or len(wf1.outputs) != len(wf2.outputs):
+        return False
+    env1 = {inp.name: idx for idx, inp in enumerate(wf1.inputs)}
+    env2 = dict(env1)
+    depth = len(wf1.inputs)
+    for b1, b2 in zip(wf1.bindings, wf2.bindings):
+        if not _alpha_obj(b1.expr, b2.expr, env1, env2, depth):
+            return False
+        env1[b1.var] = depth
+        env2[b2.var] = depth
+        depth += 1
+    return _alpha_named(wf1.outputs, wf2.outputs, env1, env2, depth)
+
+
+def _var_alpha(n1: str, n2: str, env1: dict[str, int], env2: dict[str, int]) -> bool:
+    i1 = env1.get(n1)
+    i2 = env2.get(n2)
+    return (i1 == i2) if (i1 is not None or i2 is not None) else (n1 == n2)
+
+
+def _alpha_named(
+    p1: tuple[tuple[str, Expr], ...],
+    p2: tuple[tuple[str, Expr], ...],
+    env1: dict[str, int],
+    env2: dict[str, int],
+    depth: int,
+) -> bool:
+    d1 = dict(p1)
+    d2 = dict(p2)
+    return set(d1) == set(d2) and all(_alpha_obj(d1[k], d2[k], env1, env2, depth) for k in d1)
+
+
+def _alpha_obj(a: object, b: object, env1: dict[str, int], env2: dict[str, int], depth: int) -> bool:
+    if type(a) is not type(b):
+        return False
+    match (a, b):
+        case (Var(n1), Var(n2)) | (PVar(n1), PVar(n2)):
+            return _var_alpha(n1, n2, env1, env2)
+        case (Workflow(), Workflow()):
+            return alpha_equiv(a, b)
+        case (RecordExpr(f1), RecordExpr(f2)):
+            return _alpha_named(f1, f2, env1, env2, depth)
+        case (CallExpr(t1, a1), CallExpr(t2, a2)):
+            return _alpha_obj(t1, t2, env1, env2, depth) and _alpha_named(a1, a2, env1, env2, depth)
+        case (CaseExpr(s1, arms1), CaseExpr(s2, arms2)):
+            m1 = {arm.label: arm for arm in arms1}
+            m2 = {arm.label: arm for arm in arms2}
+            return (
+                _alpha_obj(s1, s2, env1, env2, depth)
+                and set(m1) == set(m2)
+                and all(
+                    _alpha_obj(
+                        m1[k].body,
+                        m2[k].body,
+                        env1 | {m1[k].binder: depth},
+                        env2 | {m2[k].binder: depth},
+                        depth + 1,
+                    )
+                    for k in m1
+                )
+            )
+        case (AfterExpr(deps1, b1), AfterExpr(deps2, b2)):
+            return (
+                len(deps1) == len(deps2)
+                and all(_var_alpha(x, y, env1, env2) for x, y in zip(deps1, deps2))
+                and _alpha_obj(b1, b2, env1, env2, depth)
+            )
+        case (MapExpr(b1, body1, o1), MapExpr(b2, body2, o2)):
+            return _alpha_obj(o1, o2, env1, env2, depth) and _alpha_obj(
+                body1, body2, env1 | {b1: depth}, env2 | {b2: depth}, depth + 1
+            )
+        case (LoopExpr(i1, m1, b1, u1, body1), LoopExpr(i2, m2, b2, u2, body2)):
+            loop_env1 = env1 | {b1: depth}
+            loop_env2 = env2 | {b2: depth}
+            return (
+                m1 == m2
+                and _alpha_obj(i1, i2, env1, env2, depth)
+                and _alpha_obj(u1, u2, loop_env1, loop_env2, depth + 1)
+                and _alpha_obj(body1, body2, loop_env1, loop_env2, depth + 1)
+            )
+        case (tuple(), tuple()):
+            return len(a) == len(b) and all(_alpha_obj(x, y, env1, env2, depth) for x, y in zip(a, b))
+        case _ if is_dataclass(a) and not isinstance(a, type) and isinstance(a, (Expr, Pred, ChooseBranch)):
+            return all(_alpha_obj(getattr(a, f.name), getattr(b, f.name), env1, env2, depth) for f in fields(a))
+        case _:
+            return a == b
