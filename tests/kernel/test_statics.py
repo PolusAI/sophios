@@ -227,31 +227,30 @@ def test_call_arity_and_strict_equality(port_types: dict[str, types.Type], wrong
 
 @pytest.mark.fast
 @FAST
-@given(factory=_st_illegal_adt())
-def test_adt_constructor_guards(factory: Callable[[], object]) -> None:
-    """Illegal local AST/type states are unrepresentable at construction time."""
+@given(
+    adt_factory=_st_illegal_adt(),
+    pred_case=_st_ill_typed_pred(),
+    expr_case=_st_ill_typed_expr(),
+)
+def test_invalid_kernel_rejected_by_stage(
+    adt_factory: Callable[[], object],
+    pred_case: tuple[dict[str, types.Type], abt.Pred],
+    expr_case: tuple[dict[str, types.Type], abt.Expr, type],
+) -> None:
+    """Illegal states fail at their exact stage: ADT construction, predicate statics, and expression statics."""
+    # Stage 0: ADT construction guards
     with pytest.raises((ValueError, TypeError)):
-        factory()
+        adt_factory()
 
+    # Stage 1: Predicate statics
+    p_env, pred = pred_case
+    _, p_errs = statics.check_pred(p_env, pred)
+    assert any(isinstance(e, statics.BadPredicate) for e in p_errs)
 
-@pytest.mark.fast
-@FAST
-@given(case=_st_ill_typed_expr())
-def test_ill_typed_exprs_rejected(case: tuple[dict[str, types.Type], abt.Expr, type]) -> None:
-    """Arbitrary ill-typed expression violations trigger their exact StaticError class."""
-    env, expr, expected_err = case
-    _, errs = statics.check_expr(env, expr)
-    assert any(isinstance(e, expected_err) for e in errs)
-
-
-@pytest.mark.fast
-@FAST
-@given(case=_st_ill_typed_pred())
-def test_ill_typed_preds_rejected(case: tuple[dict[str, types.Type], abt.Pred]) -> None:
-    """Arbitrary ill-typed predicate operators fail with BadPredicate."""
-    env, pred = case
-    _, errs = statics.check_pred(env, pred)
-    assert any(isinstance(e, statics.BadPredicate) for e in errs)
+    # Stage 2: Expression statics
+    e_env, expr, expected_err = expr_case
+    _, e_errs = statics.check_expr(e_env, expr)
+    assert any(isinstance(e, expected_err) for e in e_errs)
 
 
 @pytest.mark.fast

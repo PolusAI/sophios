@@ -18,20 +18,14 @@ _SCHEMA_VALIDATOR = jsonschema.Draft7Validator(schema.generate_schema_0_2_0())
 
 @pytest.mark.fast
 @FAST
-@given(typ=st_type(max_depth=2))
-def test_type_expr_format_parse_roundtrip(typ: types.Type) -> None:
-    """Every Kernel Type (plus digit-prefixed formats and Python keywords) round-trips cleanly."""
-    parsed, pdiags = syntax.parse_type_expr(wic.format_type(typ))
+@given(t1=st_type(max_depth=2), t2=st_type(max_depth=1))
+def test_surface_type_algebra(t1: types.Type, t2: types.Type) -> None:
+    """Surface types satisfy parse(format(t)) == t and union commutativity/collision laws."""
+    parsed, pdiags = syntax.parse_type_expr(wic.format_type(t1))
     assert pdiags == () and parsed is not None
-    assert syntax.lower_surface_type(parsed) == (typ, ())
+    assert syntax.lower_surface_type(parsed) == (t1, ())
     assert syntax.parse_type_expr("Record(from: Enum(None, Fast), seq: File(bio/2bit))")[1] == ()
 
-
-@pytest.mark.fast
-@FAST
-@given(t1=st_type(max_depth=1), t2=st_type(max_depth=1))
-def test_surface_union_commutativity_and_collision(t1: types.Type, t2: types.Type) -> None:
-    """Surface `t1 | t2` is order-independent when constructors differ, and E102 when they collide."""
     u12, d12 = syntax.parse_type_expr(f"{wic.format_type(t1)} | {wic.format_type(t2)}")
     u21, d21 = syntax.parse_type_expr(f"{wic.format_type(t2)} | {wic.format_type(t1)}")
     if syntax.union_label(t1) == syntax.union_label(t2):
