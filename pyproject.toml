@@ -269,6 +269,6 @@ layers = [
     "wic_types",
     "cwl | nextflow",
     "edam | ir | utils",
-    "lang",
+    "lang | surface",
     "(_version) | diagnostics | kernel | utils_yaml",
 ]
