@@ -144,18 +144,26 @@ def _build_roundtrip_tools() -> tuple[py.Tool, py.Tool, py.Tool, py.Tool]:
     names=st.lists(st.sampled_from(("ok1", "ok2", "boom")), min_size=1, max_size=4),
     use_fast=st.booleans(),
     threshold=st.integers(0, 5),
+    b_map=_IDENT,
+    b_match=_IDENT,
 )
-def test_python_and_wic_roundtrip_alpha_and_eval(names: list[str], use_fast: bool, threshold: int) -> None:
-    """Python API <-> write_wic() <-> parse/elaborate produce alpha-equivalent, identically evaluating Workflows."""
+def test_python_wic_equivalence(
+    names: list[str], use_fast: bool, threshold: int, b_map: str, b_match: str
+) -> None:
+    """Python API <-> write_wic() preserves authored binders, alpha-equivalence, and exact evaluation."""
+    reserved = {"names", "mode", "threshold", "make", "show", "align", "pick", "out", "fast", "accurate"}
+    assume(b_map != b_match and b_map not in reserved and b_match not in reserved)
     touch, cat, quick, deep = _build_roundtrip_tools()
     assert all(py.from_wic(t.write_wic()) == (t.to_kernel(), ()) for t in (touch, cat, quick, deep))
 
     wf_in = py.Inputs(names=py.Types.List(py.Types.String()), mode=_Mode, threshold=py.Types.Int())
-    make = py.Map(wf_in.names, lambda item: py.Step(touch, name="make", tolerate=True).bind(filename=item))
+    make = py.Map(
+        wf_in.names, _named_fn(b_map, lambda item: py.Step(touch, name="make", tolerate=True).bind(filename=item))
+    )
     show = py.Map(make.outputs.file, lambda f: py.Step(cat, name="show").bind(file=f), drop_nulls=True)
     align = py.Match(
         wf_in.mode, name="align",
-        Fast=lambda _: py.Step(quick).bind(items=show.outputs.stdout),
+        Fast=_named_fn(b_match, lambda _: py.Step(quick).bind(items=show.outputs.stdout)),
         Accurate=lambda _: py.Step(deep).bind(items=show.outputs.stdout),
     )
     pick = py.Choose(
@@ -165,8 +173,9 @@ def test_python_and_wic_roundtrip_alpha_and_eval(names: list[str], use_fast: boo
     py_wf = py.Workflow("greet", inputs=wf_in, steps=[make, show, align,
                         pick], outputs=py.Outputs(out=pick.outputs.bam))
 
-    wic_wf = _expect_wf(py_wf.write_wic(), syntax.DictResolver(
-        {t.name: t.to_kernel() for t in (touch, cat, quick, deep)}))
+    wic_s = py_wf.write_wic()
+    assert f"as: !& {b_map}" in wic_s and f"as: !& {b_match}" in wic_s
+    wic_wf = _expect_wf(wic_s, syntax.DictResolver({t.name: t.to_kernel() for t in (touch, cat, quick, deep)}))
     assert abt.alpha_equiv(py_wf.to_kernel(), wic_wf)
 
     run_in: dict[str, abt.Val] = {
@@ -179,29 +188,15 @@ def test_python_and_wic_roundtrip_alpha_and_eval(names: list[str], use_fast: boo
 
 
 @pytest.mark.fast
-@FAST
-@given(b_map=_IDENT, b_match=_IDENT)
-def test_python_symbolic_bool_guard_and_authored_binder_names(b_map: str, b_match: str) -> None:
-    """Python `bool()` on SymExpr/SymPred raises E206; arbitrary authored binder names round-trip in Map & Match."""
-    assume(len({b_map, b_match, "xs", "maybe", "flag", "some", "s_y", "m_y"}) == 8)
-    inp = py.Inputs(xs=py.Types.List(py.Types.Int()), maybe=py.Types.Opt(py.Types.Int()), flag=py.Types.Bool())
+def test_symbolic_bool_rejected() -> None:
+    """Python `bool()` on SymExpr or SymPred raises E206."""
+    inp = py.Inputs(flag=py.Types.Bool())
     with pytest.raises(py.SurfaceError) as exc_expr:
         bool(inp.flag)
     with pytest.raises(py.SurfaceError) as exc_pred:
         bool(inp.flag == True)  # noqa: E712
-    assert exc_expr.value.diagnostic.code is diagnostics.Code.E206 and exc_pred.value.diagnostic.code is diagnostics.Code.E206
-
-    t_in = py.Inputs(n=py.Types.Int())
-    t = py.Tool("inc", inputs=t_in, outputs=py.Outputs(y=py.Output(
-        py.Types.Int(), path="y")), body=py.Exec("inc", [t_in.n]))
-    s_map = py.Map(inp.xs, _named_fn(b_map, lambda arg: py.Step(t, name="s").bind(n=arg)))
-    s_mat = py.Match(inp.maybe, name="m", Some=_named_fn(
-        b_match, lambda arg: py.Step(t).bind(n=arg)), Null=lambda _: py.Step(t).bind(n=0))
-    wf = py.Workflow("authored", inputs=inp, steps=[s_map, s_mat],
-                     outputs=py.Outputs(ys=s_map.outputs.y, z=s_mat.outputs.y))
-    wic_s = wf.write_wic()
-    assert f"as: !& {b_map}" in wic_s and f"as: !& {b_match}" in wic_s
-    assert abt.alpha_equiv(wf.to_kernel(), _expect_wf(wic_s, syntax.DictResolver({"inc": t.to_kernel()})))
+    assert exc_expr.value.diagnostic.code is diagnostics.Code.E206
+    assert exc_pred.value.diagnostic.code is diagnostics.Code.E206
 
 
 @st.composite

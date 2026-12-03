@@ -131,8 +131,8 @@ def test_observable_equiv_ignores_host_loc_and_dir_order(
 @pytest.mark.fast
 @FAST
 @given(codes=st.frozensets(st.integers(1, 10), min_size=1, max_size=4), exit_code=st.integers(1, 200))
-def test_tolerate_catches_only_listed_codes_and_unblocks_after(codes: frozenset[int], exit_code: int) -> None:
-    """tolerate catches TaskFailed(c) iff c in codes, and unblocks AfterExpr iff caught."""
+def test_tolerate_failure_boundaries(codes: frozenset[int], exit_code: int) -> None:
+    """tolerate catches listed TaskFailed codes, unblocks AfterExpr iff caught, and never swallows capture/eval."""
     ex = _StubExec(dynamics.Fail(dynamics.TaskFailed("s", exit_code)))
     res = dynamics.evaluate_expr({}, abt.TolerateExpr(codes, abt.CallExpr(_task("t"), ())), ex, "s")
     expected: dynamics.EvalResult = (
@@ -155,12 +155,6 @@ def test_tolerate_catches_only_listed_codes_and_unblocks_after(codes: frozenset[
         exit_code in codes
     )
 
-
-@pytest.mark.fast
-@FAST
-@given(codes=st.frozensets(st.integers(1, 10), min_size=1, max_size=4))
-def test_tolerate_never_swallows_capture_or_eval_errors(codes: frozenset[int]) -> None:
-    """tolerate never swallows CaptureFailed or EvalError."""
     cap = dynamics.Fail(dynamics.CaptureFailed("s", "out"))
     assert dynamics.evaluate_expr({}, abt.TolerateExpr(codes, abt.CallExpr(_task("t"), ())), _StubExec(cap), "s") == cap
     bad_unbox = abt.TolerateExpr(codes, abt.UnboxExpr(abt.BoxExpr(abt.Lit(abt.IntVal(1))), types.STRING))
@@ -244,22 +238,49 @@ def test_glob_sort_and_text_capture_oracles(paths: list[str], raw: bytes) -> Non
 
 
 @pytest.mark.fast
-def test_guard_and_case_laziness() -> None:
-    """Untaken GuardExpr and CaseExpr arms never invoke leaf tasks."""
+@FAST
+@given(xs=st.lists(st.integers(-2, 2), max_size=5), p1=st.booleans(), p2=st.booleans())
+def test_control_laziness_and_order(xs: list[int], p1: bool, p2: bool) -> None:
+    """choose/guard/case never invoke untaken arms, and map/flatten preserve exact element order."""
     ex = _StubExec()
-    guard = abt.GuardExpr(abt.PLit(abt.BoolVal(False)), abt.CallExpr(_task("skip"), ()))
-    assert dynamics.evaluate_expr({}, guard, ex) == dynamics.Ok(abt.InjVal("Null", abt.UNIT_VAL))
-    arms = (abt.CaseArm("Some", "x", abt.Var("x")), abt.CaseArm("Null", "u", abt.CallExpr(_task("skip"), ())))
-    scrut = abt.InjExpr("Some", abt.Lit(abt.IntVal(1)), types.opt_t(types.INT))
-    assert dynamics.evaluate_expr({}, abt.CaseExpr(scrut, arms), ex) == dynamics.Ok(abt.IntVal(1))
+    skip = abt.FieldExpr(abt.CallExpr(_task("skip"), ()), "o")
+    chosen = abt.ChooseExpr(
+        (
+            abt.ChooseBranch(abt.PLit(abt.BoolVal(p1)), abt.Lit(abt.IntVal(1))),
+            abt.ChooseBranch(abt.PLit(abt.BoolVal(p2)), skip if p1 else abt.Lit(abt.IntVal(2))),
+        ),
+        skip if (p1 or p2) else abt.Lit(abt.IntVal(3)),
+    )
+    guarded = abt.GuardExpr(abt.PCmp(">", abt.PVar("x"), abt.PLit(abt.IntVal(0))), abt.Var("x"))
+    unwrapped = abt.CaseExpr(
+        guarded,
+        (
+            abt.CaseArm("Some", "v", abt.ListExpr((abt.Var("v"), chosen), types.INT)),
+            abt.CaseArm("Null", "_", abt.ListExpr((chosen,), types.INT)),
+        ),
+    )
+    assert dynamics.evaluate_expr({}, abt.GuardExpr(abt.PLit(abt.BoolVal(False)), skip), ex) == dynamics.Ok(
+        abt.InjVal("Null", abt.UNIT_VAL)
+    )
+    lazy_case = abt.CaseExpr(
+        abt.InjExpr("Some", abt.Lit(abt.IntVal(0)), types.opt_t(types.INT)),
+        (abt.CaseArm("Some", "v", abt.Var("v")), abt.CaseArm("Null", "_", skip)),
+    )
+    assert dynamics.evaluate_expr({}, lazy_case, ex) == dynamics.Ok(abt.IntVal(0))
+
+    over = abt.ListExpr(tuple(abt.Lit(abt.IntVal(x)) for x in xs), types.INT)
+    flat = abt.FlattenExpr(abt.MapExpr("x", unwrapped, over))
+    pick = 1 if p1 else (2 if p2 else 3)
+    expected = tuple(abt.IntVal(v) for x in xs for v in ((x, pick) if x > 0 else (pick,)))
+    assert dynamics.evaluate_expr({}, flat, ex) == dynamics.Ok(abt.ListVal(expected))
     assert ex.calls == []
 
 
 @pytest.mark.fast
 @FAST
-@given(x=st.integers(-50, 50), max_iters=st.integers(1, 6))
-def test_subworkflow_beta_inlining_and_loop_bound(x: int, max_iters: int) -> None:
-    """Subworkflow call matches inlined result, and LoopExpr runs at most max_iters steps."""
+@given(x=st.integers(-50, 50), max_iters=st.integers(1, 6), exit_code=st.integers(1, 200))
+def test_subworkflow_inlining_and_failure_path(x: int, max_iters: int, exit_code: int) -> None:
+    """Subworkflow matches inlining, LoopExpr respects max_iters, and nested failures preserve outer[i]/inner."""
     sub = abt.Workflow(
         "sub",
         (abt.PortDecl("p", types.INT),),
@@ -287,28 +308,23 @@ def test_subworkflow_beta_inlining_and_loop_bound(x: int, max_iters: int) -> Non
     assert dynamics.evaluate_expr({}, loop, loop_ex) == dynamics.Ok(abt.IntVal(1))
     assert len(loop_ex.calls) == max_iters
 
-
-@pytest.mark.fast
-@FAST
-@given(exit_code=st.integers(1, 200))
-def test_subworkflow_failure_preserves_caller_step_path(exit_code: int) -> None:
-    """TaskFailed inside a subworkflow called under map carries outer[i]/inner step_id."""
     class _FailExec:
         def execute(self, step_id: str, task: abt.Task, args: Mapping[str, abt.Val]) -> dynamics.EvalResult:
             return dynamics.Fail(dynamics.TaskFailed(step_id, exit_code))
 
-    sub = abt.Workflow("sub", (), (abt.Binding("r", abt.CallExpr(_task("t"), ()), abt.StepMeta("s0")),), ())
-    wf = abt.Workflow(
+    fail_sub = abt.Workflow("sub", (), (abt.Binding("r", abt.CallExpr(_task("t"), ()), abt.StepMeta("s0")),), ())
+    fail_wf = abt.Workflow(
         "top",
         (),
         (
             abt.Binding(
                 "m",
-                abt.MapExpr("x", abt.CallExpr(sub, ()), abt.ListExpr((abt.Lit(abt.IntVal(1)),), types.INT)),
+                abt.MapExpr("x", abt.CallExpr(fail_sub, ()), abt.ListExpr((abt.Lit(abt.IntVal(1)),), types.INT)),
                 abt.StepMeta("outer"),
             ),
         ),
         (),
     )
-    expected = dynamics.Fail(dynamics.TaskFailed("outer[0]/s0", exit_code))
-    assert dynamics.evaluate_workflow(wf, {}, _FailExec()) == expected
+    assert dynamics.evaluate_workflow(fail_wf, {}, _FailExec()) == dynamics.Fail(
+        dynamics.TaskFailed("outer[0]/s0", exit_code)
+    )

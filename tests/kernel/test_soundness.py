@@ -51,29 +51,22 @@ def _run_small_step_dag(
 @pytest.mark.fast
 @FAST
 @given(gen=st_typed_workflow())
-def test_progress_and_preservation(gen: GeneratedWorkflow) -> None:
-    """Every well-typed workflow evaluates to Ok(val) inhabiting its statically inferred output RecordT."""
+def test_soundness_and_invariance(gen: GeneratedWorkflow) -> None:
+    """Well-typed workflows preserve types and are invariant under metadata erasure and alpha-renaming."""
+    # Progress & preservation
     checked = statics.check_workflow(gen.workflow)
     assert checked.ok, f"Synthesizer produced ill-typed workflow: {checked.errors}"
     res = dynamics.evaluate_workflow(gen.workflow, gen.inputs, gen.executor)
     assert isinstance(res, dynamics.Ok) and abt.val_has_type(res.value, types.RecordT(checked.output_types))
 
-
-@pytest.mark.fast
-@FAST
-@given(gen=st_typed_workflow())
-def test_erasure_and_alpha_invariance(gen: GeneratedWorkflow) -> None:
-    """Metadata erasure and alpha-renaming preserve exact observable behavior."""
+    # Metadata erasure & alpha-renaming invariance
     erased_wf = abt.erase_meta(gen.workflow)
-    res = dynamics.evaluate_workflow(gen.workflow, gen.inputs, gen.executor)
     erased = dynamics.evaluate_workflow(erased_wf, gen.inputs, gen.executor)
     twin = dynamics.evaluate_workflow(gen.alpha_twin, gen.inputs, gen.executor)
     assert abt.alpha_equiv(gen.workflow, gen.alpha_twin) and all(
         eb.meta == abt.StepMeta(b.meta.step_id) for eb, b in zip(erased_wf.bindings, gen.workflow.bindings)
     )
-    assert isinstance(res, dynamics.Ok) and isinstance(erased, dynamics.Ok) and dynamics.observable_equiv(
-        res.value, erased.value
-    )
+    assert isinstance(erased, dynamics.Ok) and dynamics.observable_equiv(res.value, erased.value)
     assert isinstance(twin, dynamics.Ok) and dynamics.observable_equiv(res.value, twin.value)
 
 
