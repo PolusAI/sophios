@@ -17,7 +17,6 @@ from .types import (
     FLOAT,
     INT,
     STRING,
-    UNIT,
     AnyT,
     BoolT,
     DirT,
@@ -28,6 +27,7 @@ from .types import (
     SumT,
     Type,
     is_enum,
+    is_opt,
     is_scalar,
     opt_t,
     refines,
@@ -119,6 +119,13 @@ def check_workflow(wf: abt.Workflow) -> CheckResult:
     """Typecheck a closed Workflow in one linear pass over its let-telescope."""
     ctx = _CheckCtx()
     return _check_workflow(ctx, wf)
+
+
+def check_task(task: abt.Task, origin: object | None = None) -> tuple[StaticError, ...]:
+    """Typecheck a standalone Kernel Task (ports, captures, templates, words, staging)."""
+    ctx = _CheckCtx()
+    _check_task(ctx, task, origin)
+    return tuple(ctx.errors)
 
 
 def _check_workflow(ctx: _CheckCtx, wf: abt.Workflow) -> CheckResult:
@@ -507,17 +514,13 @@ def _check_expr(ctx: _CheckCtx, env: _Env, expr: abt.Expr, origin: object | None
             assert_never(expr)
 
 
-def _is_opt_type(typ: Type) -> bool:
-    return isinstance(typ, SumT) and set(typ.arms) == {"Null", "Some"} and typ.arms["Null"] == UNIT
-
-
 def _is_glob_target(typ: Type) -> bool:
     match typ:
         case FileT() | DirT():
             return True
         case ListT(FileT() | DirT()):
             return True
-        case SumT() as sum_t if _is_opt_type(sum_t):
+        case SumT() as sum_t if is_opt(sum_t):
             return isinstance(sum_t.arms["Some"], (FileT, DirT))
         case _:
             return False
@@ -526,6 +529,8 @@ def _is_glob_target(typ: Type) -> bool:
 def _check_port_ref(
     ctx: _CheckCtx, ports: Mapping[str, Type], ref: abt.PortRef, task_name: str, origin: object | None
 ) -> None:
+    if ref.port == "runtime" and ref.field in ("cores", "memory"):
+        return
     if (pt := ports.get(ref.port)) is None:
         ctx.errors.append(UnboundName(ref.port, origin))
         return
@@ -556,7 +561,7 @@ def _check_word(
         case abt.OptFlagWord(port, words):
             if (pt := ports.get(port)) is None:
                 ctx.errors.append(UnboundName(port, origin))
-            elif not isinstance(pt, BoolT) and not _is_opt_type(pt):
+            elif not isinstance(pt, BoolT) and not is_opt(pt):
                 ctx.errors.append(TypeMismatch("Bool or Opt", pt, f"task.{task_name}.opt_flag.{port}", origin))
             for inner in words:
                 _check_word(ctx, ports, inner, task_name, origin)
