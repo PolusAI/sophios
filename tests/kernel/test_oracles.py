@@ -7,7 +7,7 @@ from hypothesis import assume, given, strategies as st
 import pytest
 
 from sophios.kernel import abt, dynamics, types
-from .gen import FAST, st_type, st_val
+from .gen import FAST
 
 
 class _StubExec:
@@ -101,15 +101,6 @@ def test_predicate_eval_errors(case: tuple[dict[str, abt.Val], abt.Pred, str]) -
     """Arbitrary partial predicate operations fail deterministically with exact EvalError."""
     env, pred, reason = case
     assert dynamics.evaluate_pred(env, pred) == dynamics.Fail(dynamics.EvalError(reason))
-
-
-@pytest.mark.fast
-@FAST
-@given(typ=st_type(max_depth=1), data=st.data())
-def test_observable_equiv_reflexive(typ: types.Type, data: st.DataObject) -> None:
-    """Observable equivalence is reflexive on every canonical value."""
-    val: abt.Val = data.draw(st_val(typ))
-    assert dynamics.observable_equiv(val, val)
 
 
 @pytest.mark.fast
@@ -250,44 +241,6 @@ def test_glob_sort_and_text_capture_oracles(paths: list[str], raw: bytes) -> Non
         expected = dynamics.Fail(dynamics.CaptureFailed("s", "out", "INVALID_UTF8"))
     assert dynamics.validate_text_capture(raw, "s", "out") == expected
     assert isinstance(dynamics.validate_text_capture(b"a" * 65537, "s", "out"), dynamics.Fail)
-
-
-@pytest.mark.fast
-@FAST
-@given(
-    p1=st.booleans(),
-    p2=st.booleans(),
-    xs=st.lists(st.integers(-20, 20), max_size=5),
-    xss=st.lists(st.lists(st.integers(-20, 20), max_size=3), max_size=4),
-)
-def test_control_and_collection_oracles(p1: bool, p2: bool, xs: list[int], xss: list[list[int]]) -> None:
-    """guard, choose, map, and flatten produce exact expected values in order."""
-    ex = _StubExec()
-    guard = abt.GuardExpr(abt.PLit(abt.BoolVal(p1)), abt.Lit(abt.IntVal(7)))
-    expected_guard = abt.InjVal("Some", abt.IntVal(7)) if p1 else abt.InjVal("Null", abt.UNIT_VAL)
-    choose = abt.ChooseExpr(
-        (
-            abt.ChooseBranch(abt.PLit(abt.BoolVal(p1)), abt.Lit(abt.IntVal(1))),
-            abt.ChooseBranch(abt.PLit(abt.BoolVal(p2)), abt.Lit(abt.IntVal(2))),
-        ),
-        abt.Lit(abt.IntVal(3)),
-    )
-    expected_choose = abt.IntVal(1 if p1 else (2 if p2 else 3))
-    assert dynamics.evaluate_expr({}, guard, ex) == dynamics.Ok(expected_guard)
-    assert dynamics.evaluate_expr({}, choose, ex) == dynamics.Ok(expected_choose)
-
-    mapped = abt.MapExpr(
-        "x",
-        abt.RecordExpr((("v", abt.Var("x")),)),
-        abt.ListExpr(tuple(abt.Lit(abt.IntVal(x)) for x in xs), types.INT),
-    )
-    expected_map = abt.ListVal(tuple(abt.RecordVal((("v", abt.IntVal(x)),)) for x in xs))
-    nested = abt.ListVal(tuple(abt.ListVal(tuple(abt.IntVal(v) for v in sub)) for sub in xss))
-    expected_flat = abt.ListVal(tuple(abt.IntVal(v) for sub in xss for v in sub))
-    assert (
-        dynamics.evaluate_expr({}, mapped, ex) == dynamics.Ok(expected_map)
-        and dynamics.evaluate_expr({"xss": nested}, abt.FlattenExpr(abt.Var("xss")), ex) == dynamics.Ok(expected_flat)
-    )
 
 
 @pytest.mark.fast

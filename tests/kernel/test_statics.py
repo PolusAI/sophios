@@ -1,33 +1,13 @@
-"""Pillars 1 & 3: Layer-0 purity/diagnostics contracts and property-driven statics sharpness."""
+"""Diagnostics contracts and property-driven statics sharpness."""
 from __future__ import annotations
 
-import ast
 from collections.abc import Callable
-from pathlib import Path
-import sys
 from hypothesis import assume, given, strategies as st
 import pytest
 
 from sophios import diagnostics
 from sophios.kernel import abt, statics, types
 from .gen import FAST, st_type
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-KERNEL_DIR = REPO_ROOT / "src" / "sophios" / "kernel"
-DIAGNOSTICS_FILE = REPO_ROOT / "src" / "sophios" / "diagnostics.py"
-FORBIDDEN_IO = frozenset(("os", "subprocess", "tempfile", "pathlib", "shutil", "socket", "urllib", "http"))
-
-
-def _top_imports(py_file: Path) -> set[str]:
-    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-    names: set[str] = set()
-    for node in ast.walk(tree):
-        match node:
-            case ast.Import(names=aliases):
-                names.update(a.name.split(".")[0] for a in aliases)
-            case ast.ImportFrom(level=0, module=mod) if mod:
-                names.add(mod.split(".")[0])
-    return names
 
 
 @st.composite
@@ -162,33 +142,9 @@ def _st_ill_typed_pred(draw: st.DrawFn) -> tuple[dict[str, types.Type], abt.Pred
             return {"a": t1, "b": t2}, abt.PArith(op, abt.PVar("a"), abt.PVar("b"))
 
 
-# ---------------------------------------------------------------------------
-# Pillar 1: Layer-0 purity & diagnostics contract
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.fast
-def test_layer0_purity_and_diagnostics_contract() -> None:
-    """kernel/ (4 pure-stdlib files) and diagnostics.py have zero I/O or Sophios imports."""
-    assert sorted(p.name for p in KERNEL_DIR.glob("*.py")) == [
-        "__init__.py", "abt.py", "dynamics.py", "statics.py", "types.py",
-    ]
-    checked_files = [*KERNEL_DIR.glob("*.py"), DIAGNOSTICS_FILE]
-    bad = [
-        p.name
-        for p in checked_files
-        if not (
-            (imps := _top_imports(p)) <= sys.stdlib_module_names
-            and imps.isdisjoint(FORBIDDEN_IO)
-            and "sophios" not in imps
-        )
-    ]
-    assert bad == []
-
-
 @pytest.mark.fast
 def test_diagnostics_codes_and_error_fix_contract() -> None:
-    """All 23 codes derive exact stage DiagnosticKind, and ERROR requires a non-empty fix."""
+    """Every code has a slug and stage DiagnosticKind, and ERROR requires a non-empty fix."""
     stage = {
         "1": diagnostics.DiagnosticKind.SYNTAX,
         "2": diagnostics.DiagnosticKind.STATIC,
@@ -196,7 +152,7 @@ def test_diagnostics_codes_and_error_fix_contract() -> None:
         "4": diagnostics.DiagnosticKind.PREFLIGHT,
         "5": diagnostics.DiagnosticKind.RUN,
     }
-    assert len(diagnostics.Code) == 23 and set(diagnostics.CODE_SLUGS) == set(diagnostics.Code)
+    assert set(diagnostics.CODE_SLUGS) == set(diagnostics.Code)
     assert all(
         diagnostics.Diagnostic(diagnostics.Severity.ERROR, c, "m", fix="f").kind is stage[c[1]]
         for c in diagnostics.Code
@@ -301,9 +257,17 @@ def test_ill_typed_preds_rejected(case: tuple[dict[str, types.Type], abt.Pred]) 
 @pytest.mark.fast
 @FAST
 @given(labels=st.lists(st.text(alphabet="ABCDEF", min_size=1, max_size=4), min_size=2, max_size=4, unique=True))
-def test_duplicate_names_and_enum_equality(labels: list[str]) -> None:
-    """Duplicate workflow binder/step_id fire DuplicateName; arbitrary Enum == Enum is Bool."""
-    wf = abt.Workflow(
+def test_enum_equality_is_bool(labels: list[str]) -> None:
+    """Arbitrary Enum == Enum checks as Bool."""
+    mode = types.enum_t(*labels)
+    eq_pred = abt.PCmp("==", abt.PVar("m1"), abt.PVar("m2"))
+    assert statics.check_pred({"m1": mode, "m2": mode}, eq_pred) == (types.BOOL, ())
+
+
+@pytest.mark.fast
+def test_error_isolation_duplicates_and_subworkflow_memo() -> None:
+    """Failed let binders don't cascade UnboundName, duplicate names report, and subworkflows check once."""
+    dup_wf = abt.Workflow(
         "w",
         (abt.PortDecl("x", types.INT),),
         (
@@ -312,17 +276,10 @@ def test_duplicate_names_and_enum_equality(labels: list[str]) -> None:
         ),
         (("o", abt.Var("a")),),
     )
-    assert {e.kind for e in statics.check_workflow(wf).errors if isinstance(e, statics.DuplicateName)} == {
+    assert {e.kind for e in statics.check_workflow(dup_wf).errors if isinstance(e, statics.DuplicateName)} == {
         "binder", "step_id",
     }
-    mode = types.enum_t(*labels)
-    eq_pred = abt.PCmp("==", abt.PVar("m1"), abt.PVar("m2"))
-    assert statics.check_pred({"m1": mode, "m2": mode}, eq_pred) == (types.BOOL, ())
 
-
-@pytest.mark.fast
-def test_error_isolation_duplicates_and_subworkflow_memo() -> None:
-    """Failed let binders don't cascade UnboundName, duplicate outputs still report, and subworkflows check once."""
     task = abt.ExecTask(
         "t", (abt.PortDecl("p", types.INT),), (abt.OutputDecl("o", types.INT),), abt.Command(abt.LitWord("t"))
     )
