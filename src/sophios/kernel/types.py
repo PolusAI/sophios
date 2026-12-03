@@ -162,6 +162,11 @@ def is_enum(typ: Type) -> bool:
     return isinstance(typ, SumT) and all(payload == UNIT for _, payload in typ.items)
 
 
+def is_opt(typ: Type) -> bool:
+    """Return True if typ is canonical Opt(tau) := Sum({Null: Unit, Some: tau})."""
+    return isinstance(typ, SumT) and set(typ.arms) == {"Null", "Some"} and typ.arms["Null"] == UNIT
+
+
 def subformat(specific: str | None, general: str | None) -> bool:
     """Slash-segment prefix check on hierarchical format paths."""
     if general is None:
