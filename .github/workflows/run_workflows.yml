@@ -162,7 +162,7 @@ jobs:
         environment-file: sophios/install/system_deps_ci.yml
         activate-environment: wic_github_actions
         channels: conda-forge
-        python-version: "3.11.*"
+        python-version: "3.12.*"
         # Its post step moves the unpacked packages aside (2 min here), and only
         # after a green job; the step above deletes them before every job instead.
         run-post: false

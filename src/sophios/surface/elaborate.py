@@ -1,17 +1,15 @@
 """Stage 2a coercion elaboration, bidirectional YAML literals, and StaticError mapping (§3.2, §7)."""
-from __future__ import annotations
-
 from collections.abc import Mapping
+from dataclasses import fields, is_dataclass, replace
+import math
 import re
-from typing import TYPE_CHECKING, Any, assert_never, cast
+from typing import Any, assert_never, cast
 from ruamel.yaml.comments import TaggedScalar
 
 from sophios import diagnostics
 from sophios.kernel import abt, statics, types
 from . import syntax
-
-if TYPE_CHECKING:
-    from .wic import MapDict, NeedsDict, StepDict, ToolWicDoc, WorkflowWicDoc
+from .schema import MapDict, NeedsDict, StepDict, ToolWicDoc, WorkflowWicDoc
 
 
 def _err(
@@ -31,15 +29,27 @@ def static_error_to_diagnostic(err: statics.StaticError) -> diagnostics.Diagnost
         case statics.UnboundName(name):
             return syntax.diag_err(diagnostics.Code.E201, f"Unbound name {name!r}", f"Declare {name!r} first.", span)
         case statics.DuplicateName(name, kind):
-            return syntax.diag_err(diagnostics.Code.E202, f"Duplicate {kind} {name!r}", f"Rename duplicate {name!r}.", span)
+            return syntax.diag_err(
+                diagnostics.Code.E202, f"Duplicate {kind} {name!r}", f"Rename duplicate {name!r}.", span
+            )
         case statics.TypeMismatch(exp, act, ctx):
-            return syntax.diag_err(diagnostics.Code.E203, f"Type mismatch in {ctx}: expected {exp}, got {act}", "Match declared type.", span)
+            return syntax.diag_err(
+                diagnostics.Code.E203, f"Type mismatch in {ctx}: expected {exp}, got {act}", "Match declared type.", span
+            )
         case statics.MissingInput(target, port):
-            return syntax.diag_err(diagnostics.Code.E204, f"Missing input {port!r} for {target!r}", f"Pass `{port}` in `in:`.", span)
+            return syntax.diag_err(
+                diagnostics.Code.E204, f"Missing input {port!r} for {target!r}", f"Pass `{port}` in `in:`.", span
+            )
         case statics.NonExhaustive(missing, extra):
-            detail = ", ".join(p for p in (
-                f"missing {sorted(missing)}" if missing else "", f"extra {sorted(extra)}" if extra else "") if p)
-            return syntax.diag_err(diagnostics.Code.E205, f"Non-exhaustive match ({detail})", "Cover every Sum arm once.", span)
+            parts: list[str] = []
+            if missing:
+                parts.append(f"missing {sorted(missing)}")
+            if extra:
+                parts.append(f"extra {sorted(extra)}")
+            detail = ", ".join(parts)
+            return syntax.diag_err(
+                diagnostics.Code.E205, f"Non-exhaustive match ({detail})", "Cover every Sum arm once.", span
+            )
         case statics.BadPredicate(reason):
             return syntax.diag_err(diagnostics.Code.E206, f"Invalid predicate: {reason}", "Fix predicate types.", span)
         case _:
@@ -53,8 +63,11 @@ def _split_default(text: str) -> tuple[str, str | None]:
         if ch == '"' and (i == 0 or text[i - 1] != "\\"):
             in_str = not in_str
         elif not in_str:
-            depth += 1 if ch in "([" else (-1 if ch in ")]" else 0)
-            if ch == "=" and depth == 0:
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth -= 1
+            elif ch == "=" and depth == 0:
                 return text[:i].strip(), text[i + 1:].strip()
     return text.strip(), None
 
@@ -64,7 +77,7 @@ def _scalar_val(val: Any) -> tuple[abt.Val, types.Type] | None:
         return abt.BoolVal(bool(val)), types.BOOL
     if isinstance(val, int):
         return abt.IntVal(int(val)), types.INT
-    if isinstance(val, float):
+    if isinstance(val, float) and math.isfinite(val):
         return abt.FloatVal(float(val)), types.FLOAT
     if isinstance(val, str):
         return abt.StringVal(str(val)), types.STRING
@@ -74,24 +87,11 @@ def _scalar_val(val: Any) -> tuple[abt.Val, types.Type] | None:
 
 
 def _check_val(
-    raw: Any,
-    expected: syntax.SurfaceType,
+    val: Any,
+    expected: types.Type,
     span: diagnostics.SourceSpan | None,
     diags: list[diagnostics.Diagnostic],
 ) -> abt.Val | None:
-    val = syntax.unwrap_ii(raw)
-    if isinstance(expected, syntax.UnionT):
-        hits: list[tuple[str, abt.Val]] = []
-        for member in expected.members:
-            probe: list[diagnostics.Diagnostic] = []
-            mv = _check_val(val, member, span, probe)
-            if not probe and mv is not None:
-                hits.append((syntax.union_label(member), mv))
-        if len(hits) == 1:
-            return abt.InjVal(hits[0][0], hits[0][1])
-        msg = f"Ambiguous literal ({', '.join(h[0] for h in hits)})" if hits else "Literal matches no union arm"
-        _err(diags, diagnostics.Code.E203, msg, "Disambiguate or match a union arm.", span)
-        return None
     if isinstance(expected, types.SumT) and types.is_opt(expected):
         if val is None:
             return abt.InjVal("Null", abt.UNIT_VAL)
@@ -102,6 +102,18 @@ def _check_val(
             return abt.InjVal(val, abt.UNIT_VAL)
         _err(diags, diagnostics.Code.E203, f"Unknown Enum {val!r}", f"Use one of: {', '.join(expected.arms)}.", span)
         return None
+    if isinstance(expected, types.SumT) and syntax.is_union_sum(expected):
+        hits: list[tuple[str, abt.Val]] = []
+        for lbl, arm in expected.items:
+            probe: list[diagnostics.Diagnostic] = []
+            mv = _check_val(val, arm, span, probe)
+            if not probe and mv is not None:
+                hits.append((lbl, mv))
+        if len(hits) == 1:
+            return abt.InjVal(hits[0][0], hits[0][1])
+        msg = f"Ambiguous literal ({', '.join(h[0] for h in hits)})" if hits else "Literal matches no union arm"
+        _err(diags, diagnostics.Code.E203, msg, "Disambiguate or match a union arm.", span)
+        return None
     if (sv := _scalar_val(val)) is not None and sv[1] == expected:
         return sv[0]
     if isinstance(expected, types.ListT) and isinstance(val, list):
@@ -110,11 +122,25 @@ def _check_val(
         return abt.ListVal(tuple(vs)) if len(diags) == start else None
     if isinstance(expected, types.MapT) and isinstance(val, dict):
         start = len(diags)
-        mp = [(k, v) for k, rv in val.items() if isinstance(k, str) and (
-            v := _check_val(rv, expected.value, span, diags)) is not None]
+        mp: list[tuple[str, abt.Val]] = []
+        for k, rv in val.items():
+            if not isinstance(k, str):
+                _err(diags, diagnostics.Code.E203, f"Map key must be String, got {k!r}", "Use string keys.", span)
+            elif (v := _check_val(rv, expected.value, span, diags)) is not None:
+                mp.append((k, v))
         return abt.MapVal(tuple(mp)) if len(diags) == start else None
     if isinstance(expected, types.RecordT) and isinstance(val, dict):
         start = len(diags)
+        expected_keys = {fn for fn, _ in expected.items}
+        for extra_k in val:
+            if extra_k not in expected_keys:
+                _err(
+                    diags,
+                    diagnostics.Code.E203,
+                    f"Unexpected record field {extra_k!r}",
+                    "Remove unknown field.",
+                    span,
+                )
         rp: list[tuple[str, abt.Val]] = []
         for fn, ft in expected.items:
             if fn not in val:
@@ -127,73 +153,66 @@ def _check_val(
 
 
 def check_yaml_literal(
-    val: Any, expected: syntax.SurfaceType, span: diagnostics.SourceSpan | None = None
+    val: Any, expected: types.Type, span: diagnostics.SourceSpan | None = None
 ) -> tuple[abt.Expr | None, tuple[diagnostics.Diagnostic, ...]]:
-    """Bidirectionally check a YAML 1.2 literal value against a SurfaceType (§3.2)."""
-    exp_k, ld = syntax.lower_surface_type(expected, span)
-    if ld or exp_k is None:
-        return None, ld
+    """Bidirectionally check a YAML 1.2 literal value against a Kernel Type (§3.2)."""
     diags: list[diagnostics.Diagnostic] = []
     checked = _check_val(val, expected, span, diags)
-    return (abt.Lit(checked, exp_k), ()) if checked is not None and not diags else (None, tuple(diags))
+    return (abt.Lit(checked, expected), ()) if checked is not None and not diags else (None, tuple(diags))
 
 
 def coerce_expr(
-    expr: abt.Expr, actual: types.Type, expected: syntax.SurfaceType, span: diagnostics.SourceSpan | None = None
+    expr: abt.Expr, actual: types.Type, expected: types.Type, span: diagnostics.SourceSpan | None = None
 ) -> tuple[abt.Expr | None, tuple[diagnostics.Diagnostic, ...]]:
     """Elaborate an already-typed expression into `expected` per §3.2 coercion rules."""
-    exp_k, ld = syntax.lower_surface_type(expected, span)
-    if ld or exp_k is None:
-        return None, ld
-    if actual == exp_k:
+    if actual == expected:
         return expr, ()
-    if isinstance(exp_k, types.AnyT):
+    if isinstance(expected, types.AnyT):
         return abt.BoxExpr(expr), ()
-    if types.refines(actual, exp_k):
-        return abt.WidenExpr(expr, exp_k), ()
-    if isinstance(expected, syntax.UnionT) and isinstance(exp_k, types.SumT):
-        hits = [
-            (syntax.union_label(m), c)
-            for m in expected.members
-            for c, d in (coerce_expr(expr, actual, m, span),)
-            if not d and c is not None
-        ]
+    if types.refines(actual, expected):
+        return abt.WidenExpr(expr, expected), ()
+    if isinstance(expected, types.SumT) and syntax.is_union_sum(expected):
+        hits: list[tuple[str, abt.Expr]] = []
+        for lbl, arm in expected.items:
+            coerced, cdiags = coerce_expr(expr, actual, arm, span)
+            if not cdiags and coerced is not None:
+                hits.append((lbl, coerced))
         if len(hits) == 1:
-            return abt.InjExpr(hits[0][0], hits[0][1], exp_k), ()
-    if types.is_opt(exp_k) and isinstance(exp_k, types.SumT):
-        inner, idg = coerce_expr(expr, actual, exp_k.arms["Some"], span)
+            return abt.InjExpr(hits[0][0], hits[0][1], expected), ()
+    if isinstance(expected, types.SumT) and types.is_opt(expected):
+        inner, idg = coerce_expr(expr, actual, expected.arms["Some"], span)
         if not idg and inner is not None:
-            return abt.InjExpr("Some", inner, exp_k), ()
+            return abt.InjExpr("Some", inner, expected), ()
     if (
-        types.is_enum(actual) and types.is_enum(exp_k)
-        and isinstance(actual, types.SumT) and isinstance(exp_k, types.SumT)
-        and set(actual.arms) <= set(exp_k.arms)
+        isinstance(actual, types.SumT)
+        and isinstance(expected, types.SumT)
+        and types.is_enum(actual)
+        and types.is_enum(expected)
+        and set(actual.arms) <= set(expected.arms)
     ):
-        arms = tuple(abt.CaseArm(lbl, "_", abt.InjExpr(lbl, abt.Lit(abt.UNIT_VAL), exp_k)) for lbl in actual.arms)
+        arms = tuple(abt.CaseArm(lbl, "_", abt.InjExpr(lbl, abt.Lit(abt.UNIT_VAL), expected)) for lbl in actual.arms)
         return abt.CaseExpr(expr, arms), ()
-    if isinstance(actual, types.RecordT) and isinstance(exp_k, types.RecordT):
-        if set(exp_k.fields) <= set(actual.fields) and all(actual.fields[k] == v for k, v in exp_k.fields.items()):
-            return abt.RecordExpr(tuple((k, abt.FieldExpr(expr, k)) for k in exp_k.fields)), ()
-    return None, (syntax.diag_err(diagnostics.Code.E203, f"Cannot coerce {actual} to {expected}", "Match expected type.", span),)
+    if isinstance(actual, types.RecordT) and isinstance(expected, types.RecordT):
+        if set(expected.fields) <= set(actual.fields) and all(actual.fields[k] == v for k, v in expected.fields.items()):
+            return abt.RecordExpr(tuple((k, abt.FieldExpr(expr, k)) for k in expected.fields)), ()
+    return None, (
+        syntax.diag_err(diagnostics.Code.E203, f"Cannot coerce {actual} to {expected}", "Match expected type.", span),
+    )
 
 
 def _parse_port(
     name: str, text: str, span: diagnostics.SourceSpan | None, diags: list[diagnostics.Diagnostic]
 ) -> abt.PortDecl | None:
     type_s, def_s = _split_default(text)
-    st, td = syntax.parse_type_expr(type_s, span)
+    kt, td = syntax.parse_type_expr(type_s, span)
     diags.extend(td)
-    if st is None:
-        return None
-    kt, ld = syntax.lower_surface_type(st, span)
-    diags.extend(ld)
     if kt is None:
         return None
     val: abt.Val | None = None
     if def_s is not None:
         raw, yd = syntax.parse_yaml(def_s, span.path if span else "<default>")
         diags.extend(yd)
-        if yd or (val := _check_val(raw, st, span, diags)) is None:
+        if yd or (val := _check_val(raw, kt, span, diags)) is None:
             return None
     return abt.PortDecl(name, kt, val)
 
@@ -202,7 +221,7 @@ def _quoted_tmpl(raw: str, span: diagnostics.SourceSpan | None, diags: list[diag
     if not (len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"'):
         _err(diags, diagnostics.Code.E102, f"Expected quoted string, got {raw!r}", 'Quote as "...".', span)
         return None
-    tmpl, xd = syntax.parse_str_template(bytes(raw[1:-1], "utf-8").decode("unicode_escape"), span)
+    tmpl, xd = syntax.parse_str_template(syntax.unescape_quoted(raw[1:-1]), span)
     diags.extend(xd)
     return tmpl
 
@@ -212,13 +231,16 @@ def _parse_output(
 ) -> abt.OutputDecl | None:
     m = re.match(r"^(.*?)\s+(text\s+from|from)\s+(.+)$", text.strip())
     if not m:
-        _err(diags, diagnostics.Code.E102, f"Invalid output {text!r}",
-             'Use `<Type> from "<glob>" | stdout | stderr`.', span)
+        _err(
+            diags,
+            diagnostics.Code.E102,
+            f"Invalid output {text!r}",
+            'Use `<Type> from "<glob>" | stdout | stderr`.',
+            span,
+        )
         return None
-    st, td = syntax.parse_type_expr(m.group(1), span)
+    typ, td = syntax.parse_type_expr(m.group(1), span)
     diags.extend(td)
-    typ, ld = syntax.lower_surface_type(st, span) if st is not None else (None, ())
-    diags.extend(ld)
     if typ is None:
         return None
     src = m.group(3).strip()
@@ -231,8 +253,13 @@ def _parse_output(
         if is_text:
             return abt.OutputDecl(name, typ, abt.TextOfCapture(cap))
         if not isinstance(typ, types.FileT):
-            _err(diags, diagnostics.Code.E203,
-                 f"`from {src}` captures File; use `String text from {src}` for text", "Use File or `text from`.", span)
+            _err(
+                diags,
+                diagnostics.Code.E203,
+                f"`from {src}` captures File; use `String text from {src}` for text",
+                "Use File or `text from`.",
+                span,
+            )
             return None
         return abt.OutputDecl(name, typ, cap)
     is_path = not is_text and src.startswith("path ")
@@ -247,12 +274,21 @@ def _parse_output(
 def _elab_needs(raw: NeedsDict | None, path: str, diags: list[diagnostics.Diagnostic]) -> abt.Needs:
     if not raw:
         return abt.Needs()
-    mem = syntax.parse_quantity(raw["memory"], "bytes", syntax.span_of(
-        raw, path, "memory")) if "memory" in raw else (None, ())
-    disk = syntax.parse_quantity(raw["disk"], "bytes", syntax.span_of(
-        raw, path, "disk")) if "disk" in raw else (None, ())
-    time_s = syntax.parse_quantity(raw["time"], "time", syntax.span_of(
-        raw, path, "time")) if "time" in raw else (None, ())
+    mem = (
+        syntax.parse_quantity(raw["memory"], "bytes", syntax.span_of(raw, path, "memory"))
+        if "memory" in raw
+        else (None, ())
+    )
+    disk = (
+        syntax.parse_quantity(raw["disk"], "bytes", syntax.span_of(raw, path, "disk"))
+        if "disk" in raw
+        else (None, ())
+    )
+    time_s = (
+        syntax.parse_quantity(raw["time"], "time", syntax.span_of(raw, path, "time"))
+        if "time" in raw
+        else (None, ())
+    )
     diags.extend(mem[1] + disk[1] + time_s[1])
     env_pairs: list[tuple[str, abt.Template]] = []
     env_map = raw.get("env") or {}
@@ -264,7 +300,9 @@ def _elab_needs(raw: NeedsDict | None, path: str, diags: list[diagnostics.Diagno
     return abt.Needs(raw.get("cores"), mem[0], disk[0], raw.get("gpus"), time_s[0], raw.get("network"), tuple(env_pairs))
 
 
-def _check_task_result(task: abt.Task, span: diagnostics.SourceSpan | None) -> tuple[abt.Task | None, tuple[diagnostics.Diagnostic, ...]]:
+def _check_task_result(
+    task: abt.Task, span: diagnostics.SourceSpan | None
+) -> tuple[abt.Task | None, tuple[diagnostics.Diagnostic, ...]]:
     errs = statics.check_task(task, span)
     return (None, tuple(static_error_to_diagnostic(e) for e in errs)) if errs else (task, ())
 
@@ -278,8 +316,9 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
     out_map = data.get("outputs") or {}
     ports = [p for n, d in in_map.items() if (p := _parse_port(n, d, syntax.span_of(in_map, path, n), diags)) is not None]
     pts = {p.name: p.typ for p in ports}
-    outs = [o for n, d in out_map.items() if (o := _parse_output(
-        n, d, syntax.span_of(out_map, path, n), diags)) is not None]
+    outs = [
+        o for n, d in out_map.items() if (o := _parse_output(n, d, syntax.span_of(out_map, path, n), diags)) is not None
+    ]
     needs = _elab_needs(data.get("needs"), path, diags)
     stages: list[abt.Stage] = []
     for stg in data.get("stage") or ():
@@ -307,7 +346,10 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
         if bd or bt is None:
             return None, bd
         interp = tuple(data.get("interp") or ("bash", "-euo", "pipefail"))
-        return _check_task_result(abt.ScriptTask(data["tool"], tuple(ports), tuple(outs), bt, interp, container, tuple(stages), needs, labels), doc.span)
+        task_s = abt.ScriptTask(
+            data["tool"], tuple(ports), tuple(outs), bt, interp, container, tuple(stages), needs, labels
+        )
+        return _check_task_result(task_s, doc.span)
 
     raw_cmd = data["command"] if "command" in data else data["entrypoint"]
     words, wd = syntax.parse_cmd_template(raw_cmd, pts, doc.span)
@@ -319,15 +361,22 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
         return None, sd + ed
     if "entrypoint" in data:
         if not container:
-            return None, (syntax.diag_err(diagnostics.Code.E102, "`entrypoint:` requires `container:`", "Add `container:`.", doc.span),)
+            return None, (
+                syntax.diag_err(
+                    diagnostics.Code.E102, "`entrypoint:` requires `container:`", "Add `container:`.", doc.span
+                ),
+            )
         exec_cmd: abt.ExecCmd = abt.Entrypoint(container, words)
     else:
         if not words:
-            return None, (syntax.diag_err(diagnostics.Code.E102, "`command:` cannot be empty", "Provide a program.", doc.span),)
+            return None, (
+                syntax.diag_err(diagnostics.Code.E102, "`command:` cannot be empty", "Provide a program.", doc.span),
+            )
         exec_cmd = abt.Command(words[0], words[1:], container)
     stdin_ref = abt.PortRef(data["stdin"]) if "stdin" in data else None
-    task = abt.ExecTask(data["tool"], tuple(ports), tuple(outs), exec_cmd,
-                        stdin_ref, stdout_t, stderr_t, tuple(stages), needs, labels)
+    task = abt.ExecTask(
+        data["tool"], tuple(ports), tuple(outs), exec_cmd, stdin_ref, stdout_t, stderr_t, tuple(stages), needs, labels
+    )
     return _check_task_result(task, doc.span)
 
 
@@ -354,7 +403,7 @@ def _resolve_ref(
 
 def _elab_val(
     raw: Any,
-    expected: syntax.SurfaceType | None,
+    expected: types.Type | None,
     span: diagnostics.SourceSpan,
     env: Mapping[str, types.Type],
     diags: list[diagnostics.Diagnostic],
@@ -365,17 +414,25 @@ def _elab_val(
             return expr, act
         coerced, cd = coerce_expr(expr, act, expected, span)
         diags.extend(cd)
-        exp_k, _ = syntax.lower_surface_type(expected, span)
-        return (coerced, exp_k) if coerced is not None else (None, None)
+        return (coerced, expected) if coerced is not None else (None, None)
     if expected is not None:
         le, ld = check_yaml_literal(raw, expected, span)
         diags.extend(ld)
-        exp_k, _ = syntax.lower_surface_type(expected, span)
-        return (le, exp_k) if le is not None else (None, None)
-    if (sv := _scalar_val(syntax.unwrap_ii(raw))) is not None:
+        return (le, expected) if le is not None else (None, None)
+    if (sv := _scalar_val(raw)) is not None:
         return abt.Lit(sv[0], sv[1]), sv[1]
     _err(diags, diagnostics.Code.E203, "Literal needs a type context", "Provide expected type.", span)
     return None, None
+
+
+def _claim_binder(
+    name: str, used: set[str], span: diagnostics.SourceSpan | None, diags: list[diagnostics.Diagnostic]
+) -> bool:
+    if name in used:
+        _err(diags, diagnostics.Code.E202, f"Duplicate binder {name!r}", "Use a unique name.", span)
+        return False
+    used.add(name)
+    return True
 
 
 def _elab_arm(
@@ -384,11 +441,12 @@ def _elab_arm(
     span: diagnostics.SourceSpan,
     path: str,
     env: Mapping[str, types.Type],
+    used: set[str],
     resolver: syntax.ToolResolver,
     diags: list[diagnostics.Diagnostic],
 ) -> tuple[abt.Expr | None, types.Type | None]:
     if isinstance(body, dict) and any(k in body for k in ("run", "match", "choose")):
-        return _elab_step_body(cast("StepDict", body), path, env, resolver, diags)
+        return _elab_step_body(cast("StepDict", body), path, env, used, resolver, diags)
     return _elab_val(body, expected, span, env, diags)
 
 
@@ -396,6 +454,7 @@ def _elab_step_body(
     step: StepDict,
     path: str,
     env: Mapping[str, types.Type],
+    used: set[str],
     resolver: syntax.ToolResolver,
     diags: list[diagnostics.Diagnostic],
 ) -> tuple[abt.Expr | None, types.Type | None]:
@@ -422,8 +481,13 @@ def _elab_step_body(
         known = {p.name for p in target.inputs}
         for ek in in_map:
             if ek not in known:
-                _err(diags, diagnostics.Code.E203, f"Unknown input {ek!r} for {ref!r}",
-                     f"Allowed: {', '.join(sorted(known))}.", syntax.span_of(in_map, path, ek))
+                _err(
+                    diags,
+                    diagnostics.Code.E203,
+                    f"Unknown input {ek!r} for {ref!r}",
+                    f"Allowed: {', '.join(sorted(known))}.",
+                    syntax.span_of(in_map, path, ek),
+                )
         out_rec = (
             types.RecordT(statics.check_workflow(target).output_types)
             if isinstance(target, abt.Workflow)
@@ -437,23 +501,32 @@ def _elab_step_body(
         if se is None or st is None:
             return None, None
         if not isinstance(st, types.SumT):
-            _err(diags, diagnostics.Code.E203,
-                 f"`match` needs Sum, got {st}", "Match on Sum/Opt/Enum.", syntax.span_of(mt, path))
+            _err(
+                diags,
+                diagnostics.Code.E203,
+                f"`match` needs Sum, got {st}",
+                "Match on Sum/Opt/Enum.",
+                syntax.span_of(mt, path),
+            )
             return None, None
         arms: list[abt.CaseArm] = []
         arm_t: types.Type | None = None
         cases = mt["cases"]
         for raw_lbl, arm in cases.items():
             lbl = "Null" if raw_lbl is None else str(raw_lbl)
-            bname = lbl.lower()
             body = arm
+            aenv = dict(env)
             if isinstance(arm, dict) and "as" in arm:
                 bname = str(arm["as"].value)
+                _claim_binder(bname, used, syntax.span_of(arm, path, "as"), diags)
                 rest = {k: v for k, v in arm.items() if k != "as"}
                 body = rest["then"] if set(rest) == {"then"} else rest
-            pt = st.arms.get(lbl)
-            aenv = dict(env) | ({bname: pt} if pt is not None else {})
-            be, bt = _elab_arm(body, arm_t, syntax.span_of(cases, path, raw_lbl), path, aenv, resolver, diags)
+                pt = st.arms.get(lbl)
+                if pt is not None:
+                    aenv[bname] = pt
+            else:
+                bname = "_"
+            be, bt = _elab_arm(body, arm_t, syntax.span_of(cases, path, raw_lbl), path, aenv, used, resolver, diags)
             if be is not None:
                 arms.append(abt.CaseArm(lbl, bname, be))
                 arm_t = arm_t or bt
@@ -461,12 +534,12 @@ def _elab_step_body(
 
     if "choose" in step:
         ch = step["choose"]
-        de, dt = _elab_arm(ch["default"], None, syntax.span_of(ch, path, "default"), path, env, resolver, diags)
+        de, dt = _elab_arm(ch["default"], None, syntax.span_of(ch, path, "default"), path, env, used, resolver, diags)
         brs: list[abt.ChooseBranch] = []
         for br in ch["branches"]:
             ep, pd = syntax.parse_pred(br["when"], env, syntax.span_of(br, path, "when"))
             diags.extend(pd)
-            be, _ = _elab_arm(br["then"], dt, syntax.span_of(br, path, "then"), path, env, resolver, diags)
+            be, _ = _elab_arm(br["then"], dt, syntax.span_of(br, path, "then"), path, env, used, resolver, diags)
             if ep is not None and be is not None:
                 brs.append(abt.ChooseBranch(ep, be))
         return (abt.ChooseExpr(tuple(brs), de), dt) if de is not None else (None, None)
@@ -478,45 +551,74 @@ def project_output_type(step_t: types.Type, port: str) -> types.Type | None:
     match step_t:
         case types.RecordT() as rec if port in rec.fields:
             return rec.fields[port]
-        case types.ListT(types.RecordT() as rec) if port in rec.fields:
-            return types.ListT(rec.fields[port])
-        case types.SumT() as opt if types.is_opt(opt) and isinstance(opt.arms["Some"], types.RecordT) and port in opt.arms["Some"].fields:
-            return types.opt_t(opt.arms["Some"].fields[port])
-        case types.ListT(types.SumT() as opt) if types.is_opt(opt) and isinstance(opt.arms["Some"], types.RecordT) and port in opt.arms["Some"].fields:
-            return types.ListT(types.opt_t(opt.arms["Some"].fields[port]))
+        case types.ListT(inner):
+            return types.ListT(p) if (p := project_output_type(inner, port)) is not None else None
+        case types.SumT() as opt if types.is_opt(opt):
+            return types.opt_t(p) if (p := project_output_type(opt.arms["Some"], port)) is not None else None
         case _:
             return None
 
 
-def _opt_proj_arms(opt_t: types.SumT, port: str, c: int) -> tuple[abt.CaseArm, abt.CaseArm]:
-    return (
-        abt.CaseArm("Some", f"_s{c}", abt.InjExpr("Some", abt.FieldExpr(abt.Var(f"_s{c}"), port), opt_t)),
-        abt.CaseArm("Null", "_", abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL), opt_t)),
-    )
+def _project_expr(
+    target: abt.Expr, step_t: types.Type, port: str, counter: list[int]
+) -> tuple[abt.Expr, types.Type]:
+    match step_t:
+        case types.RecordT() as rec:
+            return abt.FieldExpr(target, port), rec.fields[port]
+        case types.ListT(inner):
+            c = counter[0]
+            counter[0] += 1
+            sub_e, sub_t = _project_expr(abt.Var(f"_i{c}"), inner, port, counter)
+            return abt.MapExpr(f"_i{c}", sub_e, target), types.ListT(sub_t)
+        case types.SumT() as opt if types.is_opt(opt):
+            c = counter[0]
+            counter[0] += 1
+            sub_e, sub_t = _project_expr(abt.Var(f"_s{c}"), opt.arms["Some"], port, counter)
+            res_t = types.opt_t(sub_t)
+            arms = (
+                abt.CaseArm("Some", f"_s{c}", abt.InjExpr("Some", sub_e, res_t)),
+                abt.CaseArm("Null", "_", abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL), res_t)),
+            )
+            return abt.CaseExpr(target, arms), res_t
+        case _:
+            raise AssertionError(f"Unreachable projection type: {step_t}")
 
 
 def _project_output(
-    sbind: str, step_t: types.Type, port: str, counter: list[int], span: diagnostics.SourceSpan | None, diags: list[diagnostics.Diagnostic]
+    sbind: str,
+    step_t: types.Type,
+    port: str,
+    counter: list[int],
+    span: diagnostics.SourceSpan | None,
+    diags: list[diagnostics.Diagnostic],
 ) -> tuple[abt.Expr | None, types.Type | None]:
-    proj_t = project_output_type(step_t, port)
-    if proj_t is None:
+    if project_output_type(step_t, port) is None:
         _err(diags, diagnostics.Code.E203, f"Output {port!r} not found on {step_t}", "Check port name.", span)
         return None, None
-    c = counter[0]
-    counter[0] += 1
-    match step_t:
-        case types.RecordT():
-            return abt.FieldExpr(abt.Var(sbind), port), proj_t
-        case types.ListT(types.RecordT()):
-            return abt.MapExpr(f"_i{c}", abt.FieldExpr(abt.Var(f"_i{c}"), port), abt.Var(sbind)), proj_t
-        case types.SumT():
-            assert isinstance(proj_t, types.SumT)
-            return abt.CaseExpr(abt.Var(sbind), _opt_proj_arms(proj_t, port, c)), proj_t
-        case types.ListT(types.SumT()):
-            assert isinstance(proj_t, types.ListT) and isinstance(proj_t.elem, types.SumT)
-            return abt.MapExpr(f"_i{c}", abt.CaseExpr(abt.Var(f"_i{c}"), _opt_proj_arms(proj_t.elem, port, c)), abt.Var(sbind)), proj_t
-        case _:
-            return None, None
+    return _project_expr(abt.Var(sbind), step_t, port, counter)
+
+
+def _subst_zip(node: Any, aliases: Mapping[str, tuple[str, str]]) -> Any:
+    if isinstance(node, abt.Var) and node.name in aliases:
+        zvar, fld = aliases[node.name]
+        return abt.FieldExpr(abt.Var(zvar), fld)
+    if isinstance(node, abt.PVar) and node.name in aliases:
+        zvar, fld = aliases[node.name]
+        return abt.PField(abt.PVar(zvar), fld)
+    if isinstance(node, tuple):
+        return tuple(_subst_zip(x, aliases) for x in node)
+    skip = (abt.Lit, abt.PLit, abt.ExecTask, abt.ScriptTask, abt.OpaqueTask, abt.CodeTask, abt.Workflow, abt.StepMeta)
+    if is_dataclass(node) and not isinstance(node, skip):
+        node_types = (
+            abt.RecordExpr, abt.FieldExpr, abt.ListExpr, abt.InjExpr, abt.WidenExpr, abt.BoxExpr, abt.UnboxExpr,
+            abt.CallExpr, abt.CaseArm, abt.CaseExpr, abt.GuardExpr, abt.ChooseBranch, abt.ChooseExpr,
+            abt.TolerateExpr, abt.AfterExpr, abt.MapExpr, abt.ZipExpr, abt.ProductExpr, abt.FlattenExpr,
+            abt.GroupByExpr, abt.JoinExpr, abt.LoopExpr,
+            abt.PField, abt.PIndex, abt.PIsTag, abt.PNot, abt.PAnd, abt.POr, abt.PCmp, abt.PArith, abt.PMath,
+        )
+        if isinstance(node, node_types):
+            return replace(node, **{f.name: _subst_zip(getattr(node, f.name), aliases) for f in fields(node)})
+    return node
 
 
 def _elab_map_clause(
@@ -526,42 +628,88 @@ def _elab_map_clause(
     used: set[str],
     counter: list[int],
     diags: list[diagnostics.Diagnostic],
-) -> tuple[abt.Expr | None, str | None, types.Type | None]:
+) -> tuple[abt.Expr | None, str | None, dict[str, types.Type], dict[str, tuple[str, str]]]:
     mspan = syntax.span_of(mp, path)
-    avar = str(mp["as"].value)
-    if avar in used:
-        _err(diags, diagnostics.Code.E202, f"Duplicate binder {avar!r}",
-             "Use a unique name.", syntax.span_of(mp, path, "as"))
-    used.add(avar)
-    oe, ot = _resolve_ref(mp["over"], syntax.span_of(mp, path, "over"), env, diags)
+    raw_as = mp["as"]
+    raw_over = mp["over"]
+    if isinstance(raw_as, list):
+        if not isinstance(raw_over, list) or len(raw_over) != len(raw_as) or not raw_as:
+            _err(diags, diagnostics.Code.E102, "Lockstep map requires non-empty equal-length `over` and `as` lists",
+                 "Match `over` and `as` list lengths.", mspan)
+            return None, None, {}, {}
+        if len(raw_as) == 1:
+            single_mp: Any = {"over": raw_over[0], "as": raw_as[0]}
+            if mp.get("drop_nulls"):
+                single_mp["drop_nulls"] = True
+            return _elab_map_clause(single_mp, path, env, used, counter, diags)
+        if mp.get("drop_nulls"):
+            _err(diags, diagnostics.Code.E102, "`drop_nulls` is only supported on single-list `map`",
+                 "Filter nulls before lockstep mapping.", mspan)
+            return None, None, {}, {}
+        oes: list[abt.Expr] = []
+        bound: dict[str, types.Type] = {}
+        aliases: dict[str, tuple[str, str]] = {}
+        c = counter[0]
+        counter[0] += 1
+        zvar = f"_z{c}"
+        for idx, (o_ref, a_tag) in enumerate(zip(raw_over, raw_as)):
+            aname = str(a_tag.value)
+            _claim_binder(aname, used, syntax.span_of(raw_as, path, idx), diags)
+            oe, ot = _resolve_ref(o_ref, syntax.span_of(raw_over, path, idx), env, diags)
+            if oe is None or ot is None:
+                return None, None, {}, {}
+            if not isinstance(ot, types.ListT):
+                _err(diags, diagnostics.Code.E203, f"`map.over` needs List, got {ot}", "Pass a List.", mspan)
+                return None, None, {}, {}
+            oes.append(oe)
+            bound[aname] = ot.elem
+            aliases[aname] = (zvar, f"_{idx}")
+        return abt.ZipExpr(tuple(oes)), zvar, bound, aliases
+
+    avar = str(raw_as.value)
+    _claim_binder(avar, used, syntax.span_of(mp, path, "as"), diags)
+    oe, ot = _resolve_ref(raw_over, syntax.span_of(mp, path, "over"), env, diags)
     if oe is None or ot is None:
-        return None, None, None
+        return None, None, {}, {}
     if not isinstance(ot, types.ListT):
         _err(diags, diagnostics.Code.E203, f"`map.over` needs List, got {ot}", "Pass a List.", mspan)
-        return None, None, None
+        return None, None, {}, {}
     et = ot.elem
     if not mp.get("drop_nulls"):
-        return oe, avar, et
+        return oe, avar, {avar: et}, {}
     if not (types.is_opt(et) and isinstance(et, types.SumT)):
         _err(diags, diagnostics.Code.E203, f"`drop_nulls` needs List(Opt(T)), got {ot}", "Use List(Opt(...)).", mspan)
-        return oe, avar, et
+        return oe, avar, {avar: et}, {}
     inner_t = et.arms["Some"]
     c = counter[0]
     counter[0] += 1
-    dn_arms = (abt.CaseArm("Some", f"_v{c}", abt.ListExpr((abt.Var(f"_v{c}"),),
-               inner_t)), abt.CaseArm("Null", "_", abt.ListExpr((), inner_t)))
-    return abt.FlattenExpr(abt.MapExpr(f"_o{c}", abt.CaseExpr(abt.Var(f"_o{c}"), dn_arms), oe)), avar, inner_t
+    dn_arms = (
+        abt.CaseArm("Some", f"_v{c}", abt.ListExpr((abt.Var(f"_v{c}"),), inner_t)),
+        abt.CaseArm("Null", "_", abt.ListExpr((), inner_t)),
+    )
+    return (
+        abt.FlattenExpr(abt.MapExpr(f"_o{c}", abt.CaseExpr(abt.Var(f"_o{c}"), dn_arms), oe)),
+        avar,
+        {avar: inner_t},
+        {},
+    )
 
 
 def _wrap_modifiers(
     be: abt.Expr, bt: types.Type, wp: abt.Pred | None, raw_fail: Any
 ) -> tuple[abt.Expr, types.Type]:
-    tol = None if raw_fail is None else (frozenset({1}) if raw_fail ==
-                                         "tolerate" else frozenset(int(c) for c in raw_fail["tolerate"]))
+    if raw_fail is None:
+        tol = None
+    elif raw_fail == "tolerate":
+        tol = frozenset({1})
+    else:
+        tol = frozenset(int(c) for c in raw_fail["tolerate"])
     if wp is not None and tol is not None:
         opt_bt = types.opt_t(bt)
-        arms = (abt.CaseArm("Some", "_", abt.TolerateExpr(tol, be)), abt.CaseArm(
-            "Null", "_", abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL), opt_bt)))
+        arms = (
+            abt.CaseArm("Some", "_", abt.TolerateExpr(tol, be)),
+            abt.CaseArm("Null", "_", abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL), opt_bt)),
+        )
         return abt.CaseExpr(abt.GuardExpr(wp, abt.RecordExpr(())), arms), opt_bt
     if wp is not None:
         return abt.GuardExpr(wp, be), types.opt_t(bt)
@@ -578,8 +726,9 @@ def elaborate_workflow(
     path = doc.path
     diags: list[diagnostics.Diagnostic] = []
     in_map = data.get("inputs") or {}
-    inputs = [p for n, d in in_map.items() if (p := _parse_port(
-        n, d, syntax.span_of(in_map, path, n), diags)) is not None]
+    inputs = [
+        p for n, d in in_map.items() if (p := _parse_port(n, d, syntax.span_of(in_map, path, n), diags)) is not None
+    ]
     env: dict[str, types.Type] = {p.name: p.typ for p in inputs}
     used: set[str] = set(env)
     bindings: list[abt.Binding] = []
@@ -589,21 +738,26 @@ def elaborate_workflow(
     for sname, step in (data.get("steps") or {}).items():
         sspan = syntax.span_of(step, path)
         senv = dict(env)
-        map_over: abt.Expr | None = None
-        map_var: str | None = None
-        if (mp := step.get("map")) is not None:
-            map_over, map_var, et = _elab_map_clause(mp, path, env, used, counter, diags)
-            if map_var is not None and et is not None:
-                senv[map_var] = et
+        raw_mp = step.get("map")
+        map_clauses = (raw_mp if isinstance(raw_mp, list) else [raw_mp]) if raw_mp is not None else []
+        map_stack: list[tuple[abt.Expr, str, dict[str, tuple[str, str]]]] = []
+        for mp in map_clauses:
+            map_over, map_var, bound, aliases = _elab_map_clause(mp, path, senv, used, counter, diags)
+            if map_over is not None and map_var is not None:
+                senv.update(bound)
+                map_stack.append((map_over, map_var, aliases))
 
-        be, bt = _elab_step_body(step, path, senv, resolver, diags)
+        be, bt = _elab_step_body(step, path, senv, used, resolver, diags)
         if be is None or bt is None:
             continue
-        wp, pd = syntax.parse_pred(step["when"], senv, syntax.span_of(
-            step, path, "when")) if "when" in step else (None, ())
+        wp, pd = (
+            syntax.parse_pred(step["when"], senv, syntax.span_of(step, path, "when")) if "when" in step else (None, ())
+        )
         diags.extend(pd)
         be, bt = _wrap_modifiers(be, bt, wp, step.get("on_failure"))
-        if map_over is not None and map_var is not None:
+        for map_over, map_var, aliases in reversed(map_stack):
+            if aliases:
+                be = cast(abt.Expr, _subst_zip(be, aliases))
             be = abt.MapExpr(map_var, be, map_over)
             bt = types.ListT(bt)
         if after := step.get("after"):
@@ -618,18 +772,19 @@ def elaborate_workflow(
         for pname, btag in outs.items():
             bname = str(btag.value)
             bspan = syntax.span_of(outs, path, pname)
-            if bname in used:
-                _err(diags, diagnostics.Code.E202, f"Duplicate binder {bname!r}", "Use a unique name.", bspan)
+            if not _claim_binder(bname, used, bspan, diags):
                 continue
-            used.add(bname)
             pe, pt = _project_output(sbind, bt, pname, counter, bspan, diags)
             if pe is not None and pt is not None:
                 bindings.append(abt.Binding(bname, pe, abt.StepMeta(f"{sname}.{pname}", origin=bspan)))
                 env[bname] = pt
 
     out_map = data.get("outputs") or {}
-    wf_outs = [(on, oe) for on, ov in out_map.items()
-               for oe, _ in (_elab_val(ov, None, syntax.span_of(out_map, path, on), env, diags),) if oe is not None]
+    wf_outs: list[tuple[str, abt.Expr]] = []
+    for on, ov in out_map.items():
+        oe, _ = _elab_val(ov, None, syntax.span_of(out_map, path, on), env, diags)
+        if oe is not None:
+            wf_outs.append((on, oe))
     if diags:
         return None, tuple(diags)
     wf = abt.Workflow(data["workflow"], tuple(inputs), tuple(bindings), tuple(wf_outs))

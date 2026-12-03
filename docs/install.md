@@ -65,11 +65,11 @@ descriptions, and **Graphviz** draws pictures of your workflows. A conda
 environment holds both, together with the Python that Sophios runs on:
 
 ```bash
-conda create --name sophios --channel conda-forge python=3.11 nodejs=26 graphviz
+conda create --name sophios --channel conda-forge python=3.12 nodejs=26 graphviz
 conda activate sophios
 ```
 
-Sophios needs Python 3.11 or newer; 3.11 is the version its test suite runs
+Sophios needs Python 3.12 or newer; 3.12 is the version its test suite runs
 on. `nodejs=26` installs the newest Node.js 26 release, which carries the
 latest security fixes. Graphviz is optional: without it, Sophios runs your
 workflows and skips the pictures.
@@ -82,7 +82,7 @@ node --version
 dot -V
 ```
 
-You should see `Python 3.11` followed by a patch number, a Node.js version
+You should see `Python 3.12` followed by a patch number, a Node.js version
 such as `v26.12.1`, and a line that starts with `dot - graphviz version`. If
 a command is not found, see [Troubleshooting](#troubleshooting).
 

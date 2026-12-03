@@ -1,7 +1,7 @@
 # Sophios REST API image.
 #
 # NOTE: noble (24.04) ships Python 3.12. jammy (22.04) ships 3.10, which is
-# below the >=3.11 that pyproject.toml requires, so the install cannot succeed
+# below the >=3.12 that pyproject.toml requires, so the install cannot succeed
 # there.
 FROM ubuntu:noble
 

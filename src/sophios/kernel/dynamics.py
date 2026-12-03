@@ -4,8 +4,6 @@ Pure Python standard library: zero I/O, zero subprocess, zero tempfile, zero os.
 Parameterized solely by an abstract TaskExecutor protocol. Back doors conform
 strictly one-way to this oracle up to Observable Equivalence (`observable_equiv`).
 """
-from __future__ import annotations
-
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import itertools

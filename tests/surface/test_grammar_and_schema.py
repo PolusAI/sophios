@@ -22,17 +22,21 @@ _SCHEMA_VALIDATOR = jsonschema.Draft7Validator(schema.generate_schema_0_2_0())
 def test_surface_type_algebra(t1: types.Type, t2: types.Type) -> None:
     """Surface types satisfy parse(format(t)) == t and union commutativity/collision laws."""
     parsed, pdiags = syntax.parse_type_expr(wic.format_type(t1))
-    assert pdiags == () and parsed is not None
-    assert syntax.lower_surface_type(parsed) == (t1, ())
+    assert pdiags == () and parsed == t1
     assert syntax.parse_type_expr("Record(from: Enum(None, Fast), seq: File(bio/2bit))")[1] == ()
+    utf8_t = types.FileT(companions=frozenset({"café", "μm"}))
+    assert syntax.parse_type_expr(wic.format_type(utf8_t)) == (utf8_t, ())
+    nested_u, nested_d = syntax.parse_type_expr("Opt(Int | String)")
+    expected_nested = types.opt_t(types.SumT({"Int": types.INT, "String": types.STRING}))
+    assert nested_d == () and nested_u == expected_nested
+    assert wic.format_type(expected_nested) == "Opt(Int | String)"
 
     u12, d12 = syntax.parse_type_expr(f"{wic.format_type(t1)} | {wic.format_type(t2)}")
     u21, d21 = syntax.parse_type_expr(f"{wic.format_type(t2)} | {wic.format_type(t1)}")
     if syntax.union_label(t1) == syntax.union_label(t2):
         assert d12 and d12[0].code is diagnostics.Code.E102
     else:
-        assert not d12 and not d21 and u12 is not None and u21 is not None
-        assert syntax.lower_surface_type(u12)[0] == syntax.lower_surface_type(u21)[0]
+        assert not d12 and not d21 and u12 is not None and u12 == u21
 
 
 @pytest.mark.fast
@@ -69,26 +73,37 @@ def test_pred_eval_and_cmd_template_oracles(
     x: int, a: int, b: int, c: int, flag: bool, is_fast: bool, port: str
 ) -> None:
     """Parsed predicates agree with Python evaluation across precedence levels; cmd_tpl matches exact Words."""
-    mode_t = types.enum_t("Fast", "Accurate")
-    t_env: dict[str, types.Type] = {"x": types.INT, "flag": types.BOOL, "mode": mode_t}
-    pred, pdiags = syntax.parse_pred(f"x-1 == {a}+{b}*{c}%3 or not flag and mode == .Fast", t_env)
+    mode_t = types.enum_t("None", "Fast")
+    t_env: dict[str, types.Type] = {"in": types.INT, "flag": types.BOOL, "mode": mode_t}
+    pred, pdiags = syntax.parse_pred(f"in-1 == {a}+{b}*{c}%3 or not flag and mode == .None", t_env)
     assert pdiags == () and pred is not None
     v_env: dict[str, abt.Val] = {
-        "x": abt.IntVal(x),
+        "in": abt.IntVal(x),
         "flag": abt.BoolVal(flag),
-        "mode": abt.InjVal("Fast" if is_fast else "Accurate", abt.UNIT_VAL),
+        "mode": abt.InjVal("None" if is_fast else "Fast", abt.UNIT_VAL),
     }
     expected_b = (x - 1 == a + (b * c) % 3) or ((not flag) and is_fast)
     assert dynamics.evaluate_pred(v_env, pred) == dynamics.Ok(abt.BoolVal(expected_b))
+    assert syntax.parse_pred("-5") == (abt.PLit(abt.IntVal(-5)), ())
+    assert syntax.parse_pred("-3.14") == (abt.PLit(abt.FloatVal(-3.14)), ())
+    assert syntax.parse_pred("-y > 0.5")[1][0].code is diagnostics.Code.E102
+    assert syntax.parse_pred("x > 1e-5", {"x": types.FLOAT}) == (
+        abt.PCmp(">", abt.PVar("x"), abt.PLit(abt.FloatVal(1e-5))),
+        (),
+    )
+    assert syntax.parse_pred(syntax.format_quoted("café μm")) == (abt.PLit(abt.StringVal("café μm")), ())
 
     expected_words = (
         abt.LitWord("tool"),
-        abt.JoinWord((abt.LitWord("--out="), abt.HoleWord(abt.PortRef(port)), abt.LitWord(".bam"))),
-        abt.OptFlagWord(port, (abt.LitWord("-i"), abt.HoleWord(abt.PortRef(port)))),
+        abt.JoinWord((abt.HoleWord(abt.PortRef(port)), abt.LitWord(":"), abt.HoleWord(abt.PortRef(port)))),
+        abt.OptFlagWord(port, (abt.LitWord("--msg"), abt.LitWord("a } b"))),
+        abt.LitWord("hello world"),
+        abt.LitWord(""),
+        abt.LitWord("{x}"),
         abt.LitWord("{lit}"),
     )
-    assert syntax.parse_cmd_template(
-        f"tool --out={{{port}}}.bam {{{port}: -i {{{port}}}}} {{{{lit}}}}") == (expected_words, ())
+    cmd = f'tool {{{port}}}:{{{port}}} {{{port}: --msg "a }} b"}} "hello world" "" "{{x}}" {{{{lit}}}}'
+    assert syntax.parse_cmd_template(cmd) == (expected_words, ())
 
 
 @pytest.mark.fast
@@ -103,16 +118,28 @@ def test_pred_eval_and_cmd_template_oracles(
 def test_schema_and_parser_parity_property(
     name: str, cores: int, mem_gib: int, body_kind: str, bogus_key: str
 ) -> None:
-    """Draft-07 schema and Stage-1 `parse_wic` agree on generated valid tools and reject unknown keys."""
+    """Draft-07 schema and Stage-1 `parse_wic` agree on valid and invalid tools and workflows."""
     tool: dict[str, object] = {
-        "tool": name,
-        "container": "alpine:3.20",
-        "needs": {"cores": cores, "memory": f"{mem_gib} GiB"},
-        "inputs": {"reads": "File(bio/fastq)"},
-        "outputs": {"report": 'File(report/html) from "*.html"'},
+        "tool": name, "container": "alpine:3.20", "needs": {"cores": cores, "memory": f"{mem_gib} GiB"},
+        "inputs": {"reads": "File(bio/fastq)"}, "outputs": {"report": 'File(report/html) from "*.html"'},
         body_kind: "echo {reads}",
     }
-    assert _SCHEMA_VALIDATOR.is_valid(tool) and wic.parse_wic(syntax.dump_yaml(tool))[1] == ()
-    bad = tool | {bogus_key: 1}
-    assert not _SCHEMA_VALIDATOR.is_valid(bad)
-    assert wic.parse_wic(syntax.dump_yaml(bad))[1][0].code is diagnostics.Code.E102
+    wf_doc: dict[str, object] = {"workflow": name, "inputs": {"x": "Int"}, "outputs": {"y": 1}}
+    assert all(_SCHEMA_VALIDATOR.is_valid(d) and wic.parse_wic(syntax.dump_yaml(d))[1] == () for d in (tool, wf_doc))
+    bad_steps: tuple[dict[str, object], ...] = (
+        {"run": "t", "out": [name]},
+        {"run": "t", "map": "as"},
+        {"run": "t", "map": [1]},
+        {"match": [1]},
+        {"choose": [1]},
+        {"choose": {"branches": None, "default": 1}},
+    )
+    bads = (
+        tool | {bogus_key: 1}, tool | {"todo": "x"}, {"tool": name}, tool | {"tool": f"{name}!"},
+        wf_doc | {bogus_key: 1}, wf_doc | {"todo": "x"}, wf_doc | {"workflow": f"{name}!"},
+        *(wf_doc | {"steps": {"s": s}} for s in bad_steps),
+    )
+    assert all(
+        not _SCHEMA_VALIDATOR.is_valid(b) and wic.parse_wic(syntax.dump_yaml(b))[1][0].code is diagnostics.Code.E102
+        for b in bads
+    )

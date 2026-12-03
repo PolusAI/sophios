@@ -3,10 +3,9 @@
 Pure Python standard library leaf: imports nothing from Sophios so every layer
 can emit structured E1xx-E5xx diagnostics without depending on kernel internals.
 """
-from __future__ import annotations
-
 from dataclasses import asdict, dataclass
 from enum import StrEnum
+from typing import Self
 
 
 class Severity(StrEnum):
@@ -31,7 +30,7 @@ class Code(StrEnum):
 
     slug: str
 
-    def __new__(cls, value: str, slug: str) -> Code:
+    def __new__(cls, value: str, slug: str) -> Self:
         member = str.__new__(cls, value)
         member._value_ = value
         member.slug = slug

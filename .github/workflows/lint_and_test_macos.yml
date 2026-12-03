@@ -76,7 +76,7 @@ jobs:
           activate-environment: wic
           use-mamba: true
           channels: conda-forge
-          python-version: "3.11.*"
+          python-version: "3.12.*"
 
       - name: Install Sophios
         # macos-latest runners can be slow enough that setuptools-scm's default 40s
