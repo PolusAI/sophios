@@ -16,7 +16,7 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     # NOTE: This 'graphviz' refers to the python bindings to the underlying
     # system binary graphviz package (i.e. the `dot` executable) which we need to
@@ -245,6 +245,24 @@ ignore-words = "codespellwords.txt"
 # `(_version)` is optional: setuptools-scm writes it only in a built checkout.
 [tool.importlinter]
 root_package = "sophios"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Kernel and diagnostics import only pure-stdlib allowlist"
+type = "forbidden"
+source_modules = ["sophios.kernel", "sophios.diagnostics"]
+forbidden_modules = ["*"]
+ignore_imports = [
+    "sophios.kernel.** -> collections",
+    "sophios.kernel.** -> dataclasses",
+    "sophios.kernel.** -> itertools",
+    "sophios.kernel.** -> math",
+    "sophios.kernel.** -> types",
+    "sophios.kernel.** -> typing",
+    "sophios.diagnostics -> dataclasses",
+    "sophios.diagnostics -> enum",
+    "sophios.diagnostics -> typing",
+]
 
 [[tool.importlinter.contracts]]
 name = "Core never imports contrib"
@@ -252,6 +270,12 @@ type = "forbidden"
 source_modules = ["sophios", "sophios.*"]
 forbidden_modules = ["sophios.contrib"]
 ignore_imports = ["sophios.contrib.** -> sophios.contrib.**"]
+
+[[tool.importlinter.contracts]]
+name = "Surface never imports legacy utils_yaml"
+type = "forbidden"
+source_modules = ["sophios.surface"]
+forbidden_modules = ["sophios.utils_yaml"]
 
 [[tool.importlinter.contracts]]
 name = "Every module sits in one layer and imports only downward"

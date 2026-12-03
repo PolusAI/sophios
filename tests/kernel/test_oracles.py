@@ -276,55 +276,42 @@ def test_control_laziness_and_order(xs: list[int], p1: bool, p2: bool) -> None:
     assert ex.calls == []
 
 
+def _subwf_with_call(sub: abt.Workflow, step_id: str, *, mapped: bool = False) -> abt.Workflow:
+    if mapped:
+        expr: abt.Expr = abt.MapExpr("x", abt.CallExpr(sub, ()), abt.ListExpr((abt.Lit(abt.IntVal(1)),), types.INT))
+        return abt.Workflow("top", (), (abt.Binding("m", expr, abt.StepMeta(step_id)),), ())
+    call = abt.CallExpr(sub, (("p", abt.Var("x")),))
+    return abt.Workflow(
+        "m", (abt.PortDecl("x", types.INT),), (abt.Binding("y", call, abt.StepMeta(step_id)),),
+        (("v", abt.FieldExpr(abt.Var("y"), "v")),),
+    )
+
+
 @pytest.mark.fast
 @FAST
 @given(x=st.integers(-50, 50), max_iters=st.integers(1, 6), exit_code=st.integers(1, 200))
 def test_subworkflow_inlining_and_failure_path(x: int, max_iters: int, exit_code: int) -> None:
     """Subworkflow matches inlining, LoopExpr respects max_iters, and nested failures preserve outer[i]/inner."""
     sub = abt.Workflow(
-        "sub",
-        (abt.PortDecl("p", types.INT),),
-        (abt.Binding("r", abt.Var("p"), abt.StepMeta("s0")),),
+        "sub", (abt.PortDecl("p", types.INT),), (abt.Binding("r", abt.Var("p"), abt.StepMeta("s0")),),
         (("v", abt.Var("r")),),
     )
-    wf = abt.Workflow(
-        "m",
-        (abt.PortDecl("x", types.INT),),
-        (abt.Binding("y", abt.CallExpr(sub, (("p", abt.Var("x")),)), abt.StepMeta("m0")),),
-        (("v", abt.FieldExpr(abt.Var("y"), "v")),),
-    )
-    assert dynamics.evaluate_workflow(wf, {"x": abt.IntVal(x)}, _StubExec()) == dynamics.Ok(
+    assert dynamics.evaluate_workflow(_subwf_with_call(sub, "m0"), {"x": abt.IntVal(x)}, _StubExec()) == dynamics.Ok(
         abt.RecordVal((("v", abt.IntVal(x)),))
     )
 
     loop_ex = _StubExec(dynamics.Ok(abt.RecordVal((("o", abt.IntVal(1)),))))
     loop = abt.LoopExpr(
-        abt.Lit(abt.IntVal(0)),
-        max_iters,
-        "s",
-        abt.PLit(abt.BoolVal(False)),
+        abt.Lit(abt.IntVal(0)), max_iters, "s", abt.PLit(abt.BoolVal(False)),
         abt.FieldExpr(abt.CallExpr(_task("step"), ()), "o"),
     )
-    assert dynamics.evaluate_expr({}, loop, loop_ex) == dynamics.Ok(abt.IntVal(1))
-    assert len(loop_ex.calls) == max_iters
+    assert dynamics.evaluate_expr({}, loop, loop_ex) == dynamics.Ok(abt.IntVal(1)) and len(loop_ex.calls) == max_iters
 
     class _FailExec:
         def execute(self, step_id: str, task: abt.Task, args: Mapping[str, abt.Val]) -> dynamics.EvalResult:
             return dynamics.Fail(dynamics.TaskFailed(step_id, exit_code))
 
     fail_sub = abt.Workflow("sub", (), (abt.Binding("r", abt.CallExpr(_task("t"), ()), abt.StepMeta("s0")),), ())
-    fail_wf = abt.Workflow(
-        "top",
-        (),
-        (
-            abt.Binding(
-                "m",
-                abt.MapExpr("x", abt.CallExpr(fail_sub, ()), abt.ListExpr((abt.Lit(abt.IntVal(1)),), types.INT)),
-                abt.StepMeta("outer"),
-            ),
-        ),
-        (),
-    )
-    assert dynamics.evaluate_workflow(fail_wf, {}, _FailExec()) == dynamics.Fail(
-        dynamics.TaskFailed("outer[0]/s0", exit_code)
+    assert dynamics.evaluate_workflow(_subwf_with_call(fail_sub, "outer", mapped=True), {}, _FailExec()) == (
+        dynamics.Fail(dynamics.TaskFailed("outer[0]/s0", exit_code))
     )

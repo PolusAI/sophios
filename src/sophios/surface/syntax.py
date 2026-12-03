@@ -1,13 +1,8 @@
 """YAML 1.2 loader/emitter (`ruamel.yaml`), 0.2.0 micro-grammars, and ToolResolver protocol."""
-from __future__ import annotations
-
-import ast
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
 import io
 import math
 import re
-import tokenize
 from typing import Any, Literal, Protocol, TypeAlias, cast
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq, TaggedScalar
@@ -18,25 +13,7 @@ from sophios import diagnostics
 from sophios.kernel import abt, statics, types
 
 RESERVED_IDENTS: frozenset[str] = frozenset(("true", "false", "null", "and", "or", "not"))
-WIC_TAGS: frozenset[str] = frozenset(("!&", "!*", "!ii"))
-_MATH_FNS: frozenset[str] = frozenset(("abs", "floor", "ceil", "round", "sqrt", "min", "max", "pow"))
-
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_FMT_RE = re.compile(r"^[a-z0-9_-]+(?:/[a-z0-9_-]+)*$")
-_TYPE_TOK_RE = re.compile(
-    r'\s*(?:(?P<STR>"(?:[^"\\]|\\.)*")|(?P<OP>[|(),:\[\]=])|(?P<ID>[A-Za-z0-9_][A-Za-z0-9_/-]*)|(?P<BAD>.))')
-_QTY_RE = re.compile(r"\s*([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]+)\s*")
-_TPL_RE = re.compile(r"\{\{|\}\}|\{([^}]*)\}|([{}])")
-
-_BYTE_UNITS: dict[str, int] = {
-    "B": 1, "KB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12,
-    "KiB": 2**10, "MiB": 2**20, "GiB": 2**30, "TiB": 2**40,
-}
-_TIME_UNITS: dict[str, int] = {"s": 1, "m": 60, "h": 3600, "d": 86400}
-
-_YAML = YAML(typ="rt")
-_YAML.allow_duplicate_keys = False
-_YAML.default_flow_style = False
 
 
 class ToolResolver(Protocol):
@@ -74,6 +51,48 @@ def diag_err(
     return diagnostics.Diagnostic(diagnostics.Severity.ERROR, code, message, fix=fix, span=span, upstream=upstream)
 
 
+class _QuotedString:
+    """§6.1 double-quoted string escaping and unescaping (preserving UTF-8)."""
+
+    _ESCAPES: dict[str, str] = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", '"': '"'}
+
+    @classmethod
+    def unescape_quoted(cls, inner: str) -> str:
+        return re.sub(r"\\(.)", lambda m: cls._ESCAPES.get(m.group(1), m.group(1)), inner)
+
+    @staticmethod
+    def format_quoted(s: str) -> str:
+        esc = (
+            s.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\n", "\\n")
+            .replace("\t", "\\t")
+            .replace("\r", "\\r")
+        )
+        return f'"{esc}"'
+
+    @classmethod
+    def format_cmd_lit(cls, s: str) -> str:
+        if s and not any(c.isspace() or c in '"{}\\' for c in s):
+            return s
+        return cls.format_quoted(s)
+
+
+def unescape_quoted(inner: str) -> str:
+    """Unescape the interior of a §6.1 double-quoted string without corrupting UTF-8."""
+    return _QuotedString.unescape_quoted(inner)
+
+
+def format_quoted(s: str) -> str:
+    """Format a string as a §6.1 double-quoted literal preserving UTF-8."""
+    return _QuotedString.format_quoted(s)
+
+
+def format_cmd_lit(s: str) -> str:
+    """Format a literal argv word for `cmd_tpl` (bare when safe, §6.1 quoted string otherwise)."""
+    return _QuotedString.format_cmd_lit(s)
+
+
 def tagged(tag: str, value: str) -> Any:
     """Build a ruamel.yaml TaggedScalar (`!&`, `!*`, `!ii`) for YAML 1.2 emission."""
     return TaggedScalar(value=value, style=None, tag=tag)
@@ -89,107 +108,194 @@ def span_of(node: Any, path: str = "<string>", key: Any = None, is_key: bool = F
     """Extract a 1-based SourceSpan from a ruamel.yaml CommentedMap/CommentedSeq."""
     lc = getattr(node, "lc", None)
     if lc is not None:
-        if key is not None and (pair := lc.key(key) if is_key else lc.value(key)) is not None:
-            return diagnostics.SourceSpan(path, int(pair[0]) + 1, int(pair[1]) + 1)
+        if key is not None:
+            if isinstance(node, CommentedSeq):
+                pair = lc.item(key)
+            elif is_key:
+                pair = lc.key(key)
+            else:
+                pair = lc.value(key)
+            if pair is not None:
+                return diagnostics.SourceSpan(path, int(pair[0]) + 1, int(pair[1]) + 1)
         if getattr(lc, "line", None) is not None and getattr(lc, "col", None) is not None:
             return diagnostics.SourceSpan(path, int(lc.line) + 1, int(lc.col) + 1)
     return diagnostics.SourceSpan(path, 1, 1)
 
 
+class _YamlCodec:
+    """YAML 1.2 round-trip codec enforcing 0.2.0 tag and duplicate-key rules."""
+
+    _WIC_TAGS: frozenset[str] = frozenset(("!&", "!*", "!ii"))
+    _YAML: YAML = YAML(typ="rt")
+    _YAML.allow_duplicate_keys = False
+    _YAML.default_flow_style = False
+
+    @classmethod
+    def dump(cls, obj: Any) -> str:
+        buf = io.StringIO()
+        cls._YAML.dump(obj, buf)
+        return buf.getvalue()
+
+    @classmethod
+    def _normalize(cls, node: Any, path: str, diags: list[diagnostics.Diagnostic], span: diagnostics.SourceSpan) -> Any:
+        if isinstance(node, (CommentedMap, CommentedSeq)):
+            if (t := tag_of(node)) is not None:
+                diags.append(
+                    diag_err(diagnostics.Code.E102, f"Tag {t!r} must be on a scalar", "Tag scalars only.", span)
+                )
+            if isinstance(node, CommentedMap):
+                for k, v in list(node.items()):
+                    if isinstance(k, TaggedScalar):
+                        diags.append(
+                            diag_err(
+                                diagnostics.Code.E102,
+                                f"Tagged key {tag_of(k)!r} forbidden",
+                                "Tag values only.",
+                                span_of(node, path, k, True),
+                            )
+                        )
+                    if (nv := cls._normalize(v, path, diags, span_of(node, path, k))) is not v:
+                        node[k] = nv
+            else:
+                for idx, item in enumerate(node):
+                    if (nv := cls._normalize(item, path, diags, span_of(node, path, idx))) is not item:
+                        node[idx] = nv
+            return node
+        if isinstance(node, TaggedScalar):
+            t = tag_of(node)
+            if t is not None and t not in cls._WIC_TAGS:
+                diags.append(
+                    diag_err(diagnostics.Code.E102, f"Unsupported tag {t!r}", "Use only `!&`, `!*`, `!ii`.", span)
+                )
+                return node
+            if t == "!ii":
+                if node.style in ('"', "'"):
+                    return str(node.value)
+                try:
+                    decoded = cls._YAML.load(str(node.value))
+                except YAMLError as exc:
+                    diags.append(
+                        diag_err(
+                            diagnostics.Code.E102,
+                            "Invalid `!ii` literal",
+                            "Use a valid scalar literal.",
+                            span,
+                            str(exc),
+                        )
+                    )
+                    return None
+                if isinstance(decoded, (dict, list, TaggedScalar)):
+                    diags.append(
+                        diag_err(
+                            diagnostics.Code.E102,
+                            "`!ii` must tag a scalar literal",
+                            "Quote string values or omit `!ii`.",
+                            span,
+                        )
+                    )
+                    return None
+                return decoded
+        return node
+
+    @classmethod
+    def parse(cls, text: str, path: str = "<string>") -> tuple[Any, tuple[diagnostics.Diagnostic, ...]]:
+        try:
+            root = cls._YAML.load(text)
+        except YAMLError as exc:
+            mark = getattr(exc, "problem_mark", None)
+            span = (
+                diagnostics.SourceSpan(path, mark.line + 1, mark.column + 1)
+                if mark
+                else diagnostics.SourceSpan(path, 1, 1)
+            )
+            if isinstance(exc, DuplicateKeyError):
+                return None, (
+                    diag_err(
+                        diagnostics.Code.E102, "Duplicate YAML key", "Remove duplicate mapping key.", span, str(exc)
+                    ),
+                )
+            return None, (diag_err(diagnostics.Code.E101, "Invalid YAML syntax", "Fix YAML syntax.", span, str(exc)),)
+        if root is None and not text.strip():
+            return None, (
+                diag_err(
+                    diagnostics.Code.E102,
+                    "Empty YAML document",
+                    "Provide `workflow:` or `tool:`.",
+                    diagnostics.SourceSpan(path, 1, 1),
+                ),
+            )
+        diags: list[diagnostics.Diagnostic] = []
+        root = cls._normalize(root, path, diags, span_of(root, path))
+        return (root, ()) if not diags else (None, tuple(diags))
+
+
 def dump_yaml(obj: Any) -> str:
     """Emit a Python mapping/sequence (with optional TaggedScalars) as canonical YAML 1.2."""
-    buf = io.StringIO()
-    _YAML.dump(obj, buf)
-    return buf.getvalue()
-
-
-def _check_yaml_tree(node: Any, path: str, diags: list[diagnostics.Diagnostic]) -> None:
-    if isinstance(node, (CommentedMap, CommentedSeq)):
-        if (t := tag_of(node)) is not None:
-            diags.append(diag_err(diagnostics.Code.E102,
-                         f"Tag {t!r} must be on a scalar", "Tag scalars only.", span_of(node, path)))
-        if isinstance(node, CommentedMap):
-            for k, v in node.items():
-                if isinstance(k, TaggedScalar):
-                    diags.append(diag_err(diagnostics.Code.E102,
-                                 f"Tagged key {tag_of(k)!r} forbidden", "Tag values only.", span_of(node, path, k, True)))
-                _check_yaml_tree(v, path, diags)
-        else:
-            for item in node:
-                _check_yaml_tree(item, path, diags)
-    elif isinstance(node, TaggedScalar) and (t := tag_of(node)) is not None and t not in WIC_TAGS:
-        diags.append(diag_err(diagnostics.Code.E102,
-                     f"Unsupported tag {t!r}", "Use only `!&`, `!*`, `!ii`.", diagnostics.SourceSpan(path, 1, 1)))
+    return _YamlCodec.dump(obj)
 
 
 def parse_yaml(text: str, path: str = "<string>") -> tuple[Any, tuple[diagnostics.Diagnostic, ...]]:
-    """Parse YAML 1.2 text via ruamel.yaml with spans, duplicate-key, and tag checks (Stage 1)."""
-    try:
-        root = _YAML.load(text)
-    except YAMLError as exc:
-        mark = getattr(exc, "problem_mark", None)
-        span = diagnostics.SourceSpan(path, mark.line + 1, mark.column +
-                                      1) if mark else diagnostics.SourceSpan(path, 1, 1)
-        if isinstance(exc, DuplicateKeyError):
-            return None, (diag_err(diagnostics.Code.E102, "Duplicate YAML key", "Remove duplicate mapping key.", span, str(exc)),)
-        return None, (diag_err(diagnostics.Code.E101, "Invalid YAML syntax", "Fix YAML syntax.", span, str(exc)),)
-    if root is None and not text.strip():
-        return None, (diag_err(diagnostics.Code.E102, "Empty YAML document", "Provide `workflow:` or `tool:`.", diagnostics.SourceSpan(path, 1, 1)),)
-    diags: list[diagnostics.Diagnostic] = []
-    _check_yaml_tree(root, path, diags)
-    return (root, ()) if not diags else (None, tuple(diags))
+    """Parse YAML 1.2 text via ruamel.yaml with spans, duplicate-key, tag, and `!ii` normalization."""
+    return _YamlCodec.parse(text, path)
 
 
-def unwrap_ii(val: Any) -> Any:
-    """Decode an optional `!ii` inline-literal tag into its underlying YAML 1.2 scalar."""
-    return _YAML.load(str(val.value)) if isinstance(val, TaggedScalar) and tag_of(val) == "!ii" else val
+# ---------------------------------------------------------------------------
+# Union label & Kernel SumT union recognition
+# ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
-class UnionT:
-    """Surface union `tau_1 | ... | tau_k` kept prior to bidirectional literal checking."""
+class _UnionTypes:
+    """Canonical 13-constructor union labels and Kernel `SumT` union recognition."""
 
-    members: tuple[SurfaceType, ...]
+    _TYPE_LABELS: dict[type, str] = {
+        types.BoolT: "Bool",
+        types.IntT: "Int",
+        types.FloatT: "Float",
+        types.StringT: "String",
+        types.FileT: "File",
+        types.DirT: "Dir",
+        types.ListT: "List",
+        types.MapT: "Map",
+    }
+
+    @classmethod
+    def label(cls, typ: types.Type) -> str:
+        if (lbl := cls._TYPE_LABELS.get(type(typ))) is not None:
+            return lbl
+        if isinstance(typ, types.RecordT):
+            return "Unit" if not typ.items else "Record"
+        if isinstance(typ, types.SumT):
+            if types.is_opt(typ):
+                return "Opt"
+            if types.is_enum(typ):
+                return "Enum"
+            return "Sum"
+        return "Sum"
+
+    @classmethod
+    def is_union_sum(cls, t: types.Type) -> bool:
+        return (
+            isinstance(t, types.SumT)
+            and len(t.items) >= 2
+            and not types.is_opt(t)
+            and not types.is_enum(t)
+            and all(lbl == cls.label(arm) for lbl, arm in t.items)
+        )
 
 
-SurfaceType: TypeAlias = types.Type | UnionT
-
-_SCALAR_TYPES: dict[str, types.Type] = {
-    "Bool": types.BOOL, "Int": types.INT, "Float": types.FLOAT, "String": types.STRING, "Unit": types.UNIT,
-}
-_TYPE_LABELS: dict[type, str] = {
-    types.BoolT: "Bool", types.IntT: "Int", types.FloatT: "Float", types.StringT: "String",
-    types.FileT: "File", types.DirT: "Dir", types.ListT: "List", types.MapT: "Map",
-}
+def union_label(typ: types.Type) -> str:
+    """Canonical 13-constructor label for a union arm."""
+    return _UnionTypes.label(typ)
 
 
-def union_label(typ: SurfaceType) -> str:
-    """Canonical 13-constructor label for a surface union arm."""
-    if (lbl := _TYPE_LABELS.get(type(typ))) is not None:
-        return lbl
-    if isinstance(typ, types.RecordT):
-        return "Unit" if not typ.items else "Record"
-    if isinstance(typ, types.SumT):
-        return "Opt" if types.is_opt(typ) else ("Enum" if types.is_enum(typ) else "Sum")
-    return "Sum"
+def is_union_sum(t: types.Type) -> bool:
+    """Return True iff `t` is a Kernel `SumT` formed by a surface union `tau_1 | ... | tau_k`."""
+    return _UnionTypes.is_union_sum(t)
 
 
-def lower_surface_type(
-    st: SurfaceType, span: diagnostics.SourceSpan | None = None
-) -> tuple[types.Type | None, tuple[diagnostics.Diagnostic, ...]]:
-    """Lower SurfaceType into canonical Kernel Type (enforcing distinct union labels)."""
-    if not isinstance(st, UnionT):
-        return st, ()
-    arms: dict[str, types.Type] = {}
-    for member in st.members:
-        lowered, diags = lower_surface_type(member, span)
-        if diags or lowered is None:
-            return None, diags
-        lbl = union_label(member)
-        if lbl in arms:
-            return None, (diag_err(diagnostics.Code.E102, f"Union arms share label {lbl!r}", f"Use explicit Sum(...) for {lbl}.", span),)
-        arms[lbl] = lowered
-    return types.SumT(arms), ()
+# ---------------------------------------------------------------------------
+# Shared micro-grammar cursor for type_expr and pred (§6.1)
+# ---------------------------------------------------------------------------
 
 
 class _SyntaxFail(Exception):
@@ -199,194 +305,419 @@ class _SyntaxFail(Exception):
         self.fix = fix
 
 
-def parse_type_expr(
-    text: str, span: diagnostics.SourceSpan | None = None
-) -> tuple[SurfaceType | None, tuple[diagnostics.Diagnostic, ...]]:
-    """Parse a 0.2.0 `type_expr` string with a dedicated grammar (supports `bio/2bit`, `Enum(None, ...)`)."""
-    toks: list[tuple[str, str]] = []
-    for m in _TYPE_TOK_RE.finditer(text):
-        if m.lastgroup == "BAD":
-            return None, (diag_err(diagnostics.Code.E102, f"Unexpected character {m.group(0)!r}", "Check type syntax.", span),)
-        if m.lastgroup is not None:
-            toks.append((m.lastgroup, m.group(m.lastgroup)))
-    pos = 0
+class _Cursor:
+    """Shared lookahead cursor over a tokenized micro-grammar stream."""
 
-    def peek(off: int = 0) -> tuple[str, str] | None:
-        return toks[pos + off] if pos + off < len(toks) else None
+    def __init__(self, text: str, tok_re: re.Pattern[str], err_fix: str) -> None:
+        self.toks: list[tuple[str, str]] = []
+        for m in tok_re.finditer(text):
+            if m.lastgroup == "BAD":
+                raise _SyntaxFail(f"Unexpected character {m.group(0)!r}", err_fix)
+            if m.lastgroup is not None:
+                self.toks.append((m.lastgroup, m.group(m.lastgroup)))
+        self.pos = 0
 
-    def eat(op: str) -> bool:
-        nonlocal pos
-        if peek() == ("OP", op):
-            pos += 1
+    def peek(self, off: int = 0) -> tuple[str, str] | None:
+        return self.toks[self.pos + off] if self.pos + off < len(self.toks) else None
+
+    def take(self) -> tuple[str, str]:
+        tok = self.toks[self.pos]
+        self.pos += 1
+        return tok
+
+    def eat(self, val: str, kind: str = "OP") -> bool:
+        if self.peek() == (kind, val):
+            self.pos += 1
             return True
         return False
 
-    def need(op: str) -> None:
-        if not eat(op):
+    def need(self, op: str) -> None:
+        if not self.eat(op):
             raise _SyntaxFail(f"Expected {op!r}", f"Add missing {op!r}.")
 
-    def ident(pattern: re.Pattern[str] = IDENT_RE, label: str = "identifier") -> str:
-        nonlocal pos
-        tok = peek()
+    def ident(self, pattern: re.Pattern[str] = IDENT_RE, label: str = "identifier") -> str:
+        tok = self.peek()
         if tok is None or tok[0] != "ID" or not pattern.match(tok[1]):
-            raise _SyntaxFail(f"Expected {label}, got {tok[1] if tok else 'EOF'!r}", f"Use a valid {label}.")
-        pos += 1
+            got = tok[1] if tok else "EOF"
+            raise _SyntaxFail(f"Expected {label}, got {got!r}", f"Use a valid {label}.")
+        self.pos += 1
         return tok[1]
 
-    def quoted_str() -> str:
-        nonlocal pos
-        tok = peek()
+    def quoted_str(self) -> str:
+        tok = self.peek()
         if tok is None or tok[0] != "STR":
             raise _SyntaxFail("Expected quoted string", 'Wrap string in "...".')
-        pos += 1
-        return bytes(tok[1][1:-1], "utf-8").decode("unicode_escape")
+        self.pos += 1
+        return unescape_quoted(tok[1][1:-1])
 
-    def lower_req(st: SurfaceType) -> types.Type:
-        kt, ds = lower_surface_type(st)
-        if ds or kt is None:
-            raise _SyntaxFail(ds[0].message, ds[0].fix or "Fix union type.")
-        return kt
+    def sep_by[T](self, elem: Callable[[], T], close: str, *, allow_empty: bool = False) -> list[T]:
+        if allow_empty and self.eat(close):
+            return []
+        items = [elem()]
+        while self.eat(","):
+            items.append(elem())
+        self.need(close)
+        return items
 
-    def union() -> SurfaceType:
-        items = [atom()]
-        while eat("|"):
-            items.append(atom())
-        return items[0] if len(items) == 1 else UnionT(tuple(items))
 
-    def parse_file() -> types.FileT:
-        if not eat("(") or eat(")"):
+class _TypeParser:
+    """Recursive-descent parser for 0.2.0 `type_expr` directly into Kernel `types.Type`."""
+
+    _FMT_RE = re.compile(r"^[a-z0-9_-]+(?:/[a-z0-9_-]+)*$")
+    _TOK_RE = re.compile(
+        r"""
+        \s*(?:
+            (?P<STR>"(?:[^"\\]|\\.)*")
+          | (?P<OP>[|(),:\[\]=])
+          | (?P<ID>[A-Za-z0-9_][A-Za-z0-9_/-]*)
+          | (?P<BAD>.)
+        )
+        """,
+        re.VERBOSE,
+    )
+    _SCALARS: dict[str, types.Type] = {
+        "Bool": types.BOOL,
+        "Int": types.INT,
+        "Float": types.FLOAT,
+        "String": types.STRING,
+        "Unit": types.UNIT,
+    }
+
+    def __init__(self, text: str) -> None:
+        self._cur = _Cursor(text, self._TOK_RE, "Check type syntax.")
+
+    def parse(self) -> types.Type:
+        typ = self._union()
+        if (rem := self._cur.peek()) is not None:
+            raise _SyntaxFail(f"Unexpected token {rem[1]!r}", "Check type syntax.")
+        return typ
+
+    def _union(self) -> types.Type:
+        items = [self._atom()]
+        while self._cur.eat("|"):
+            items.append(self._atom())
+        if len(items) == 1:
+            return items[0]
+        arms: dict[str, types.Type] = {}
+        for member in items:
+            lbl = union_label(member)
+            if lbl in arms:
+                raise _SyntaxFail(f"Union arms share label {lbl!r}", f"Use explicit Sum(...) for {lbl}.")
+            arms[lbl] = member
+        return types.SumT(arms)
+
+    def _parse_file(self) -> types.FileT:
+        if not self._cur.eat("(") or self._cur.eat(")"):
             return types.FileT()
         fmt: str | None = None
         enc: types.Encoding | None = None
         comps: set[str] = set()
         while True:
-            if peek(1) != ("OP", "="):
+            if self._cur.peek(1) != ("OP", "="):
                 if fmt is not None:
                     raise _SyntaxFail("Duplicate format path in File(...)", "Provide one format path.")
-                fmt = ident(_FMT_RE, "format path")
+                fmt = self._cur.ident(self._FMT_RE, "format path")
             else:
-                key = ident()
-                need("=")
+                key = self._cur.ident()
+                self._cur.need("=")
                 if key == "enc":
-                    raw = ident()
+                    raw = self._cur.ident()
                     if raw not in types.VALID_ENCODINGS:
                         raise _SyntaxFail(f"Unsupported encoding {raw!r}", "Use gzip, bgzip, or zstd.")
                     enc = cast(types.Encoding, raw)
                 elif key == "companions":
-                    need("[")
-                    if not eat("]"):
-                        comps.add(quoted_str())
-                        while eat(","):
-                            comps.add(quoted_str())
-                        need("]")
+                    self._cur.need("[")
+                    comps.update(self._cur.sep_by(self._cur.quoted_str, "]", allow_empty=True))
                 else:
                     raise _SyntaxFail(f"Unknown File arg {key!r}", "Use enc=... or companions=[...].")
-            if not eat(","):
+            if not self._cur.eat(","):
                 break
-        need(")")
+        self._cur.need(")")
         return types.FileT(fmt=fmt, enc=enc, companions=frozenset(comps))
 
-    def atom() -> SurfaceType:
-        name = ident()
-        if name in _SCALAR_TYPES:
-            return _SCALAR_TYPES[name]
+    def _pair(self) -> tuple[str, types.Type]:
+        k = self._cur.ident()
+        self._cur.need(":")
+        return k, self._union()
+
+    def _atom(self) -> types.Type:
+        name = self._cur.ident()
+        if name in self._SCALARS:
+            return self._SCALARS[name]
         match name:
             case "File":
-                return parse_file()
+                return self._parse_file()
             case "Dir":
-                if not eat("(") or eat(")"):
+                if not self._cur.eat("(") or self._cur.eat(")"):
                     return types.DirT()
-                if peek() == ("ID", "of") and peek(1) == ("OP", "="):
-                    ident()
-                    need("=")
-                    inner = lower_req(union())
-                    need(")")
+                if self._cur.peek() == ("ID", "of") and self._cur.peek(1) == ("OP", "="):
+                    self._cur.ident()
+                    self._cur.need("=")
+                    inner = self._union()
+                    self._cur.need(")")
                     return types.DirT(of=inner)
-                fmt = ident(_FMT_RE, "format path")
-                need(")")
+                fmt = self._cur.ident(self._FMT_RE, "format path")
+                self._cur.need(")")
                 return types.DirT(fmt=fmt)
-            case "List" | "Map" | "Opt":
-                need("(")
-                inner = lower_req(union())
-                need(")")
-                return types.ListT(inner) if name == "List" else (types.MapT(inner) if name == "Map" else types.opt_t(inner))
+            case "List":
+                self._cur.need("(")
+                inner = self._union()
+                self._cur.need(")")
+                return types.ListT(inner)
+            case "Map":
+                self._cur.need("(")
+                inner = self._union()
+                self._cur.need(")")
+                return types.MapT(inner)
+            case "Opt":
+                self._cur.need("(")
+                inner = self._union()
+                self._cur.need(")")
+                return types.opt_t(inner)
             case "Enum":
-                need("(")
-                labels = [ident()]
-                while eat(","):
-                    labels.append(ident())
-                need(")")
+                self._cur.need("(")
+                labels = self._cur.sep_by(self._cur.ident, ")")
                 if len(labels) != len(set(labels)):
                     raise _SyntaxFail("Duplicate Enum symbol", "Use distinct Enum symbols.")
                 return types.enum_t(*labels)
-            case "Record" | "Sum":
-                need("(")
-                pairs: list[tuple[str, types.Type]] = []
-                while True:
-                    k = ident()
-                    need(":")
-                    pairs.append((k, lower_req(union())))
-                    if not eat(","):
-                        break
-                need(")")
-                return types.RecordT(tuple(pairs)) if name == "Record" else types.SumT(tuple(pairs))
+            case "Record":
+                self._cur.need("(")
+                return types.RecordT(tuple(self._cur.sep_by(self._pair, ")")))
+            case "Sum":
+                self._cur.need("(")
+                return types.SumT(tuple(self._cur.sep_by(self._pair, ")")))
             case _:
                 raise _SyntaxFail(f"Unknown type {name!r}", "Use a valid 0.2.0 type name.")
 
+
+def parse_type_expr(
+    text: str, span: diagnostics.SourceSpan | None = None
+) -> tuple[types.Type | None, tuple[diagnostics.Diagnostic, ...]]:
+    """Parse a 0.2.0 `type_expr` string directly into a Kernel `types.Type`."""
     try:
-        st = union()
-        if peek() is not None:
-            raise _SyntaxFail(f"Unexpected token {toks[pos][1]!r}", "Check type syntax.")
-        _, diags = lower_surface_type(st, span)
-        return (None, diags) if diags else (st, ())
+        return _TypeParser(text).parse(), ()
     except (_SyntaxFail, ValueError) as exc:
         msg = exc.msg if isinstance(exc, _SyntaxFail) else str(exc)
         fix = exc.fix if isinstance(exc, _SyntaxFail) else "Check type syntax."
         return None, (diag_err(diagnostics.Code.E102, msg, fix, span),)
 
 
+class _QuantityParser:
+    """Parser for 0.2.0 byte (SI/IEC) and time quantities."""
+
+    _QTY_RE = re.compile(r"\s*([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]+)\s*")
+    _BYTE_UNITS: dict[str, int] = {
+        "B": 1,
+        "KB": 10**3,
+        "MB": 10**6,
+        "GB": 10**9,
+        "TB": 10**12,
+        "KiB": 2**10,
+        "MiB": 2**20,
+        "GiB": 2**30,
+        "TiB": 2**40,
+    }
+    _TIME_UNITS: dict[str, int] = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+    @classmethod
+    def parse(
+        cls, text: str, kind: Literal["bytes", "time"], span: diagnostics.SourceSpan | None = None
+    ) -> tuple[int | None, tuple[diagnostics.Diagnostic, ...]]:
+        units = cls._BYTE_UNITS if kind == "bytes" else cls._TIME_UNITS
+        m = cls._QTY_RE.fullmatch(text)
+        if not m or m.group(2) not in units or float(m.group(1)) <= 0:
+            return None, (
+                diag_err(
+                    diagnostics.Code.E102,
+                    f"Invalid {kind} quantity {text!r}",
+                    f"Use `<num> <unit>` ({', '.join(units)}).",
+                    span,
+                ),
+            )
+        return int(math.ceil(float(m.group(1)) * units[m.group(2)])), ()
+
+
 def parse_quantity(
     text: str, kind: Literal["bytes", "time"], span: diagnostics.SourceSpan | None = None
 ) -> tuple[int | None, tuple[diagnostics.Diagnostic, ...]]:
     """Parse a 0.2.0 `quantity` string (e.g. `4 GiB`, `30 m`) into positive bytes or seconds."""
-    units = _BYTE_UNITS if kind == "bytes" else _TIME_UNITS
-    m = _QTY_RE.fullmatch(text)
-    if not m or m.group(2) not in units or float(m.group(1)) <= 0:
-        return None, (diag_err(diagnostics.Code.E102, f"Invalid {kind} quantity {text!r}", f"Use `<num> <unit>` ({', '.join(units)}).", span),)
-    return int(math.ceil(float(m.group(1)) * units[m.group(2)])), ()
+    return _QuantityParser.parse(text, kind, span)
 
 
 # ---------------------------------------------------------------------------
-# Direct Predicate parser via Python stdlib tokenize + ast.parse (§6.1)
+# Direct Pratt Predicate parser over _Cursor (§6.1 — zero Python keyword leaks)
 # ---------------------------------------------------------------------------
 
-_AST_CMP: dict[type[ast.cmpop], abt.CmpOp] = {
-    ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=",
-}
-_AST_ARITH: dict[type[ast.operator], abt.ArithOp] = {
-    ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.Mod: "%",
-}
 
+class _PredParser:
+    """Pratt parser compiling 0.2.0 §6.1 predicates directly into Kernel `abt.Pred`."""
 
-def _rewrite_enum_syms(text: str) -> str:
-    toks = [t for t in tokenize.generate_tokens(io.StringIO(text).readline) if t.type not in (
-        tokenize.ENDMARKER, tokenize.NEWLINE, tokenize.NL)]
-    out: list[tuple[int, str]] = []
-    for i, t in enumerate(toks):
-        prev = toks[i - 1] if i > 0 else None
-        nxt = toks[i + 1] if i + 1 < len(toks) else None
-        is_dot_sym = (
-            t.type == tokenize.OP and t.string == "." and nxt is not None and nxt.type == tokenize.NAME
-            and (prev is None or (prev.type not in (tokenize.NAME, tokenize.NUMBER) and prev.string not in (")", "]")))
+    _Node: TypeAlias = abt.Pred | tuple[Literal["null", "sym"], str]
+    _MATH_FNS: frozenset[str] = frozenset(("abs", "floor", "ceil", "round", "sqrt", "min", "max", "pow"))
+    _TOK_RE = re.compile(
+        r"""
+        \s*(?:
+            (?P<STR>"(?:[^"\\]|\\.)*")
+          | (?P<NUM>[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)
+          | (?P<OP>==|!=|<=|>=|[+\-*/%<>.,()\[\]])
+          | (?P<ID>[A-Za-z_][A-Za-z0-9_]*)
+          | (?P<BAD>.)
         )
-        if is_dot_sym:
-            out.append((tokenize.NAME, "__sym__"))
-        out.append((t.type, t.string))
-    return tokenize.untokenize(out)
+        """,
+        re.VERBOSE,
+    )
+    _BIN_PREC: dict[tuple[str, str], int] = {
+        ("ID", "or"): 1,
+        ("ID", "and"): 2,
+        ("OP", "=="): 4,
+        ("OP", "!="): 4,
+        ("OP", "<"): 4,
+        ("OP", "<="): 4,
+        ("OP", ">"): 4,
+        ("OP", ">="): 4,
+        ("OP", "+"): 5,
+        ("OP", "-"): 5,
+        ("OP", "*"): 6,
+        ("OP", "/"): 6,
+        ("OP", "%"): 6,
+    }
 
+    def __init__(
+        self, text: str, env: Mapping[str, types.Type] | None, span: diagnostics.SourceSpan | None
+    ) -> None:
+        self._cur = _Cursor(text, self._TOK_RE, "Check predicate syntax.")
+        self._env = env
+        self._span = span
+        self.extra: list[diagnostics.Diagnostic] = []
 
-def _sym_label(n: ast.expr) -> str | None:
-    return n.attr if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "__sym__" else None
+    def parse(self) -> abt.Pred:
+        pred = self._req(self._expr(1))
+        if (rem := self._cur.peek()) is not None:
+            raise _SyntaxFail(f"Unexpected token {rem[1]!r}", "Check predicate syntax.")
+        return pred
+
+    def _req(self, node: _Node) -> abt.Pred:
+        if isinstance(node, tuple):
+            msg = "Compare `null` with `==` or `!=`" if node[0] == "null" else "Compare `.Symbol` with `==` or `!=`"
+            raise _SyntaxFail(msg, "Use `==` or `!=`.")
+        return node
+
+    def _resolve_sym(self, lbl: str, other: abt.Pred) -> abt.PLit:
+        lit_t: types.Type | None = None
+        if self._env is not None:
+            ot, oerrs = statics.check_pred(self._env, other, self._span)
+            if oerrs:
+                from .elaborate import static_error_to_diagnostic
+                self.extra.extend(static_error_to_diagnostic(e) for e in oerrs)
+                raise _SyntaxFail("", "")
+            if not (isinstance(ot, types.SumT) and types.is_enum(ot) and lbl in ot.arms):
+                self.extra.append(
+                    diag_err(diagnostics.Code.E206, f"`.{lbl}` mismatches Enum", "Use an Enum symbol.", self._span)
+                )
+                raise _SyntaxFail("", "")
+            lit_t = ot
+        return abt.PLit(abt.InjVal(lbl, abt.UNIT_VAL), lit_t)
+
+    def _combine(self, op: str, left: _Node, right: _Node) -> abt.Pred:
+        if op == "or":
+            return abt.POr(self._req(left), self._req(right))
+        if op == "and":
+            return abt.PAnd(self._req(left), self._req(right))
+        if op in ("+", "-", "*", "/", "%"):
+            return abt.PArith(cast(abt.ArithOp, op), self._req(left), self._req(right))
+        cmp_op = cast(abt.CmpOp, op)
+        if cmp_op in ("==", "!="):
+            if isinstance(left, tuple) and left[0] == "null":
+                tag = abt.PIsTag(self._req(right), "Null")
+                return tag if cmp_op == "==" else abt.PNot(tag)
+            if isinstance(right, tuple) and right[0] == "null":
+                tag = abt.PIsTag(self._req(left), "Null")
+                return tag if cmp_op == "==" else abt.PNot(tag)
+            if isinstance(left, tuple) and left[0] == "sym":
+                return abt.PCmp(cmp_op, self._resolve_sym(left[1], self._req(right)), self._req(right))
+            if isinstance(right, tuple) and right[0] == "sym":
+                return abt.PCmp(cmp_op, self._req(left), self._resolve_sym(right[1], self._req(left)))
+        return abt.PCmp(cmp_op, self._req(left), self._req(right))
+
+    def _parse_num(self, raw: str, *, neg: bool = False) -> abt.PLit:
+        text = f"-{raw}" if neg else raw
+        if any(ch in raw for ch in ".eE"):
+            f = float(text)
+            if not math.isfinite(f):
+                raise _SyntaxFail(f"Non-finite float {text!r}", "Use a finite number.")
+            return abt.PLit(abt.FloatVal(f))
+        return abt.PLit(abt.IntVal(int(text)))
+
+    def _expr(self, min_prec: int) -> _Node:
+        left = self._prefix()
+        while (tok := self._cur.peek()) is not None and (prec := self._BIN_PREC.get(tok, 0)) >= min_prec:
+            op = self._cur.take()[1]
+            # Comparisons (prec 4) are non-chaining; all others are left-associative
+            rhs = self._expr(prec + 1)
+            if prec == 4 and (nxt := self._cur.peek()) is not None and self._BIN_PREC.get(nxt) == 4:
+                raise _SyntaxFail(f"Chained comparison {nxt[1]!r} unsupported", "Join with `and`.")
+            left = self._combine(op, left, rhs)
+        return left
+
+    def _prefix(self) -> _Node:
+        if self._cur.eat("not", "ID"):
+            return abt.PNot(self._req(self._expr(3)))
+        if self._cur.eat("-"):
+            tok = self._cur.peek()
+            if tok is None or tok[0] != "NUM":
+                raise _SyntaxFail("Unary `-` is only allowed on numeric literals", "Write `0 - x` or `0.0 - x`.")
+            self._cur.take()
+            return self._parse_num(tok[1], neg=True)
+        node = self._atom()
+        while True:
+            if self._cur.eat("."):
+                node = abt.PField(self._req(node), self._cur.ident())
+            elif self._cur.eat("["):
+                idx = self._req(self._expr(1))
+                self._cur.need("]")
+                node = abt.PIndex(self._req(node), idx)
+            else:
+                return node
+
+    def _atom(self) -> _Node:
+        tok = self._cur.peek()
+        if tok is None:
+            raise _SyntaxFail("Unexpected end of predicate", "Complete the predicate expression.")
+        kind, val = tok
+        if kind == "NUM":
+            self._cur.take()
+            return self._parse_num(val)
+        if kind == "STR":
+            return abt.PLit(abt.StringVal(self._cur.quoted_str()))
+        if self._cur.eat("("):
+            inner = self._expr(1)
+            self._cur.need(")")
+            return inner
+        if self._cur.eat("."):
+            return ("sym", self._cur.ident())
+        if kind == "ID":
+            self._cur.take()
+            if val in ("true", "false"):
+                return abt.PLit(abt.BoolVal(val == "true"))
+            if val == "null":
+                return ("null", "")
+            if val in ("and", "or", "not"):
+                raise _SyntaxFail(f"Unexpected keyword {val!r}", "Check predicate syntax.")
+            if self._cur.eat("("):
+                if val not in self._MATH_FNS:
+                    self.extra.append(
+                        diag_err(
+                            diagnostics.Code.E206,
+                            f"Unknown math function {val!r}",
+                            "Use a 0.2.0 math function.",
+                            self._span,
+                        )
+                    )
+                    raise _SyntaxFail("", "")
+                args = tuple(self._cur.sep_by(lambda: self._req(self._expr(1)), ")", allow_empty=True))
+                return abt.PMath(cast(abt.MathFn, val), args)
+            return abt.PVar(val)
+        raise _SyntaxFail(f"Unexpected token {val!r}", "Check predicate syntax.")
 
 
 def parse_pred(
@@ -394,150 +725,115 @@ def parse_pred(
     env: Mapping[str, types.Type] | None = None,
     span: diagnostics.SourceSpan | None = None,
 ) -> tuple[abt.Pred | None, tuple[diagnostics.Diagnostic, ...]]:
-    """Parse a 0.2.0 predicate directly into Kernel `abt.Pred` using Python's ast.parse."""
-    extra: list[diagnostics.Diagnostic] = []
-
-    def conv(node: ast.expr) -> abt.Pred:
-        match node:
-            case ast.Constant(value=int(n)) if not isinstance(n, bool):
-                return abt.PLit(abt.IntVal(n))
-            case ast.Constant(value=float(f)) if math.isfinite(f):
-                return abt.PLit(abt.FloatVal(f))
-            case ast.Constant(value=str(s)):
-                return abt.PLit(abt.StringVal(s))
-            case ast.Name(id="true" | "false" as b):
-                return abt.PLit(abt.BoolVal(b == "true"))
-            case ast.Name(id="null"):
-                raise _SyntaxFail("Compare `null` with `==` or `!=`", "Use `x == null`.")
-            case ast.Name(id=name):
-                return abt.PVar(name)
-            case ast.Attribute(value=ast.Name(id="__sym__")):
-                raise _SyntaxFail("Compare `.Symbol` with `==` or `!=`", "Use `x == .Symbol`.")
-            case ast.Attribute(value=target, attr=fld):
-                return abt.PField(conv(target), fld)
-            case ast.Subscript(value=target, slice=idx):
-                return abt.PIndex(conv(target), conv(idx))
-            case ast.UnaryOp(op=ast.Not(), operand=arg):
-                return abt.PNot(conv(arg))
-            case ast.UnaryOp(op=ast.USub(), operand=arg):
-                inner = conv(arg)
-                if isinstance(inner, abt.PLit) and isinstance(inner.value, abt.IntVal):
-                    return abt.PLit(abt.IntVal(-inner.value.value))
-                if isinstance(inner, abt.PLit) and isinstance(inner.value, abt.FloatVal):
-                    return abt.PLit(abt.FloatVal(-inner.value.value))
-                return abt.PArith("-", abt.PLit(abt.IntVal(0)), inner)
-            case ast.BoolOp(op=op, values=vals):
-                cur = conv(vals[0])
-                for v in vals[1:]:
-                    cur = abt.PAnd(cur, conv(v)) if isinstance(op, ast.And) else abt.POr(cur, conv(v))
-                return cur
-            case ast.Compare(left=left, ops=[cmp_op], comparators=[right]) if type(cmp_op) in _AST_CMP:
-                op_s = _AST_CMP[type(cmp_op)]
-                l_null = isinstance(left, ast.Name) and left.id == "null"
-                r_null = isinstance(right, ast.Name) and right.id == "null"
-                if op_s in ("==", "!=") and (l_null or r_null):
-                    tag = abt.PIsTag(conv(right if l_null else left), "Null")
-                    return tag if op_s == "==" else abt.PNot(tag)
-                ls = _sym_label(left)
-                rs = _sym_label(right)
-                if op_s in ("==", "!=") and (ls is not None or rs is not None):
-                    lbl = ls if ls is not None else rs
-                    assert lbl is not None
-                    eo = conv(right if ls is not None else left)
-                    lit_t: types.Type | None = None
-                    if env is not None:
-                        ot, oerrs = statics.check_pred(env, eo, span)
-                        if oerrs:
-                            from .elaborate import static_error_to_diagnostic
-                            extra.extend(static_error_to_diagnostic(e) for e in oerrs)
-                            raise _SyntaxFail("", "")
-                        if not (isinstance(ot, types.SumT) and types.is_enum(ot) and lbl in ot.arms):
-                            extra.append(diag_err(diagnostics.Code.E206,
-                                         f"`.{lbl}` mismatches Enum", "Use an Enum symbol.", span))
-                            raise _SyntaxFail("", "")
-                        lit_t = ot
-                    lit = abt.PLit(abt.InjVal(lbl, abt.UNIT_VAL), lit_t)
-                    return abt.PCmp(op_s, lit, eo) if ls is not None else abt.PCmp(op_s, eo, lit)
-                return abt.PCmp(op_s, conv(left), conv(right))
-            case ast.BinOp(left=left, op=arith_op, right=right) if type(arith_op) in _AST_ARITH:
-                return abt.PArith(_AST_ARITH[type(arith_op)], conv(left), conv(right))
-            case ast.Call(func=ast.Name(id=fn), args=args, keywords=[]):
-                if fn not in _MATH_FNS:
-                    extra.append(diag_err(diagnostics.Code.E206,
-                                 f"Unknown math function {fn!r}", "Use a 0.2.0 math function.", span))
-                    raise _SyntaxFail("", "")
-                return abt.PMath(cast(abt.MathFn, fn), tuple(conv(a) for a in args))
-            case _:
-                raise _SyntaxFail(f"Unsupported predicate syntax {ast.dump(node)}", "Use 0.2.0 predicate operators.")
-
+    """Parse a 0.2.0 predicate directly into Kernel `abt.Pred` (only §6.1 keywords reserved)."""
+    parser = _PredParser(text, env, span)
     try:
-        return conv(ast.parse(_rewrite_enum_syms(text), mode="eval").body), ()
-    except (_SyntaxFail, SyntaxError, tokenize.TokenError) as exc:
-        if extra:
-            return None, tuple(extra)
-        msg = exc.msg if isinstance(exc, _SyntaxFail) else f"Invalid predicate syntax: {exc}"
-        fix = exc.fix if isinstance(exc, _SyntaxFail) else "Check predicate syntax."
-        return None, (diag_err(diagnostics.Code.E102, msg, fix, span),)
+        return parser.parse(), ()
+    except _SyntaxFail as exc:
+        if parser.extra:
+            return None, tuple(parser.extra)
+        return None, (diag_err(diagnostics.Code.E102, exc.msg, exc.fix, span),)
+
+
+# ---------------------------------------------------------------------------
+# Unified brace/string template scanner (str_tpl and cmd_tpl — §6.1)
+# ---------------------------------------------------------------------------
+
+
+def _parse_hole(raw: str) -> abt.PortRef:
+    segs = raw.strip().split(".")
+    is_rt = len(segs) == 2 and segs[0] == "runtime" and segs[1] in ("cores", "memory")
+    if is_rt or (len(segs) in (1, 2) and segs[0] != "runtime" and all(IDENT_RE.match(s) for s in segs)):
+        return abt.PortRef(segs[0], segs[1] if len(segs) == 2 else None)
+    raise _SyntaxFail(f"Invalid hole {{{raw}}}", "Use `{port}`, `{port.field}`, or `{runtime.cores|memory}`.")
+
+
+def _scan_quoted(text: str, i: int) -> tuple[str, int]:
+    j = i + 1
+    while j < len(text):
+        if text[j] == "\\":
+            j += 2
+        elif text[j] == '"':
+            return unescape_quoted(text[i + 1:j]), j + 1
+        else:
+            j += 1
+    raise _SyntaxFail('Unclosed `"` in command', 'Close every `"..."` literal.')
+
+
+def _scan_atoms(text: str, i: int, *, stop_ws: bool) -> tuple[list[str | abt.PortRef], int]:
+    """Scan literal/hole atoms (plus §6.1 quoted strings when `stop_ws=True`)."""
+    parts: list[str | abt.PortRef] = []
+    n = len(text)
+    stops = '"{}' if stop_ws else "{}"
+
+    def push(s: str, *, keep_empty: bool = False) -> None:
+        if not s and (not keep_empty or parts):
+            return
+        if parts and isinstance(parts[-1], str):
+            parts[-1] += s
+        else:
+            parts.append(s)
+
+    while i < n and (not stop_ws or not text[i].isspace()):
+        if stop_ws and text[i] == '"':
+            lit, i = _scan_quoted(text, i)
+            push(lit, keep_empty=True)
+        elif text[i:i + 2] in ("{{", "}}"):
+            push(text[i])
+            i += 2
+        elif text[i] == "}":
+            raise _SyntaxFail("Stray `}` in template", "Escape braces as `}}`.")
+        elif text[i] == "{":
+            end = text.find("}", i + 1)
+            if end < 0:
+                raise _SyntaxFail("Unclosed `{` in template", "Close `{...}` or escape `{{`.")
+            parts.append(_parse_hole(text[i + 1:end]))
+            i = end + 1
+        else:
+            j = i + 1
+            while j < n and text[j] not in stops and (not stop_ws or not text[j].isspace()):
+                j += 1
+            push(text[i:j])
+            i = j
+    return parts, i
+
+
+def _find_clause(text: str, start: int) -> tuple[str, str, int] | None:
+    """If `text[start:]` begins with a standalone `{port: body}` clause, return `(port, body, end_idx)`."""
+    depth = 0
+    colon = -1
+    i = start
+    while i < len(text):
+        ch = text[i]
+        if ch == '"':
+            _, i = _scan_quoted(text, i)
+            continue
+        if ch in ("{", "}") and i + 1 < len(text) and text[i + 1] == ch:
+            i += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                if colon < 0 or (i + 1 < len(text) and not text[i + 1].isspace()):
+                    return None
+                return text[start + 1:colon].strip(), text[colon + 1:i].strip(), i + 1
+        elif ch == ":" and depth == 1 and colon < 0:
+            colon = i
+        i += 1
+    raise _SyntaxFail("Unclosed `{` in command", "Close every `{...}` hole.")
 
 
 def parse_str_template(
     text: str, span: diagnostics.SourceSpan | None = None
 ) -> tuple[abt.Template | None, tuple[diagnostics.Diagnostic, ...]]:
     """Parse a string template with `{port}`, `{port.field}`, `{runtime.cores|memory}`, `{{`/`}}`."""
-    parts: list[str | abt.PortRef] = []
-
-    def push_str(s: str) -> None:
-        if not s:
-            return
-        if parts and isinstance(parts[-1], str):
-            parts[-1] = parts[-1] + s
-        else:
-            parts.append(s)
-
-    pos = 0
-    for m in _TPL_RE.finditer(text):
-        push_str(text[pos:m.start()])
-        pos = m.end()
-        if m.group(2) is not None:
-            return None, (diag_err(diagnostics.Code.E102, f"Stray `{m.group(2)}` in template", "Close `{...}` or escape `{{`/`}}`.", span),)
-        if m.group(1) is None:
-            push_str(m.group(0)[0])
-            continue
-        segs = m.group(1).strip().split(".")
-        is_rt = len(segs) == 2 and segs[0] == "runtime" and segs[1] in ("cores", "memory")
-        if is_rt or (len(segs) in (1, 2) and segs[0] != "runtime" and all(IDENT_RE.match(s) for s in segs)):
-            parts.append(abt.PortRef(segs[0], segs[1] if len(segs) == 2 else None))
-        else:
-            return None, (diag_err(diagnostics.Code.E102, f"Invalid hole {{{m.group(1)}}}", "Use `{port}`, `{port.field}`, or `{runtime.cores|memory}`.", span),)
-    push_str(text[pos:])
-    return tuple(parts), ()
-
-
-def _split_cmd_words(text: str, span: diagnostics.SourceSpan | None) -> tuple[list[str] | None, tuple[diagnostics.Diagnostic, ...]]:
-    words: list[str] = []
-    buf: list[str] = []
-    depth = 0
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if depth == 0 and ch.isspace():
-            if buf:
-                words.append("".join(buf))
-                buf.clear()
-        elif depth == 0 and ch in ("{", "}") and i + 1 < len(text) and text[i + 1] == ch:
-            buf.append(ch + ch)
-            i += 1
-        else:
-            depth += 1 if ch == "{" else (-1 if ch == "}" else 0)
-            if depth < 0:
-                return None, (diag_err(diagnostics.Code.E102, "Stray `}` in command", "Escape braces as `}}`.", span),)
-            buf.append(ch)
-        i += 1
-    if depth != 0:
-        return None, (diag_err(diagnostics.Code.E102, "Unclosed `{` in command", "Close every `{...}` hole.", span),)
-    if buf:
-        words.append("".join(buf))
-    return words, ()
+    try:
+        parts, _ = _scan_atoms(text, 0, stop_ws=False)
+        return tuple(parts), ()
+    except _SyntaxFail as exc:
+        return None, (diag_err(diagnostics.Code.E102, exc.msg, exc.fix, span),)
 
 
 def parse_cmd_template(
@@ -545,34 +841,46 @@ def parse_cmd_template(
     ports: Mapping[str, types.Type] | None = None,
     span: diagnostics.SourceSpan | None = None,
 ) -> tuple[tuple[abt.Word, ...] | None, tuple[diagnostics.Diagnostic, ...]]:
-    """Parse a 0.2.0 `cmd_tpl` into Kernel `abt.Word`s (resolving `{port: words}` via `ports`)."""
-    raw_words, wd = _split_cmd_words(text, span)
-    if wd or raw_words is None:
-        return None, wd
+    """Parse a 0.2.0 `cmd_tpl` into Kernel `abt.Word`s (`"..."` is pure literal, `{port: words}` recurses)."""
     words: list[abt.Word] = []
-    for raw in raw_words:
-        if raw.startswith("{") and raw.endswith("}") and not raw.startswith("{{") and ":" in raw[1:-1]:
-            port, body = raw[1:-1].split(":", 1)
-            port = port.strip()
-            if not IDENT_RE.match(port):
-                return None, (diag_err(diagnostics.Code.E102, f"Invalid hole port {port!r}", "Use `{port: words}`.", span),)
-            sub, sd = parse_cmd_template(body.strip(), ports, span)
-            if sd or sub is None:
-                return None, sd
-            if ports is None:
-                words.append(abt.OptFlagWord(port, sub))
-            elif (pt := ports.get(port)) is None:
-                return None, (diag_err(diagnostics.Code.E201, f"Unbound hole port {port!r}", f"Declare `{port}`.", span),)
-            elif isinstance(pt, types.BoolT) or types.is_opt(pt):
-                words.append(abt.OptFlagWord(port, sub))
-            elif isinstance(pt, types.ListT):
-                words.append(abt.RepeatWord(port, sub))
-            else:
-                return None, (diag_err(diagnostics.Code.E203, f"`{{{port}: ...}}` needs Bool, Opt, or List", "Fix port type.", span),)
-        else:
-            parts, pd = parse_str_template(raw, span)
-            if pd or parts is None:
-                return None, pd
+    try:
+        i = 0
+        n = len(text)
+        while i < n:
+            while i < n and text[i].isspace():
+                i += 1
+            if i >= n:
+                break
+            if text[i] == "{" and text[i:i + 2] != "{{" and (clause := _find_clause(text, i)) is not None:
+                port, body, i = clause
+                if not IDENT_RE.match(port):
+                    raise _SyntaxFail(f"Invalid hole port {port!r}", "Use `{port: words}`.")
+                sub, sd = parse_cmd_template(body, ports, span)
+                if sd or sub is None:
+                    return None, sd
+                if ports is None:
+                    words.append(abt.OptFlagWord(port, sub))
+                elif (pt := ports.get(port)) is None:
+                    return None, (
+                        diag_err(diagnostics.Code.E201, f"Unbound hole port {port!r}", f"Declare `{port}`.", span),
+                    )
+                elif isinstance(pt, types.BoolT) or types.is_opt(pt):
+                    words.append(abt.OptFlagWord(port, sub))
+                elif isinstance(pt, types.ListT):
+                    words.append(abt.RepeatWord(port, sub))
+                else:
+                    return None, (
+                        diag_err(
+                            diagnostics.Code.E203,
+                            f"`{{{port}: ...}}` needs Bool, Opt, or List",
+                            "Fix port type.",
+                            span,
+                        ),
+                    )
+                continue
+            parts, i = _scan_atoms(text, i, stop_ws=True)
             as_words = tuple(abt.LitWord(p) if isinstance(p, str) else abt.HoleWord(p) for p in parts)
             words.append(as_words[0] if len(as_words) == 1 else abt.JoinWord(as_words))
-    return tuple(words), ()
+        return tuple(words), ()
+    except _SyntaxFail as exc:
+        return None, (diag_err(diagnostics.Code.E102, exc.msg, exc.fix, span),)

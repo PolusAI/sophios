@@ -665,7 +665,7 @@ a distroless image surface naturally at Stage 5 `E501` exit `127`).
 
 ```ebnf
 ident        = [A-Za-z_][A-Za-z0-9_]* ;        (* reserved: true, false, null, and, or, not -> E102 as binder *)
-number       = [ "-" ] [0-9]+ [ "." [0-9]+ ] ;
+number       = [ "-" ] [0-9]+ [ "." [0-9]+ ] [ ( "e" | "E" ) [ "+" | "-" ] [0-9]+ ] ;
 string       = '"' { [^"\\] | '\\' . } '"' ;
 fmt_path     = [a-z0-9_-]+ { "/" [a-z0-9_-]+ } ;
 enc          = "gzip" | "bgzip" | "zstd" ;

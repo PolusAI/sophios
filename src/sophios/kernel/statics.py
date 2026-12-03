@@ -3,8 +3,6 @@
 Pure Python standard library: imports only kernel.types and kernel.abt.
 Collects pure typed StaticError values in one linear pass (zero CLI prose).
 """
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType

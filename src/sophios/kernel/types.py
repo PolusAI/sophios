@@ -4,16 +4,13 @@ Pure Python standard library: zero YAML, zero I/O, zero target or runner imports
 Strict type equality (`==`) governs all Core Kernel typing rules; `refines()` is
 used solely by `widen` for erasable File/Dir metadata refinement.
 """
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Literal, TypeAlias, TypeVar
+from typing import Literal
 
-_V = TypeVar("_V")
-
-Encoding: TypeAlias = Literal["gzip", "bgzip", "zstd"]
+type Encoding = Literal["gzip", "bgzip", "zstd"]
+type Type = BoolT | IntT | FloatT | StringT | FileT | DirT | ListT | MapT | RecordT | SumT | AnyT
 VALID_ENCODINGS: frozenset[str] = frozenset(("gzip", "bgzip", "zstd"))
 
 
@@ -82,12 +79,12 @@ class MapT:
     value: Type
 
 
-def canonical_pairs(
-    raw: Mapping[str, _V] | tuple[tuple[str, _V], ...],
+def canonical_pairs[V](
+    raw: Mapping[str, V] | tuple[tuple[str, V], ...],
     owner: str,
     *,
     non_empty: bool = False,
-) -> tuple[tuple[str, _V], ...]:
+) -> tuple[tuple[str, V], ...]:
     """Validate distinct names and sort (name, value) pairs canonically."""
     pairs = tuple(raw.items()) if isinstance(raw, Mapping) else tuple(raw)
     if non_empty and not pairs:
@@ -131,8 +128,6 @@ class SumT:
 class AnyT:
     """Dynamic type for Opaque foreign boundaries only (strict Any == Any)."""
 
-
-Type: TypeAlias = BoolT | IntT | FloatT | StringT | FileT | DirT | ListT | MapT | RecordT | SumT | AnyT
 
 BOOL = BoolT()
 INT = IntT()

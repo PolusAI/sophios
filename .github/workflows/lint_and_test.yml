@@ -153,7 +153,7 @@ jobs:
           environment-file: sophios/install/system_deps.yml
           activate-environment: wic
           channels: conda-forge
-          python-version: "3.11.*"
+          python-version: "3.12.*"
 
       - name: Setup miniforge (windows)
         if: runner.os == 'Windows'
@@ -164,7 +164,7 @@ jobs:
           environment-file: sophios/install/system_deps_windows.yml
           activate-environment: wic
           channels: conda-forge
-          python-version: "3.11.*"
+          python-version: "3.12.*"
 
       - name: Install Sophios
         run: cd sophios/ && pip install -e ".[all_except_runner_src]"

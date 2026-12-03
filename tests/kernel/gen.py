@@ -406,7 +406,7 @@ def _subst_obj(node: object, mapping: dict[str, str]) -> object:
         case tuple():
             return tuple(_subst_obj(item, mapping) for item in node)
         case _ if is_dataclass(node) and not isinstance(node, type) and isinstance(
-            node, (abt.Expr, abt.Pred, abt.ChooseBranch)
+            node, (abt.Expr.__value__, abt.Pred.__value__, abt.ChooseBranch)
         ):
             cls: Any = type(node)
             return cls(**{f.name: _subst_obj(getattr(node, f.name), mapping) for f in fields(node)})

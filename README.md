@@ -18,7 +18,7 @@ The documentation is on [Read the Docs](https://sophios.readthedocs.io/en/latest
 2. Create a conda environment with the programs pip cannot install, Node.js (the newest 26.x) and Graphviz:
 
    ```bash
-   conda create --name sophios --channel conda-forge python=3.11 nodejs=26 graphviz
+   conda create --name sophios --channel conda-forge python=3.12 nodejs=26 graphviz
    conda activate sophios
    ```
 

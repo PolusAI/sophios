@@ -2,13 +2,11 @@
 
 Pure Python standard library: zero YAML, zero I/O, zero filenames or diagnostics.
 """
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
 import math
 from types import MappingProxyType
-from typing import Any, Literal, TypeAlias, assert_never
+from typing import Any, Literal, Self, assert_never
 
 from .types import (
     ANY,
@@ -38,6 +36,21 @@ from .types import (
 # ---------------------------------------------------------------------------
 # Canonical values
 # ---------------------------------------------------------------------------
+
+
+type Val = (
+    BoolVal | IntVal | FloatVal | StringVal | FileVal | DirVal
+    | ListVal | MapVal | RecordVal | InjVal | DynVal
+)
+type Pred = PLit | PVar | PField | PIndex | PIsTag | PNot | PAnd | POr | PCmp | PArith | PMath
+type Word = LitWord | HoleWord | JoinWord | OptFlagWord | RepeatWord
+type Task = ExecTask | ScriptTask | OpaqueTask | CodeTask
+type Expr = (
+    Var | Lit | RecordExpr | FieldExpr | ListExpr | InjExpr | WidenExpr | BoxExpr | UnboxExpr
+    | CallExpr | CaseExpr | GuardExpr | ChooseExpr | TolerateExpr | AfterExpr
+    | MapExpr | ZipExpr | ProductExpr | FlattenExpr | GroupByExpr | JoinExpr | LoopExpr
+)
+type CallTarget = Task | Workflow
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +98,7 @@ class FileVal:
     sha256: str = ""
     fmt: str | None = None
     enc: Encoding | None = None
-    companions: tuple[tuple[str, FileVal], ...] = ()
+    companions: tuple[tuple[str, Self], ...] = ()
 
     def __post_init__(self) -> None:
         if self.enc is not None and self.enc not in VALID_ENCODINGS:
@@ -93,7 +106,7 @@ class FileVal:
         object.__setattr__(self, "companions", tuple(sorted(self.companions, key=lambda pair: pair[0])))
 
     @property
-    def companion_map(self) -> Mapping[str, FileVal]:
+    def companion_map(self) -> Mapping[str, Self]:
         """Read-only mapping from companion suffix to companion FileVal."""
         return MappingProxyType(dict(self.companions))
 
@@ -163,11 +176,6 @@ class DynVal:
 
     payload: Val
 
-
-Val: TypeAlias = (
-    BoolVal | IntVal | FloatVal | StringVal | FileVal | DirVal
-    | ListVal | MapVal | RecordVal | InjVal | DynVal
-)
 
 UNIT_VAL = RecordVal(())
 
@@ -248,9 +256,9 @@ def infer_val_type(val: Val, of_type: Type | None = None) -> Type | None:
 # Pure terminating predicates
 # ---------------------------------------------------------------------------
 
-CmpOp: TypeAlias = Literal["==", "!=", "<", "<=", ">", ">="]
-ArithOp: TypeAlias = Literal["+", "-", "*", "/", "%"]
-MathFn: TypeAlias = Literal["abs", "floor", "ceil", "round", "sqrt", "min", "max", "pow"]
+type CmpOp = Literal["==", "!=", "<", "<=", ">", ">="]
+type ArithOp = Literal["+", "-", "*", "/", "%"]
+type MathFn = Literal["abs", "floor", "ceil", "round", "sqrt", "min", "max", "pow"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -341,9 +349,6 @@ class PMath:
     args: tuple[Pred, ...]
 
 
-Pred: TypeAlias = PLit | PVar | PField | PIndex | PIsTag | PNot | PAnd | POr | PCmp | PArith | PMath
-
-
 # ---------------------------------------------------------------------------
 # Tasks, command words, staging, capture, and hardware needs
 # ---------------------------------------------------------------------------
@@ -357,7 +362,7 @@ class PortRef:
     field: str | None = None
 
 
-Template: TypeAlias = tuple[str | PortRef, ...]
+type Template = tuple[str | PortRef, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -410,9 +415,6 @@ class RepeatWord:
     words: tuple[Word, ...]
 
 
-Word: TypeAlias = LitWord | HoleWord | JoinWord | OptFlagWord | RepeatWord
-
-
 @dataclass(frozen=True, slots=True)
 class StageInput:
     """Stage an input file or directory into the task workdir."""
@@ -430,7 +432,7 @@ class StageText:
     content: Template
 
 
-Stage: TypeAlias = StageInput | StageText
+type Stage = StageInput | StageText
 
 
 @dataclass(frozen=True, slots=True)
@@ -464,7 +466,7 @@ class TextOfCapture:
     source: Template | StdoutCapture | StderrCapture
 
 
-Capture: TypeAlias = GlobCapture | PathCapture | StdoutCapture | StderrCapture | TextOfCapture
+type Capture = GlobCapture | PathCapture | StdoutCapture | StderrCapture | TextOfCapture
 
 
 @dataclass(frozen=True, slots=True)
@@ -488,7 +490,7 @@ class Entrypoint:
             raise ValueError("Entrypoint requires a non-empty container reference")
 
 
-ExecCmd: TypeAlias = Command | Entrypoint
+type ExecCmd = Command | Entrypoint
 
 
 @dataclass(frozen=True, slots=True)
@@ -566,9 +568,6 @@ class CodeTask:
     container: str | None = None
     needs: Needs = Needs()
     labels: frozenset[str] = frozenset()
-
-
-Task: TypeAlias = ExecTask | ScriptTask | OpaqueTask | CodeTask
 
 
 # ---------------------------------------------------------------------------
@@ -659,7 +658,7 @@ class UnboxExpr:
 class CallExpr:
     """Task or subworkflow invocation with complete explicit argument bindings."""
 
-    target: Task | Workflow
+    target: CallTarget
     args: tuple[tuple[str, Expr], ...]
 
 
@@ -779,13 +778,6 @@ class LoopExpr:
     body: Expr
 
 
-Expr: TypeAlias = (
-    Var | Lit | RecordExpr | FieldExpr | ListExpr | InjExpr | WidenExpr | BoxExpr | UnboxExpr
-    | CallExpr | CaseExpr | GuardExpr | ChooseExpr | TolerateExpr | AfterExpr
-    | MapExpr | ZipExpr | ProductExpr | FlattenExpr | GroupByExpr | JoinExpr | LoopExpr
-)
-
-
 @dataclass(frozen=True, slots=True)
 class Binding:
     """Single let-telescope binding: `let var = [meta] expr`."""
@@ -826,7 +818,7 @@ def _erase_obj(node: object) -> object:
             return erase_meta(node)
         case tuple():
             return tuple(_erase_obj(item) for item in node)
-        case _ if is_dataclass(node) and not isinstance(node, type) and isinstance(node, (Expr, CaseArm, ChooseBranch)):
+        case _ if is_dataclass(node) and not isinstance(node, type) and isinstance(node, (Expr.__value__, CaseArm, ChooseBranch)):
             cls: Any = type(node)
             return cls(**{f.name: _erase_obj(getattr(node, f.name)) for f in fields(node)})
         case _:
@@ -917,7 +909,7 @@ def _alpha_obj(a: object, b: object, env1: dict[str, int], env2: dict[str, int],
             )
         case (tuple(), tuple()):
             return len(a) == len(b) and all(_alpha_obj(x, y, env1, env2, depth) for x, y in zip(a, b))
-        case _ if is_dataclass(a) and not isinstance(a, type) and isinstance(a, (Expr, Pred, ChooseBranch)):
+        case _ if is_dataclass(a) and not isinstance(a, type) and isinstance(a, (Expr.__value__, Pred.__value__, ChooseBranch)):
             return all(_alpha_obj(getattr(a, f.name), getattr(b, f.name), env1, env2, depth) for f in fields(a))
         case _:
             return a == b
