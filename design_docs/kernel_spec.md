@@ -61,9 +61,9 @@ Adding a new language door requires **zero edits to `kernel/` or `surface/`**.
   STAGE 1: LOAD (Parse & Resolve — E101–E104)  ──►  STAGE 2a: ELABORATE (E203–E208)
   ┌───────────────────────────┐  ┌──────────────────┐  ┌──────────────────────────┐
   │ src/sophios/surface/      │  │ doors/legacy/    │  │ Foreign Importers        │
-  │ • yaml_parse (+ ToolRes.) │◄─┤ (quarantined     │  │ • doors/cwl/importer     │
-  │ • wic.py · python_api.py  │  │  0.0.1 only)     │  │ • doors/nextflow/importer│
-  │ • schema.py               │  └────────┬─────────┘  └────────────┬─────────────┘
+  │ • syntax.py (+ ToolRes.)  │◄─┤ (quarantined     │  │ • doors/cwl/importer     │
+  │ • schema · wic · elaborate│  │  0.0.1 only)     │  │ • doors/nextflow/importer│
+  │ • python_api.py           │  └────────┬─────────┘  └────────────┬─────────────┘
   └─────────────┬─────────────┘           │                         │
                 └─────────────────────────┼────────────┬────────────┘
                                           ▼            │ (sophios.std: 0.2.0 .wic tools)
@@ -133,7 +133,7 @@ Types τ ::=
   | Map(τ)                                   -- string-keyed map
   | Record({f₁: τ₁, ..., fₙ: τₙ})            -- closed labeled product (distinct fields)
   | Sum({l₁: τ₁, ..., lₙ: τₙ})               -- closed labeled sum (n ≥ 1, distinct labels)
-  | Any                                      -- PFPL Ch. 21 Dyn type (strict Any == Any; Opaque foreign boundary ONLY)
+  | Any                                      -- PFPL Ch. 21 Dyn type (strict Any == Any; Opaque foreign ports only)
 
 Surface shorthands (elaborated to Record / Sum by front doors):
   Unit              :=  Record({})
@@ -156,7 +156,7 @@ Val v ::=
   | MapVal({k₁: v₁, ..., kₙ: vₙ})            -- Map
   | RecordVal({f₁: v₁, ..., fₙ: vₙ})         -- Record  (unit := RecordVal({}))
   | Inj(l, v)                                -- Sum value (exact tag `l` + payload `v` — Canonical Forms!)
-  | DynVal(v)                                -- Any / Dyn value (PFPL Ch. 21; opaque foreign boundary ONLY)
+  | DynVal(v)                                -- PFPL Ch. 21 Dyn value (Opaque foreign ports only)
 
 Pred p ::=                                   -- pure, terminating (no loops, no I/O); ONLY in guard / choose / loop.until
   | lit(v) | var(x) | field(p, f) | index(p₁, p₂)
@@ -224,7 +224,7 @@ Expr e ::=
   | inj(l: Name, e, as_type: Sum)                         -- labeled Sum introduction
   | widen(e, to_type: τ)                                  -- erasable File/Dir metadata refinement ONLY
   | box(e)                                                -- τ -> Any (PFPL Ch. 21 Dyn intro; total, erased on wire)
-  | unbox(e, to_type: τ)                                  -- Any -> τ (checked in dynamics; doors/legacy/ ONLY)
+  | unbox(e, to_type: τ)                                  -- Any -> τ (PFPL Ch. 21 Dyn elim; checked in dynamics)
 
   -- Invocation & control (6)
   | call(target: Task | Workflow, args: {k₁ = e₁, ..., kₘ = eₘ})
@@ -372,7 +372,7 @@ core, with zero loss of expressiveness in `.wic` or Python:
 | `e : Enum(A, B)` into `Enum(A, B, C)` | `case(e, { A(_) => inj(A, record({})), B(_) => inj(B, record({})) })` |
 | `r : {a: Int, b: String}` into `{a: Int}` | `record({a = field(r, a)})` |
 | `f : File("image/tiff/ome")` (or `List(...)`) into `File()` | `widen(f, File())` |
-| `e : τ` into an `Opaque` input port of type `Any` | `box(e)` (`unbox(e, τ)` is never inserted silently in `0.2.0` — `doors/legacy/` ONLY) |
+| `e : τ` into an `Opaque` input port of type `Any` | `box(e)` (`0.2.0` never inserts `unbox`: `Opaque` tools consumed by `0.2.0` declare typed output ports or pass `Any -> Any`; `doors/legacy/` inserts `unbox` for untyped `0.0.1` / `Any` edges) |
 
 - **Bidirectional YAML literal checking (on surface types *before* lowering to Kernel `Sum`):**
   - `v ⇐ Opt(τ)`: YAML `null` ⇒ `inj(Null, record({}))`; else check `v ⇐ τ` ⇒ `inj(Some, e)`.
@@ -498,14 +498,15 @@ frozen legacy pipeline with zero top-level filename collisions and zero Phase 4 
   │   └── abt.py · types.py · statics.py · dynamics.py
   ├── diagnostics.py             # LAYER 0 — STANDALONE PURE-STDLIB LEAF (E1xx–E5xx, SourceSpan, Locator; imports nothing)
   ├── std/                       # `sophios.std` — packaged 0.2.0 .wic cookbook tools (zero .cwl)
-  ├── surface/                   # LAYER 1 — imports ONLY kernel + diagnostics + PyYAML
-  │   ├── yaml_parse.py          # shared span-tracking YAML 1.2, !&/!*/!ii, Pred, Needs, ToolResolver protocol
-  │   ├── wic.py                 # 0.2.0 workflow:/tool: parser, writer, coercion elaboration
-  │   ├── python_api.py          # 0.2.0 zero-string Python builders (1-to-1 with wic.py)
-  │   └── schema.py              # 0.2.0 JSON Schema generated from surface/wic.py dataclasses
+  ├── surface/                   # LAYER 1 — imports ONLY kernel + diagnostics + ruamel.yaml + jsonschema
+  │   ├── syntax.py              # shared YAML 1.2 (ruamel.yaml), !&/!*/!ii, type_expr, Pred, quantity, cmd_tpl, ToolResolver
+  │   ├── schema.py              # single-source Draft-07 JSON Schema (drives both --generate_schemas and Stage-1 validation)
+  │   ├── wic.py                 # 0.2.0 TypedDict surface documents, Stage-1 parse_wic, format_type, write_wic, from_wic
+  │   ├── elaborate.py           # Stage-2a literal checking, §3.2 coercions, Kernel task/workflow elaboration
+  │   └── python_api.py          # 0.2.0 zero-string Python builders (builds canonical 0.2.0 dicts -> wic.elaborate_*)
   ├── doors/                     # LAYER 1 — PURE SIBLINGS (no door imports another door!)
   │   ├── protocols.py           # Importer, Backdoor, TargetReport protocols (imports ONLY kernel + diagnostics)
-  │   ├── legacy/                # quarantined 0.0.1 (imports ONLY kernel + diagnostics + doors.protocols + surface.yaml_parse)
+  │   ├── legacy/                # quarantined 0.0.1 (imports ONLY kernel + diagnostics + doors.protocols + surface.syntax)
   │   │   └── parse.py · wire.py · infer.py · schema.py
   │   ├── cwl/                   # imports ONLY kernel + diagnostics + doors.protocols + cwl_utils/cwltool (EDAM confined here)
   │   │   └── importer.py · backdoor.py
@@ -522,7 +523,7 @@ frozen legacy pipeline with zero top-level filename collisions and zero Phase 4 
       └── compile.py             # frontdoor -> elaborate -> kernel.statics (StaticError -> E2xx) -> targets
 ```
 
-- **Cross-dialect `run:` resolution:** `surface/yaml_parse.py` defines the `ToolResolver` protocol; `surface/wic.py`
+- **Cross-dialect `run:` resolution:** `surface/syntax.py` defines the `ToolResolver` protocol; `surface/wic.py`
   and `doors/legacy/` accept it via dependency injection (importing zero sibling doors); `driver/frontdoor.py` supplies
   `CompositeResolver` dispatching `.wic` (`workflow:`/`tool:`), `.wic` (`steps:`), `.cwl`, `.nf#PROC`, and
   `sophios.std` (rejecting cross-workflow call cycles with Stage 1 `E102 bad_syntax`; the `0.0.1 → 0.2.0` ban `E207` is
@@ -561,7 +562,7 @@ a distroless image surface naturally at Stage 5 `E501` exit `127`).
 | Core scalars, `File`, `Dir(fmt \| of)`, `List`, `Record`, & injective `Sum` (`Opt(τ)` iff `null ∉ encode_B(τ)`, `Enum`, `File \| Dir`, `File \| List`, `Int \| String`, `Bool \| List`) | Native CWL v1.2 (`long` 64-bit, `double` IEEE-754, `record`, `Directory` with `of` erased; JS `Int` domain `±(2^53 - 1)`) | Native Groovy (`Long` 64-bit, `Double` IEEE-754—never `BigDecimal`, `Map` for `Record`, staged `path` with `of` erased; `null` for values, `NO_FILE` sentinel for optional paths so `Opt(List)` stays injective) |
 | Non-injective `Sum` (e.g. `Opt(Opt(τ))`, `List(Int) \| List(String)`, `String \| Enum`) | `E303` (`B.check_type`) | `E303` (`B.check_type`) |
 | `Map(scalar)` / `Map(File)` / `Map(Dir)` | `Map(scalar)` → JSON; `Map(File)` / `Map(Dir)` → `E303` | `Map(scalar)` native Groovy `Map`; `Map(File)` / `Map(Dir)` → `E303` |
-| `Any`, `box(e)`, `unbox(e, τ)` *(legacy `0.0.1` / `Opaque` boundary)* | `box` erased; `unbox` emits standard JS runtime type check → `E504` on mismatch (`E303` if JS off or `τ` fails `check_type`) | `box` erased; `unbox` emits inline Groovy runtime type check → `E504` on mismatch (`E303` if `τ` fails `check_type`) |
+| `Any`, `box(e)`, `unbox(e, τ)` *(Opaque foreign ports)* | `box` erased; `unbox` emits standard JS runtime type check → `E504` on mismatch (`E303` if JS off or `τ` fails `check_type`) | `box` erased; `unbox` emits inline Groovy runtime type check → `E504` on mismatch (`E303` if `τ` fails `check_type`) |
 | `Exec` (`Command` / `Entrypoint`) + `Word` (`Lit`, `Hole`, `Join`, `OptFlag`, `Repeat`), `Stage` (`StageInput` readonly/writable, `StageText`), `stdin` | Both native `CommandLineTool` (`baseCommand`, `inputBinding`/`arguments`, `InitialWorkDirRequirement` with `writable`, `stdin`); containerized `Command` assumes a plain image without a conflicting `ENTRYPOINT` | `Command`: native idiomatic DSL2 `process` (`argv` interpolation, `stageInMode: 'copy'` for writable `StageInput`, `StageText` file write, `< $stdin_file`; zero `beforeScript`; assumes a plain image without a conflicting `ENTRYPOINT`); `Entrypoint(container, args)`: Singularity/Apptainer `SINGULARITY_NO_EVAL=1 /.singularity.d/runscript <args>` (in-container, zero host CLI) / Docker `containerOptions "--entrypoint ''"` + runtime `beforeScript` (`docker image inspect <img> \|\| docker pull <img>; docker image inspect --format ... > .entrypoint` in task workdir, read inside `.command.sh`) (`E303` if `args` can render empty relying on image `CMD`; unsupported container engines fail at Stage 4 `E404`) |
 | `Script` (`interp`, `body`) | Native `CommandLineTool` (`InitialWorkDirRequirement` + `baseCommand: interp`; assumes plain image without conflicting `ENTRYPOINT`) | Native idiomatic DSL2 `process` (zero `beforeScript`; assumes plain image without conflicting `ENTRYPOINT`) |
 | `Opaque(dialect)` | Verbatim on `dialect == "cwl"`; else `E301` | Verbatim on `dialect == "nextflow"`; else `E301` |
@@ -644,7 +645,8 @@ a distroless image surface naturally at Stage 5 `E501` exit `127`).
   - `!* name` — bound **data** reference (or `!* rec.field` on a bound `Record`; never magic `step.port`).
   - `!ii value` — optional explicit literal (plain YAML values are literals in `0.2.0`).
 - **Scoping & binder rules:**
-  - `map.as` (`!& name`) is scoped strictly to that step.
+  - `map.as` (`!& name`) is scoped strictly to that step (`map:` accepts a single `{over, as, drop_nulls?}` clause or an
+    outer-to-inner list of clauses for nested maps).
   - Reusing any binder name in the same workflow raises `E202 duplicate_name` (no shadowing).
   - Under `map:`, `out: { port: !& xs }` binds `xs` to the lifted `List(...)` (`List(Opt(τ))` with `on_failure: tolerate`,
     which defaults to `{1}`). Adding `drop_nulls: true` filters `List(Opt(τ)) → List(τ)` via §2.5 desugaring.
@@ -686,7 +688,7 @@ quantity     = number ( "B" | "KB" | "MB" | "GB" | "TB"          (* decimal SI: 
                       | "s" | "m" | "h" | "d" ) ;
 
 cmd_tpl      = { cmd_word } ;                                    (* whitespace-separated words, NO shell; "{{" / "}}" escape *)
-cmd_word     = { cmd_lit_char | cmd_hole } ;                     (* adjacent lit + hole parses as Join([...]) *)
+cmd_word     = { cmd_lit_char | cmd_hole | string } ;            (* adjacent atoms merge into Join([...]); string is pure literal *)
 cmd_hole     = "{" ( ident { "." ident } | ident ":" cmd_tpl | "runtime." ( "cores" | "memory" ) ) "}" ;
 
 pred         = pred_or ;
@@ -767,6 +769,7 @@ inp = Inputs(reads=Types.File("bio/fastq"), mode=Mode, quiet=Types.Bool(default=
 out = Outputs(report=Output(Types.File("report/html"), glob="*.html"))
 
 fastqc = Tool(
+    "fastqc",
     inputs=inp, outputs=out,
     body=Exec(program="fastqc", args=["-t", Runtime.cores, Flag("--quiet", inp.quiet), inp.reads]),
     container="biocontainers/fastqc:0.12.1",
@@ -776,7 +779,7 @@ fastqc = Tool(
 
 wf_in = Inputs(reads=Types.List(Types.File("bio/fastq")), mode=Mode)
 qc    = Map(wf_in.reads, lambda read: Step(fastqc).bind(reads=read, mode=wf_in.mode))
-wf    = Workflow(inputs=wf_in, steps=[qc], outputs=Outputs(reports=qc.outputs.report))
+wf    = Workflow("qc_pipeline", inputs=wf_in, steps=[qc], outputs=Outputs(reports=qc.outputs.report))
 ```
 
 - **Symbolic-trace binders (`Map`, `Match`):** `Map(over, body_fn)` and `Match(scrutinee, Some=..., ...)` read the
@@ -798,16 +801,17 @@ wf    = Workflow(inputs=wf_in, steps=[qc], outputs=Outputs(reports=qc.outputs.re
 ### 6.3 Quarantined `0.0.1` Compatibility (`doors/legacy/`) & `sophios.std`
 
 To keep `0.0.1` small and cleanly removable without duplicating parsers, `doors/legacy/` (`parse.py`, `wire.py`,
-`infer.py`, `schema.py`) is an isolated sibling door reusing `surface/yaml_parse.py` and containing **only**
+`infer.py`, `schema.py`) is an isolated sibling door reusing `surface/syntax.py` and containing **only**
 `0.0.1`-specific behavior:
 - **Reproduced (zero cost to `mm-workflows`, `image-workflows`, `cookbook`, `nextflow_corpus`):** `steps:`-root syntax,
   cross-file global `!&`/`!*` anchors, `wic: steps:` nested tree overrides, `implementation:`, `scatter`/`scatterMethod`,
   `when:` predicates, automatic edge inference (`E208`, keeping `edam_format_index.json` quarantined in
   `doors/legacy/infer.py`), `--partial_failure_enable`, `--allow_raw_cwl` (`Opaque("cwl")`), and `cwl_subinterpreter`
   real-time declarations (CWL × `cwltool` only).
-- **Single-source-of-truth `--generate_schemas` (CWL target only):** `surface/schema.py` walks `surface/wic.py`'s
-  `0.2.0` surface dataclasses, `doors/legacy/schema.py` walks `legacy/parse.py`'s `0.0.1` dataclasses, and the CLI
-  composes `{"anyOf": [schema_0_2_0, schema_0_0_1]}`—zero hand-written JSON and zero `0.0.1` knowledge inside `surface/`.
+- **Single-source-of-truth `--generate_schemas` (CWL target only):** `surface/schema.py` defines the `0.2.0` Draft-07
+  schema used by both Stage-1 `parse_wic` validation and `--generate_schemas`, `doors/legacy/schema.py` supplies the
+  `0.0.1` schema, and the CLI composes `{"anyOf": [schema_0_2_0, schema_0_0_1]}`—zero duplicate schema definitions and
+  zero `0.0.1` knowledge inside `surface/`.
 - **Explicitly dropped in `0.8.0`:** unshipped `0.1.0`, legacy `lang/render.py`, `lang/subset.py`, `Unread` passthrough
   shims, and legacy `wic0NN`/`nf-sNNN` code numbers (superseded by `E1xx`–`E5xx`).
 - **Packaged Cookbook (`sophios.std` — `src/sophios/std/`):** ships only the minimal `0.2.0` `.wic` tools needed to run
@@ -873,14 +877,14 @@ are built and verified alongside it, then removed in a single atomic cutover wit
 | Phase | PRs (6 total) | Scope | Exit Criteria |
 |---|---|---|---|
 | **1. Specification** | **1 PR** (docs) | `design_docs/kernel_spec.md` | Design review & approval |
-| **2. Clean Kernel & Surface** | **2 PRs** | **PR 2A:** 4-file pure-stdlib `src/sophios/kernel/` (`abt`, `types`, `statics`, `dynamics`) + top-level pure-stdlib `src/sophios/diagnostics.py` + `tests/kernel/` (**zero YAML, zero I/O, zero legacy imports**).<br>**PR 2B:** `src/sophios/surface/` (`yaml_parse`, `wic`, `python_api`, `schema`) + coercion elaboration + round-trip | Structural Kernel suite (§4.2 layers 1–5): lowest-layer `refines`/exhaustiveness/literal laws, 1 test per `StaticError`/`E2xx`, type-directed Progress & Preservation, algebraic/trace laws, dual-model big-step vs small-step scheduler, `.wic`/Python round-trip |
+| **2. Clean Kernel & Surface** | **2 PRs** | **PR 2A:** 4-file pure-stdlib `src/sophios/kernel/` (`abt`, `types`, `statics`, `dynamics`) + top-level pure-stdlib `src/sophios/diagnostics.py` + `tests/kernel/` (**zero YAML, zero I/O, zero legacy imports**).<br>**PR 2B:** `src/sophios/surface/` (`syntax`, `schema`, `wic`, `elaborate`, `python_api`) + coercion elaboration + round-trip | Structural Kernel suite (§4.2 layers 1–5): lowest-layer `refines`/exhaustiveness/literal laws, 1 test per `StaticError`/`E2xx`, type-directed Progress & Preservation, algebraic/trace laws, dual-model big-step vs small-step scheduler, `.wic`/Python round-trip |
 | **3. Clean Doors & CI Proof** | **2 PRs** | **PR 3A:** `doors/protocols.py`, `doors/cwl/` (`importer`, `backdoor`), quarantined `doors/legacy/`, `std/` (`sophios.std`), `driver/`, and `tests/doors/test_cwl_corpus.py`.<br>**PR 3B:** `doors/nextflow/` (strict DSL2 `importer`, idiomatic `backdoor`, single-file compute pipeline) and `tests/doors/test_nextflow_corpus.py` | Strictly one-way conformance (`decode_B(Wire_out) ≈ dynamics` on deterministic POSIX fixtures in `tests/doors/`) + **CI green compiling and running `mm-workflows`, `image-workflows`, `nextflow_corpus`, and `cookbook` through `sophios.driver.compile` BEFORE Phase 4 deletes legacy code** |
 | **4. Cutover & Cleanup** | **1 PR** | Add `runners/protocols.py` + `runners/{cwltool,toil,nextflow}.py` (re-exporting public runner API from `runners/__init__.py`); rewire `runtime/`, `sites/`, `compute.py`, `api/python/`, `cli.py`, `main.py` to `driver/` + `runners/` + `diagnostics.py`; move `sophios.api.python.tool_builder` to `sophios.api.python.legacy.tool_builder`; **delete legacy `frontdoor.py`, `compiler.py`, `targets.py`, `ir/`, `lang/`, `cwl/`, `nextflow/`** + dead-internal tests; retire `docs/dev/language_spec.md`, update `docs/wic-reference.md` & `docs/cookbook/` to `0.2.0`; update `pyproject.toml` layers; cut `0.8.0` | Full CI green (`mypy`, `lint-imports`, `autopep8`, `pytest`, corpus, `sites`, `compute`, `realtime`, `mm-workflows --generate_schemas`, pip-installed cookbook) |
 
 ### Architectural Guardrails (`import-linter`)
 - `cli | api → sites | compute → runtime → driver | runners`
 - `driver → surface | doors/* | std | kernel | diagnostics`
-- `surface → {kernel, diagnostics}`, `doors/protocols → {kernel, diagnostics}`, `doors/legacy → {kernel, diagnostics, doors.protocols, surface.yaml_parse}`, `doors/{cwl,nextflow} → {kernel, diagnostics, doors.protocols}`, `runners → diagnostics`
+- `surface → {kernel, diagnostics}`, `doors/protocols → {kernel, diagnostics}`, `doors/legacy → {kernel, diagnostics, doors.protocols, surface.syntax}`, `doors/{cwl,nextflow} → {kernel, diagnostics, doors.protocols}`, `runners → diagnostics`
 - **`kernel/` (4 files) and `diagnostics.py` are independent pure-stdlib Layer-0 leaves** (neither imports the other; zero `yaml`, `surface`, `doors`, `driver`, `runners`, or `contrib`).
 - `doors/*` and `runners/` are independent peers; sibling doors (`legacy`, `cwl`, `nextflow`, future) never import each
   other; `doors/legacy` never imports `surface.wic`; `core ↛ contrib`.
