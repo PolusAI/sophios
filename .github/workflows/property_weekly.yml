@@ -135,10 +135,10 @@ jobs:
         timeout-minutes: 30
         run: pytest tests/core/nextflow/test_properties.py tests/core/nextflow/test_executable_ir.py tests/core/nextflow/test_lowering.py tests/core/nextflow/test_import.py --hypothesis-seed="$HYPOTHESIS_SEED" --junitxml=property-reports/nextflow.xml
 
-      - name: PyTest Kernel Properties
+      - name: PyTest Kernel & Surface Properties
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 30
-        run: pytest tests/kernel --hypothesis-seed="$HYPOTHESIS_SEED" --junitxml=property-reports/kernel.xml
+        run: pytest tests/kernel tests/surface --hypothesis-seed="$HYPOTHESIS_SEED" --junitxml=property-reports/kernel.xml
 
       - name: Upload pytest reports
         if: failure()
