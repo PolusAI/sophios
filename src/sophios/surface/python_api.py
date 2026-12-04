@@ -487,7 +487,9 @@ def _to_yaml_val(obj: object) -> Any:
 class CallableTarget(Protocol):
     """Any tool or workflow callable from a Python Step (0.2.0, .cwl, .nf, std, or legacy)."""
 
-    name: str
+    @property
+    def name(self) -> str:
+        """Default step identifier (e.g. `smina`)."""
 
     @property
     def ref(self) -> str:

@@ -129,6 +129,7 @@ class CwlImporter:
                 return abt.OpaqueTask(name, "cwl", payload, (), ()), ()
             doc = main_doc
         cls_name = type(doc).__name__
+        payload["is_workflow"] = cls_name == "Workflow"
         inputs, in_opaque = self._extract_inputs(getattr(doc, "inputs", None) or ())
         outputs, out_opaque = self._extract_outputs(getattr(doc, "outputs", None) or ())
         container, needs, req_opaque = self._extract_requirements(doc)

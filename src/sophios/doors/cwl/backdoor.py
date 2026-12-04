@@ -6,6 +6,8 @@ import io
 import json
 import math
 from pathlib import Path
+import shutil
+import subprocess
 from typing import Any, assert_never
 from ruamel.yaml import YAML
 
@@ -740,6 +742,14 @@ class _CwlLowering:
         match task:
             case abt.OpaqueTask(name, _, payload):
                 assert isinstance(payload, Mapping) and "text" in payload
+                if payload.get("is_workflow") and isinstance(payload.get("path"), str) and shutil.which("cwltool"):
+                    packed = subprocess.run(
+                        ["cwltool", "--pack", payload["path"]],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    ).stdout
+                    return self._raw_tool_file(name, packed)
                 return self._raw_tool_file(name, str(payload["text"]))
             case abt.ExecTask():
                 return self._emit_exec_task(task, tolerate_codes)
@@ -823,7 +833,7 @@ class _CwlLowering:
             if se is not None and stderr_s is None:
                 stderr_s = se
         if tol:
-            cwl_outputs["_exit_code"] = {"type": "int", "outputBinding": {"outputEval": "$(runtime.exitCode)"}}
+            cwl_outputs["_exit_code"] = {"type": "long", "outputBinding": {"outputEval": "$(runtime.exitCode)"}}
 
         doc: dict[str, Any] = {"cwlVersion": "v1.2", "class": "CommandLineTool"}
         if ns:
@@ -888,7 +898,7 @@ class _CwlLowering:
             if se is not None:
                 stderr_s = se
         if tol:
-            cwl_outputs["_exit_code"] = {"type": "int", "outputBinding": {"outputEval": "$(runtime.exitCode)"}}
+            cwl_outputs["_exit_code"] = {"type": "long", "outputBinding": {"outputEval": "$(runtime.exitCode)"}}
 
         doc: dict[str, Any] = {"cwlVersion": "v1.2", "class": "CommandLineTool"}
         if ns:
@@ -972,7 +982,8 @@ class _CwlLowering:
                         to_type,
                         f"if (!({chk})) throw new Error('TYPE_MISMATCH'); return {{result: inputs.v}};",
                     )
-                    sid = self._add_step(steps, step_hint, tpath, {"v": src}, ["result"], after_deps, cur_refs, when_js, when_in)
+                    sid = self._add_step(steps, step_hint, tpath, {"v": src}, [
+                                         "result"], after_deps, cur_refs, when_js, when_in)
                     return _BindingRef(to_type, source=f"{sid}/result")
                 case abt.Lit(val, of):
                     lt = of if of is not None else _CwlCodec._infer_val_type(val)
@@ -980,7 +991,8 @@ class _CwlLowering:
                     tpath = self._expr_tool(
                         f"lit_{step_hint}", {}, lt, f"return {{result: {json.dumps(enc)}}};"
                     )
-                    sid = self._add_step(steps, step_hint, tpath, {}, ["result"], after_deps, cur_refs, when_js, when_in)
+                    sid = self._add_step(steps, step_hint, tpath, {}, [
+                                         "result"], after_deps, cur_refs, when_js, when_in)
                     return _BindingRef(lt, source=f"{sid}/result")
                 case abt.FieldExpr(target, fld):
                     tref = lower_expr(target, f"{step_hint}_t", cur_env, cur_refs)
@@ -992,25 +1004,29 @@ class _CwlLowering:
                     tpath = self._expr_tool(
                         f"field_{step_hint}", {"r": tref.typ}, ft, f"return {{result: inputs.r.{fld}}};"
                     )
-                    sid = self._add_step(steps, step_hint, tpath, {"r": src}, ["result"], after_deps, cur_refs, when_js, when_in)
+                    sid = self._add_step(steps, step_hint, tpath, {"r": src}, [
+                                         "result"], after_deps, cur_refs, when_js, when_in)
                     return _BindingRef(ft, source=f"{sid}/result")
                 case abt.InjExpr(lbl, payload, as_type):
                     if types.is_opt(as_type) and lbl == "Null":
                         tpath = self._expr_tool(f"null_{step_hint}", {}, as_type, "return {result: null};")
-                        sid = self._add_step(steps, step_hint, tpath, {}, ["result"], after_deps, cur_refs, when_js, when_in)
+                        sid = self._add_step(steps, step_hint, tpath, {}, [
+                                             "result"], after_deps, cur_refs, when_js, when_in)
                         return _BindingRef(as_type, source=f"{sid}/result")
                     if types.is_enum(as_type):
                         tpath = self._expr_tool(
                             f"enum_{step_hint}", {}, as_type, f"return {{result: {json.dumps(lbl)}}};"
                         )
-                        sid = self._add_step(steps, step_hint, tpath, {}, ["result"], after_deps, cur_refs, when_js, when_in)
+                        sid = self._add_step(steps, step_hint, tpath, {}, [
+                                             "result"], after_deps, cur_refs, when_js, when_in)
                         return _BindingRef(as_type, source=f"{sid}/result")
                     pref = lower_expr(payload, step_hint, cur_env, cur_refs, after_deps, when_js, when_in)
                     return _BindingRef(as_type, source=pref.source, step_ports=pref.step_ports)
                 case abt.RecordExpr(f_exprs):
                     if not f_exprs:
                         tpath = self._expr_tool(f"unit_{step_hint}", {}, types.UNIT, "return {result: null};")
-                        sid = self._add_step(steps, step_hint, tpath, {}, ["result"], after_deps, cur_refs, when_js, when_in)
+                        sid = self._add_step(steps, step_hint, tpath, {}, [
+                                             "result"], after_deps, cur_refs, when_js, when_in)
                         return _BindingRef(types.UNIT, source=f"{sid}/result")
                     in_t: dict[str, types.Type] = {}
                     in_s: dict[str, Any] = {}
@@ -1021,7 +1037,8 @@ class _CwlLowering:
                     rec_t = types.RecordT(in_t)
                     fields_js = ", ".join(f"{json.dumps(fn)}: inputs.{fn}" for fn in in_t)
                     tpath = self._expr_tool(f"rec_{step_hint}", in_t, rec_t, f"return {{result: {{{fields_js}}}}};")
-                    sid = self._add_step(steps, step_hint, tpath, in_s, ["result"], after_deps, cur_refs, when_js, when_in)
+                    sid = self._add_step(steps, step_hint, tpath, in_s, [
+                                         "result"], after_deps, cur_refs, when_js, when_in)
                     return _BindingRef(rec_t, source=f"{sid}/result")
                 case abt.ListExpr(items, elem_t):
                     in_t = {}
@@ -1033,7 +1050,8 @@ class _CwlLowering:
                     arr_js = ", ".join(f"inputs.i{idx}" for idx in range(len(items)))
                     lt = types.ListT(elem_t)
                     tpath = self._expr_tool(f"list_{step_hint}", in_t, lt, f"return {{result: [{arr_js}]}};")
-                    sid = self._add_step(steps, step_hint, tpath, in_s, ["result"], after_deps, cur_refs, when_js, when_in)
+                    sid = self._add_step(steps, step_hint, tpath, in_s, [
+                                         "result"], after_deps, cur_refs, when_js, when_in)
                     return _BindingRef(lt, source=f"{sid}/result")
                 case abt.AfterExpr(deps, body):
                     return lower_expr(body, step_hint, cur_env, cur_refs, after_deps + deps, when_js, when_in)
@@ -1054,7 +1072,8 @@ class _CwlLowering:
                     # Record-output step under `when:` -> wrap into Opt(Record) via conditional ExpressionTool
                     assert bref.step_ports is not None and isinstance(bref.typ, types.RecordT)
                     opt_rec = types.opt_t(bref.typ)
-                    pack_in = {k: self._materialize(_BindingRef(ft, source=bref.step_ports[k]), f"{step_hint}_p_{k}", steps) for k, ft in bref.typ.items}
+                    pack_in = {k: self._materialize(_BindingRef(
+                        ft, source=bref.step_ports[k]), f"{step_hint}_p_{k}", steps) for k, ft in bref.typ.items}
                     t_in = {k: types.opt_t(ft) for k, ft in bref.typ.items}
                     fjs = ", ".join(f"{json.dumps(k)}: inputs.{k}" for k in t_in)
                     tpath = self._expr_tool(
@@ -1063,7 +1082,8 @@ class _CwlLowering:
                         opt_rec,
                         f"return {{result: {{{fjs}}}}};",
                     )
-                    sid = self._add_step(steps, f"{step_hint}_opt", tpath, pack_in, ["result"], (), cur_refs, combined_when, combined_in)
+                    sid = self._add_step(steps, f"{step_hint}_opt", tpath, pack_in, [
+                                         "result"], (), cur_refs, combined_when, combined_in)
                     return _BindingRef(opt_rec, source=f"{sid}/result")
                 case abt.TolerateExpr(codes, abt.CallExpr(target, args)) if not isinstance(target, abt.Workflow):
                     tpath = self.emit_task(target, tolerate_codes=codes)
@@ -1073,7 +1093,8 @@ class _CwlLowering:
                         step_in[aname] = self._materialize(aref, f"{step_hint}_{aname}_m", steps)
                     out_names = [o.name for o in target.outputs]
                     sid = self._add_step(
-                        steps, step_hint, tpath, step_in, [*out_names, "_exit_code"], after_deps, cur_refs, when_js, when_in
+                        steps, step_hint, tpath, step_in, [*out_names,
+                                                           "_exit_code"], after_deps, cur_refs, when_js, when_in
                     )
                     rec_t = types.RecordT({o.name: o.typ for o in target.outputs})
                     opt_t = types.opt_t(rec_t)
@@ -1085,7 +1106,8 @@ class _CwlLowering:
                         chk_in_t[o.name] = o.typ if o_is_opt else types.opt_t(o.typ)
                         chk_in_s[o.name] = f"{sid}/{o.name}"
                         if not o_is_opt:
-                            req_checks.append(f"if (inputs.{o.name} === null) throw new Error('CaptureFailed: {o.name}');")
+                            req_checks.append(
+                                f"if (inputs.{o.name} === null) throw new Error('CaptureFailed: {o.name}');")
                     fjs = ", ".join(f"{json.dumps(o.name)}: inputs.{o.name}" for o in target.outputs)
                     check_js = (
                         f"if (inputs._exit_code !== 0) return {{result: null}};"
@@ -1093,7 +1115,8 @@ class _CwlLowering:
                         f" return {{result: {{{fjs}}}}};"
                     )
                     chk_path = self._expr_tool(f"tolchk_{step_hint}", chk_in_t, opt_t, check_js)
-                    chk_sid = self._add_step(steps, f"{step_hint}_tol", chk_path, chk_in_s, ["result"], (), cur_refs, when_js, when_in)
+                    chk_sid = self._add_step(steps, f"{step_hint}_tol", chk_path, chk_in_s, [
+                                             "result"], (), cur_refs, when_js, when_in)
                     return _BindingRef(opt_t, source=f"{chk_sid}/result")
                 case abt.CallExpr(target, args):
                     if isinstance(target, abt.Workflow):
@@ -1101,6 +1124,8 @@ class _CwlLowering:
                         tpath = self.emit_workflow(target, is_root=False)
                         out_types = statics.check_workflow(target).output_types
                     else:
+                        if isinstance(target, abt.OpaqueTask) and isinstance(target.payload, Mapping) and target.payload.get("is_workflow"):
+                            reqs.add("SubworkflowFeatureRequirement")
                         tpath = self.emit_task(target)
                         out_types = {o.name: o.typ for o in target.outputs}
                     step_in = {}
@@ -1108,7 +1133,8 @@ class _CwlLowering:
                         aref = lower_expr(aexpr, f"{step_hint}_{aname}", cur_env, cur_refs)
                         step_in[aname] = self._materialize(aref, f"{step_hint}_{aname}_m", steps)
                     out_names = list(out_types)
-                    sid = self._add_step(steps, step_hint, tpath, step_in, out_names, after_deps, cur_refs, when_js, when_in)
+                    sid = self._add_step(steps, step_hint, tpath, step_in, out_names,
+                                         after_deps, cur_refs, when_js, when_in)
                     rec_t = types.RecordT(out_types)
                     return _BindingRef(rec_t, step_ports={on: f"{sid}/{on}" for on in out_names})
                 case abt.CaseExpr(scrutinee, arms):
@@ -1121,21 +1147,17 @@ class _CwlLowering:
                         pt = sref.typ.arms[arm.label]
                         aenv = dict(cur_env) | {arm.binder: pt}
                         arefs = dict(cur_refs) | {arm.binder: _BindingRef(pt, source=ssrc)}
-                        cond = _PredJs.render(abt.PIsTag(abt.PVar("_scrut"), arm.label), {"_scrut": sref.typ}, {"_scrut": "inputs._scrut"})
+                        cond = _PredJs.render(abt.PIsTag(abt.PVar("_scrut"), arm.label), {
+                                              "_scrut": sref.typ}, {"_scrut": "inputs._scrut"})
                         full_w = f"({when_js}) && ({cond})" if when_js else cond
                         full_in = dict(when_in or {}) | {"_scrut": (ssrc, sref.typ)}
-                        aref = lower_expr(arm.body, f"{step_hint}_{arm.label}", aenv, arefs, after_deps, full_w, full_in)
+                        aref = lower_expr(arm.body, f"{step_hint}_{arm.label}",
+                                          aenv, arefs, after_deps, full_w, full_in)
                         asrc = self._materialize(aref, f"{step_hint}_{arm.label}_m", steps, full_w, full_in)
                         arm_sources.append(asrc)
                         arm_t = aref.typ
                     assert arm_t is not None
-                    pick_t = self._expr_tool(f"pick_{step_hint}", {"v": arm_t}, arm_t, "return {result: inputs.v};")
-                    psid = self._fresh(f"{step_hint}_pick")
-                    steps[psid] = {
-                        "run": pick_t,
-                        "in": {"v": {"source": arm_sources, "pickValue": "first_non_null"}},
-                        "out": ["result"],
-                    }
+                    psid = self._emit_pick(steps, step_hint, arm_sources, arm_t)
                     return _BindingRef(arm_t, source=f"{psid}/result")
                 case abt.ChooseExpr(branches, default):
                     branch_sources: list[str] = []
@@ -1147,13 +1169,15 @@ class _CwlLowering:
                         js_vars = {}
                         for fv in fvs:
                             pname = f"_c_{fv}"
-                            all_w_in[pname] = (self._materialize(cur_refs[fv], f"{step_hint}_c_{fv}", steps), cur_env[fv])
+                            all_w_in[pname] = (self._materialize(
+                                cur_refs[fv], f"{step_hint}_c_{fv}", steps), cur_env[fv])
                             js_vars[fv] = f"inputs.{pname}"
                         pjs = _PredJs.render(br.pred, cur_env, js_vars)
                         neg_prev = " && ".join(f"!({c})" for c in prev_conds)
                         cond = f"({neg_prev}) && ({pjs})" if neg_prev else pjs
                         full_w = f"({when_js}) && ({cond})" if when_js else cond
-                        bref = lower_expr(br.body, f"{step_hint}_b{idx}", cur_env, cur_refs, after_deps, full_w, all_w_in)
+                        bref = lower_expr(br.body, f"{step_hint}_b{idx}", cur_env,
+                                          cur_refs, after_deps, full_w, all_w_in)
                         branch_sources.append(self._materialize(bref, f"{step_hint}_b{idx}_m", steps, full_w, all_w_in))
                         res_t = bref.typ
                         prev_conds.append(pjs)
@@ -1162,13 +1186,7 @@ class _CwlLowering:
                     dref = lower_expr(default, f"{step_hint}_def", cur_env, cur_refs, after_deps, full_def, all_w_in)
                     branch_sources.append(self._materialize(dref, f"{step_hint}_def_m", steps, full_def, all_w_in))
                     res_t = res_t or dref.typ
-                    pick_t = self._expr_tool(f"choose_{step_hint}", {"v": res_t}, res_t, "return {result: inputs.v};")
-                    psid = self._fresh(f"{step_hint}_pick")
-                    steps[psid] = {
-                        "run": pick_t,
-                        "in": {"v": {"source": branch_sources, "pickValue": "first_non_null"}},
-                        "out": ["result"],
-                    }
+                    psid = self._emit_pick(steps, f"choose_{step_hint}", branch_sources, res_t)
                     return _BindingRef(res_t, source=f"{psid}/result")
                 case abt.MapExpr(binder, body, over):
                     reqs.add("ScatterFeatureRequirement")
@@ -1187,13 +1205,15 @@ class _CwlLowering:
                         out_t,
                         "var out=[]; for (var i=0;i<inputs.xs.length;i++) out=out.concat(inputs.xs[i]); return {result: out};",
                     )
-                    sid = self._add_step(steps, step_hint, tpath, {"xs": src}, ["result"], after_deps, cur_refs, when_js, when_in)
+                    sid = self._add_step(steps, step_hint, tpath, {"xs": src}, [
+                                         "result"], after_deps, cur_refs, when_js, when_in)
                     return _BindingRef(out_t, source=f"{sid}/result")
                 case abt.ZipExpr(lists):
                     lrefs = [lower_expr(le, f"{step_hint}_z{i}", cur_env, cur_refs) for i, le in enumerate(lists)]
                     in_t = {f"l{i}": r.typ for i, r in enumerate(lrefs)}
                     in_s = {f"l{i}": self._materialize(r, f"{step_hint}_z{i}_m", steps) for i, r in enumerate(lrefs)}
-                    rec_t = types.RecordT({f"_{i}": r.typ.elem for i, r in enumerate(lrefs) if isinstance(r.typ, types.ListT)})
+                    rec_t = types.RecordT({f"_{i}": r.typ.elem for i, r in enumerate(lrefs)
+                                          if isinstance(r.typ, types.ListT)})
                     out_t = types.ListT(rec_t)
                     len_chk = " ".join(
                         f"if (inputs.l{i}.length !== n) throw new Error('LENGTH_MISMATCH');" for i in range(1, len(lrefs))
@@ -1201,13 +1221,15 @@ class _CwlLowering:
                     rec_js = ", ".join(f"'_{i}': inputs.l{i}[k]" for i in range(len(lrefs)))
                     js = f"var n=inputs.l0.length; {len_chk} var out=[]; for (var k=0;k<n;k++) out.push({{{rec_js}}}); return {{result: out}};"
                     tpath = self._expr_tool(f"zip_{step_hint}", in_t, out_t, js)
-                    sid = self._add_step(steps, step_hint, tpath, in_s, ["result"], after_deps, cur_refs, when_js, when_in)
+                    sid = self._add_step(steps, step_hint, tpath, in_s, [
+                                         "result"], after_deps, cur_refs, when_js, when_in)
                     return _BindingRef(out_t, source=f"{sid}/result")
                 case abt.ProductExpr(lists):
                     lrefs = [lower_expr(le, f"{step_hint}_p{i}", cur_env, cur_refs) for i, le in enumerate(lists)]
                     in_t = {f"l{i}": r.typ for i, r in enumerate(lrefs)}
                     in_s = {f"l{i}": self._materialize(r, f"{step_hint}_p{i}_m", steps) for i, r in enumerate(lrefs)}
-                    rec_t = types.RecordT({f"_{i}": r.typ.elem for i, r in enumerate(lrefs) if isinstance(r.typ, types.ListT)})
+                    rec_t = types.RecordT({f"_{i}": r.typ.elem for i, r in enumerate(lrefs)
+                                          if isinstance(r.typ, types.ListT)})
                     out_t = types.ListT(rec_t)
                     names = ", ".join(f"inputs.l{i}" for i in range(len(lrefs)))
                     js = (
@@ -1218,7 +1240,8 @@ class _CwlLowering:
                         " return {result: acc};"
                     )
                     tpath = self._expr_tool(f"prod_{step_hint}", in_t, out_t, js)
-                    sid = self._add_step(steps, step_hint, tpath, in_s, ["result"], after_deps, cur_refs, when_js, when_in)
+                    sid = self._add_step(steps, step_hint, tpath, in_s, [
+                                         "result"], after_deps, cur_refs, when_js, when_in)
                     return _BindingRef(out_t, source=f"{sid}/result")
                 case abt.GroupByExpr(inner, key):
                     iref = lower_expr(inner, f"{step_hint}_gb", cur_env, cur_refs)
@@ -1234,7 +1257,8 @@ class _CwlLowering:
                         " return {result: order.map(function(sk){ return groups[sk]; })};"
                     )
                     tpath = self._expr_tool(f"gb_{step_hint}", {"xs": iref.typ}, out_t, js)
-                    sid = self._add_step(steps, step_hint, tpath, {"xs": src}, ["result"], after_deps, cur_refs, when_js, when_in)
+                    sid = self._add_step(steps, step_hint, tpath, {"xs": src}, [
+                                         "result"], after_deps, cur_refs, when_js, when_in)
                     return _BindingRef(out_t, source=f"{sid}/result")
                 case abt.JoinExpr(left, right, lk, rk):
                     lref = lower_expr(left, f"{step_hint}_jl", cur_env, cur_refs)
@@ -1255,7 +1279,8 @@ class _CwlLowering:
                         " return {result: out};"
                     )
                     tpath = self._expr_tool(f"join_{step_hint}", {"ls": lref.typ, "rs": rref.typ}, out_t, js)
-                    sid = self._add_step(steps, step_hint, tpath, {"ls": lsrc, "rs": rsrc}, ["result"], after_deps, cur_refs, when_js, when_in)
+                    sid = self._add_step(steps, step_hint, tpath, {"ls": lsrc, "rs": rsrc}, [
+                                         "result"], after_deps, cur_refs, when_js, when_in)
                     return _BindingRef(out_t, source=f"{sid}/result")
                 case abt.TolerateExpr() | abt.LoopExpr():
                     raise AssertionError(f"Unsupported expr reached lowering: {expr}")
@@ -1282,7 +1307,12 @@ class _CwlLowering:
             "requirements": [{"class": r} for r in sorted(reqs)],
             "inputs": cwl_inputs,
             "outputs": cwl_outputs,
-            "steps": steps,
+            "steps": (
+                {
+                    k: (v | {"run": str(v["run"]).removeprefix("_tools/")}) if not is_root else v
+                    for k, v in steps.items()
+                }
+            ),
         }
         if is_root:
             root_name = f"{sanitize_ident(wf.name)}.cwl"
@@ -1345,6 +1375,32 @@ class _CwlLowering:
         sid = self._add_step(steps, step_hint, tpath, {"v": src}, ["result"], after_deps, cur_refs, when_js, when_in)
         return _BindingRef(ref.typ, source=f"{sid}/result")
 
+    def _emit_pick(
+        self, steps: dict[str, dict[str, Any]], hint: str, sources: list[str], res_t: types.Type
+    ) -> str:
+        psid = self._fresh(f"{hint}_pick")
+        if isinstance(res_t, types.SumT) and types.is_opt(res_t):
+            inner_t = res_t.arms["Some"]
+            pick_t = self._expr_tool(
+                f"pick_{hint}",
+                {"v": types.ListT(inner_t)},
+                res_t,
+                "return {result: inputs.v.length > 0 ? inputs.v[0] : null};",
+            )
+            steps[psid] = {
+                "run": pick_t,
+                "in": {"v": {"source": sources, "pickValue": "all_non_null"}},
+                "out": ["result"],
+            }
+            return psid
+        pick_t = self._expr_tool(f"pick_{hint}", {"v": res_t}, res_t, "return {result: inputs.v};")
+        steps[psid] = {
+            "run": pick_t,
+            "in": {"v": {"source": sources, "pickValue": "first_non_null"}},
+            "out": ["result"],
+        }
+        return psid
+
     def _materialize(
         self,
         ref: _BindingRef,
@@ -1360,7 +1416,10 @@ class _CwlLowering:
             tpath = self._expr_tool(f"unit_{hint}", {}, types.UNIT, "return {result: null};")
             sid = self._add_step(steps, hint, tpath, {}, ["result"], (), {}, when_js, when_in)
             return f"{sid}/result"
-        in_t = dict(ref.typ.items)
+        in_t = {
+            k: (types.opt_t(ft) if when_js is not None and not (isinstance(ft, types.SumT) and types.is_opt(ft)) else ft)
+            for k, ft in ref.typ.items
+        }
         in_s = dict(ref.step_ports)
         fjs = ", ".join(f"{json.dumps(k)}: inputs.{k}" for k in in_t)
         tpath = self._expr_tool(f"pack_{hint}", in_t, ref.typ, f"return {{result: {{{fjs}}}}};")
@@ -1379,6 +1438,7 @@ class _CwlLowering:
         when_js: str | None = None,
         when_in: Mapping[str, tuple[str, types.Type]] | None = None,
         scatter: str | None = None,
+        in_tools_dir: bool = False,
     ) -> str:
         sid = sanitize_ident(hint)
         if sid in steps:
@@ -1393,7 +1453,8 @@ class _CwlLowering:
                 dsrc = dref.source if dref.source is not None else next(iter((dref.step_ports or {}).values()), None)
                 if dsrc is not None:
                     step_in[f"_after_{idx}"] = dsrc
-        sdoc: dict[str, Any] = {"run": run_path, "in": step_in, "out": outs}
+        rel_run = run_path.removeprefix("_tools/") if in_tools_dir else run_path
+        sdoc: dict[str, Any] = {"run": rel_run, "in": step_in, "out": outs}
         if scatter is not None:
             sdoc["scatter"] = scatter
         if when_js is not None:
