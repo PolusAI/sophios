@@ -279,6 +279,12 @@ source_modules = ["sophios.surface"]
 forbidden_modules = ["sophios.utils_yaml"]
 
 [[tool.importlinter.contracts]]
+name = "New doors, std, and driver never import legacy modules"
+type = "forbidden"
+source_modules = ["sophios.doors", "sophios.std", "sophios.driver"]
+forbidden_modules = ["sophios.lang", "sophios.utils_yaml"]
+
+[[tool.importlinter.contracts]]
 name = "Every module sits in one layer and imports only downward"
 type = "layers"
 containers = ["sophios"]
@@ -294,6 +300,7 @@ layers = [
     "wic_types",
     "cwl | nextflow",
     "edam | ir | utils",
-    "lang | surface",
+    "driver",
+    "lang | surface | doors | std",
     "(_version) | diagnostics | kernel | utils_yaml",
 ]
