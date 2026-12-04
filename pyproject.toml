@@ -130,6 +130,7 @@ namespaces = true
 [tool.setuptools.package-data]
 "*" = ["*.txt"]
 "sophios" = ["**/*.json"]
+"sophios.std" = ["*.wic"]
 
 [tool.setuptools_scm]
 # A release is the tag vX.Y.Z that release-please puts on master.

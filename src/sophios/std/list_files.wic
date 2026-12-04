@@ -1,0 +1,11 @@
+tool: list_files
+inputs:
+  dir: Dir
+  pattern: String = "*"
+outputs:
+  files: List(File) from "out/*"
+script: |
+  mkdir -p out
+  find {dir} -maxdepth 1 -type f -name {pattern} | LC_ALL=C sort | while IFS= read -r f; do
+    cp "$f" out/
+  done
