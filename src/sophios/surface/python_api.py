@@ -3,7 +3,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import inspect
 import math
-from typing import Any, NoReturn, Self
+import re
+from typing import Any, NoReturn, Protocol, Self
 
 from sophios import diagnostics
 from sophios.kernel import abt, statics, types
@@ -11,7 +12,7 @@ from . import syntax, wic
 from .wic import from_wic
 
 __all__ = [
-    "Choose", "Entrypoint", "Enum", "Exec", "Flag", "Inputs", "Label", "Labels",
+    "CallableTarget", "Choose", "Entrypoint", "Enum", "Exec", "Flag", "Inputs", "Label", "Labels",
     "Map", "Match", "Needs", "Output", "Outputs", "Repeat", "Runtime", "Script",
     "Step", "SurfaceError", "SymExpr", "Tool", "TypeSpec", "Types",
     "Workflow", "from_wic", "symbol",
@@ -450,6 +451,11 @@ class Tool:
             raise SurfaceError(ds[0])
         self._compiled = task
 
+    @property
+    def ref(self) -> str:
+        """Canonical `run:` reference string for `.wic` serialization."""
+        return self.name
+
     def to_kernel(self) -> abt.Task:
         """Return the elaborated Kernel Task."""
         return self._compiled
@@ -478,8 +484,20 @@ def _to_yaml_val(obj: object) -> Any:
     _fail(diagnostics.Code.E203, f"Unsupported value {obj!r} in binding", "Pass a symbolic handle or literal.")
 
 
+class CallableTarget(Protocol):
+    """Any tool or workflow callable from a Python Step (0.2.0, .cwl, .nf, std, or legacy)."""
+
+    name: str
+
+    @property
+    def ref(self) -> str:
+        """Target reference written to `run:` in `.wic`."""
+
+    def to_kernel(self) -> abt.Task | abt.Workflow:
+        """Return the Kernel Task or Workflow."""
+
+
 type _StepRef = Step
-type _CallTarget = Tool | Workflow
 
 
 class _OutputProxy:
@@ -487,12 +505,19 @@ class _OutputProxy:
         self._owner = owner
         self._rec_t = rec_t
 
-    def __getattr__(self, port: str) -> SymExpr:
+    def _port(self, port: str) -> SymExpr:
         pt = wic.project_output_type(self._rec_t, port)
         if pt is None:
             raise AttributeError(f"Unknown output {port!r} on step {self._owner.name!r}")
-        binder = self._owner._out_binds.setdefault(port, f"{self._owner.name}_{port}")
+        safe_port = re.sub(r"[^A-Za-z0-9_]", "_", port)
+        binder = self._owner._out_binds.setdefault(port, f"{self._owner.name}_{safe_port}")
         return SymExpr(pt, ref_name=binder)
+
+    def __getattr__(self, port: str) -> SymExpr:
+        return self._port(port)
+
+    def __getitem__(self, port: str) -> SymExpr:
+        return self._port(port)
 
 
 def _register_target(
@@ -512,7 +537,7 @@ class Step:
 
     def __init__(
         self,
-        target: _CallTarget | None,
+        target: CallableTarget | None,
         *,
         name: str | None = None,
         when: SymExpr | None = None,
@@ -525,7 +550,7 @@ class Step:
         self._spec: wic.StepDict = {}
         self._maps: list[wic.MapDict] = []
         if target is not None:
-            self._spec["run"] = target.name
+            self._spec["run"] = target.ref
         if when is not None:
             self._spec["when"] = when._bool_src()
         if tolerate is True:
@@ -552,10 +577,11 @@ class Step:
             base: types.Type = self._custom_type
         else:
             assert self._target is not None
+            kt = self._target.to_kernel()
             base = (
-                types.RecordT(statics.check_workflow(self._target.to_kernel()).output_types)
-                if isinstance(self._target, Workflow)
-                else types.RecordT({o.name: o.typ for o in self._target.to_kernel().outputs})
+                types.RecordT(statics.check_workflow(kt).output_types)
+                if isinstance(kt, abt.Workflow)
+                else types.RecordT({o.name: o.typ for o in kt.outputs})
             )
             if "when" in self._spec or "on_failure" in self._spec:
                 base = types.opt_t(base)
@@ -570,7 +596,7 @@ class Step:
 
     def _collect_targets(self, out: dict[str, abt.Task | abt.Workflow]) -> None:
         if self._target is not None:
-            _register_target(out, self._target.name, self._target.to_kernel())
+            _register_target(out, self._target.ref, self._target.to_kernel())
         for k, v in self._nested_targets.items():
             _register_target(out, k, v)
 
@@ -729,7 +755,7 @@ class Workflow:
         inputs: Inputs,
         steps: Sequence[Step],
         outputs: Outputs,
-        tools: Mapping[str, _CallTarget] | None = None,
+        tools: Mapping[str, CallableTarget] | None = None,
     ) -> None:
         self.name = name
         targets: dict[str, abt.Task | abt.Workflow] = {}
@@ -758,6 +784,11 @@ class Workflow:
         if ds or wf is None:
             raise SurfaceError(ds[0])
         self._compiled = wf
+
+    @property
+    def ref(self) -> str:
+        """Canonical `run:` reference string for `.wic` serialization."""
+        return self.name
 
     def to_kernel(self) -> abt.Workflow:
         """Return the elaborated Kernel Workflow."""
