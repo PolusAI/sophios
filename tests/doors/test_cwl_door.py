@@ -369,6 +369,48 @@ def test_cwl_door_injectivity_refusals_and_cycle_detection(tmp_path: Path) -> No
         assert lt.ref == name and isinstance(lt.to_kernel(), (abt.ExecTask, abt.ScriptTask))
 
 
+def test_opaque_cwl_narrow_numeric_bridge(tmp_path: Path) -> None:
+    """Calling an Opaque('cwl') tool with int?/float ports passes cwltool --validate and executes."""
+    tool_cwl = tmp_path / "scale.cwl"
+    tool_cwl.write_text(
+        "cwlVersion: v1.2\n"
+        "class: ExpressionTool\n"
+        "requirements:\n"
+        "  InlineJavascriptRequirement: {}\n"
+        "inputs:\n"
+        "  count:\n"
+        "    type: ['null', int]\n"
+        "outputs:\n"
+        "  score:\n"
+        "    type: float\n"
+        "expression: '${ return {score: (inputs.count || 0) * 1.5}; }'\n",
+        encoding="utf-8",
+    )
+    wf_wic = tmp_path / "use_scale.wic"
+    wf_wic.write_text(
+        "workflow: use_scale\n"
+        "inputs:\n"
+        "  n: Opt(Int)\n"
+        "steps:\n"
+        "  s:\n"
+        "    run: scale.cwl\n"
+        "    in:\n"
+        "      count: !* n\n"
+        "    out:\n"
+        "      score: !& sc\n"
+        "outputs:\n"
+        "  score: !* sc\n",
+        encoding="utf-8",
+    )
+    res = driver.compile_workflow(wf_wic, target="cwl", out_dir=tmp_path / "out")
+    assert res.ok and res.root_path is not None and res.artifact is not None
+    _assert_no_sophios_keys(res.artifact.files)
+    _validate_cwl(res.root_path)
+    if _HAS_CWLTOOL:
+        out = _run_cwltool(res.root_path, {"n": 4}, tmp_path / "run")
+        assert out["score"] == pytest.approx(6.0)
+
+
 @pytest.mark.cwl_corpus
 def test_cwl_corpus_import_census() -> None:
     """Import every valid .cwl file across sophios, image-workflows, mm-workflows, and biobb_adapters."""

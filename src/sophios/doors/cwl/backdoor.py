@@ -618,8 +618,11 @@ class _CwlLowering:
                 assert_never(word)
 
     @classmethod
-    def _needs_reqs(cls, needs: abt.Needs, port_types: Mapping[str, types.Type]) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    def _needs_reqs(
+        cls, needs: abt.Needs, port_types: Mapping[str, types.Type]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
         reqs: list[dict[str, Any]] = []
+        hints: list[dict[str, Any]] = []
         namespaces: dict[str, str] = {}
         res: dict[str, Any] = {}
         if needs.cores is not None:
@@ -636,7 +639,12 @@ class _CwlLowering:
             reqs.append({"class": "NetworkAccess", "networkAccess": needs.network})
         if needs.gpus is not None and needs.gpus > 0:
             namespaces["cwltool"] = "http://commonwl.org/cwltool#"
-            reqs.append({"class": "cwltool:CUDARequirement", "cudaDeviceCountMin": needs.gpus})
+            hints.append({
+                "class": "cwltool:CUDARequirement",
+                "cudaVersionMin": "11.0",
+                "cudaComputeCapability": "3.0",
+                "cudaDeviceCountMin": needs.gpus,
+            })
         if needs.env:
             reqs.append({
                 "class": "EnvVarRequirement",
@@ -645,7 +653,7 @@ class _CwlLowering:
                     for k, v in needs.env
                 ],
             })
-        return reqs, namespaces
+        return reqs, hints, namespaces
 
     @classmethod
     def _capture_output(
@@ -763,7 +771,7 @@ class _CwlLowering:
     def _emit_exec_task(self, task: abt.ExecTask, tolerate_codes: frozenset[int] | None) -> str:
         port_types = {p.name: p.typ for p in task.inputs}
         reqs: list[dict[str, Any]] = [{"class": "InlineJavascriptRequirement"}]
-        nreqs, ns = self._needs_reqs(task.needs, port_types)
+        nreqs, hints, ns = self._needs_reqs(task.needs, port_types)
         reqs.extend(nreqs)
 
         container = task.cmd.container
@@ -839,6 +847,8 @@ class _CwlLowering:
         if ns:
             doc["$namespaces"] = ns
         doc["requirements"] = reqs
+        if hints:
+            doc["hints"] = hints
         doc["baseCommand"] = base_cmd
         if cwl_args:
             doc["arguments"] = cwl_args
@@ -858,7 +868,7 @@ class _CwlLowering:
     def _emit_script_task(self, task: abt.ScriptTask, tolerate_codes: frozenset[int] | None) -> str:
         port_types = {p.name: p.typ for p in task.inputs}
         reqs: list[dict[str, Any]] = [{"class": "InlineJavascriptRequirement"}]
-        nreqs, ns = self._needs_reqs(task.needs, port_types)
+        nreqs, hints, ns = self._needs_reqs(task.needs, port_types)
         reqs.extend(nreqs)
         if task.container is not None:
             reqs.append({"class": "DockerRequirement", "dockerPull": task.container})
@@ -904,6 +914,8 @@ class _CwlLowering:
         if ns:
             doc["$namespaces"] = ns
         doc["requirements"] = reqs
+        if hints:
+            doc["hints"] = hints
         doc["baseCommand"] = list(task.interp)
         doc["arguments"] = ["_sophios_script.sh"]
         doc["inputs"] = cwl_inputs
@@ -916,6 +928,63 @@ class _CwlLowering:
             doc["successCodes"] = [0, *sorted(tolerate_codes)]
         suffix = f"_tol_{'_'.join(str(c) for c in sorted(tolerate_codes))}" if tolerate_codes else ""
         return self._tool_file(f"{task.name}{suffix}", doc)
+
+    def _raw_cast_tool(self, name: str, src_cwl_type: Any, dst_cwl_type: Any) -> str:
+        """Emit an identity CWL ExpressionTool bridging opaque CWL int/float to Kernel long/double."""
+        doc: dict[str, Any] = {
+            "cwlVersion": "v1.2",
+            "class": "ExpressionTool",
+            "requirements": [{"class": "InlineJavascriptRequirement"}],
+            "inputs": {"v": {"type": src_cwl_type}},
+            "outputs": {"result": {"type": dst_cwl_type}},
+            "expression": "${ return {result: inputs.v}; }",
+        }
+        return self._tool_file(name, doc)
+
+    @classmethod
+    def _has_narrow_numeric(cls, raw_type: Any) -> bool:
+        if isinstance(raw_type, str):
+            base = raw_type.rstrip("?[]")
+            return base in {"int", "float"}
+        if isinstance(raw_type, list):
+            return any(cls._has_narrow_numeric(item) for item in raw_type)
+        if isinstance(raw_type, Mapping):
+            return cls._has_narrow_numeric(raw_type.get("type")) or cls._has_narrow_numeric(raw_type.get("items"))
+        return False
+
+    @classmethod
+    def _opaque_port_types(cls, payload: object) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Read raw CWL input/output type specs from an Opaque('cwl') payload without mutating it."""
+        if not isinstance(payload, Mapping):
+            return {}, {}
+        raw_text = payload.get("text")
+        if not isinstance(raw_text, str):
+            return {}, {}
+        try:
+            parsed = YAML(typ="safe").load(raw_text)
+        except Exception:  # noqa: BLE001 — opaque payload already validated at import
+            return {}, {}
+        if not isinstance(parsed, Mapping):
+            return {}, {}
+        doc: Mapping[str, Any] = parsed
+        if "$graph" in parsed and isinstance(parsed["$graph"], list):
+            for entry in parsed["$graph"]:
+                if isinstance(entry, Mapping) and (entry.get("id") == "#main" or entry.get("class") == "Workflow"):
+                    doc = entry
+                    break
+
+        def extract(section: Any) -> dict[str, Any]:
+            out: dict[str, Any] = {}
+            if isinstance(section, Mapping):
+                for k, v in section.items():
+                    out[str(k)] = v["type"] if isinstance(v, Mapping) and "type" in v else v
+            elif isinstance(section, list):
+                for item in section:
+                    if isinstance(item, Mapping) and "id" in item and "type" in item:
+                        out[str(item["id"])] = item["type"]
+            return out
+
+        return extract(doc.get("inputs")), extract(doc.get("outputs"))
 
     def _expr_tool(
         self, name: str, in_types: Mapping[str, types.Type], out_type: types.Type, js_body: str
@@ -1119,24 +1188,55 @@ class _CwlLowering:
                                              "result"], (), cur_refs, when_js, when_in)
                     return _BindingRef(opt_t, source=f"{chk_sid}/result")
                 case abt.CallExpr(target, args):
+                    opaque_in: dict[str, Any] = {}
+                    opaque_out: dict[str, Any] = {}
                     if isinstance(target, abt.Workflow):
                         reqs.add("SubworkflowFeatureRequirement")
                         tpath = self.emit_workflow(target, is_root=False)
                         out_types = statics.check_workflow(target).output_types
                     else:
-                        if isinstance(target, abt.OpaqueTask) and isinstance(target.payload, Mapping) and target.payload.get("is_workflow"):
-                            reqs.add("SubworkflowFeatureRequirement")
+                        if isinstance(target, abt.OpaqueTask):
+                            if isinstance(target.payload, Mapping) and target.payload.get("is_workflow"):
+                                reqs.add("SubworkflowFeatureRequirement")
+                            opaque_in, opaque_out = self._opaque_port_types(target.payload)
                         tpath = self.emit_task(target)
                         out_types = {o.name: o.typ for o in target.outputs}
                     step_in = {}
                     for aname, aexpr in args:
                         aref = lower_expr(aexpr, f"{step_hint}_{aname}", cur_env, cur_refs)
-                        step_in[aname] = self._materialize(aref, f"{step_hint}_{aname}_m", steps)
+                        mat = self._materialize(aref, f"{step_hint}_{aname}_m", steps)
+                        if aname in opaque_in and self._has_narrow_numeric(opaque_in[aname]):
+                            cast_t = self._raw_cast_tool(
+                                f"cast_in_{step_hint}_{aname}",
+                                _CwlCodec.to_cwl_type(aref.typ, f"ci_{aname}"),
+                                opaque_in[aname],
+                            )
+                            csid = self._add_step(
+                                steps, f"{step_hint}_{aname}_c", cast_t, {"v": mat}, ["result"], (), cur_refs
+                            )
+                            step_in[aname] = f"{csid}/result"
+                        else:
+                            step_in[aname] = mat
                     out_names = list(out_types)
                     sid = self._add_step(steps, step_hint, tpath, step_in, out_names,
                                          after_deps, cur_refs, when_js, when_in)
+                    step_ports: dict[str, str] = {}
+                    for on in out_names:
+                        raw_src = f"{sid}/{on}"
+                        if on in opaque_out and self._has_narrow_numeric(opaque_out[on]):
+                            cast_t = self._raw_cast_tool(
+                                f"cast_out_{step_hint}_{on}",
+                                opaque_out[on],
+                                _CwlCodec.to_cwl_type(out_types[on], f"co_{on}"),
+                            )
+                            csid = self._add_step(
+                                steps, f"{step_hint}_{on}_c", cast_t, {"v": raw_src}, ["result"], (), cur_refs
+                            )
+                            step_ports[on] = f"{csid}/result"
+                        else:
+                            step_ports[on] = raw_src
                     rec_t = types.RecordT(out_types)
-                    return _BindingRef(rec_t, step_ports={on: f"{sid}/{on}" for on in out_names})
+                    return _BindingRef(rec_t, step_ports=step_ports)
                 case abt.CaseExpr(scrutinee, arms):
                     sref = lower_expr(scrutinee, f"{step_hint}_scrut", cur_env, cur_refs)
                     assert isinstance(sref.typ, types.SumT)
