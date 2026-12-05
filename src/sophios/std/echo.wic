@@ -1,0 +1,6 @@
+tool: echo
+inputs:
+  message: String
+outputs:
+  stdout: File from stdout
+command: echo {message}

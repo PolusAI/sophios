@@ -1,0 +1,10 @@
+tool: append
+inputs:
+  file: File
+  str: String
+outputs:
+  file: File from "out.txt"
+stage:
+  - { input: file, as: "out.txt", writable: true }
+script: |
+  printf '%s\n' {str} >> out.txt

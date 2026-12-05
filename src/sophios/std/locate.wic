@@ -1,0 +1,9 @@
+tool: locate
+inputs:
+  dir: Dir
+  pattern: String
+outputs:
+  file: File from "matched"
+script: |
+  found=$(find {dir} -name {pattern} | LC_ALL=C sort | head -n 1)
+  cp "$found" matched

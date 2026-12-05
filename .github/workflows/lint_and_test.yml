@@ -253,6 +253,14 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cd sophios/ && pytest tests/core/test_example_scripts.py
 
+      - name: PyTest Kernel, Surface, and Doors
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cd sophios/ && pytest tests/kernel tests/surface tests/doors -m "not cwl_corpus and not nextflow"
+
+      - name: PyTest CWL Door Corpus Census
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cd sophios/ && pytest tests/doors -m cwl_corpus
+
       # A plain CWL workflow under --allow_raw_cwl is handed to the runner as
       # it is. Twelve conformance workflows (tests/core/data/cwl-v1.2) and a
       # two-step one run in-process with cwltool, about five seconds; the
