@@ -1,0 +1,16 @@
+tool: locate
+inputs:
+  dir: Dir
+  pattern: String
+outputs:
+  file: File = glob("out/*")
+env:
+  DIR: "{dir}"
+  PATTERN: "{pattern}"
+script:
+  interp: bash
+  body: |
+    found=$(find -H "$DIR" -type f -name "$PATTERN" | LC_ALL=C sort | sed -n '1p')
+    [ -n "$found" ]
+    mkdir -p out
+    cp -- "$found" out/
