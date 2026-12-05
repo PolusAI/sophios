@@ -1,0 +1,14 @@
+tool: append
+inputs:
+  file: File
+  str: String
+outputs:
+  file: File = glob("out.txt")
+stage:
+  - { input: file, as: "out.txt", writable: true }
+env:
+  STR: "{str}"
+script:
+  interp: bash
+  body: |
+    printf '%s\n' "$STR" >> out.txt

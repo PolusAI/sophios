@@ -1,0 +1,6 @@
+tool: touch
+inputs:
+  filename: String
+outputs:
+  file: File = path("{filename}")
+command: touch -- {filename}

@@ -1,0 +1,6 @@
+tool: echo
+inputs:
+  message: String
+outputs:
+  stdout: File = stdout
+command: printf "%s\n" {message}
