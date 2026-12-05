@@ -1,9 +1,10 @@
 """Straight-line compiler pipeline: Stage 1 load -> Stage 2 static check -> Stage 3 lower."""
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from sophios import diagnostics
+from sophios.doors import legacy
 from sophios.doors.protocols import Artifact, Lowered, Refused
 from sophios.kernel import abt, statics
 from sophios.surface import wic
@@ -21,6 +22,7 @@ class CompileResult:
     artifact: Artifact | None
     diagnostics: tuple[diagnostics.Diagnostic, ...]
     root_path: Path | None = None
+    declarations: tuple[legacy.RealtimeDecl, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -35,25 +37,37 @@ def compile_workflow(
     *,
     target: str = "cwl",
     search_dirs: Sequence[Path] = (),
+    namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
+    legacy_policy: legacy.InferencePolicy | None = None,
     out_dir: Path | None = None,
     pack: bool = False,
 ) -> CompileResult:
     """Compile a `.wic` workflow path or elaborated `abt.Workflow` to `target` with strict stage barriers."""
+    notes: list[diagnostics.Diagnostic] = []
+    decls: tuple[legacy.RealtimeDecl, ...] = ()
     if isinstance(source, Path):
-        resolver = CompositeResolver(base_dir=source.parent, search_dirs=search_dirs)
+        resolver = CompositeResolver(
+            base_dir=source.parent,
+            search_dirs=search_dirs,
+            namespace_dirs=namespace_dirs,
+            legacy_policy=legacy_policy,
+        )
         obj, stage12_diags = resolver.resolve(source.name)
-        if stage12_diags or obj is None:
-            return CompileResult(None, None, stage12_diags)
+        decls = resolver.declarations
+        if obj is None or any(d.severity is diagnostics.Severity.ERROR for d in stage12_diags):
+            return CompileResult(None, None, stage12_diags, declarations=decls)
+        notes.extend(stage12_diags)
         if not isinstance(obj, abt.Workflow):
             return CompileResult(
                 None,
                 None,
                 (
+                    *notes,
                     diagnostics.Diagnostic(
                         diagnostics.Severity.ERROR,
                         diagnostics.Code.E102,
                         f"Expected workflow document, got tool {obj.name!r}",
-                        fix="Pass a `workflow:` file to compile_workflow.",
+                        fix="Pass a `workflow:` or legacy `steps:` file to compile_workflow.",
                     ),
                 ),
             )
@@ -66,7 +80,7 @@ def compile_workflow(
         return CompileResult(
             wf,
             None,
-            tuple(wic.static_error_to_diagnostic(err) for err in checked.errors),
+            (*notes, *(wic.static_error_to_diagnostic(err) for err in checked.errors)),
         )
 
     backdoor = get_backdoor(target)
@@ -75,6 +89,7 @@ def compile_workflow(
             wf,
             None,
             (
+                *notes,
                 diagnostics.Diagnostic(
                     diagnostics.Severity.ERROR,
                     diagnostics.Code.E303,
@@ -88,7 +103,7 @@ def compile_workflow(
     report = backdoor.compile(wf)
     match report:
         case Refused(diags):
-            return CompileResult(wf, None, diags)
+            return CompileResult(wf, None, (*notes, *diags), declarations=decls)
         case Lowered(artifact):
             written = write_artifact(artifact, out_dir, pack=pack) if out_dir is not None else None
-            return CompileResult(wf, artifact, (), written)
+            return CompileResult(wf, artifact, tuple(notes), written, declarations=decls)
