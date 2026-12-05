@@ -1,0 +1,8 @@
+workflow: call_def
+steps:
+  s:
+    run: op_def.cwl
+    in: { tag: ok }
+    out: { out: !& r }
+outputs:
+  res: !* r

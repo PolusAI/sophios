@@ -1,0 +1,14 @@
+workflow: call_cwl_wf
+inputs:
+  msg: String
+steps:
+  run_sub:
+    run: sub.cwl
+    in: { msg: !* msg }
+    out: { out: !& f }
+  show:
+    run: cat
+    in: { file: !* f }
+    out: { stdout: !& txt }
+outputs:
+  txt: !* txt

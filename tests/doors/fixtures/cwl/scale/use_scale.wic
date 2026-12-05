@@ -1,0 +1,12 @@
+workflow: use_scale
+inputs:
+  n: Opt(Int)
+steps:
+  s:
+    run: scale.cwl
+    in:
+      count: !* n
+    out:
+      score: !& sc
+outputs:
+  score: !* sc
