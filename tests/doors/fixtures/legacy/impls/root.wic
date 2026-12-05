@@ -1,0 +1,21 @@
+outputs:
+  final_file:
+    type: File
+    outputSource: root__step__2__cat/output
+steps:
+  dispatch.wic:
+  cat:
+    in:
+      file: !* chosen_file
+wic:
+  steps:
+    (1, dispatch.wic):
+      wic:
+        implementation: b
+        steps:
+          (1, impl_b.wic):
+            wic:
+              steps:
+                (2, append):
+                  out:
+                  - file: !& chosen_file

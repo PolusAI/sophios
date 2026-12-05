@@ -1,0 +1,7 @@
+steps:
+  touch:
+    in:
+      filename: !ii a.txt
+  append:
+    in:
+      str: !ii from_a
