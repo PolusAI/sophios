@@ -1,0 +1,4 @@
+steps:
+  echo:
+    in:
+      message: !cwl { source: x }

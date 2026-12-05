@@ -1,0 +1,5 @@
+steps:
+  prod_int.cwl:
+    out: [n: !& v]
+  cons_flt.cwl:
+    in: { x: !* v }

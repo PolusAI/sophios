@@ -1,0 +1,6 @@
+requirements:
+  InlineJavascriptRequirement: {}
+steps:
+  echo:
+    in:
+      message: !ii hi

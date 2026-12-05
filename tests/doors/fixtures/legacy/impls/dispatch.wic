@@ -1,0 +1,9 @@
+wic:
+  default_implementation: a
+  implementations:
+    a:
+      steps:
+        impl_a.wic:
+    b:
+      steps:
+        impl_b.wic:

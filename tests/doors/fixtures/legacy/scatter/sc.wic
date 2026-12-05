@@ -1,0 +1,7 @@
+steps:
+  touch:
+    scatter: [filename]
+    in:
+      filename: !ii [x.txt, y.txt]
+  cat:
+    scatter: [file]

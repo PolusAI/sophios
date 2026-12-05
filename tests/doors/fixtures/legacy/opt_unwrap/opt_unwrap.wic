@@ -1,0 +1,5 @@
+steps:
+  prod_opt.cwl:
+    out: [maybe_f: !& f]
+  cons_req.cwl:
+    in: { req_f: !* f }
