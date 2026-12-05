@@ -285,6 +285,21 @@ source_modules = ["sophios.doors", "sophios.std", "sophios.driver"]
 forbidden_modules = ["sophios.lang", "sophios.utils_yaml"]
 
 [[tool.importlinter.contracts]]
+name = "Legacy door is quarantined from surface 0.2.0 and sibling doors"
+type = "forbidden"
+source_modules = ["sophios.doors.legacy"]
+forbidden_modules = [
+    "sophios.surface",
+    "sophios.doors.cwl",
+]
+
+[[tool.importlinter.contracts]]
+name = "Surface and CWL door never import doors.legacy"
+type = "forbidden"
+source_modules = ["sophios.surface", "sophios.doors.cwl"]
+forbidden_modules = ["sophios.doors.legacy"]
+
+[[tool.importlinter.contracts]]
 name = "Every module sits in one layer and imports only downward"
 type = "layers"
 containers = ["sophios"]
