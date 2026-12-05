@@ -96,7 +96,7 @@ def test_pred_eval_and_cmd_template_oracles(
     expected_words = (
         abt.LitWord("tool"),
         abt.JoinWord((abt.HoleWord(abt.PortRef(port)), abt.LitWord(":"), abt.HoleWord(abt.PortRef(port)))),
-        abt.OptFlagWord(port, (abt.LitWord("--msg"), abt.LitWord("a } b"))),
+        abt.FlagWord(abt.PortRef(port), (abt.LitWord("--msg"), abt.LitWord("a } b"))),
         abt.LitWord("hello world"),
         abt.LitWord(""),
         abt.LitWord("{x}"),
@@ -121,8 +121,10 @@ def test_schema_and_parser_parity_property(
     """Draft-07 schema and Stage-1 `parse_wic` agree on valid and invalid tools and workflows."""
     tool: dict[str, object] = {
         "tool": name, "container": "alpine:3.20", "needs": {"cores": cores, "memory": f"{mem_gib} GiB"},
-        "inputs": {"reads": "File(bio/fastq)"}, "outputs": {"report": 'File(report/html) from "*.html"'},
-        body_kind: "echo {reads}",
+        "env": {"LC_ALL": "C"},
+        "inputs": {"reads": "File(bio/fastq)"}, "outputs": {"report": 'File(report/html) = glob("*.html")'},
+        "stage": [{"input": "reads", "as": "in.fq"}, {"text": "{reads}", "as": "meta.txt"}],
+        body_kind: {"interp": "bash", "body": "echo \"$LC_ALL\""} if body_kind == "script" else "echo {reads}",
     }
     wf_doc: dict[str, object] = {"workflow": name, "inputs": {"x": "Int"}, "outputs": {"y": 1}}
     assert all(_SCHEMA_VALIDATOR.is_valid(d) and wic.parse_wic(syntax.dump_yaml(d))[1] == () for d in (tool, wf_doc))
@@ -132,10 +134,15 @@ def test_schema_and_parser_parity_property(
         {"run": "t", "map": [1]},
         {"match": [1]},
         {"choose": [1]},
+        {"choose": []},
         {"choose": {"branches": None, "default": 1}},
     )
     bads = (
         tool | {bogus_key: 1}, tool | {"todo": "x"}, {"tool": name}, tool | {"tool": f"{name}!"},
+        tool | {"interp": ["bash"]},
+        tool | {"needs": {"cores": cores, "env": {"A": "1"}}},
+        tool | {"stage": [{"name": "a.txt", "text": "x"}]},
+        tool | {"stage": [{"input": "reads"}]},
         wf_doc | {bogus_key: 1}, wf_doc | {"todo": "x"}, wf_doc | {"workflow": f"{name}!"},
         *(wf_doc | {"steps": {"s": s}} for s in bad_steps),
     )

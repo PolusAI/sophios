@@ -3,7 +3,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import inspect
 import math
-from typing import Any, NoReturn, Self
+import re
+from typing import Any, NoReturn, Protocol, Self, cast
 
 from sophios import diagnostics
 from sophios.kernel import abt, statics, types
@@ -11,8 +12,8 @@ from . import syntax, wic
 from .wic import from_wic
 
 __all__ = [
-    "Choose", "Entrypoint", "Enum", "Exec", "Flag", "Inputs", "Label", "Labels",
-    "Map", "Match", "Needs", "Output", "Outputs", "Repeat", "Runtime", "Script",
+    "CallableTarget", "Choose", "Entrypoint", "Enum", "Exec", "Flag", "Inputs", "Label", "Labels",
+    "Map", "Match", "Needs", "OptArg", "Output", "Outputs", "Repeat", "Runtime", "Script",
     "Step", "SurfaceError", "SymExpr", "Tool", "TypeSpec", "Types",
     "Workflow", "from_wic", "symbol",
 ]
@@ -186,8 +187,13 @@ class SymExpr:
         )
 
     def __getattr__(self, field: str) -> Self:
-        if isinstance(self.typ, types.RecordT) and field in self.typ.fields and self.ref_name is not None:
-            return type(self)(self.typ.fields[field], ref_name=f"{self.ref_name}.{field}")
+        if self.ref_name is not None:
+            if isinstance(self.typ, types.RecordT) and field in self.typ.fields:
+                return type(self)(self.typ.fields[field], ref_name=f"{self.ref_name}.{field}")
+            if isinstance(self.typ, types.FileT) and field in ("basename", "nameroot", "nameext"):
+                return type(self)(types.STRING, ref_name=f"{self.ref_name}.{field}")
+            if isinstance(self.typ, types.DirT) and field == "basename":
+                return type(self)(types.STRING, ref_name=f"{self.ref_name}.{field}")
         raise AttributeError(f"Unknown field {field!r} on {self.typ}")
 
     def _pred_src(self) -> str:
@@ -264,15 +270,19 @@ class Output:
     def to_wic_decl(self, name: str) -> str:
         """Format as canonical 0.2.0 `out_decl` string."""
         tstr = wic.format_type(_as_spec(self.typ).typ)
-        prefix = f"{tstr} text from" if self.text else f"{tstr} from"
+        if self.text:
+            if self.stdout:
+                return f"{tstr} = text(stdout)"
+            if self.stderr:
+                return f"{tstr} = text(stderr)"
+            return f"{tstr} = text({syntax.format_quoted(self.path or self.glob or name)})"
         if self.stdout:
-            return f"{prefix} stdout"
+            return f"{tstr} = stdout"
         if self.stderr:
-            return f"{prefix} stderr"
+            return f"{tstr} = stderr"
         if self.path is not None:
-            quoted = syntax.format_quoted(self.path)
-            return f"{prefix} {quoted}" if self.text else f"{prefix} path {quoted}"
-        return f"{prefix} {syntax.format_quoted(self.glob or name)}"
+            return f"{tstr} = path({syntax.format_quoted(self.path)})"
+        return f"{tstr} = glob({syntax.format_quoted(self.glob or name)})"
 
 
 class Inputs:
@@ -303,21 +313,32 @@ class Outputs:
         self._items = dict(outputs)
 
 
+type CmdArg = str | SymExpr | abt.PortRef | Flag | OptArg | Repeat
+
+
 @dataclass(frozen=True, slots=True)
 class Flag:
-    """Conditional argv words emitted when a Bool or Opt port is active."""
+    """Conditional argv words emitted when a Bool or Opt(Bool) port is true."""
 
     flag: str
     when: SymExpr
-    extra: tuple[str | SymExpr | abt.PortRef, ...] = ()
+    extra: tuple[CmdArg, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class OptArg:
+    """Eliminate an Opt(tau) port with a fresh lambda binder (`{port as x: ...}`)."""
+
+    opt: SymExpr
+    body_fn: Callable[[SymExpr], Sequence[CmdArg]]
 
 
 @dataclass(frozen=True, slots=True)
 class Repeat:
-    """Repeated argv words emitted once per element of a List port."""
+    """Iterate over a List(tau) port with a fresh lambda binder (`{port as x: ...}`)."""
 
     over: SymExpr
-    words: tuple[str | SymExpr | abt.PortRef, ...] = ()
+    body_fn: Callable[[SymExpr], Sequence[CmdArg]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,22 +346,22 @@ class Exec:
     """Direct OS execve tool body (`Command`)."""
 
     program: str | SymExpr
-    args: Sequence[str | SymExpr | abt.PortRef | Flag | Repeat] = ()
+    args: Sequence[CmdArg] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class Entrypoint:
     """Container OCI ENTRYPOINT tool body."""
 
-    args: Sequence[str | SymExpr | abt.PortRef | Flag | Repeat] = ()
+    args: Sequence[CmdArg] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class Script:
-    """Interpreter script tool body."""
+    """Interpreter script tool body (raw script text; default bash -euo pipefail)."""
 
     body: str
-    interp: tuple[str, ...] = ("bash", "-euo", "pipefail")
+    interp: str | Sequence[str] = ("bash", "-euo", "pipefail")
 
 
 def Needs(
@@ -351,7 +372,6 @@ def Needs(
     gpus: int | None = None,
     time: str | None = None,
     network: bool | None = None,
-    env: Mapping[str, str] | None = None,
 ) -> wic.NeedsDict:
     """Build statically typed 0.2.0 `needs:` mapping from human quantities."""
     out: wic.NeedsDict = {}
@@ -367,12 +387,10 @@ def Needs(
         out["time"] = time
     if network is not None:
         out["network"] = network
-    if env:
-        out["env"] = dict(env)
     return out
 
 
-def _arg_to_tpl(arg: str | SymExpr | abt.PortRef | Flag | Repeat) -> str:
+def _arg_to_tpl(arg: CmdArg) -> str:
     match arg:
         case str():
             return syntax.format_cmd_lit(arg)
@@ -382,13 +400,25 @@ def _arg_to_tpl(arg: str | SymExpr | abt.PortRef | Flag | Repeat) -> str:
             return f"{{{name}}}"
         case Flag(flag, cond, extra) if cond.ref_name is not None:
             return f"{{{cond.ref_name}: {' '.join([_arg_to_tpl(flag), *(_arg_to_tpl(x) for x in extra)])}}}"
-        case Repeat(over, words) if over.ref_name is not None:
-            return f"{{{over.ref_name}: {' '.join(_arg_to_tpl(x) for x in words)}}}"
+        case OptArg(opt, body_fn) if opt.ref_name is not None:
+            if not (isinstance(opt.typ, types.SumT) and types.is_opt(opt.typ)):
+                _fail(diagnostics.Code.E203,
+                      f"OptArg requires Opt, got {wic.format_type(opt.typ)}", "Pass an Opt handle.")
+            binder = _param_name(body_fn)
+            words = body_fn(SymExpr(opt.typ.arms["Some"], ref_name=binder))
+            return f"{{{opt.ref_name} as {binder}: {' '.join(_arg_to_tpl(x) for x in words)}}}"
+        case Repeat(over, body_fn) if over.ref_name is not None:
+            if not isinstance(over.typ, types.ListT):
+                _fail(diagnostics.Code.E203,
+                      f"Repeat requires List, got {wic.format_type(over.typ)}", "Pass a List handle.")
+            binder = _param_name(body_fn)
+            words = body_fn(SymExpr(over.typ.elem, ref_name=binder))
+            return f"{{{over.ref_name} as {binder}: {' '.join(_arg_to_tpl(x) for x in words)}}}"
         case _:
             _fail(
                 diagnostics.Code.E102,
                 f"Unsupported command arg {arg!r}",
-                "Use str, port handle, Runtime, Flag, or Repeat.",
+                "Use str, port handle, Runtime, Flag, OptArg, or Repeat.",
             )
 
 
@@ -404,6 +434,7 @@ class Tool:
         body: Exec | Entrypoint | Script,
         container: str | None = None,
         needs: wic.NeedsDict | None = None,
+        env: Mapping[str, str] | None = None,
         labels: Sequence[Label] = (),
         stdin: SymExpr | None = None,
         stdout: str | None = None,
@@ -416,6 +447,8 @@ class Tool:
             data["container"] = container
         if needs:
             data["needs"] = needs
+        if env:
+            data["env"] = dict(env)
         if labels:
             data["labels"] = [l.name for l in labels]
         if stdin is not None and stdin.ref_name is not None:
@@ -441,14 +474,22 @@ class Tool:
             case Entrypoint(args):
                 data["entrypoint"] = " ".join(_arg_to_tpl(a) for a in args)
             case Script(src, interp):
-                if interp != ("bash", "-euo", "pipefail"):
-                    data["interp"] = list(interp)
-                data["script"] = src
+                if interp == ("bash", "-euo", "pipefail"):
+                    data["script"] = src
+                elif isinstance(interp, str):
+                    data["script"] = {"interp": interp, "body": src}
+                else:
+                    data["script"] = {"interp": list(interp), "body": src}
         self._doc = wic.ToolWicDoc(data, "<python>")
         task, ds = wic.elaborate_tool(self._doc)
         if ds or task is None:
             raise SurfaceError(ds[0])
         self._compiled = task
+
+    @property
+    def ref(self) -> str:
+        """Canonical `run:` reference string for `.wic` serialization."""
+        return self.name
 
     def to_kernel(self) -> abt.Task:
         """Return the elaborated Kernel Task."""
@@ -478,8 +519,22 @@ def _to_yaml_val(obj: object) -> Any:
     _fail(diagnostics.Code.E203, f"Unsupported value {obj!r} in binding", "Pass a symbolic handle or literal.")
 
 
+class CallableTarget(Protocol):
+    """Any tool or workflow callable from a Python Step (0.2.0, .cwl, .nf, std, or legacy)."""
+
+    @property
+    def name(self) -> str:
+        """Default step identifier (e.g. `smina`)."""
+
+    @property
+    def ref(self) -> str:
+        """Target reference written to `run:` in `.wic`."""
+
+    def to_kernel(self) -> abt.Task | abt.Workflow:
+        """Return the Kernel Task or Workflow."""
+
+
 type _StepRef = Step
-type _CallTarget = Tool | Workflow
 
 
 class _OutputProxy:
@@ -487,12 +542,19 @@ class _OutputProxy:
         self._owner = owner
         self._rec_t = rec_t
 
-    def __getattr__(self, port: str) -> SymExpr:
+    def _port(self, port: str) -> SymExpr:
         pt = wic.project_output_type(self._rec_t, port)
         if pt is None:
             raise AttributeError(f"Unknown output {port!r} on step {self._owner.name!r}")
-        binder = self._owner._out_binds.setdefault(port, f"{self._owner.name}_{port}")
+        safe_port = re.sub(r"[^A-Za-z0-9_]", "_", port)
+        binder = self._owner._out_binds.setdefault(port, f"{self._owner.name}_{safe_port}")
         return SymExpr(pt, ref_name=binder)
+
+    def __getattr__(self, port: str) -> SymExpr:
+        return self._port(port)
+
+    def __getitem__(self, port: str) -> SymExpr:
+        return self._port(port)
 
 
 def _register_target(
@@ -512,7 +574,7 @@ class Step:
 
     def __init__(
         self,
-        target: _CallTarget | None,
+        target: CallableTarget | None,
         *,
         name: str | None = None,
         when: SymExpr | None = None,
@@ -525,7 +587,7 @@ class Step:
         self._spec: wic.StepDict = {}
         self._maps: list[wic.MapDict] = []
         if target is not None:
-            self._spec["run"] = target.name
+            self._spec["run"] = target.ref
         if when is not None:
             self._spec["when"] = when._bool_src()
         if tolerate is True:
@@ -552,10 +614,11 @@ class Step:
             base: types.Type = self._custom_type
         else:
             assert self._target is not None
+            kt = self._target.to_kernel()
             base = (
-                types.RecordT(statics.check_workflow(self._target.to_kernel()).output_types)
-                if isinstance(self._target, Workflow)
-                else types.RecordT({o.name: o.typ for o in self._target.to_kernel().outputs})
+                types.RecordT(statics.check_workflow(kt).output_types)
+                if isinstance(kt, abt.Workflow)
+                else types.RecordT({o.name: o.typ for o in kt.outputs})
             )
             if "when" in self._spec or "on_failure" in self._spec:
                 base = types.opt_t(base)
@@ -570,7 +633,7 @@ class Step:
 
     def _collect_targets(self, out: dict[str, abt.Task | abt.Workflow]) -> None:
         if self._target is not None:
-            _register_target(out, self._target.name, self._target.to_kernel())
+            _register_target(out, self._target.ref, self._target.to_kernel())
         for k, v in self._nested_targets.items():
             _register_target(out, k, v)
 
@@ -708,14 +771,20 @@ def Choose(
 ) -> Step:
     """Ordered predicate branch with mandatory default."""
     nested: dict[str, abt.Task | abt.Workflow] = {}
-    br_list: list[wic.ChooseBranchDict] = [
-        {"when": pred._bool_src(), "then": _arm_to_yaml(body, nested)[0]} for pred, body in branches
-    ]
+    arms: list[wic.ChooseArmDict] = []
+    for pred, body in branches:
+        val, _ = _arm_to_yaml(body, nested)
+        if isinstance(body, Step):
+            arm: dict[str, Any] = {"when": pred._bool_src()} | val
+        else:
+            arm = {"when": pred._bool_src(), "then": val}
+        arms.append(cast(wic.ChooseArmDict, arm))
     def_val, def_t = _arm_to_yaml(default, nested)
+    arms.append(cast(wic.ChooseArmDict, {"else": def_val}))
     step = Step(None, name=name or "choose", after=after)
     step._custom_type = def_t
     step._nested_targets = nested
-    step._spec["choose"] = {"branches": br_list, "default": def_val}
+    step._spec["choose"] = arms
     return step
 
 
@@ -729,7 +798,7 @@ class Workflow:
         inputs: Inputs,
         steps: Sequence[Step],
         outputs: Outputs,
-        tools: Mapping[str, _CallTarget] | None = None,
+        tools: Mapping[str, CallableTarget] | None = None,
     ) -> None:
         self.name = name
         targets: dict[str, abt.Task | abt.Workflow] = {}
@@ -758,6 +827,11 @@ class Workflow:
         if ds or wf is None:
             raise SurfaceError(ds[0])
         self._compiled = wf
+
+    @property
+    def ref(self) -> str:
+        """Canonical `run:` reference string for `.wic` serialization."""
+        return self.name
 
     def to_kernel(self) -> abt.Workflow:
         """Return the elaborated Kernel Workflow."""

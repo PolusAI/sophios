@@ -134,26 +134,33 @@ def _build_roundtrip_tools() -> tuple[py.Tool, py.Tool, py.Tool, py.Tool]:
         "touch", inputs=t_in, outputs=py.Outputs(file=py.Output(py.Types.File("text/plain"), glob="réport/*.txt")),
         body=py.Exec(
             "touch",
-            ["-t", py.Runtime.cores, py.Flag("--msg", t_in.quiet, extra=("hello world",)), "", "{x}", t_in.filename],
+            [
+                "-t", py.Runtime.cores,
+                py.Flag("--msg", t_in.quiet, extra=("hello world",)),
+                py.OptArg(t_in.tag, lambda tg: ["--tag", tg]),
+                "", "{x}", t_in.filename,
+            ],
         ),
         container="alpine:3.20",
-        needs=py.Needs(cores=2, memory="2 GiB", disk="10 GiB", time="10 m", env={"LC_ALL": "C"}),
+        needs=py.Needs(cores=2, memory="2 GiB", disk="10 GiB", time="10 m"),
+        env={"LC_ALL": "C"},
         labels=[py.Labels.cpu, py.Label("io_light")],
-        stdin=t_in.filename, stdout="out.txt", stderr="err.txt", stage=[{"name": "cfg.txt", "text": "{filename}"}],
+        stdin=t_in.filename, stdout="out.txt", stderr="err.txt", stage=[{"as": "cfg.txt", "text": "{filename}"}],
     )
     cat_in = py.Inputs(file=py.Types.File("text/plain"))
     cat = py.Tool(
         "cat", inputs=cat_in, outputs=py.Outputs(stdout=py.Output(py.Types.String(), stdout=True, text=True)),
-        body=py.Script("cat {file}\n"),
+        env={"FILE": "{file}"},
+        body=py.Script('cat "$FILE"\n'),
     )
     a_in = py.Inputs(items=py.Types.List(py.Types.String()))
     quick = py.Tool(
         "quick_align", inputs=a_in, outputs=py.Outputs(bam=py.Output(py.Types.File(), glob="*.bam")),
-        body=py.Entrypoint([a_in.items]), container="biocontainers/align:1.0",
+        body=py.Entrypoint([py.Repeat(a_in.items, lambda item: ["-i", item])]), container="biocontainers/align:1.0",
     )
     deep = py.Tool(
         "deep_align", inputs=a_in, outputs=py.Outputs(bam=py.Output(py.Types.File(), glob="*.bam")),
-        body=py.Exec("da", [a_in.items]),
+        body=py.Exec("da", [py.Repeat(a_in.items, lambda item: [item])]),
     )
     return touch, cat, quick, deep
 
@@ -323,7 +330,9 @@ def _st_surface_error_case(draw: st.DrawFn) -> tuple[str, diagnostics.Code]:
         ("workflow: w\ninputs: { x: Int }\nsteps:\n  s: { run: t, in: { n: !ii \"a: b\" } }\n", diagnostics.Code.E203),
         ("workflow: w\ninputs: { x: Int }\nsteps:\n  s: { run: t, in: { n: !* x, bogus: 1 } }\n",
          diagnostics.Code.E203),
-        ("tool: bad_out\noutputs: { s: String from stdout }\ncommand: echo hi\n", diagnostics.Code.E203),
+        ("tool: bad_out\noutputs: { s: String = stdout }\ncommand: echo hi\n", diagnostics.Code.E203),
+        ("tool: old_out\noutputs: { f: File from \"*.txt\" }\ncommand: echo hi\n", diagnostics.Code.E102),
+        ("workflow: w\ninputs: { x: Int }\nsteps:\n  s: { choose: [{ when: 'x > 0', run: t, in: { n: !* x } }] }\n", diagnostics.Code.E102),
         ("workflow: w\ninputs: { xs: List(Int) }\nsteps:\n  s: { run: t, map: { over: !* xs, drop_nulls: true, as: !& x }, in: { n: !* x } }\n", diagnostics.Code.E203),
         ("workflow: w\nsteps:\n  s: { run: t }\n", diagnostics.Code.E204),
         ("workflow: w\ninputs:\n  m: Enum(A, B)\nsteps:\n  s: { match: { on: !* m, cases: { A: 1 } } }\n", diagnostics.Code.E205),
@@ -496,3 +505,51 @@ def test_lockstep_map_roundtrip_and_eval() -> None:
     )
     _, bad_d = wic.parse_wic(bad_wic)
     assert any(d.code is diagnostics.Code.E102 for d in bad_d)
+
+    # Nested Opt(List(File)) command binders round-trip; shadowing and Dir.nameroot fail cleanly
+    nb_in = py.Inputs(extras=py.Types.Opt(py.Types.List(py.Types.File())), out_dir=py.Types.Dir())
+    nb_tool = py.Tool(
+        "nested_bams",
+        inputs=nb_in,
+        outputs=py.Outputs(ok=py.Output(py.Types.String(), stdout=True, text=True)),
+        body=py.Exec(
+            "samtools",
+            [
+                nb_in.out_dir.basename,
+                py.OptArg(nb_in.extras, lambda xs: ["--bams", py.Repeat(xs, lambda x: [x.nameroot, x.nameext])]),
+            ],
+        ),
+    )
+    assert "extras as xs: --bams {xs as x:" in nb_tool.write_wic()
+    assert py.from_wic(nb_tool.write_wic()) == (nb_tool.to_kernel(), ())
+    _, shadow_d = py.from_wic("tool: t\ninputs: {xs: Opt(Int)}\noutputs: {}\ncommand: 'echo {xs as xs: {xs}}'\n")
+    assert any(d.code is diagnostics.Code.E202 for d in shadow_d)
+    _, dir_nr_d = py.from_wic("tool: t\ninputs: {d: Dir}\noutputs: {}\ncommand: echo {d.nameroot}\n")
+    assert any(d.code is diagnostics.Code.E203 for d in dir_nr_d)
+
+    # Raw script body (no brace interpolation), interp forms, functional outputs, and flat choose arms
+    raw_body = "find . -exec echo {} \\; && echo $(date) ${HOME:-/tmp}\n"
+    for spec, exp_interp in (
+        (f"script: |\n  {raw_body}", ("bash", "-euo", "pipefail")),
+        (f"script:\n  interp: bash\n  body: |\n    {raw_body}", ("bash", "-euo", "pipefail")),
+        (f"script:\n  interp: python3\n  body: |\n    {raw_body}", ("python3",)),
+        (f"script:\n  interp: [bash]\n  body: |\n    {raw_body}", ("bash",)),
+    ):
+        stask, sdiags = py.from_wic(
+            f"tool: sc\ninputs: {{f: File}}\nenv: {{F: '{{f}}'}}\n"
+            f'outputs:\n  a: File = glob("*.txt")\n  b: File = path("x")\n  c: File = stdout\n'
+            f'  d: File = stderr\n  e: String = text(stdout)\n  g: String = text(stderr)\n  h: String = text("m.txt")\n'
+            f"{spec}"
+        )
+        assert not sdiags and isinstance(stask, abt.ScriptTask)
+        assert stask.interp == exp_interp and stask.body == raw_body
+        assert stask.needs.env == (("F", (abt.PortRef("f"),)),)
+
+    flat_choose_wic = (
+        "workflow: ch\ninputs: { x: Int }\nsteps:\n  pick:\n    choose:\n"
+        "      - when: x > 0\n        run: pair_t\n        in: { n: !* x, s: pos }\n"
+        "      - else:\n          run: pair_t\n          in: { n: 0, s: zero }\n"
+        "    out: { out: !& res }\noutputs: { res: !* res }\n"
+    )
+    ch_wf = _expect_wf(flat_choose_wic, res)
+    assert isinstance(ch_wf.bindings[0].expr, abt.ChooseExpr) and len(ch_wf.bindings[0].expr.branches) == 1

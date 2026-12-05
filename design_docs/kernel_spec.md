@@ -102,8 +102,9 @@ Pred p ::=                                   -- pure, terminating; used in guard
 
 ### 2.3 Tasks (`t`) & Execution Needs (`Needs`)
 
-`container` is a first-class field on `Exec`/`Script`/`Tool` (never `image`, which collides with imaging workflows),
-while `Needs` holds hardware and environment requirements (`Bytes` and `Seconds` internally).
+`container` is a first-class field on `Exec`/`Script`/`Tool` (never `image`, which collides with imaging workflows).
+`Needs` stores hardware/scheduler requirements (`Bytes` and `Seconds` internally) together with task `env` bindings
+(authored as top-level `env:` on `tool:` in `.wic`, keeping `needs:` purely hardware/scheduler).
 
 ```text
 Needs ::= { cores: Int?, memory: Bytes?, disk: Bytes?, gpus: Int?, time: Seconds?,
@@ -127,9 +128,9 @@ Task t ::=
          cmd: ExecCmd, stdin: PortRef?, stdout: Template?, stderr: Template?,
          stage: [Stage], needs: Needs, labels: frozenset[Label])
          -- direct argv execution (no shell)
-  | Script(name, inputs, outputs, interp: [str], body: Template, container: ContainerRef?,
+  | Script(name, inputs, outputs, interp: [str], body: str, container: ContainerRef?,
            stage: [Stage], needs: Needs, labels)
-         -- default interp ["bash", "-euo", "pipefail"]
+         -- raw script text (no template interpolation; pass values via env/stage); default interp ["bash", "-euo", "pipefail"]
   | Opaque(name, dialect: str, payload: Any, inputs, outputs: [(oⱼ, τⱼ)], container: ContainerRef?, needs, labels)
          -- foreign payload opaque to the Kernel; typed boundary so DAG still checks
   | Code(name, runtime: str, fn_ref: str, inputs, outputs: [(oⱼ, τⱼ)], container: ContainerRef?, needs, labels)
@@ -422,8 +423,9 @@ type_atom    = "Bool" | "Int" | "Float" | "String" | "Unit"
              | "Record" "(" ident ":" type_expr { "," ident ":" type_expr } ")"
              | "Sum" "(" ident ":" type_expr { "," ident ":" type_expr } ")" ;
 port_decl    = type_expr [ "=" yaml_literal ] ;
-out_decl     = type_expr ( "from" ( string | "path" string | "stdout" | "stderr" )
-                         | "text" "from" ( string | "stdout" | "stderr" ) ) ;
+out_decl     = type_expr "=" ( "glob" "(" string ")" | "path" "(" string ")"
+                             | "stdout" | "stderr"
+                             | "text" "(" ( string | "stdout" | "stderr" ) ")" ) ;
 quantity     = number ( "B" | "KB" | "MB" | "GB" | "TB"          (* decimal SI: 10^3..10^12 *)
                       | "KiB" | "MiB" | "GiB" | "TiB"            (* binary IEC: 2^10..2^40 *)
                       | "s" | "m" | "h" | "d" ) ;
@@ -445,8 +447,15 @@ pred_atom    = number | string | "true" | "false" | "null" | "." ident   (* "." 
 
 - **Union labels:** Each arm of `τ₁ | ... | τₙ` takes its top-level constructor name (`Bool`, `Int`, `Float`, `String`,
   `Unit`, `File`, `Dir`, `List`, `Map`, `Opt`, `Enum`, `Record`, `Sum`); duplicate constructor labels raise `E102`.
-- **Output captures:** `from stdout`/`stderr` capture a `File`; `String text from stdout|stderr|"path"` captures
-  `TextOf`; `String from stdout` without `text` is `E203`.
+- **Output captures:** `= stdout`/`= stderr` capture a `File`; `String = text(stdout|stderr|"path")` captures
+  `TextOf`; `String = stdout` without `text(...)` is `E203`.
+- **Tool fields (`script:`, `env:`, `stage:`):** `script:` holds raw script text (no `{port}` interpolation or `{{}}`
+  escaping); pass inputs via top-level `env:` (`needs:` is hardware/scheduler only) or `stage:`. `script:` accepts
+  either a plain string (`interp` defaults to `["bash", "-euo", "pipefail"]`) or `{ interp, body }` where `interp: bash`
+  expands to `["bash", "-euo", "pipefail"]`, any other string `s` expands to `[s]`, and a list `[...]` is kept verbatim.
+  `stage:` uses `as:` in both forms (`{ input: port, as: "...", writable?: bool }` and `{ text: "...", as: "..." }`).
+- **Branching (`choose:`):** `choose:` is a flat list of guarded arms `{ when: pred, <step keys> }` (or
+  `{ when: pred, then: val }`) ending with a mandatory `{ else: <step or val> }` arm.
 - **Command holes:** `{port}` is `Hole(port)` (adjacent text merges into `Join`; `File`/`Dir` supports `.basename`,
   `File` supports `.nameroot`/`.nameext`); `{port: words}` is `Flag` on `Bool`/`Opt(Bool)` (emitted iff `true` /
   `Some(true)`); `{port as x: words}` is `OptWord` on `Opt(τ)` or `RepeatWord` on `List(τ)` with fresh lexical binder
@@ -461,7 +470,7 @@ inputs:
   reads: File(bio/fastq)
   quiet: Bool = false
 outputs:
-  report: File(report/html) from "*.html"
+  report: File(report/html) = glob("*.html")
 command: fastqc -t {runtime.cores} {quiet: --quiet} {reads}
 ```
 
@@ -478,7 +487,7 @@ steps:
     out: { file: !& files }           # List(Opt(File))
     on_failure: tolerate              # defaults to exit code {1}
   show:
-    run: cat                          # std/cat.wic declares: stdout: String text from stdout
+    run: cat                          # std/cat.wic declares: stdout: String = text(stdout)
     map: { over: !* files, drop_nulls: true, as: !& f }
     in:  { file: !* f }
     out: { stdout: !& shown }         # List(String)

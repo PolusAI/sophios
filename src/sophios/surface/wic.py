@@ -14,12 +14,16 @@ from .elaborate import (
     static_error_to_diagnostic,
 )
 from .schema import (
-    ChooseBranchDict,
-    ChooseDict,
+    ChooseArmDict,
+    ChooseElseDict,
+    ChooseWhenDict,
     MapDict,
     MatchDict,
     NeedsDict,
+    ScriptDict,
     StageDict,
+    StageInputDict,
+    StageTextDict,
     StepDict,
     TolerateDict,
     ToolDict,
@@ -30,12 +34,16 @@ from .schema import (
 )
 
 __all__ = [
-    "ChooseBranchDict",
-    "ChooseDict",
+    "ChooseArmDict",
+    "ChooseElseDict",
+    "ChooseWhenDict",
     "MapDict",
     "MatchDict",
     "NeedsDict",
+    "ScriptDict",
     "StageDict",
+    "StageInputDict",
+    "StageTextDict",
     "StepDict",
     "TolerateDict",
     "ToolDict",
@@ -108,12 +116,30 @@ def _check_step(name: str, step: StepDict, path: str, diags: list[diagnostics.Di
             if "as" in arm:
                 _check_binder(arm["as"], syntax.span_of(arm, path, "as"), diags)
             _check_substep(f"{name}_{lbl}", {k: v for k, v in arm.items() if k != "as"}, path, diags)
-    if isinstance(ch := step.get("choose"), dict):
-        if isinstance(branches := ch.get("branches"), list):
-            for idx, br in enumerate(branches):
-                if isinstance(br, dict):
-                    _check_substep(f"{name}_br{idx}", br.get("then"), path, diags)
-        _check_substep(f"{name}_default", ch.get("default"), path, diags)
+    if isinstance(ch := step.get("choose"), list):
+        if not ch or not isinstance(ch[-1], dict) or "else" not in ch[-1]:
+            _err(
+                diags,
+                "`choose` must end with an `{ else: ... }` arm",
+                "Add final `{ else: ... }` arm.",
+                syntax.span_of(step, path, "choose"),
+            )
+        for idx, arm in enumerate(ch):
+            if not isinstance(arm, dict):
+                continue
+            if "else" in arm:
+                if idx != len(ch) - 1:
+                    _err(
+                        diags,
+                        "`else` must be the final arm of `choose`",
+                        "Move `else` to the end.",
+                        syntax.span_of(ch, path, idx),
+                    )
+                _check_substep(f"{name}_else", arm["else"], path, diags)
+            elif "when" in arm:
+                rest = {k: v for k, v in arm.items() if k != "when"}
+                body = rest["then"] if set(rest) == {"then"} else rest
+                _check_substep(f"{name}_br{idx}", body, path, diags)
 
 
 def parse_wic(
