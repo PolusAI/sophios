@@ -533,7 +533,10 @@ def _check_port_ref(
         ctx.errors.append(UnboundName(ref.port, origin))
         return
     if ref.field is not None:
-        if not isinstance(pt, RecordT) or ref.field not in pt.fields:
+        inner = pt.arms["Some"] if (isinstance(pt, SumT) and is_opt(pt)) else pt
+        if isinstance(inner, (FileT, DirT)) and ref.field in ("path", "basename", "nameroot", "nameext"):
+            return
+        if not isinstance(inner, RecordT) or ref.field not in inner.fields:
             ctx.errors.append(TypeMismatch(f"Record field {ref.field!r}", pt, f"task.{task_name}.{ref.port}", origin))
 
 

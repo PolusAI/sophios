@@ -1,0 +1,6 @@
+tool: cat
+inputs:
+  file: File
+outputs:
+  stdout: String text from stdout
+command: cat {file}
