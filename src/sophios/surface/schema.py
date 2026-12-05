@@ -17,16 +17,20 @@ NeedsDict = TypedDict(
         "gpus": int,
         "time": str,
         "network": bool,
-        "env": dict[str, str],
     },
     total=False,
 )
 
-StageDict = TypedDict(
-    "StageDict",
-    {"input": str, "as": str, "writable": bool, "name": str, "text": str},
-    total=False,
+StageInputDict = TypedDict(
+    "StageInputDict",
+    {"input": str, "as": str, "writable": NotRequired[bool]},
 )
+
+StageTextDict = TypedDict("StageTextDict", {"text": str, "as": str})
+
+type StageDict = StageInputDict | StageTextDict
+
+ScriptDict = TypedDict("ScriptDict", {"interp": str | list[str], "body": str})
 
 TolerateDict = TypedDict("TolerateDict", {"tolerate": list[int]})
 
@@ -34,9 +38,26 @@ MapDict = TypedDict("MapDict", {"over": Any, "as": Any, "drop_nulls": NotRequire
 
 MatchDict = TypedDict("MatchDict", {"on": Any, "cases": dict[Any, Any]})
 
-ChooseBranchDict = TypedDict("ChooseBranchDict", {"when": str, "then": Any})
+ChooseElseDict = TypedDict("ChooseElseDict", {"else": Any})
 
-ChooseDict = TypedDict("ChooseDict", {"branches": list[ChooseBranchDict], "default": Any})
+ChooseWhenDict = TypedDict(
+    "ChooseWhenDict",
+    {
+        "when": str,
+        "then": NotRequired[Any],
+        "run": NotRequired[str],
+        "in": NotRequired[dict[str, Any]],
+        "out": NotRequired[dict[str, Any]],
+        "map": NotRequired[MapDict | list[MapDict]],
+        "match": NotRequired[MatchDict],
+        "choose": NotRequired[list[Any]],
+        "on_failure": NotRequired[Literal["tolerate"] | TolerateDict],
+        "after": NotRequired[list[str]],
+        "labels": NotRequired[list[str]],
+    },
+)
+
+type ChooseArmDict = ChooseWhenDict | ChooseElseDict
 
 StepDict = TypedDict(
     "StepDict",
@@ -47,7 +68,7 @@ StepDict = TypedDict(
         "map": MapDict | list[MapDict],
         "when": str,
         "match": MatchDict,
-        "choose": ChooseDict,
+        "choose": list[ChooseArmDict],
         "on_failure": Literal["tolerate"] | TolerateDict,
         "after": list[str],
         "labels": list[str],
@@ -61,13 +82,13 @@ ToolDict = TypedDict(
         "tool": str,
         "container": NotRequired[str],
         "needs": NotRequired[NeedsDict],
+        "env": NotRequired[dict[str, str]],
         "labels": NotRequired[list[str]],
         "inputs": NotRequired[dict[str, str]],
         "outputs": NotRequired[dict[str, str]],
         "command": NotRequired[str],
         "entrypoint": NotRequired[str],
-        "script": NotRequired[str],
-        "interp": NotRequired[list[str]],
+        "script": NotRequired[str | ScriptDict],
         "stdin": NotRequired[str],
         "stdout": NotRequired[str],
         "stderr": NotRequired[str],
@@ -114,6 +135,8 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
     str_map: dict[str, Any] = {"type": "object", "additionalProperties": str_s}
     str_list: dict[str, Any] = {"type": "array", "items": str_s}
 
+    non_empty_str: dict[str, Any] = {"type": "string", "minLength": 1}
+
     needs_s: dict[str, Any] = {
         "type": "object",
         "properties": {
@@ -123,15 +146,45 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "gpus": {"type": "integer", "minimum": 0},
             "time": str_s,
             "network": {"type": "boolean"},
-            "env": str_map,
         },
         "additionalProperties": False,
     }
 
     stage_s: dict[str, Any] = {
-        "type": "object",
-        "properties": {"input": str_s, "as": str_s, "writable": {"type": "boolean"}, "name": str_s, "text": str_s},
-        "additionalProperties": False,
+        "oneOf": [
+            {
+                "type": "object",
+                "properties": {"input": str_s, "as": str_s, "writable": {"type": "boolean"}},
+                "required": ["input", "as"],
+                "additionalProperties": False,
+            },
+            {
+                "type": "object",
+                "properties": {"text": str_s, "as": str_s},
+                "required": ["text", "as"],
+                "additionalProperties": False,
+            },
+        ]
+    }
+
+    script_s: dict[str, Any] = {
+        "anyOf": [
+            str_s,
+            {
+                "type": "object",
+                "properties": {
+                    "interp": {
+                        "anyOf": [
+                            non_empty_str,
+                            {"type": "array", "items": non_empty_str, "minItems": 1},
+                        ]
+                    },
+                    "body": str_s,
+                },
+                "required": ["interp", "body"],
+                "additionalProperties": False,
+            },
+        ]
     }
 
     on_failure_s: dict[str, Any] = {
@@ -157,6 +210,54 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
         "additionalProperties": False,
     }
 
+    map_s: dict[str, Any] = {"anyOf": [map_clause_s, {"type": "array", "items": map_clause_s, "minItems": 1}]}
+
+    match_s: dict[str, Any] = {
+        "type": "object",
+        "properties": {"on": {}, "cases": {"type": "object", "minProperties": 1}},
+        "required": ["on", "cases"],
+        "additionalProperties": False,
+    }
+
+    choose_val_arm_s: dict[str, Any] = {
+        "type": "object",
+        "properties": {"when": str_s, "then": {}},
+        "required": ["when", "then"],
+        "additionalProperties": False,
+    }
+
+    choose_step_arm_s: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "when": str_s,
+            "run": str_s,
+            "in": {"type": "object"},
+            "out": str_map,
+            "map": map_s,
+            "match": match_s,
+            "choose": {"type": "array", "minItems": 1},
+            "on_failure": on_failure_s,
+            "after": str_list,
+            "labels": str_list,
+        },
+        "required": ["when"],
+        "oneOf": [{"required": ["run"]}, {"required": ["match"]}, {"required": ["choose"]}],
+        "additionalProperties": False,
+    }
+
+    choose_else_s: dict[str, Any] = {
+        "type": "object",
+        "properties": {"else": {}},
+        "required": ["else"],
+        "additionalProperties": False,
+    }
+
+    choose_s: dict[str, Any] = {
+        "type": "array",
+        "minItems": 1,
+        "items": {"oneOf": [choose_step_arm_s, choose_val_arm_s, choose_else_s]},
+    }
+
     step_s: dict[str, Any] = {
         "type": "object",
         "properties": {
@@ -164,30 +265,9 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "in": {"type": "object"},
             "out": str_map,
             "when": str_s,
-            "map": {"anyOf": [map_clause_s, {"type": "array", "items": map_clause_s, "minItems": 1}]},
-            "match": {
-                "type": "object",
-                "properties": {"on": {}, "cases": {"type": "object", "minProperties": 1}},
-                "required": ["on", "cases"],
-                "additionalProperties": False,
-            },
-            "choose": {
-                "type": "object",
-                "properties": {
-                    "branches": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {"when": str_s, "then": {}},
-                            "required": ["when", "then"],
-                            "additionalProperties": False,
-                        },
-                    },
-                    "default": {},
-                },
-                "required": ["branches", "default"],
-                "additionalProperties": False,
-            },
+            "map": map_s,
+            "match": match_s,
+            "choose": choose_s,
             "on_failure": on_failure_s,
             "after": str_list,
             "labels": str_list,
@@ -202,13 +282,13 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "tool": ident_str,
             "container": str_s,
             "needs": needs_s,
+            "env": str_map,
             "labels": str_list,
             "inputs": str_map,
             "outputs": str_map,
             "command": str_s,
             "entrypoint": str_s,
-            "script": str_s,
-            "interp": str_list,
+            "script": script_s,
             "stdin": str_s,
             "stdout": str_s,
             "stderr": str_s,

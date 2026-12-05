@@ -43,7 +43,7 @@ type Val = (
     | ListVal | MapVal | RecordVal | InjVal | DynVal
 )
 type Pred = PLit | PVar | PField | PIndex | PIsTag | PNot | PAnd | POr | PCmp | PArith | PMath
-type Word = LitWord | HoleWord | JoinWord | OptFlagWord | RepeatWord
+type Word = LitWord | HoleWord | JoinWord | FlagWord | OptWord | RepeatWord
 type Task = ExecTask | ScriptTask | OpaqueTask | CodeTask
 type Expr = (
     Var | Lit | RecordExpr | FieldExpr | ListExpr | InjExpr | WidenExpr | BoxExpr | UnboxExpr
@@ -400,18 +400,28 @@ class JoinWord:
 
 
 @dataclass(frozen=True, slots=True)
-class OptFlagWord:
-    """Conditional argv words emitted when a Bool or Opt port is active."""
+class FlagWord:
+    """Conditional argv words emitted iff a Bool or Opt(Bool) source is true / Some(true)."""
 
-    port: str
+    src: PortRef
+    words: tuple[Word, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OptWord:
+    """Eliminate an Opt(tau) source with a fresh lexical binder `binder : tau`."""
+
+    src: PortRef
+    binder: str
     words: tuple[Word, ...]
 
 
 @dataclass(frozen=True, slots=True)
 class RepeatWord:
-    """Repeated argv words emitted once per element of a List port."""
+    """Iterate over a List(tau) source with a fresh lexical binder `binder : tau`."""
 
-    port: str
+    src: PortRef
+    binder: str
     words: tuple[Word, ...]
 
 
@@ -529,12 +539,12 @@ class ExecTask:
 
 @dataclass(frozen=True, slots=True)
 class ScriptTask:
-    """Interpreter script task (default bash -euo pipefail)."""
+    """Interpreter script task with raw script body (default bash -euo pipefail)."""
 
     name: str
     inputs: tuple[PortDecl, ...]
     outputs: tuple[OutputDecl, ...]
-    body: Template
+    body: str
     interp: tuple[str, ...] = ("bash", "-euo", "pipefail")
     container: str | None = None
     stage: tuple[Stage, ...] = ()

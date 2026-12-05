@@ -808,7 +808,10 @@ def _find_clause(text: str, start: int) -> tuple[str, str, int] | None:
         if ch == '"':
             _, i = _scan_quoted(text, i)
             continue
-        if ch in ("{", "}") and i + 1 < len(text) and text[i + 1] == ch:
+        if ch == "{" and i + 1 < len(text) and text[i + 1] == "{":
+            i += 2
+            continue
+        if ch == "}" and depth <= 1 and i + 1 < len(text) and text[i + 1] == "}":
             i += 2
             continue
         if ch == "{":
@@ -836,51 +839,174 @@ def parse_str_template(
         return None, (diag_err(diagnostics.Code.E102, exc.msg, exc.fix, span),)
 
 
+def _parse_single_quoted(raw: str) -> str:
+    s = raw.strip()
+    if not s.startswith('"'):
+        raise _SyntaxFail(f"Expected quoted string, got {raw!r}", 'Quote as "...".')
+    lit, end = _scan_quoted(s, 0)
+    if end != len(s):
+        raise _SyntaxFail(f"Unexpected trailing text after string in {raw!r}", 'Use a single "..." literal.')
+    return lit
+
+
+def parse_out_capture(
+    text: str, span: diagnostics.SourceSpan | None = None
+) -> tuple[abt.Capture | None, tuple[diagnostics.Diagnostic, ...]]:
+    """Parse a 0.2.0 functional output capture (`glob(...)`, `path(...)`, `stdout`, `stderr`, `text(...)`)."""
+    s = text.strip()
+    if s == "stdout":
+        return abt.StdoutCapture(), ()
+    if s == "stderr":
+        return abt.StderrCapture(), ()
+    m = re.fullmatch(r"(glob|path|text)\s*\((.*)\)", s, flags=re.DOTALL)
+    if not m:
+        return None, (
+            diag_err(
+                diagnostics.Code.E102,
+                f"Invalid output capture {text!r}",
+                'Use `glob("...")`, `path("...")`, `stdout`, `stderr`, or `text(...)`.',
+                span,
+            ),
+        )
+    fn = m.group(1)
+    arg = m.group(2).strip()
+    if fn == "text":
+        if arg == "stdout":
+            return abt.TextOfCapture(abt.StdoutCapture()), ()
+        if arg == "stderr":
+            return abt.TextOfCapture(abt.StderrCapture()), ()
+    try:
+        unquoted = _parse_single_quoted(arg)
+    except _SyntaxFail as exc:
+        return None, (diag_err(diagnostics.Code.E102, exc.msg, exc.fix, span),)
+    tmpl, td = parse_str_template(unquoted, span)
+    if td or tmpl is None:
+        return None, td
+    if fn == "glob":
+        return abt.GlobCapture(tmpl), ()
+    if fn == "path":
+        return abt.PathCapture(tmpl), ()
+    return abt.TextOfCapture(tmpl), ()
+
+
+_CLAUSE_AS_RE = re.compile(
+    r"^([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)$"
+)
+_CLAUSE_REF_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?$")
+
+
+def _parse_clause_ref(raw: str) -> abt.PortRef:
+    segs = raw.split(".")
+    if segs[0] != "runtime" and _CLAUSE_REF_RE.match(raw):
+        return abt.PortRef(segs[0], segs[1] if len(segs) == 2 else None)
+    raise _SyntaxFail(f"Invalid command hole {{{raw}: ...}}", "Use `{port: ...}` or `{port as x: ...}`.")
+
+
+def _lookup_clause_type(
+    ref: abt.PortRef, ports: Mapping[str, types.Type], span: diagnostics.SourceSpan | None
+) -> tuple[types.Type | None, tuple[diagnostics.Diagnostic, ...]]:
+    if (pt := ports.get(ref.port)) is None:
+        return None, (diag_err(diagnostics.Code.E201, f"Unbound hole port {ref.port!r}", f"Declare `{ref.port}`.", span),)
+    if ref.field is None:
+        return pt, ()
+    if isinstance(pt, types.RecordT) and ref.field in pt.fields:
+        return pt.fields[ref.field], ()
+    return None, (diag_err(diagnostics.Code.E203, f"Unknown field {ref.field!r} on {pt}", "Check Record fields.", span),)
+
+
+def _parse_cmd_words(
+    text: str,
+    ports: Mapping[str, types.Type] | None,
+    used_binders: set[str],
+    span: diagnostics.SourceSpan | None,
+) -> tuple[tuple[abt.Word, ...] | None, tuple[diagnostics.Diagnostic, ...]]:
+    words: list[abt.Word] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if text[i] == "{" and text[i:i + 2] != "{{" and (clause := _find_clause(text, i)) is not None:
+            head, body, i = clause
+            if (m_as := _CLAUSE_AS_RE.match(head)) is not None:
+                src_ref = _parse_clause_ref(m_as.group(1))
+                binder = m_as.group(2)
+                if binder in RESERVED_IDENTS or binder == "runtime":
+                    raise _SyntaxFail(f"Reserved binder {binder!r}", "Choose a non-reserved binder name.")
+                if (ports is not None and binder in ports) or binder in used_binders:
+                    return None, (
+                        diag_err(diagnostics.Code.E202, f"Duplicate binder {binder!r}", f"Rename `{binder}`.", span),
+                    )
+                used_binders.add(binder)
+                if ports is None:
+                    sub, sd = _parse_cmd_words(body, None, used_binders, span)
+                    if sd or sub is None:
+                        return None, sd
+                    words.append(abt.OptWord(src_ref, binder, sub))
+                    continue
+                st, ld = _lookup_clause_type(src_ref, ports, span)
+                if ld or st is None:
+                    return None, ld
+                if isinstance(st, types.SumT) and types.is_opt(st):
+                    sub, sd = _parse_cmd_words(body, dict(ports) | {binder: st.arms["Some"]}, used_binders, span)
+                    if sd or sub is None:
+                        return None, sd
+                    words.append(abt.OptWord(src_ref, binder, sub))
+                    continue
+                if isinstance(st, types.ListT):
+                    sub, sd = _parse_cmd_words(body, dict(ports) | {binder: st.elem}, used_binders, span)
+                    if sd or sub is None:
+                        return None, sd
+                    words.append(abt.RepeatWord(src_ref, binder, sub))
+                    continue
+                return None, (
+                    diag_err(
+                        diagnostics.Code.E203,
+                        f"`{{{head}: ...}}` requires Opt or List, got {st}",
+                        "Use `{port: ...}` for Bool/Opt(Bool) flags.",
+                        span,
+                    ),
+                )
+            src_ref = _parse_clause_ref(head)
+            if ports is None:
+                sub, sd = _parse_cmd_words(body, None, used_binders, span)
+                if sd or sub is None:
+                    return None, sd
+                words.append(abt.FlagWord(src_ref, sub))
+                continue
+            st, ld = _lookup_clause_type(src_ref, ports, span)
+            if ld or st is None:
+                return None, ld
+            is_opt_bool = isinstance(st, types.SumT) and types.is_opt(st) and isinstance(st.arms["Some"], types.BoolT)
+            if isinstance(st, types.BoolT) or is_opt_bool:
+                sub, sd = _parse_cmd_words(body, ports, used_binders, span)
+                if sd or sub is None:
+                    return None, sd
+                words.append(abt.FlagWord(src_ref, sub))
+                continue
+            return None, (
+                diag_err(
+                    diagnostics.Code.E203,
+                    f"`{{{head}: ...}}` requires Bool or Opt(Bool), got {st}",
+                    "Use `{port as x: ...}` for Opt or List values.",
+                    span,
+                ),
+            )
+        parts, i = _scan_atoms(text, i, stop_ws=True)
+        as_words = tuple(abt.LitWord(p) if isinstance(p, str) else abt.HoleWord(p) for p in parts)
+        words.append(as_words[0] if len(as_words) == 1 else abt.JoinWord(as_words))
+    return tuple(words), ()
+
+
 def parse_cmd_template(
     text: str,
     ports: Mapping[str, types.Type] | None = None,
     span: diagnostics.SourceSpan | None = None,
 ) -> tuple[tuple[abt.Word, ...] | None, tuple[diagnostics.Diagnostic, ...]]:
-    """Parse a 0.2.0 `cmd_tpl` into Kernel `abt.Word`s (`"..."` is pure literal, `{port: words}` recurses)."""
-    words: list[abt.Word] = []
+    """Parse a 0.2.0 `cmd_tpl` into Kernel `abt.Word`s (`"..."` is pure literal, `{p: ...}` / `{p as x: ...}` recurse)."""
     try:
-        i = 0
-        n = len(text)
-        while i < n:
-            while i < n and text[i].isspace():
-                i += 1
-            if i >= n:
-                break
-            if text[i] == "{" and text[i:i + 2] != "{{" and (clause := _find_clause(text, i)) is not None:
-                port, body, i = clause
-                if not IDENT_RE.match(port):
-                    raise _SyntaxFail(f"Invalid hole port {port!r}", "Use `{port: words}`.")
-                sub, sd = parse_cmd_template(body, ports, span)
-                if sd or sub is None:
-                    return None, sd
-                if ports is None:
-                    words.append(abt.OptFlagWord(port, sub))
-                elif (pt := ports.get(port)) is None:
-                    return None, (
-                        diag_err(diagnostics.Code.E201, f"Unbound hole port {port!r}", f"Declare `{port}`.", span),
-                    )
-                elif isinstance(pt, types.BoolT) or types.is_opt(pt):
-                    words.append(abt.OptFlagWord(port, sub))
-                elif isinstance(pt, types.ListT):
-                    words.append(abt.RepeatWord(port, sub))
-                else:
-                    return None, (
-                        diag_err(
-                            diagnostics.Code.E203,
-                            f"`{{{port}: ...}}` needs Bool, Opt, or List",
-                            "Fix port type.",
-                            span,
-                        ),
-                    )
-                continue
-            parts, i = _scan_atoms(text, i, stop_ws=True)
-            as_words = tuple(abt.LitWord(p) if isinstance(p, str) else abt.HoleWord(p) for p in parts)
-            words.append(as_words[0] if len(as_words) == 1 else abt.JoinWord(as_words))
-        return tuple(words), ()
+        return _parse_cmd_words(text, ports, set(), span)
     except _SyntaxFail as exc:
         return None, (diag_err(diagnostics.Code.E102, exc.msg, exc.fix, span),)

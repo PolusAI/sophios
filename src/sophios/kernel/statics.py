@@ -524,17 +524,47 @@ def _is_glob_target(typ: Type) -> bool:
             return False
 
 
-def _check_port_ref(
-    ctx: _CheckCtx, ports: Mapping[str, Type], ref: abt.PortRef, task_name: str, origin: object | None
-) -> None:
+def _resolve_port_ref(
+    ctx: _CheckCtx,
+    ports: Mapping[str, Type],
+    ref: abt.PortRef,
+    task_name: str,
+    origin: object | None,
+    *,
+    unwrap_opt: bool = False,
+) -> Type | None:
     if ref.port == "runtime" and ref.field in ("cores", "memory"):
-        return
+        return INT
     if (pt := ports.get(ref.port)) is None:
         ctx.errors.append(UnboundName(ref.port, origin))
+        return None
+    base = pt.arms["Some"] if (unwrap_opt and isinstance(pt, SumT) and is_opt(pt)) else pt
+    if ref.field is None:
+        return base
+    if isinstance(base, FileT) and ref.field in ("basename", "nameroot", "nameext"):
+        return STRING
+    if isinstance(base, DirT) and ref.field == "basename":
+        return STRING
+    if isinstance(base, RecordT) and ref.field in base.fields:
+        return base.fields[ref.field]
+    ctx.errors.append(TypeMismatch(f"valid field {ref.field!r}", pt, f"task.{task_name}.{ref.port}", origin))
+    return None
+
+
+def _check_port_ref(
+    ctx: _CheckCtx,
+    ports: Mapping[str, Type],
+    ref: abt.PortRef,
+    task_name: str,
+    origin: object | None,
+    *,
+    unwrap_opt: bool = False,
+) -> None:
+    rt = _resolve_port_ref(ctx, ports, ref, task_name, origin, unwrap_opt=unwrap_opt)
+    if rt is None:
         return
-    if ref.field is not None:
-        if not isinstance(pt, RecordT) or ref.field not in pt.fields:
-            ctx.errors.append(TypeMismatch(f"Record field {ref.field!r}", pt, f"task.{task_name}.{ref.port}", origin))
+    if not (is_scalar(rt) or is_enum(rt) or isinstance(rt, (FileT, DirT))):
+        ctx.errors.append(TypeMismatch("scalar, Enum, File, or Dir", rt, f"task.{task_name}.{ref.port}", origin))
 
 
 def _check_template(
@@ -542,11 +572,24 @@ def _check_template(
 ) -> None:
     for part in tmpl:
         if isinstance(part, abt.PortRef):
-            _check_port_ref(ctx, ports, part, task_name, origin)
+            _check_port_ref(ctx, ports, part, task_name, origin, unwrap_opt=True)
+
+
+def _claim_word_binder(
+    ctx: _CheckCtx, ports: Mapping[str, Type], used: set[str], binder: str, origin: object | None
+) -> None:
+    if binder == "runtime" or binder in ports or binder in used:
+        ctx.errors.append(DuplicateName(binder, "binder", origin))
+    used.add(binder)
 
 
 def _check_word(
-    ctx: _CheckCtx, ports: Mapping[str, Type], word: abt.Word, task_name: str, origin: object | None
+    ctx: _CheckCtx,
+    ports: Mapping[str, Type],
+    used: set[str],
+    word: abt.Word,
+    task_name: str,
+    origin: object | None,
 ) -> None:
     match word:
         case abt.LitWord():
@@ -555,21 +598,38 @@ def _check_word(
             _check_port_ref(ctx, ports, ref, task_name, origin)
         case abt.JoinWord(parts):
             for part in parts:
-                _check_word(ctx, ports, part, task_name, origin)
-        case abt.OptFlagWord(port, words):
-            if (pt := ports.get(port)) is None:
-                ctx.errors.append(UnboundName(port, origin))
-            elif not isinstance(pt, BoolT) and not is_opt(pt):
-                ctx.errors.append(TypeMismatch("Bool or Opt", pt, f"task.{task_name}.opt_flag.{port}", origin))
+                _check_word(ctx, ports, used, part, task_name, origin)
+        case abt.FlagWord(src, words):
+            st = _resolve_port_ref(ctx, ports, src, task_name, origin)
+            is_opt_bool = isinstance(st, SumT) and is_opt(st) and isinstance(st.arms["Some"], BoolT)
+            if st is not None and not isinstance(st, BoolT) and not is_opt_bool:
+                ctx.errors.append(TypeMismatch("Bool or Opt(Bool)", st, f"task.{task_name}.flag.{src.port}", origin))
             for inner in words:
-                _check_word(ctx, ports, inner, task_name, origin)
-        case abt.RepeatWord(port, words):
-            if (pt := ports.get(port)) is None:
-                ctx.errors.append(UnboundName(port, origin))
-            elif not isinstance(pt, ListT):
-                ctx.errors.append(TypeMismatch("List", pt, f"task.{task_name}.repeat.{port}", origin))
+                _check_word(ctx, ports, used, inner, task_name, origin)
+        case abt.OptWord(src, binder, words):
+            st = _resolve_port_ref(ctx, ports, src, task_name, origin)
+            inner_t: Type | None = None
+            if st is not None:
+                if isinstance(st, SumT) and is_opt(st):
+                    inner_t = st.arms["Some"]
+                else:
+                    ctx.errors.append(TypeMismatch("Opt", st, f"task.{task_name}.opt.{src.port}", origin))
+            _claim_word_binder(ctx, ports, used, binder, origin)
+            sub_ports = dict(ports) | ({binder: inner_t} if inner_t is not None else {})
             for inner in words:
-                _check_word(ctx, ports, inner, task_name, origin)
+                _check_word(ctx, sub_ports, used, inner, task_name, origin)
+        case abt.RepeatWord(src, binder, words):
+            st = _resolve_port_ref(ctx, ports, src, task_name, origin)
+            elem_t: Type | None = None
+            if st is not None:
+                if isinstance(st, ListT):
+                    elem_t = st.elem
+                else:
+                    ctx.errors.append(TypeMismatch("List", st, f"task.{task_name}.repeat.{src.port}", origin))
+            _claim_word_binder(ctx, ports, used, binder, origin)
+            sub_ports = dict(ports) | ({binder: elem_t} if elem_t is not None else {})
+            for inner in words:
+                _check_word(ctx, sub_ports, used, inner, task_name, origin)
         case _:
             assert_never(word)
 
@@ -632,22 +692,21 @@ def _check_task(ctx: _CheckCtx, task: abt.Task, origin: object | None) -> None:
                     _check_template(ctx, ports, content, task.name, origin)
 
     if isinstance(task, abt.ExecTask):
+        used_word_binders: set[str] = set()
         match task.cmd:
             case abt.Command(program, args):
-                _check_word(ctx, ports, program, task.name, origin)
+                _check_word(ctx, ports, used_word_binders, program, task.name, origin)
                 for arg in args:
-                    _check_word(ctx, ports, arg, task.name, origin)
+                    _check_word(ctx, ports, used_word_binders, arg, task.name, origin)
             case abt.Entrypoint(_, args):
                 for arg in args:
-                    _check_word(ctx, ports, arg, task.name, origin)
+                    _check_word(ctx, ports, used_word_binders, arg, task.name, origin)
         if task.stdin is not None:
             _check_port_ref(ctx, ports, task.stdin, task.name, origin)
         if task.stdout is not None:
             _check_template(ctx, ports, task.stdout, task.name, origin)
         if task.stderr is not None:
             _check_template(ctx, ports, task.stderr, task.name, origin)
-    elif isinstance(task, abt.ScriptTask):
-        _check_template(ctx, ports, task.body, task.name, origin)
 
 
 def _check_call(ctx: _CheckCtx, env: _Env, expr: abt.CallExpr, origin: object | None) -> Type | None:

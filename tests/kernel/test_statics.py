@@ -45,22 +45,38 @@ def _st_illegal_adt(draw: st.DrawFn) -> Callable[[], object]:
 @st.composite
 def _st_bad_task(draw: st.DrawFn) -> tuple[abt.ExecTask, type]:
     """Generate ill-formed ExecTask bodies paired with the exact StaticError class they must trigger."""
-    kinds = ("hole_miss", "opt_miss", "opt_type", "rep_type", "stdout_type", "text_type", "glob_type")
+    kinds = (
+        "hole_miss", "dir_nameroot", "file_path", "flag_miss", "flag_type",
+        "opt_type", "rep_type", "word_shadow", "stdout_type", "text_type", "glob_type",
+    )
     kind = draw(st.sampled_from(kinds))
     p_int = abt.PortDecl("n", types.INT)
     match kind:
         case "hole_miss":
             cmd = abt.Command(abt.HoleWord(abt.PortRef("ghost")))
             return abt.ExecTask("t", (), (), cmd), statics.UnboundName
-        case "opt_miss":
-            cmd = abt.Command(abt.LitWord("t"), (abt.OptFlagWord("ghost", ()),))
+        case "dir_nameroot":
+            cmd = abt.Command(abt.LitWord("t"), (abt.HoleWord(abt.PortRef("d", "nameroot")),))
+            return abt.ExecTask("t", (abt.PortDecl("d", types.DirT()),), (), cmd), statics.TypeMismatch
+        case "file_path":
+            cmd = abt.Command(abt.LitWord("t"), (abt.HoleWord(abt.PortRef("f", "path")),))
+            return abt.ExecTask("t", (abt.PortDecl("f", types.FileT()),), (), cmd), statics.TypeMismatch
+        case "flag_miss":
+            cmd = abt.Command(abt.LitWord("t"), (abt.FlagWord(abt.PortRef("ghost"), ()),))
             return abt.ExecTask("t", (), (), cmd), statics.UnboundName
+        case "flag_type":
+            cmd = abt.Command(abt.LitWord("t"), (abt.FlagWord(abt.PortRef("n"), ()),))
+            return abt.ExecTask("t", (p_int,), (), cmd), statics.TypeMismatch
         case "opt_type":
-            cmd = abt.Command(abt.LitWord("t"), (abt.OptFlagWord("n", ()),))
+            cmd = abt.Command(abt.LitWord("t"), (abt.OptWord(abt.PortRef("n"), "x", ()),))
             return abt.ExecTask("t", (p_int,), (), cmd), statics.TypeMismatch
         case "rep_type":
-            cmd = abt.Command(abt.LitWord("t"), (abt.RepeatWord("n", ()),))
+            cmd = abt.Command(abt.LitWord("t"), (abt.RepeatWord(abt.PortRef("n"), "x", ()),))
             return abt.ExecTask("t", (p_int,), (), cmd), statics.TypeMismatch
+        case "word_shadow":
+            p_opt = abt.PortDecl("xs", types.opt_t(types.INT))
+            cmd = abt.Command(abt.LitWord("t"), (abt.OptWord(abt.PortRef("xs"), "xs", ()),))
+            return abt.ExecTask("t", (p_opt,), (), cmd), statics.DuplicateName
         case "stdout_type":
             bad_t = draw(st_type(0).filter(lambda t: not isinstance(t, types.FileT)))
             out = abt.OutputDecl("o", bad_t, abt.StdoutCapture())
