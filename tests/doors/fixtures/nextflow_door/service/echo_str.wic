@@ -1,0 +1,6 @@
+tool: echo_str
+inputs:
+  s: String
+outputs:
+  val: String = text(stdout)
+command: printf "%s" {s}

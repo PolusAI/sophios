@@ -1,0 +1,14 @@
+tool: mk_bam
+inputs:
+  tag: String
+env:
+  TAG: "{tag}"
+outputs:
+  bam: File(companions=[".bai"]) = path("out.bam")
+  late_plain: File = path("late.bam")
+  late: File(companions=[".bai"]) = path("late.bam")
+script: |
+  printf 'bam:%s' "$TAG" > out.bam
+  printf 'bai:%s' "$TAG" > out.bam.bai
+  printf 'late:%s' "$TAG" > late.bam
+  printf 'lbai:%s' "$TAG" > late.bam.bai

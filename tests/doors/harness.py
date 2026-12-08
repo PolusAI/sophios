@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import glob as pyglob
 import hashlib
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import shutil
@@ -81,9 +82,15 @@ def run_cwltool(cwl_path: Path, job: Mapping[str, Any], tmp_dir: Path) -> tuple[
     return 0, dict(json.loads(proc.stdout)), logs
 
 
-def file_val(path: Path, fmt: str | None = None, enc: types.Encoding | None = None) -> abt.FileVal:
-    """Build a canonical FileVal with real SHA-256 from a host file."""
-    return abt.FileVal(str(path), path.name, hashlib.sha256(path.read_bytes()).hexdigest(), fmt, enc)
+def file_val(
+    path: Path,
+    fmt: str | None = None,
+    enc: types.Encoding | None = None,
+    companions: frozenset[str] = frozenset(),
+) -> abt.FileVal:
+    """Build a canonical FileVal with real SHA-256 (and optional companions) from a host file."""
+    comps = tuple((sfx, file_val(path.parent / f"{path.name}{sfx}")) for sfx in sorted(companions))
+    return abt.FileVal(str(path), path.name, hashlib.sha256(path.read_bytes()).hexdigest(), fmt, enc, comps)
 
 
 def dir_val(path: Path, fmt: str | None = None) -> abt.DirVal:
@@ -231,9 +238,11 @@ class LocalOracleExec:
         self._seq += 1
         wd = self._root / f"ora_{self._seq}"
         wd.mkdir(parents=True, exist_ok=True)
-        local_env = dict(args)
         if not isinstance(task, (abt.ExecTask, abt.ScriptTask)):
             return dynamics.Fail(dynamics.EvalError("OPAQUE_ORACLE_UNSUPPORTED"))
+        cores_v = abt.IntVal(task.needs.cores if task.needs.cores is not None else 1)
+        mem_mib = math.ceil(task.needs.memory_bytes / (1024 * 1024)) if task.needs.memory_bytes is not None else 1024
+        local_env = {"runtime": abt.RecordVal({"cores": cores_v, "memory": abt.IntVal(mem_mib)})} | dict(args)
         for st in task.stage:
             if isinstance(st, abt.StageInput):
                 cur = local_env[st.port]
@@ -287,7 +296,13 @@ class LocalOracleExec:
                     p = wd / self._tmpl(pt, local_env)
                     if not p.exists():
                         return dynamics.Fail(dynamics.CaptureFailed(step_id, out.name, "MISSING_PATH"))
-                    fields[out.name] = dir_val(p) if isinstance(out.typ, types.DirT) else file_val(p)
+                    if isinstance(out.typ, types.DirT):
+                        fields[out.name] = dir_val(p, out.typ.fmt)
+                    else:
+                        assert isinstance(out.typ, types.FileT)
+                        if any(not (p.parent / f"{p.name}{sfx}").is_file() for sfx in out.typ.companions):
+                            return dynamics.Fail(dynamics.CaptureFailed(step_id, out.name, "MISSING_COMPANION"))
+                        fields[out.name] = file_val(p, out.typ.fmt, out.typ.enc, out.typ.companions)
                 case abt.GlobCapture(gt):
                     pat = self._tmpl(gt, local_env).rstrip("/") or "."
                     rels = dynamics.sort_glob_paths([

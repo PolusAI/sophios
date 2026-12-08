@@ -1,0 +1,27 @@
+workflow: comp_scatter_wf
+inputs:
+  tags: List(String)
+  raw: String
+steps:
+  bams:
+    map:
+      over: !* tags
+      as: !& t
+    run: ./mk_bam.wic
+    in:
+      tag: !* t
+    out:
+      bam: !& bam_list
+      late_plain: !& plain_list
+      late: !& late_list
+  er:
+    run: ../service/echo_str.wic
+    in:
+      s: !* raw
+    out:
+      val: !& echoed
+outputs:
+  bams: !* bam_list
+  plains: !* plain_list
+  lates: !* late_list
+  echoed: !* echoed

@@ -1,0 +1,12 @@
+tool: rt_and_unicode
+needs:
+  cores: 2
+env:
+  CORES: "{runtime.cores}"
+outputs:
+  rt_txt: String = text("out_{runtime.cores}.txt")
+  uni: List(File) = glob("u_*.txt")
+script: |
+  printf 'cores2' > "out_${CORES}.txt"
+  printf 'bmp' > 'u_～.txt'
+  printf 'smp' > 'u_😀.txt'
