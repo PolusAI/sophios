@@ -1,0 +1,22 @@
+{
+  "expect": "lift",
+  "outputs": [
+    "bare_val_words",
+    "bin_program",
+    "collect",
+    "collect_variable",
+    "comment_quote",
+    "file_glob_param",
+    "glob_param",
+    "heredoc",
+    "indented_heredoc_first",
+    "indented_heredoc_second",
+    "memory_directive",
+    "path_with_space",
+    "pipe_first_fails",
+    "shebang_no_values",
+    "shebang_python",
+    "single_output_chain",
+    "two_step"
+  ]
+}

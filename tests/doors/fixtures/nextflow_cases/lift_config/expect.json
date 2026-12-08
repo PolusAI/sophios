@@ -1,0 +1,2 @@
+{"expect": "lift", "outputs": ["config_needs", "config_shell", "named_cpus", "own_cpus", "selector_container"],
+ "containers": {"SELECTED": "foo/bar:1"}, "time_seconds": {"NAMED_CPUS": 120}}

@@ -1,0 +1,39 @@
+workflow: hybrid_portable_rnaseq
+inputs:
+  reads_1: File
+  reads_2: File
+  index_zip: File
+steps:
+  trim:
+    run: ./bio_cwl_tools/cutadapt-paired.cwl
+    in:
+      reads_1: !* reads_1
+      reads_2: !* reads_2
+      minimum_length: 20
+    out:
+      trimmed_reads_1: !& trim_r1
+      trimmed_reads_2: !& trim_r2
+      report: !& cutadapt_rep
+  align:
+    run: ./seqera_training/hisat2_align_pe.nf#HISAT2_ALIGN
+    in:
+      read1: !* trim_r1
+      read2: !* trim_r2
+      index_zip: !* index_zip
+    out:
+      bam: !& aligned_bam
+      log: !& align_log
+  bam_qc:
+    run: ./bio_cwl_tools/fastqc_2.cwl
+    in:
+      reads_file: !* aligned_bam
+      format_enum: "bam"
+    out:
+      html_file: !& fqc_html
+      summary_file: !& fqc_summary
+outputs:
+  cutadapt_report: !* cutadapt_rep
+  aligned_bam: !* aligned_bam
+  hisat2_log: !* align_log
+  fastqc_html: !* fqc_html
+  fastqc_summary: !* fqc_summary
