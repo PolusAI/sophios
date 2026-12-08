@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 from typing import Protocol
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from sophios import diagnostics
 from sophios.kernel import abt, types
@@ -16,8 +18,16 @@ __all__ = [
     "Lowered",
     "Refused",
     "TargetReport",
+    "file_uri_to_path",
     "sanitize_ident",
 ]
+
+
+def file_uri_to_path(raw: str) -> str:
+    """Convert a `file://` URI into a local OS path (handling Windows drive letters and `%XX`); pass non-URIs through."""
+    if raw.startswith("file://"):
+        return url2pathname(urlparse(raw).path)
+    return raw
 
 
 def sanitize_ident(raw: str) -> str:

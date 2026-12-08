@@ -225,8 +225,11 @@ def test_cwl_mixed_targets_and_step_default_folding(tmp_path: Path) -> None:
     validate_cwl(res_py.root_path)
 
     res_sub = driver.compile_workflow(_CWL_FIX / "v1/call_sub.wic", target="cwl", out_dir=tmp_path / "out_sub")
-    assert res_sub.ok and res_sub.root_path is not None
-    validate_cwl(res_sub.root_path)
+    if HAS_CWLTOOL:
+        assert res_sub.ok and res_sub.root_path is not None
+        validate_cwl(res_sub.root_path)
+    else:
+        assert not res_sub.ok and any(d.code is diagnostics.Code.E303 for d in res_sub.diagnostics)
 
     res_def = driver.compile_workflow(_CWL_FIX / "defaults/call_def.wic", target="cwl", out_dir=tmp_path / "out_def")
     assert res_def.ok and res_def.artifact is not None and res_def.root_path is not None
@@ -386,3 +389,8 @@ def test_cwl_importer_coerces_string_file_dir_defaults(tmp_path: Path) -> None:
     res = driver.compile_workflow(wf, target="cwl", out_dir=tmp_path / "out")
     assert res.ok and res.root_path is not None, res.diagnostics
     validate_cwl(res.root_path)
+
+    spaced = tmp_path / "a b.txt"
+    spaced.write_text("uri ok", encoding="utf-8")
+    dec = decode_cwl({"class": "File", "location": spaced.resolve().as_uri()}, types.FileT())
+    assert isinstance(dec, abt.FileVal) and Path(dec.loc) == spaced.resolve() and dec.sha256

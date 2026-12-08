@@ -4,12 +4,11 @@ import math
 from pathlib import Path
 import re
 from typing import Any
-from urllib.parse import unquote, urlparse
 from cwl_utils.parser import cwl_v1_2, load_document_by_string
 from ruamel.yaml import YAML
 
 from sophios import diagnostics
-from sophios.doors.protocols import sanitize_ident
+from sophios.doors.protocols import file_uri_to_path, sanitize_ident
 from sophios.kernel import abt, statics, types
 
 __all__ = ["CwlImporter", "EdamCodec"]
@@ -289,7 +288,7 @@ class CwlImporter:
     @staticmethod
     def _normalize_default_loc(loc: str, base_dir: Path | None) -> str:
         if loc.startswith("file://"):
-            return unquote(urlparse(loc).path)
+            return file_uri_to_path(loc)
         if "://" not in loc and not Path(loc).is_absolute() and base_dir is not None:
             cand = base_dir / loc
             if cand.exists():
