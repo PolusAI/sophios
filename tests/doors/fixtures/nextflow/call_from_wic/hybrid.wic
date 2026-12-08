@@ -1,0 +1,28 @@
+workflow: hybrid_nf_wic
+inputs:
+  word: String = "polyglot"
+  count: Int = 7
+steps:
+  make:
+    run: ../v1_modular/modules/text_ops.nf#MAKE_MSG
+    in:
+      msg: !* word
+      count: "7"
+    out:
+      txt: !& msg_file
+  annotate:
+    run: ../v2_typed/typed_pipe.nf
+    in:
+      input_file: !* msg_file
+      tag: "WIC"
+      threads: !* count
+    out:
+      annotated: !& ann_file
+  read_final:
+    run: cat
+    in:
+      file: !* ann_file
+    out:
+      stdout: !& final_stdout
+outputs:
+  final_file: !* final_stdout
