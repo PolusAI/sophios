@@ -403,7 +403,10 @@ type Template = tuple[str | PortRef, ...]
 
 @dataclass(frozen=True, slots=True)
 class Needs:
-    """Task hardware and environment requirements (stored in Bytes and Seconds)."""
+    """Task hardware and environment requirements (stored in Bytes and Seconds).
+
+    `gpu_runtime` and `gpu_capability` are uninterpreted scheduler strings.
+    """
 
     cores: int | None = None
     memory_bytes: int | None = None
@@ -412,6 +415,16 @@ class Needs:
     time_seconds: int | None = None
     network: bool | None = None
     env: tuple[tuple[str, Template], ...] = ()
+    gpu_runtime: str | None = None
+    gpu_capability: str | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("gpu_runtime", "gpu_capability"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"Needs.{name} must be a non-blank string")
 
 
 @dataclass(frozen=True, slots=True)

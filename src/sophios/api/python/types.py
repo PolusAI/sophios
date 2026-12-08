@@ -859,6 +859,8 @@ class Needs:
     gpus: int | None = None
     time: str | None = None
     network: bool | None = None
+    gpu_runtime: str | None = None
+    gpu_capability: str | None = None
 
     def __post_init__(self) -> None:
         if self.cores is not None and (isinstance(self.cores, bool) or self.cores < 1):
@@ -881,6 +883,13 @@ class Needs:
             _, ds = syntax.parse_quantity(self.time, "time")
             if ds:
                 raise diagnostics.SophiosError(ds[0])
+        for name, value in (("gpu_runtime", self.gpu_runtime), ("gpu_capability", self.gpu_capability)):
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                _fail(
+                    diagnostics.Code.E102,
+                    f"`{name}` must be a non-blank string, got {value!r}",
+                    f"Omit `{name}` or pass a non-blank string.",
+                )
 
     def to_wic_dict(self) -> schema.NeedsDict:
         """Serialize to a 0.2.0 `NeedsDict`."""
@@ -897,6 +906,10 @@ class Needs:
             d["time"] = self.time
         if self.network is not None:
             d["network"] = self.network
+        if self.gpu_runtime is not None:
+            d["gpu_runtime"] = self.gpu_runtime
+        if self.gpu_capability is not None:
+            d["gpu_capability"] = self.gpu_capability
         return d
 
 

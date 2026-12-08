@@ -287,6 +287,29 @@ def _parse_output(
     return abt.OutputDecl(name, typ, cap)
 
 
+def _scheduler_string(
+    raw: NeedsDict, key: str, path: str, diags: list[diagnostics.Diagnostic]
+) -> str | None:
+    if key == "gpu_runtime":
+        value = raw.get("gpu_runtime")
+    elif key == "gpu_capability":
+        value = raw.get("gpu_capability")
+    else:
+        return None
+    if value is None:
+        return None
+    if isinstance(value, str) and value.strip():
+        return value
+    _err(
+        diags,
+        diagnostics.Code.E102,
+        f"`{key}` must be a non-blank string",
+        f"Omit `{key}` or set a non-blank string.",
+        syntax.span_of(raw, path, key),
+    )
+    return None
+
+
 def _elab_needs(
     raw: NeedsDict | None,
     raw_env: Mapping[str, str] | None,
@@ -318,7 +341,17 @@ def _elab_needs(
         else (None, ())
     )
     diags.extend(mem[1] + disk[1] + time_s[1])
-    return abt.Needs(raw.get("cores"), mem[0], disk[0], raw.get("gpus"), time_s[0], raw.get("network"), tuple(env_pairs))
+    return abt.Needs(
+        raw.get("cores"),
+        mem[0],
+        disk[0],
+        raw.get("gpus"),
+        time_s[0],
+        raw.get("network"),
+        tuple(env_pairs),
+        _scheduler_string(raw, "gpu_runtime", path, diags),
+        _scheduler_string(raw, "gpu_capability", path, diags),
+    )
 
 
 def _check_task_result(

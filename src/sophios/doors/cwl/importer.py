@@ -524,31 +524,58 @@ class CwlImporter:
             parts.append(tail)
         return tuple(parts) if parts else ("",)
 
+    @staticmethod
+    def _is_cuda(req: Any) -> bool:
+        if isinstance(req, Mapping):
+            return str(req.get("class", "")).endswith("CUDARequirement")
+        if type(req).__name__.endswith("CUDARequirement"):
+            return True
+        class_ = getattr(req, "class_", None)
+        return isinstance(class_, str) and class_.endswith("CUDARequirement")
+
+    @staticmethod
+    def _cuda_value(req: Any, key: str) -> Any:
+        if isinstance(req, Mapping):
+            return req.get(key)
+        value = getattr(req, key, None)
+        if value is not None:
+            return value
+        ext = getattr(req, "extension_fields", None)
+        if isinstance(ext, Mapping):
+            return ext.get(key)
+        return None
+
+    @staticmethod
+    def _whole_count(value: Any) -> int | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            return None
+        return math.ceil(float(value))
+
+    @staticmethod
+    def _scheduler_text(value: Any) -> tuple[str | None, bool]:
+        """Return `(text, foreign)`. A blank is absent. Anything else is foreign."""
+        if value is None:
+            return None, False
+        if isinstance(value, str):
+            if not value.strip():
+                return None, False
+            return value, False
+        return None, True
+
     @classmethod
     def _extract_requirements(cls, doc: Any) -> tuple[str | None, abt.Needs, bool]:
         raw_hints = list(getattr(doc, "hints", None) or ())
         raw_reqs = list(getattr(doc, "requirements", None) or ())
-        # Hints first so requirements override hints where merged; ResourceRequirement and
-        # CUDARequirement follow CWL v1.2 `get_requirement` lookup (first in requirements, else first in hints).
+        # Hints first so a requirement overrides a hint. ResourceRequirement and
+        # CUDARequirement follow cwltool `get_requirement`: last in requirements, else last in hints.
         reqs = raw_hints + raw_reqs
         active_res = next(
             (r for r in reversed(raw_reqs) if type(r).__name__ == "ResourceRequirement"),
             next((r for r in reversed(raw_hints) if type(r).__name__ == "ResourceRequirement"), None),
         )
         active_cuda = next(
-            (
-                r
-                for r in reversed(raw_reqs)
-                if isinstance(r, Mapping) and str(r.get("class", "")).endswith("CUDARequirement")
-            ),
-            next(
-                (
-                    r
-                    for r in reversed(raw_hints)
-                    if isinstance(r, Mapping) and str(r.get("class", "")).endswith("CUDARequirement")
-                ),
-                None,
-            ),
+            (r for r in reversed(raw_reqs) if cls._is_cuda(r)),
+            next((r for r in reversed(raw_hints) if cls._is_cuda(r)), None),
         )
         container: str | None = None
         cores: int | None = None
@@ -603,7 +630,7 @@ class CwlImporter:
                     opaque = True
             elif rname in ("InitialWorkDirRequirement", "SoftwareRequirement"):
                 pass
-            elif isinstance(req, Mapping) and str(req.get("class", "")).endswith("CUDARequirement"):
+            elif cls._is_cuda(req):
                 pass
             else:
                 opaque = True
@@ -630,21 +657,31 @@ class CwlImporter:
                     else:
                         disk = max(1, iv)
 
+        gpu_runtime: str | None = None
+        gpu_capability: str | None = None
         if active_cuda is not None:
-            g_min = active_cuda.get("cudaDeviceCountMin", active_cuda.get("cudaDeviceCount"))
-            g_max = active_cuda.get("cudaDeviceCountMax")
-            if isinstance(g_min, (int, float)) and not isinstance(g_min, bool) and g_min >= 0:
-                gpus = math.ceil(float(g_min))
-            elif g_min is not None:
-                opaque = True
-                gpus = 1
-            elif isinstance(g_max, (int, float)) and not isinstance(g_max, bool) and g_max >= 0:
-                gpus = math.ceil(float(g_max))
+            g_min = cls._cuda_value(active_cuda, "cudaDeviceCountMin")
+            if g_min is None:
+                g_min = cls._cuda_value(active_cuda, "cudaDeviceCount")
+            g_max = cls._cuda_value(active_cuda, "cudaDeviceCountMax")
+            if g_min is not None:
+                counted = cls._whole_count(g_min)
+                if counted is None:
+                    opaque = True
+                else:
+                    gpus = counted
             elif g_max is not None:
-                opaque = True
-                gpus = 1
+                counted = cls._whole_count(g_max)
+                if counted is None:
+                    opaque = True
+                else:
+                    gpus = counted
             else:
                 gpus = 1
+            gpu_runtime, bad_runtime = cls._scheduler_text(cls._cuda_value(active_cuda, "cudaVersionMin"))
+            gpu_capability, bad_cap = cls._scheduler_text(cls._cuda_value(active_cuda, "cudaComputeCapability"))
+            if bad_runtime or bad_cap:
+                opaque = True
 
         needs = abt.Needs(
             cores=cores,
@@ -654,6 +691,8 @@ class CwlImporter:
             time_seconds=time_s,
             network=network,
             env=tuple(env_pairs),
+            gpu_runtime=gpu_runtime,
+            gpu_capability=gpu_capability,
         )
         return container, needs, opaque
 

@@ -147,7 +147,10 @@ def _build_roundtrip_tools() -> tuple[Tool, Tool, Tool, Tool]:
             "", "{x}", t_in.filename,
         ],
         container="alpine:3.20",
-        needs=T.Needs(cores=2, memory="2 GiB", disk="10 GiB", time="10 m"),
+        needs=T.Needs(
+            cores=2, memory="2 GiB", disk="10 GiB", time="10 m", gpus=1,
+            gpu_runtime="12.6", gpu_capability="8.0",
+        ),
         env={"LC_ALL": "C"},
         labels=[T.Labels.cpu, T.Label("io_light")],
         stdin=t_in.filename,
@@ -256,6 +259,9 @@ def test_python_wic_equivalence(
         all(wic.from_wic(t.write_wic()) == (t.to_kernel(), ()) for t in tools)
         and isinstance(touch_k, abt.ExecTask)
         and touch_k.needs.disk_bytes == 10 * 2**30
+        and touch_k.needs.gpus == 1
+        and touch_k.needs.gpu_runtime == "12.6"
+        and touch_k.needs.gpu_capability == "8.0"
         and touch_k.stdin == abt.PortRef("filename")
         and touch_k.stdout == ("out.txt",)
         and touch_k.stderr == ("err.txt",)

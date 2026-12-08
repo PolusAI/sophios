@@ -246,6 +246,10 @@ def format_needs(needs: abt.Needs) -> tuple[NeedsDict, dict[str, str]]:
         nd["time"] = _fmt_seconds(needs.time_seconds)
     if needs.network is not None:
         nd["network"] = needs.network
+    if needs.gpu_runtime is not None:
+        nd["gpu_runtime"] = needs.gpu_runtime
+    if needs.gpu_capability is not None:
+        nd["gpu_capability"] = needs.gpu_capability
     env_d = {k: format_template(v) for k, v in needs.env}
     return nd, env_d
 
