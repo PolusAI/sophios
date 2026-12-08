@@ -844,8 +844,8 @@ def elaborate_workflow(
         oe, _ = _elab_val(ov, None, syntax.span_of(out_map, path, on), env, diags)
         if oe is not None:
             wf_outs.append((on, oe))
-    if diags:
+    if any(d.severity is diagnostics.Severity.ERROR for d in diags):
         return None, tuple(diags)
     wf = abt.Workflow(data["workflow"], tuple(inputs), tuple(bindings), tuple(wf_outs))
     checked = statics.check_workflow(wf)
-    return (wf, ()) if checked.ok else (None, tuple(static_error_to_diagnostic(e) for e in checked.errors))
+    return (wf, tuple(diags)) if checked.ok else (None, tuple(static_error_to_diagnostic(e) for e in checked.errors))
