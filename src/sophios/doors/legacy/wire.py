@@ -1110,7 +1110,13 @@ class _WorkflowBuilder:
                 src_meta, src_step, True), pmeta.typ, graph.span, self.diags)))
         if _has_errors(self.diags):
             return None
-        return abt.Workflow(self.wf_name, tuple(self.wf_input_decls.values()), tuple(bindings), tuple(out_fields))
+        return abt.Workflow(
+            self.wf_name,
+            tuple(self.wf_input_decls.values()),
+            tuple(bindings),
+            tuple(out_fields),
+            title=self.active.meta.title,
+        )
 
     @staticmethod
     def _wrap_scatter(step: StepNode, call_args: Mapping[str, abt.Expr], scatter_lists: list[tuple[str, abt.Expr]]) -> abt.Expr:

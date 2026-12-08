@@ -1022,6 +1022,6 @@ def elaborate_workflow(
             wf_outs.append((on, oe))
     if any(d.severity is diagnostics.Severity.ERROR for d in diags):
         return None, tuple(diags)
-    wf = abt.Workflow(data["workflow"], tuple(inputs), tuple(bindings), tuple(wf_outs))
+    wf = abt.Workflow(data["workflow"], tuple(inputs), tuple(bindings), tuple(wf_outs), title=data.get("title"))
     checked = statics.check_workflow(wf)
     return (wf, tuple(diags)) if checked.ok else (None, tuple(static_error_to_diagnostic(e) for e in checked.errors))

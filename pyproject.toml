@@ -264,6 +264,8 @@ ignore_imports = [
     "sophios.diagnostics -> collections",
     "sophios.diagnostics -> dataclasses",
     "sophios.diagnostics -> enum",
+    "sophios.diagnostics -> json",
+    "sophios.diagnostics -> sys",
     "sophios.diagnostics -> typing",
 ]
 
