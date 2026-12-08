@@ -718,10 +718,10 @@ def _nf_publish_file_group(Map val, outDir, Map copies, Set taken, boolean repla
     def comps = val.companions.collect { pair ->
         def cf = pair[1]
         def cSrc = java.nio.file.Paths.get(cf.path.toString()).toAbsolutePath().normalize()
-        def cDst = _nf_find_published(cSrc, copies)
-        if( cDst == null ) {
+        def cDst = dst.getParent().resolve(cf.basename.toString())
+        if( _nf_find_published(cSrc, copies) != cDst ) {
             taken.add(cf.basename.toString())
-            cDst = _nf_copy_one(cSrc, dst.getParent().resolve(cf.basename.toString()), replaceExisting)
+            _nf_copy_one(cSrc, cDst, replaceExisting)
             copies[cSrc] = cDst
         }
         [pair[0], ['class': 'File', 'path': cDst.toString(), 'basename': cf.basename]]

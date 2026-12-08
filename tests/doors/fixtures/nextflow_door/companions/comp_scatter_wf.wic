@@ -14,6 +14,8 @@ steps:
       bam: !& bam_list
       late_plain: !& plain_list
       late: !& late_list
+      solo_bai: !& solo_bai_list
+      solo: !& solo_list
   er:
     run: ../service/echo_str.wic
     in:
@@ -24,4 +26,6 @@ outputs:
   bams: !* bam_list
   plains: !* plain_list
   lates: !* late_list
+  solo_bais: !* solo_bai_list
+  solos: !* solo_list
   echoed: !* echoed
