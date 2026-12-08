@@ -136,7 +136,8 @@ def test_cwl_importer_allowlist_and_bindings(tmp_path: Path) -> None:
         if name == "stdin_t":
             assert isinstance(t.inputs[0].typ, types.FileT)
 
-    # File default stays OpaqueTask but preserves PortDecl.default (no E204).
+    # Path-based File default stays portable ExecTask (resolving relative location); inline contents stays OpaqueTask.
+    (tmp_path / "a.txt").write_text("hi\n", encoding="utf-8")
     fdef = tmp_path / "fdef.cwl"
     fdef.write_text(
         "cwlVersion: v1.2\nclass: CommandLineTool\nbaseCommand: [cat]\n"
@@ -144,7 +145,17 @@ def test_cwl_importer_allowlist_and_bindings(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     ft, fds = imp.load(fdef, fdef.name)
-    assert not fds and isinstance(ft, abt.OpaqueTask) and isinstance(ft.inputs[0].default, abt.FileVal)
+    assert not fds and isinstance(ft, abt.ExecTask) and isinstance(ft.inputs[0].default, abt.FileVal)
+    assert Path(ft.inputs[0].default.loc) == (tmp_path / "a.txt").resolve()
+
+    fcontents = tmp_path / "fcontents.cwl"
+    fcontents.write_text(
+        "cwlVersion: v1.2\nclass: CommandLineTool\nbaseCommand: [cat]\n"
+        "inputs: {f: {type: File, default: {class: File, contents: hi, basename: a.txt}}}\noutputs: []\n",
+        encoding="utf-8",
+    )
+    fc, fcds = imp.load(fcontents, fcontents.name)
+    assert not fcds and isinstance(fc, abt.OpaqueTask)
 
     # Bare array lifts to RepeatWord; same-position inputs sort by name; requirements override hints.
     lifted = tmp_path / "lifted.cwl"
@@ -336,9 +347,42 @@ def test_cwl_corpus_import_census() -> None:
                 assert isinstance(t, abt.ExecTask), (p, type(t).__name__)
             if p.name == "config_tag_pdb.cwl":
                 assert all(bd.check_type(port.typ) == () for port in t.inputs)
+            if p.name == "preprocess_molgan_database.cwl":
+                assert isinstance(t, abt.ExecTask)
     adapters = Path(__file__).resolve().parents[2] / "cwl_adapters"
     for p in sorted(adapters.glob("*.cwl")):
         checked_any = True
         t, ds = imp.load(p, p.name)
         assert not ds and isinstance(t, (abt.ExecTask, abt.OpaqueTask)), (p, ds)
     assert checked_any
+
+
+@pytest.mark.fast
+def test_cwl_importer_coerces_string_file_dir_defaults(tmp_path: Path) -> None:
+    """Legacy CWL v1.0 string defaults on File/Dir coerce into typed FileVal/DirVal and keep the tool portable."""
+    cwl = tmp_path / "str_defaults.cwl"
+    cwl.write_text(
+        "cwlVersion: v1.0\nclass: CommandLineTool\nbaseCommand: [echo]\n"
+        "$namespaces:\n  edam: https://edamontology.org/\n"
+        "inputs:\n"
+        "  sdf:\n    type: File\n    format: [edam:format_3814]\n    default: system.sdf\n"
+        "    inputBinding: {prefix: --sdf}\n"
+        "  work:\n    type: Directory\n    default: out_dir\n"
+        "    inputBinding: {prefix: --work}\n"
+        "outputs:\n  out: {type: stdout}\nstdout: out.txt\n",
+        encoding="utf-8",
+    )
+    task, ds = CwlImporter().load(cwl, cwl.name)
+    assert not ds and isinstance(task, abt.ExecTask)
+    in_map = {p.name: p for p in task.inputs}
+    assert in_map["sdf"].default == abt.FileVal(loc="system.sdf", basename="system.sdf", fmt="chem/sdf")
+    assert in_map["work"].default == abt.DirVal(loc="out_dir")
+    wf = abt.Workflow(
+        "str_def_wf",
+        (abt.PortDecl("sdf", in_map["sdf"].typ), abt.PortDecl("work", in_map["work"].typ)),
+        (abt.Binding("s", abt.CallExpr(task, (("sdf", abt.Var("sdf")), ("work", abt.Var("work")))), abt.StepMeta("s")),),
+        (("out", abt.FieldExpr(abt.Var("s"), "out")),),
+    )
+    res = driver.compile_workflow(wf, target="cwl", out_dir=tmp_path / "out")
+    assert res.ok and res.root_path is not None, res.diagnostics
+    validate_cwl(res.root_path)

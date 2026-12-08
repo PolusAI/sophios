@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 import re
 from typing import Any
+from urllib.parse import unquote, urlparse
 from cwl_utils.parser import cwl_v1_2, load_document_by_string
 from ruamel.yaml import YAML
 
@@ -147,7 +148,7 @@ class CwlImporter:
         cls_name = type(doc).__name__
         payload["is_workflow"] = cls_name == "Workflow"
         null_defaults = self._raw_null_default_ports(raw_text)
-        inputs, in_opaque = self._extract_inputs(getattr(doc, "inputs", None) or (), null_defaults)
+        inputs, in_opaque = self._extract_inputs(getattr(doc, "inputs", None) or (), null_defaults, resolved.parent)
         outputs, out_opaque = self._extract_outputs(getattr(doc, "outputs", None) or ())
         container, needs, req_opaque = self._extract_requirements(doc)
         if cls_name != "CommandLineTool" or in_opaque or out_opaque or req_opaque:
@@ -285,12 +286,22 @@ class CwlImporter:
             return types.RecordT(fmap), opaque
         return types.ANY, True
 
+    @staticmethod
+    def _normalize_default_loc(loc: str, base_dir: Path | None) -> str:
+        if loc.startswith("file://"):
+            return unquote(urlparse(loc).path)
+        if "://" not in loc and not Path(loc).is_absolute() and base_dir is not None:
+            cand = base_dir / loc
+            if cand.exists():
+                return str(cand.resolve())
+        return loc
+
     @classmethod
-    def _coerce_default(cls, raw: Any, typ: types.Type) -> abt.Val | None:
+    def _coerce_default(cls, raw: Any, typ: types.Type, base_dir: Path | None = None) -> abt.Val | None:
         if raw is None:
             return abt.InjVal("Null", abt.UNIT_VAL) if (isinstance(typ, types.SumT) and types.is_opt(typ)) else None
         if isinstance(typ, types.SumT) and types.is_opt(typ):
-            inner = cls._coerce_default(raw, typ.arms["Some"])
+            inner = cls._coerce_default(raw, typ.arms["Some"], base_dir)
             return abt.InjVal("Some", inner) if inner is not None else None
         if isinstance(typ, types.SumT) and types.is_enum(typ) and isinstance(raw, str):
             return abt.InjVal(raw, abt.UNIT_VAL) if raw in typ.arms else None
@@ -304,27 +315,49 @@ class CwlImporter:
         if isinstance(typ, types.StringT) and isinstance(raw, str):
             return abt.StringVal(raw)
         if isinstance(typ, types.ListT) and isinstance(raw, list):
-            vals = [v for it in raw if (v := cls._coerce_default(it, typ.elem)) is not None]
+            vals = [v for it in raw if (v := cls._coerce_default(it, typ.elem, base_dir)) is not None]
             return abt.ListVal(tuple(vals)) if len(vals) == len(raw) else None
         if isinstance(typ, types.FileT):
-            loc = raw.get("location") or raw.get("path") if isinstance(raw, Mapping) else (
-                getattr(raw, "location", None) or getattr(raw, "path", None)
-            )
+            if isinstance(raw, str):
+                loc: Any = raw
+                bn: Any = None
+            elif isinstance(raw, Mapping):
+                if raw.get("contents") is not None or raw.get("secondaryFiles"):
+                    return None
+                loc = raw.get("location") or raw.get("path")
+                bn = raw.get("basename")
+            else:
+                if getattr(raw, "contents", None) is not None or getattr(raw, "secondaryFiles", None):
+                    return None
+                loc = getattr(raw, "location", None) or getattr(raw, "path", None)
+                bn = getattr(raw, "basename", None)
             if isinstance(loc, str) and loc:
-                bn = raw.get("basename") if isinstance(raw, Mapping) else getattr(raw, "basename", None)
-                return abt.FileVal(loc=loc, basename=bn if isinstance(bn, str) and bn else Path(loc).name)
+                norm_loc = cls._normalize_default_loc(loc, base_dir)
+                return abt.FileVal(
+                    loc=norm_loc,
+                    basename=bn if isinstance(bn, str) and bn else Path(norm_loc).name,
+                    fmt=typ.fmt,
+                    enc=typ.enc,
+                )
         if isinstance(typ, types.DirT):
-            loc = raw.get("location") or raw.get("path") if isinstance(raw, Mapping) else (
-                getattr(raw, "location", None) or getattr(raw, "path", None)
-            )
+            if isinstance(raw, str):
+                loc = raw
+            elif isinstance(raw, Mapping):
+                if raw.get("listing"):
+                    return None
+                loc = raw.get("location") or raw.get("path")
+            else:
+                if getattr(raw, "listing", None):
+                    return None
+                loc = getattr(raw, "location", None) or getattr(raw, "path", None)
             if isinstance(loc, str) and loc:
-                return abt.DirVal(loc=loc)
+                return abt.DirVal(loc=cls._normalize_default_loc(loc, base_dir), fmt=typ.fmt)
         if isinstance(typ, types.RecordT) and isinstance(raw, Mapping):
             fvals: dict[str, abt.Val] = {}
             for fn, ft in typ.items:
                 if fn not in raw:
                     return None
-                fv_rec = cls._coerce_default(raw[fn], ft)
+                fv_rec = cls._coerce_default(raw[fn], ft, base_dir)
                 if fv_rec is None:
                     return None
                 fvals[fn] = fv_rec
@@ -360,7 +393,10 @@ class CwlImporter:
 
     @classmethod
     def _extract_inputs(
-        cls, raw_inputs: Sequence[Any], null_defaults: frozenset[str] = frozenset()
+        cls,
+        raw_inputs: Sequence[Any],
+        null_defaults: frozenset[str] = frozenset(),
+        base_dir: Path | None = None,
     ) -> tuple[tuple[abt.PortDecl, ...], bool]:
         ports: list[abt.PortDecl] = []
         opaque = False
@@ -381,9 +417,8 @@ class CwlImporter:
             else:
                 raw_def = getattr(inp, "default", None)
                 if raw_def is not None:
-                    default_val = cls._coerce_default(raw_def, kt)
-                    unwrapped = default_val.payload if isinstance(default_val, abt.InjVal) else default_val
-                    if default_val is None or isinstance(unwrapped, (abt.FileVal, abt.DirVal)):
+                    default_val = cls._coerce_default(raw_def, kt, base_dir)
+                    if default_val is None:
                         opaque = True
                 else:
                     default_val = None
