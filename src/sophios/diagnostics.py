@@ -3,6 +3,7 @@
 Pure Python standard library leaf: imports nothing from Sophios so every layer
 can emit structured E1xx-E5xx diagnostics without depending on kernel internals.
 """
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from typing import Self
@@ -146,3 +147,25 @@ class Diagnostic:
             "message": self.message,
         }
         return base | {k: v for k, v in optional.items() if v is not None}
+
+
+class SophiosError(Exception):
+    """Structured exception carrying one or more stage-indexed Diagnostics."""
+
+    diagnostics: tuple[Diagnostic, ...]
+
+    def __init__(self, diagnostics_in: Diagnostic | Iterable[Diagnostic]) -> None:
+        if isinstance(diagnostics_in, Diagnostic):
+            items: tuple[Diagnostic, ...] = (diagnostics_in,)
+        else:
+            items = tuple(diagnostics_in)
+        if not items:
+            raise ValueError("SophiosError requires at least one Diagnostic")
+        self.diagnostics = items
+        summary = "\n".join(f"[{d.code}] {d.message}" for d in items)
+        super().__init__(summary)
+
+    @property
+    def diagnostic(self) -> Diagnostic:
+        """Primary diagnostic (first entry in `self.diagnostics`)."""
+        return self.diagnostics[0]

@@ -11,6 +11,7 @@ from .parse import (
 )
 from .wire import (
     LegacyBuildResult,
+    LegacyOrigin,
     LegacyResolver,
     OverrideLayer,
     RealtimeDecl,
@@ -27,6 +28,7 @@ __all__ = [
     "LegacyBuildResult",
     "LegacyDoc",
     "LegacyGraph",
+    "LegacyOrigin",
     "LegacyResolver",
     "LegacyStep",
     "LegacyStepOverride",

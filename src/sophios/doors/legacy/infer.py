@@ -95,6 +95,7 @@ class StepNode:
     inference_rules: tuple[tuple[str, str], ...] = ()
     synthesized: bool = False
     span: diagnostics.SourceSpan | None = None
+    title: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

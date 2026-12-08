@@ -256,6 +256,7 @@ class _UnionTypes:
         types.DirT: "Dir",
         types.ListT: "List",
         types.MapT: "Map",
+        types.AnyT: "Any",
     }
 
     @classmethod
@@ -381,6 +382,7 @@ class _TypeParser:
         "Float": types.FLOAT,
         "String": types.STRING,
         "Unit": types.UNIT,
+        "Any": types.ANY,
     }
 
     def __init__(self, text: str) -> None:

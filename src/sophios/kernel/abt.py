@@ -628,6 +628,7 @@ class StepMeta:
     step_id: str
     labels: frozenset[str] = frozenset()
     origin: object | None = None
+    title: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

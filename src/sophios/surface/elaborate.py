@@ -2,7 +2,7 @@
 from collections.abc import Mapping
 from dataclasses import fields, is_dataclass, replace
 import math
-from typing import Any, assert_never, cast
+from typing import Any, Literal, assert_never, cast
 from ruamel.yaml.comments import TaggedScalar
 
 from sophios import diagnostics
@@ -15,7 +15,9 @@ from .schema import (
     NeedsDict,
     StageInputDict,
     StepDict,
+    ToolDict,
     ToolWicDoc,
+    WorkflowDict,
     WorkflowWicDoc,
 )
 
@@ -94,12 +96,35 @@ def _scalar_val(val: Any) -> tuple[abt.Val, types.Type] | None:
     return None
 
 
+def _any_val(val: Any, span: diagnostics.SourceSpan | None, diags: list[diagnostics.Diagnostic]) -> abt.Val | None:
+    if (sv := _scalar_val(val)) is not None:
+        return sv[0]
+    if isinstance(val, list):
+        start = len(diags)
+        items = [iv for item in val if (iv := _any_val(item, span, diags)) is not None]
+        return abt.ListVal(tuple(items)) if len(diags) == start else None
+    if isinstance(val, dict):
+        start = len(diags)
+        pairs: list[tuple[str, abt.Val]] = []
+        for k, rv in val.items():
+            if not isinstance(k, str):
+                _err(diags, diagnostics.Code.E203, f"Map key must be String, got {k!r}", "Use string keys.", span)
+            elif (iv := _any_val(rv, span, diags)) is not None:
+                pairs.append((k, iv))
+        return abt.MapVal(tuple(pairs)) if len(diags) == start else None
+    _err(diags, diagnostics.Code.E203, f"Unsupported Any literal {val!r}", "Use a YAML scalar, list, or map.", span)
+    return None
+
+
 def _check_val(
     val: Any,
     expected: types.Type,
     span: diagnostics.SourceSpan | None,
     diags: list[diagnostics.Diagnostic],
 ) -> abt.Val | None:
+    if isinstance(expected, types.AnyT):
+        inner = _any_val(val, span, diags)
+        return abt.DynVal(inner) if inner is not None else None
     if isinstance(expected, types.SumT) and types.is_opt(expected):
         if val is None:
             return abt.InjVal("Null", abt.UNIT_VAL)
@@ -441,6 +466,11 @@ def _claim_binder(
     return True
 
 
+_STEP_KINDS: tuple[str, ...] = (
+    "run", "match", "choose", "flatten", "zip", "product", "group_by", "join", "box", "unbox",
+)
+
+
 def _elab_arm(
     body: Any,
     expected: types.Type | None,
@@ -453,11 +483,21 @@ def _elab_arm(
     resolver: syntax.ToolResolver,
     diags: list[diagnostics.Diagnostic],
 ) -> tuple[abt.Expr | None, types.Type | None]:
-    if isinstance(body, dict) and any(k in body for k in ("run", "match", "choose")):
+    if isinstance(body, dict) and any(k in body for k in _STEP_KINDS):
         return _elab_step_expr(
             cast("StepDict", body), path, env, used, counter, step_var, resolver, diags, span=span
         )
     return _elab_val(body, expected, span, env, diags)
+
+
+def _elab_inline_run(
+    inline: ToolDict | WorkflowDict, path: str, resolver: syntax.ToolResolver
+) -> tuple[abt.Task | abt.Workflow | None, tuple[diagnostics.Diagnostic, ...]]:
+    """Elaborate the tool or workflow document written in place in a step's `run:`."""
+    span = syntax.span_of(inline, path)
+    if "tool" in inline:
+        return elaborate_tool(ToolWicDoc(cast("ToolDict", inline), path, span))
+    return elaborate_workflow(WorkflowWicDoc(inline, path, span), resolver)
 
 
 def _elab_step_body(
@@ -474,8 +514,9 @@ def _elab_step_body(
     sspan = span if span is not None and getattr(step, "lc", None) is None else syntax.span_of(step, path)
     if "run" in step:
         ref = step["run"]
-        target, rd = resolver.resolve(ref, sspan)
+        target, rd = resolver.resolve(ref, sspan) if isinstance(ref, str) else _elab_inline_run(ref, path, resolver)
         diags.extend(rd)
+        ref = ref if isinstance(ref, str) else target.name if target is not None else "run"
         if target is None:
             return None, None
         in_map = step.get("in") or {}
@@ -584,6 +625,133 @@ def _elab_step_body(
             if ep is not None and be is not None:
                 brs.append(abt.ChooseBranch(ep, be))
         return (abt.ChooseExpr(tuple(brs), de), dt) if de is not None else (None, None)
+    return _elab_collection_or_dyn_step(step, path, env, sspan, diags)
+
+
+def _elab_collection_or_dyn_step(
+    step: StepDict,
+    path: str,
+    env: Mapping[str, types.Type],
+    sspan: diagnostics.SourceSpan,
+    diags: list[diagnostics.Diagnostic],
+) -> tuple[abt.Expr | None, types.Type | None]:
+    if "flatten" in step:
+        fspan = syntax.span_of(step, path, "flatten")
+        fe, ft = _elab_val(step["flatten"], None, fspan, env, diags)
+        if fe is None or ft is None:
+            return None, None
+        if not (isinstance(ft, types.ListT) and isinstance(ft.elem, types.ListT)):
+            _err(diags, diagnostics.Code.E203,
+                 f"`flatten` requires List(List(T)), got {ft}", "Pass a nested List.", fspan)
+            return None, None
+        return abt.FlattenExpr(fe), ft.elem
+
+    if "zip" in step or "product" in step:
+        op_key: Literal["zip", "product"] = "zip" if "zip" in step else "product"
+        raw_items = step["zip"] if op_key == "zip" else step["product"]
+        kspan = syntax.span_of(step, path, op_key)
+        exprs: list[abt.Expr] = []
+        elem_types: list[types.Type] = []
+        for idx, item in enumerate(raw_items):
+            ispan = syntax.span_of(raw_items, path, idx)
+            ie, it = _elab_val(item, None, ispan, env, diags)
+            if ie is None or it is None:
+                return None, None
+            if not isinstance(it, types.ListT):
+                _err(diags, diagnostics.Code.E203,
+                     f"`{op_key}` requires List operands, got {it}", "Pass List values.", ispan)
+                return None, None
+            exprs.append(ie)
+            elem_types.append(it.elem)
+        if not exprs:
+            _err(diags, diagnostics.Code.E102,
+                 f"`{op_key}` requires at least one List", "Provide one or more Lists.", kspan)
+            return None, None
+        rec_t = types.RecordT({f"_{i}": t for i, t in enumerate(elem_types)})
+        out_e: abt.Expr = abt.ZipExpr(tuple(exprs)) if op_key == "zip" else abt.ProductExpr(tuple(exprs))
+        return out_e, types.ListT(rec_t)
+
+    if "group_by" in step:
+        gb = step["group_by"]
+        gspan = syntax.span_of(gb, path)
+        ge, gt = _elab_val(gb["over"], None, syntax.span_of(gb, path, "over"), env, diags)
+        if ge is None or gt is None:
+            return None, None
+        key_name = gb["key"]
+        if not (isinstance(gt, types.ListT) and isinstance(gt.elem, types.RecordT)):
+            _err(diags, diagnostics.Code.E203,
+                 f"`group_by` requires List(Record), got {gt}", "Pass a List(Record).", gspan)
+            return None, None
+        key_t = gt.elem.fields.get(key_name)
+        if key_t not in (types.INT, types.STRING):
+            _err(
+                diags,
+                diagnostics.Code.E203,
+                f"`group_by` key {key_name!r} must be Int or String on {gt.elem}",
+                "Group on an Int or String Record field.",
+                syntax.span_of(gb, path, "key"),
+            )
+            return None, None
+        assert key_t is not None
+        res_t = types.ListT(types.RecordT({"key": key_t, "items": types.ListT(gt.elem)}))
+        return abt.GroupByExpr(ge, key_name), res_t
+
+    if "join" in step:
+        jn = step["join"]
+        jspan = syntax.span_of(jn, path)
+        le, lt = _elab_val(jn["left"], None, syntax.span_of(jn, path, "left"), env, diags)
+        re_e, rt = _elab_val(jn["right"], None, syntax.span_of(jn, path, "right"), env, diags)
+        if le is None or lt is None or re_e is None or rt is None:
+            return None, None
+        raw_on = jn["on"]
+        if isinstance(raw_on, str):
+            lk = raw_on
+            rk = raw_on
+        else:
+            lk = raw_on[0]
+            rk = raw_on[1]
+        if not (
+            isinstance(lt, types.ListT)
+            and isinstance(lt.elem, types.RecordT)
+            and isinstance(rt, types.ListT)
+            and isinstance(rt.elem, types.RecordT)
+        ):
+            _err(diags, diagnostics.Code.E203, "`join` requires List(Record) operands", "Pass two List(Record) inputs.", jspan)
+            return None, None
+        lkt = lt.elem.fields.get(lk)
+        rkt = rt.elem.fields.get(rk)
+        if lkt not in (types.INT, types.STRING) or lkt != rkt:
+            _err(
+                diags,
+                diagnostics.Code.E203,
+                f"`join` keys ({lk!r}: {lkt}, {rk!r}: {rkt}) must match and be Int or String",
+                "Join on matching Int or String Record fields.",
+                syntax.span_of(jn, path, "on"),
+            )
+            return None, None
+        assert lkt is not None
+        joined_t = types.ListT(types.RecordT({"key": lkt, "left": lt.elem, "right": rt.elem}))
+        return abt.JoinExpr(le, re_e, lk, rk), joined_t
+
+    if "box" in step:
+        bspan = syntax.span_of(step, path, "box")
+        be, bt = _elab_val(step["box"], None, bspan, env, diags)
+        if be is None or bt is None:
+            return None, None
+        return abt.BoxExpr(be), types.ANY
+
+    if "unbox" in step:
+        ub = step["unbox"]
+        uspan = syntax.span_of(ub, path)
+        ve, vt = _elab_val(ub["value"], None, syntax.span_of(ub, path, "value"), env, diags)
+        as_t, td = syntax.parse_type_expr(ub["as"], syntax.span_of(ub, path, "as"))
+        diags.extend(td)
+        if ve is None or vt is None or as_t is None:
+            return None, None
+        if not isinstance(vt, types.AnyT):
+            _err(diags, diagnostics.Code.E203, f"`unbox` requires Any operand, got {vt}", "Pass an `Any` value.", uspan)
+            return None, None
+        return abt.UnboxExpr(ve, as_t), as_t
     return None, None
 
 
@@ -823,20 +991,28 @@ def elaborate_workflow(
             continue
 
         sbind = f"_step_{sname}"
-        bindings.append(abt.Binding(sbind, be, abt.StepMeta(sname, frozenset(step.get("labels") or ()), sspan)))
+        meta = abt.StepMeta(sname, frozenset(step.get("labels") or ()), sspan, step.get("title"))
+        bindings.append(abt.Binding(sbind, be, meta))
         step_var[sname] = sbind
         env[sbind] = bt
 
-        outs = step.get("out") or {}
-        for pname, btag in outs.items():
-            bname = str(btag.value)
-            bspan = syntax.span_of(outs, path, pname)
-            if not _claim_binder(bname, used, bspan, diags):
-                continue
-            pe, pt = _project_output(sbind, bt, pname, counter, bspan, diags)
-            if pe is not None and pt is not None:
-                bindings.append(abt.Binding(bname, pe, abt.StepMeta(f"{sname}.{pname}", origin=bspan)))
-                env[bname] = pt
+        raw_outs = step.get("out")
+        if isinstance(raw_outs, TaggedScalar):
+            bname = str(raw_outs.value)
+            bspan = syntax.span_of(step, path, "out")
+            if _claim_binder(bname, used, bspan, diags):
+                bindings.append(abt.Binding(bname, abt.Var(sbind), abt.StepMeta(f"{sname}.out", origin=bspan)))
+                env[bname] = bt
+        elif isinstance(raw_outs, dict):
+            for pname, btag in raw_outs.items():
+                bname = str(btag.value)
+                bspan = syntax.span_of(raw_outs, path, pname)
+                if not _claim_binder(bname, used, bspan, diags):
+                    continue
+                pe, pt = _project_output(sbind, bt, pname, counter, bspan, diags)
+                if pe is not None and pt is not None:
+                    bindings.append(abt.Binding(bname, pe, abt.StepMeta(f"{sname}.{pname}", origin=bspan)))
+                    env[bname] = pt
 
     out_map = data.get("outputs") or {}
     wf_outs: list[tuple[str, abt.Expr]] = []

@@ -6,6 +6,7 @@ import re
 from typing import Any
 from cwl_utils.parser import cwl_v1_2, load_document_by_string
 from ruamel.yaml import YAML
+from schema_salad.fetcher import DefaultFetcher
 
 from sophios import diagnostics
 from sophios.doors.protocols import file_uri_to_path, sanitize_ident
@@ -122,39 +123,90 @@ class CwlImporter:
             )
         try:
             resolved = path.resolve()
-            real_uri = resolved.as_uri()
             raw_text = resolved.read_text(encoding="utf-8")
-            loading_opts = cwl_v1_2.LoadingOptions(fileuri=real_uri, baseuri=resolved.parent.as_uri())
+        except OSError as exc:
+            return None, (
+                diagnostics.Diagnostic(
+                    diagnostics.Severity.ERROR,
+                    diagnostics.Code.E104,
+                    f"Cannot read CWL file {path.name!r}",
+                    fix="Check file permissions and path.",
+                    span=span,
+                    upstream=str(exc),
+                ),
+            )
+        return self.load_string(
+            raw_text,
+            sanitize_ident(path.stem),
+            base_dir=resolved.parent,
+            source_path=resolved,
+            span=span,
+        )
+
+    def load_string(
+        self,
+        raw_text: str,
+        name: str,
+        *,
+        base_dir: Path | None = None,
+        source_path: Path | None = None,
+        span: diagnostics.SourceSpan | None = None,
+    ) -> tuple[abt.Task | abt.Workflow | None, tuple[diagnostics.Diagnostic, ...]]:
+        """Parse CWL YAML/JSON text via `cwl-utils` and lower to `ExecTask` or `OpaqueTask('cwl')`."""
+        anchor_dir = (base_dir or (source_path.parent if source_path is not None else Path.cwd())).resolve()
+        fake_path = source_path.resolve() if source_path is not None else (anchor_dir / f"{name}.cwl")
+        real_uri = fake_path.as_uri()
+
+        class _InMemoryFetcher(DefaultFetcher):
+            def fetch_text(self, url: str, content_types: list[str] | None = None) -> str:
+                if url.split("#", 1)[0] == real_uri:
+                    return raw_text
+                return super().fetch_text(url, content_types)
+
+            def check_exists(self, url: str) -> bool:
+                if url.split("#", 1)[0] == real_uri or url.startswith(("http://", "https://")):
+                    return True
+                return super().check_exists(url)
+
+        try:
+            loading_opts = cwl_v1_2.LoadingOptions(
+                fetcher=_InMemoryFetcher({}, None),
+                fileuri=real_uri,
+                baseuri=anchor_dir.as_uri(),
+            )
             doc = load_document_by_string(raw_text, real_uri, loading_opts)
         except Exception as exc:  # noqa: BLE001 — upstream cwl-utils errors wrapped under E103
+            label = source_path.name if source_path is not None else f"{name}.cwl"
             return None, (
                 diagnostics.Diagnostic(
                     diagnostics.Severity.ERROR,
                     diagnostics.Code.E103,
-                    f"Invalid CWL document {path.name!r}",
+                    f"Invalid CWL document {label!r}",
                     fix="Fix CWL syntax or schema errors.",
                     span=span,
                     upstream=str(exc),
                 ),
             )
-        name = sanitize_ident(path.stem)
-        payload: dict[str, Any] = {"path": str(path.resolve()), "text": raw_text}
+        clean_name = sanitize_ident(name)
+        payload: dict[str, Any] = {"text": raw_text}
+        if source_path is not None:
+            payload["path"] = str(source_path.resolve())
         if isinstance(doc, list):
             main_doc = self._pick_graph_main(doc)
             if main_doc is None:
-                return abt.OpaqueTask(name, "cwl", payload, (), ()), ()
+                return abt.OpaqueTask(clean_name, "cwl", payload, (), ()), ()
             doc = main_doc
         cls_name = type(doc).__name__
         payload["is_workflow"] = cls_name == "Workflow"
         null_defaults = self._raw_null_default_ports(raw_text)
-        inputs, in_opaque = self._extract_inputs(getattr(doc, "inputs", None) or (), null_defaults, resolved.parent)
+        inputs, in_opaque = self._extract_inputs(getattr(doc, "inputs", None) or (), null_defaults, anchor_dir)
         outputs, out_opaque = self._extract_outputs(getattr(doc, "outputs", None) or ())
         container, needs, req_opaque = self._extract_requirements(doc)
         if cls_name != "CommandLineTool" or in_opaque or out_opaque or req_opaque:
-            return self._opaque(name, payload, inputs, outputs, container, needs), ()
-        task = self._try_exec_task(name, doc, inputs, outputs, container, needs)
+            return self._opaque(clean_name, payload, inputs, outputs, container, needs), ()
+        task = self._try_exec_task(clean_name, doc, inputs, outputs, container, needs)
         if task is None or statics.check_task(task):
-            return self._opaque(name, payload, inputs, outputs, container, needs), ()
+            return self._opaque(clean_name, payload, inputs, outputs, container, needs), ()
         return task, ()
 
     @classmethod
