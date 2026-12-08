@@ -94,7 +94,7 @@ def compile_workflow(
                     diagnostics.Severity.ERROR,
                     diagnostics.Code.E303,
                     f"Unknown compilation target {target!r}",
-                    fix="Use a registered target such as 'cwl'.",
+                    fix="Use a registered target such as 'cwl' or 'nextflow'.",
                     target=target,
                 ),
             ),
