@@ -42,7 +42,7 @@ type Val = (
     BoolVal | IntVal | FloatVal | StringVal | FileVal | DirVal
     | ListVal | MapVal | RecordVal | InjVal | DynVal
 )
-type Pred = PLit | PVar | PField | PIndex | PIsTag | PNot | PAnd | POr | PCmp | PArith | PMath
+type Pred = PLit | PVar | PField | PIndex | PIsTag | PNot | PAnd | POr | PCmp
 type Word = LitWord | HoleWord | JoinWord | FlagWord | OptWord | RepeatWord
 type Task = ExecTask | ScriptTask | OpaqueTask | CodeTask
 type Expr = (
@@ -257,8 +257,6 @@ def infer_val_type(val: Val, of_type: Type | None = None) -> Type | None:
 # ---------------------------------------------------------------------------
 
 type CmpOp = Literal["==", "!=", "<", "<=", ">", ">="]
-type ArithOp = Literal["+", "-", "*", "/", "%"]
-type MathFn = Literal["abs", "floor", "ceil", "round", "sqrt", "min", "max", "pow"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,23 +328,6 @@ class PCmp:
     op: CmpOp
     left: Pred
     right: Pred
-
-
-@dataclass(frozen=True, slots=True)
-class PArith:
-    """Exact arithmetic operator."""
-
-    op: ArithOp
-    left: Pred
-    right: Pred
-
-
-@dataclass(frozen=True, slots=True)
-class PMath:
-    """Pure math function application."""
-
-    fn: MathFn
-    args: tuple[Pred, ...]
 
 
 # ---------------------------------------------------------------------------

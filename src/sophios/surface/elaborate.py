@@ -655,7 +655,7 @@ def _subst_zip(node: Any, aliases: Mapping[str, tuple[str, str]]) -> Any:
             abt.CallExpr, abt.CaseArm, abt.CaseExpr, abt.GuardExpr, abt.ChooseBranch, abt.ChooseExpr,
             abt.TolerateExpr, abt.AfterExpr, abt.MapExpr, abt.ZipExpr, abt.ProductExpr, abt.FlattenExpr,
             abt.GroupByExpr, abt.JoinExpr, abt.LoopExpr,
-            abt.PField, abt.PIndex, abt.PIsTag, abt.PNot, abt.PAnd, abt.POr, abt.PCmp, abt.PArith, abt.PMath,
+            abt.PField, abt.PIndex, abt.PIsTag, abt.PNot, abt.PAnd, abt.POr, abt.PCmp,
         )
         if isinstance(node, node_types):
             return replace(node, **{f.name: _subst_zip(getattr(node, f.name), aliases) for f in fields(node)})

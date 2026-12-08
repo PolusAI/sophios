@@ -122,15 +122,10 @@ class MockExecutor:
 
 @st.composite
 def st_bool_pred(draw: st.DrawFn, env: Mapping[str, types.Type]) -> abt.Pred:
-    """Synthesize a guaranteed Bool-typed predicate exercising all 11 Pred forms."""
+    """Synthesize a guaranteed Bool-typed predicate exercising all 9 Pred forms."""
     choices: list[abt.Pred] = [
         abt.PLit(abt.BoolVal(draw(st.booleans()))),
-        abt.PCmp(
-            "<",
-            abt.PArith("+", abt.PLit(abt.IntVal(draw(st.integers(-5, 5)))), abt.PLit(abt.IntVal(1))),
-            abt.PLit(abt.IntVal(3)),
-        ),
-        abt.PCmp("==", abt.PMath("abs", (abt.PLit(abt.IntVal(-2)),)), abt.PLit(abt.IntVal(2))),
+        abt.PCmp("<", abt.PLit(abt.IntVal(draw(st.integers(-5, 5)))), abt.PLit(abt.IntVal(3))),
     ]
     for name, typ in env.items():
         match typ:

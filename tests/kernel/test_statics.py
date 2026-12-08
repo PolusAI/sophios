@@ -140,22 +140,20 @@ def _st_ill_typed_expr(draw: st.DrawFn) -> tuple[dict[str, types.Type], abt.Expr
 
 @st.composite
 def _st_ill_typed_pred(draw: st.DrawFn) -> tuple[dict[str, types.Type], abt.Pred]:
-    """Generate ill-typed predicates covering invalid ==, invalid <, and mixed-type arithmetic."""
-    kind = draw(st.sampled_from(("bad_eq", "bad_lt", "mixed_arith")))
+    """Generate ill-typed predicates covering invalid ==, invalid < (including String), and mismatched types."""
+    kind = draw(st.sampled_from(("bad_eq", "bad_lt", "mismatch_cmp")))
     match kind:
         case "bad_eq":
             non_eq = draw(st_type(1).filter(lambda t: not types.is_scalar(t) and not types.is_enum(t)))
             return {"a": non_eq, "b": non_eq}, abt.PCmp("==", abt.PVar("a"), abt.PVar("b"))
         case "bad_lt":
-            non_ord = draw(st_type(1).filter(lambda t: t not in (types.INT, types.FLOAT, types.STRING)))
+            non_ord = draw(st_type(1).filter(lambda t: t not in (types.INT, types.FLOAT)))
             return {"a": non_ord, "b": non_ord}, abt.PCmp("<", abt.PVar("a"), abt.PVar("b"))
         case _:
-            ops: tuple[abt.ArithOp, ...] = ("+", "-", "*", "/", "%")
-            op = draw(st.sampled_from(ops))
             t1 = draw(st_type(0))
             t2 = draw(st_type(0))
-            assume(not (t1 == t2 and t1 in (types.INT, types.FLOAT)))
-            return {"a": t1, "b": t2}, abt.PArith(op, abt.PVar("a"), abt.PVar("b"))
+            assume(t1 != t2)
+            return {"a": t1, "b": t2}, abt.PCmp("==", abt.PVar("a"), abt.PVar("b"))
 
 
 @pytest.mark.fast

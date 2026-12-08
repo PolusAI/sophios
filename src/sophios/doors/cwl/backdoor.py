@@ -491,34 +491,6 @@ class _PredJs:
                 if op == "!=":
                     return f"({ls} !== {rs})"
                 return f"({ls} {op} {rs})"
-            case abt.PArith(op, l, r):
-                ls = cls.render(l, env, js_vars)
-                rs = cls.render(r, env, js_vars)
-                if op == "/":
-                    return (
-                        f"(function(a,b){{if(b===0)throw new Error('DIV_BY_ZERO');"
-                        f"var v=a/b;if(!isFinite(v))throw new Error('NON_FINITE_FLOAT');return v;}})({ls},{rs})"
-                    )
-                if op == "%":
-                    return (
-                        f"(function(a,b){{if(b===0)throw new Error('MOD_BY_ZERO');"
-                        f"var q=a/b;if(!isFinite(q))throw new Error('NON_FINITE_FLOAT');"
-                        f"var v=a-Math.floor(q)*b;if(!isFinite(v))throw new Error('NON_FINITE_FLOAT');return v;}})({ls},{rs})"
-                    )
-                return f"(function(v){{if(!isFinite(v))throw new Error('NON_FINITE_FLOAT');return v;}})(({ls}) {op} ({rs}))"
-            case abt.PMath(fn, args):
-                ra = [cls.render(a, env, js_vars) for a in args]
-                if fn == "round":
-                    x = ra[0]
-                    return (
-                        f"(function(x){{var f=Math.floor(x),d=x-f;"
-                        f"if(d<0.5)return f;if(d>0.5)return f+1;return f%2===0?f:f+1;}})({x})"
-                    )
-                if fn == "sqrt":
-                    return f"(function(x){{if(x<0)throw new Error('MATH_DOMAIN');return Math.sqrt(x);}})({ra[0]})"
-                if fn == "pow":
-                    return f"(function(x,y){{var v=Math.pow(x,y);if(!isFinite(v))throw new Error('MATH_DOMAIN');return v;}})({ra[0]},{ra[1]})"
-                return f"Math.{fn}({', '.join(ra)})"
             case _:
                 assert_never(pred)
 
@@ -574,13 +546,8 @@ class _PredJs:
                 return {name}
             case abt.PField(t, _) | abt.PIsTag(t, _) | abt.PNot(t):
                 return cls.free_vars(t)
-            case abt.PIndex(a, b) | abt.PAnd(a, b) | abt.POr(a, b) | abt.PCmp(_, a, b) | abt.PArith(_, a, b):
+            case abt.PIndex(a, b) | abt.PAnd(a, b) | abt.POr(a, b) | abt.PCmp(_, a, b):
                 return cls.free_vars(a) | cls.free_vars(b)
-            case abt.PMath(_, args):
-                out: set[str] = set()
-                for a in args:
-                    out |= cls.free_vars(a)
-                return out
             case _:
                 assert_never(pred)
 
@@ -2136,12 +2103,9 @@ class CwlBackdoor:
                 return
             case abt.PField(t, _) | abt.PIsTag(t, _) | abt.PNot(t):
                 self._audit_pred(t, origin, diags)
-            case abt.PIndex(a, b) | abt.PAnd(a, b) | abt.POr(a, b) | abt.PCmp(_, a, b) | abt.PArith(_, a, b):
+            case abt.PIndex(a, b) | abt.PAnd(a, b) | abt.POr(a, b) | abt.PCmp(_, a, b):
                 self._audit_pred(a, origin, diags)
                 self._audit_pred(b, origin, diags)
-            case abt.PMath(_, args):
-                for a in args:
-                    self._audit_pred(a, origin, diags)
             case _:
                 assert_never(pred)
 

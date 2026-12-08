@@ -8,7 +8,7 @@ import pytest
 from core.budgets import budget
 from kernel.gen import st_type
 from sophios import diagnostics
-from sophios.kernel import abt, dynamics, types
+from sophios.kernel import abt, dynamics, statics, types
 from sophios.surface import schema, syntax, wic
 
 FAST = budget(150)
@@ -73,20 +73,25 @@ def test_pred_eval_and_cmd_template_oracles(
     x: int, a: int, b: int, c: int, flag: bool, is_fast: bool, port: str
 ) -> None:
     """Parsed predicates agree with Python evaluation across precedence levels; cmd_tpl matches exact Words."""
+    del b, c
     mode_t = types.enum_t("None", "Fast")
-    t_env: dict[str, types.Type] = {"in": types.INT, "flag": types.BOOL, "mode": mode_t}
-    pred, pdiags = syntax.parse_pred(f"in-1 == {a}+{b}*{c}%3 or not flag and mode == .None", t_env)
+    t_env: dict[str, types.Type] = {"in": types.INT, "flag": types.BOOL, "mode": mode_t, "s": types.STRING}
+    pred, pdiags = syntax.parse_pred(f"in <= {a} or not flag and mode == .None", t_env)
     assert pdiags == () and pred is not None
     v_env: dict[str, abt.Val] = {
         "in": abt.IntVal(x),
         "flag": abt.BoolVal(flag),
         "mode": abt.InjVal("None" if is_fast else "Fast", abt.UNIT_VAL),
+        "s": abt.StringVal("hi"),
     }
-    expected_b = (x - 1 == a + (b * c) % 3) or ((not flag) and is_fast)
+    expected_b = (x <= a) or ((not flag) and is_fast)
     assert dynamics.evaluate_pred(v_env, pred) == dynamics.Ok(abt.BoolVal(expected_b))
     assert syntax.parse_pred("-5") == (abt.PLit(abt.IntVal(-5)), ())
     assert syntax.parse_pred("-3.14") == (abt.PLit(abt.FloatVal(-3.14)), ())
     assert syntax.parse_pred("-y > 0.5")[1][0].code is diagnostics.Code.E102
+    assert syntax.parse_pred("in + 1 == 2")[1][0].code is diagnostics.Code.E102
+    _, s_errs = statics.check_pred(t_env, abt.PCmp("<", abt.PVar("s"), abt.PLit(abt.StringVal("z"))))
+    assert s_errs
     assert syntax.parse_pred("x > 1e-5", {"x": types.FLOAT}) == (
         abt.PCmp(">", abt.PVar("x"), abt.PLit(abt.FloatVal(1e-5))),
         (),

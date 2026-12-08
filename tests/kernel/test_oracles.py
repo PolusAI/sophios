@@ -29,69 +29,35 @@ def _task(name: str) -> abt.ExecTask:
 @st.composite
 def _st_pred_eval_error(draw: st.DrawFn) -> tuple[dict[str, abt.Val], abt.Pred, str]:
     """Generate arbitrary partial predicate invocations paired with their exact EvalError reason."""
-    kind = draw(st.sampled_from(("div0", "mod0", "map_miss", "list_oob", "neg_sqrt", "int_div_ovf", "float_mod_ovf")))
+    kind = draw(st.sampled_from(("map_miss", "list_oob")))
     match kind:
-        case "div0":
-            a = draw(st.integers(-100, 100))
-            return {}, abt.PArith("/", abt.PLit(abt.IntVal(a)), abt.PLit(abt.IntVal(0))), "DIV_BY_ZERO"
-        case "mod0":
-            a = draw(st.integers(-100, 100))
-            return {}, abt.PArith("%", abt.PLit(abt.IntVal(a)), abt.PLit(abt.IntVal(0))), "MOD_BY_ZERO"
         case "map_miss":
             mp = draw(st.dictionaries(st.text(alphabet="ab", min_size=1, max_size=2), st.integers(0, 9), max_size=3))
             missing = draw(st.text(alphabet="xyz", min_size=1, max_size=3))
             mval = abt.MapVal({k: abt.IntVal(v) for k, v in mp.items()})
             return {"m": mval}, abt.PIndex(abt.PVar("m"), abt.PLit(abt.StringVal(missing))), "KEY_NOT_FOUND"
-        case "list_oob":
+        case _:
             xs = draw(st.lists(st.integers(0, 9), max_size=4))
             idx = draw(st.one_of(st.integers(-10, -1), st.integers(len(xs), len(xs) + 10)))
             lval = abt.ListVal(tuple(abt.IntVal(x) for x in xs))
             return {"xs": lval}, abt.PIndex(abt.PVar("xs"), abt.PLit(abt.IntVal(idx))), "INDEX_OUT_OF_BOUNDS"
-        case "int_div_ovf":
-            exp = draw(st.integers(320, 420))
-            denom = draw(st.integers(1, 9))
-            return {}, abt.PArith("/", abt.PLit(abt.IntVal(10**exp)), abt.PLit(abt.IntVal(denom))), "NON_FINITE_FLOAT"
-        case "float_mod_ovf":
-            sign = draw(st.sampled_from((-1.0, 1.0)))
-            pred = abt.PArith("%", abt.PLit(abt.FloatVal(sign * 1e308)), abt.PLit(abt.FloatVal(1e-10)))
-            return {}, pred, "NON_FINITE_FLOAT"
-        case _:
-            x = draw(st.floats(-1e6, -1e-6, allow_nan=False, allow_infinity=False))
-            return {}, abt.PMath("sqrt", (abt.PLit(abt.FloatVal(x)),)), "MATH_DOMAIN"
 
 
 @pytest.mark.fast
 @FAST
 @given(
-    a=st.one_of(st.integers(-1000, 1000), st.integers(2**53, 2**62)),
-    b=st.integers(-1000, 1000).filter(lambda x: x != 0),
-    tie=st.integers(-500, 500),
+    s1=st.text(alphabet="aZ\uff5e\U00010000\U0001F600", max_size=6),
+    s2=st.text(alphabet="aZ\uff5e\U00010000\U0001F600", max_size=6),
 )
-def test_predicate_arith_oracles(a: int, b: int, tie: int) -> None:
-    """Floored %, binary64 Int/Int -> Float (including > 2^53), and IEEE-754 ties-to-even round on .5."""
-    assert dynamics.evaluate_pred({}, abt.PArith("%", abt.PLit(abt.IntVal(a)), abt.PLit(abt.IntVal(b)))) == dynamics.Ok(
-        abt.IntVal(a - (a // b) * b)
-    )
-    assert dynamics.evaluate_pred({}, abt.PArith("/", abt.PLit(abt.IntVal(a)), abt.PLit(abt.IntVal(b)))) == dynamics.Ok(
-        abt.FloatVal(float(a) / float(b))
-    )
-    assert dynamics.evaluate_pred({}, abt.PMath("round", (abt.PLit(abt.FloatVal(tie + 0.5)),))) == dynamics.Ok(
-        abt.IntVal(round(tie + 0.5))
-    )
-
-
-@pytest.mark.fast
-@FAST
-@given(
-    s1=st.text(alphabet="aZ\uE000\U00010000\U0001F600", max_size=6),
-    s2=st.text(alphabet="aZ\uE000\U00010000\U0001F600", max_size=6),
-)
-def test_string_lt_uses_code_point_order(s1: str, s2: str) -> None:
-    """String < compares Unicode code-point sequences, including above U+FFFF."""
-    expected = [ord(c) for c in s1] < [ord(c) for c in s2]
-    assert dynamics.evaluate_pred(
-        {}, abt.PCmp("<", abt.PLit(abt.StringVal(s1)), abt.PLit(abt.StringVal(s2)))
-    ) == dynamics.Ok(abt.BoolVal(expected))
+def test_signed_zero_cmp_and_glob_code_point_order(s1: str, s2: str) -> None:
+    """IEEE-754 -0.0 compares equal to 0.0; sort_glob_paths sorts by UTF-8 byte / Unicode code-point order."""
+    nz = abt.PLit(abt.FloatVal(-0.0))
+    pz = abt.PLit(abt.FloatVal(0.0))
+    assert dynamics.evaluate_pred({}, abt.PCmp("==", nz, pz)) == dynamics.Ok(abt.BoolVal(True))
+    assert dynamics.evaluate_pred({}, abt.PCmp(">=", nz, pz)) == dynamics.Ok(abt.BoolVal(True))
+    assert dynamics.evaluate_pred({}, abt.PCmp("<", nz, pz)) == dynamics.Ok(abt.BoolVal(False))
+    expected = sorted((s1, s2), key=lambda s: s.encode("utf-8"))
+    assert list(dynamics.sort_glob_paths((s1, s2))) == expected
 
 
 @pytest.mark.fast
