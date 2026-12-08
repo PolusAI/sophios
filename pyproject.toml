@@ -261,6 +261,7 @@ ignore_imports = [
     "sophios.kernel.** -> math",
     "sophios.kernel.** -> types",
     "sophios.kernel.** -> typing",
+    "sophios.diagnostics -> collections",
     "sophios.diagnostics -> dataclasses",
     "sophios.diagnostics -> enum",
     "sophios.diagnostics -> typing",

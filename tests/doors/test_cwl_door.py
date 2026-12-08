@@ -12,7 +12,8 @@ from sophios import diagnostics, driver, std
 from sophios.doors.cwl import CWL_MAX_SAFE_INT, CwlBackdoor, CwlImporter, CwlIntOverflowError, decode_cwl, encode_cwl
 from sophios.doors.protocols import Refused
 from sophios.kernel import abt, dynamics, types
-from sophios.surface import python_api as py
+from sophios.api.python import Step, Tool, Workflow
+from sophios.api.python.types import Inputs, Outputs, String
 from .conformance import FAILURE_BUILDERS, POSITIVE_BUILDERS
 from .harness import (
     CWL_ADAPTER,
@@ -196,10 +197,10 @@ def test_cwl_opaque_include_packing_and_errors(tmp_path: Path) -> None:
         "stdout: out.txt\n",
         encoding="utf-8",
     )
-    t = driver.load(tool, base_dir=tmp_path)
-    wf_in = py.Inputs(x=py.Types.String())
-    s = py.Step(t, name="s").bind(x=wf_in.x)
-    wf = py.Workflow("inc_wf", inputs=wf_in, steps=[s], outputs=py.Outputs(out=s.outputs.out))
+    t = Tool.load(tool, base_dir=tmp_path)
+    wf_in = Inputs(x=String())
+    s = Step(t(x=wf_in.x), name="s")
+    wf = Workflow("inc_wf", inputs=wf_in, steps=[s], outputs=Outputs(out=s.outputs.out))
     res = driver.compile_workflow(wf.to_kernel(), target="cwl", out_dir=tmp_path / "out")
     assert res.ok and res.root_path is not None, res.diagnostics
     rc, out, logs = run_cwltool(res.root_path, {"x": "world"}, tmp_path / "run")
@@ -213,16 +214,16 @@ def test_cwl_opaque_include_packing_and_errors(tmp_path: Path) -> None:
 @pytest.mark.fast
 def test_cwl_mixed_targets_and_step_default_folding(tmp_path: Path) -> None:
     """Mixed portable/opaque CWL tools, CWL subworkflows, and default:null folding validate without lit_/null_ tools."""
-    t1 = driver.load("v1/my-tool.cwl", base_dir=_CWL_FIX)
-    t2 = driver.load("v2/my-tool.cwl", base_dir=_CWL_FIX)
-    cat_t = driver.load("cat", base_dir=_CWL_FIX)
+    t1 = Tool.load("v1/my-tool.cwl", base_dir=_CWL_FIX)
+    t2 = Tool.load("v2/my-tool.cwl", base_dir=_CWL_FIX)
+    cat_t = Tool.load("cat", base_dir=_CWL_FIX)
     assert isinstance(t1.to_kernel(), abt.ExecTask) and isinstance(t2.to_kernel(), abt.OpaqueTask)
 
-    wf_in = py.Inputs(msg=py.Types.String())
-    s1 = py.Step(t1, name="step_v1").bind(msg=wf_in.msg)
-    s2 = py.Step(cat_t, name="read_it").bind(file=s1.outputs["out-file"])
-    s3 = py.Step(t2, name="step_v2").bind(x=s2.outputs.stdout)
-    wf_py = py.Workflow("mixed_py", inputs=wf_in, steps=[s1, s2, s3], outputs=py.Outputs(res=s3.outputs.y))
+    wf_in = Inputs(msg=String())
+    s1 = Step(t1(msg=wf_in.msg), name="step_v1")
+    s2 = Step(cat_t(file=s1.outputs["out-file"]), name="read_it")
+    s3 = Step(t2(x=s2.outputs.stdout), name="step_v2")
+    wf_py = Workflow("mixed_py", inputs=wf_in, steps=[s1, s2, s3], outputs=Outputs(res=s3.outputs.y))
     res_py = driver.compile_workflow(wf_py.to_kernel(), target="cwl", out_dir=tmp_path / "out_py")
     assert res_py.ok and res_py.root_path is not None and res_py.artifact is not None
     assert_no_proprietary_keys(res_py.artifact.files)

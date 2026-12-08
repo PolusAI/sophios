@@ -36,6 +36,7 @@ from .parse import (
 
 __all__ = [
     "LegacyBuildResult",
+    "LegacyOrigin",
     "LegacyResolver",
     "OverrideLayer",
     "RealtimeDecl",
@@ -46,6 +47,17 @@ __all__ = [
 ]
 
 type OverrideLayer = tuple[LegacyStepOverride, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LegacyOrigin:
+    """Erasable 0.0.1 step provenance carried on `StepMeta.origin` for diagnostics and `driver.draw`."""
+
+    authored_name: str
+    index: int
+    inferred_ports: frozenset[str] = frozenset()
+    synthesized: bool = False
+    span: diagnostics.SourceSpan | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +85,7 @@ class ResolvedTarget:
     input_aliases: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     is_v02: bool = False
     declarations: tuple[RealtimeDecl, ...] = ()
+    title: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +99,7 @@ class LegacyBuildResult:
     needed_anchors: Mapping[str, str]
     input_aliases: Mapping[str, tuple[str, ...]]
     declarations: tuple[RealtimeDecl, ...] = ()
+    title: str | None = None
 
 
 class LegacyResolver(Protocol):
@@ -513,6 +527,7 @@ def _select_implementation(
         branch.meta,
         namespace=doc.meta.namespace or branch.meta.namespace,
         step_overrides=(),
+        title=branch.meta.title if branch.meta.title is not None else doc.meta.title,
     )
     active = LegacyDoc(
         doc.path,
@@ -586,6 +601,7 @@ def _apply_step_overrides(
                 namespace=ov.namespace if ov.namespace is not None else step.namespace,
                 implementation=ov.implementation if ov.implementation is not None else step.implementation,
                 inference_rules=dict(step.inference_rules) | ov.inference_rules,
+                title=ov.title if ov.title is not None else step.title,
             )
             if ov.nested_steps:
                 nested_map.setdefault(target_idx, []).append(ov.nested_steps)
@@ -829,6 +845,7 @@ class _WorkflowBuilder:
         self.declarations.extend(res.declarations)
 
         in_metas, out_metas = kernel_port_metas(res)
+        step_title = raw_step.title if raw_step.title is not None else res.title
         node = StepNode(
             raw_step.index,
             raw_step.step_id,
@@ -841,6 +858,7 @@ class _WorkflowBuilder:
             tuple(raw_step.inference_rules.items()),
             False,
             raw_step.span,
+            step_title,
         )
         in_by_name = {p.name: p for p in node.inputs}
         out_by_name = {p.name: p for p in node.outputs}
@@ -1020,6 +1038,7 @@ class _WorkflowBuilder:
             {k: v[0] for k, v in self.needed_anchors.items()},
             {k: tuple(dict.fromkeys(v)) for k, v in self.input_aliases.items()},
             tuple(self.declarations),
+            self.active.meta.title,
         )
 
     def _emit_kernel(self, graph: LegacyGraph, lifted_sink_to_kname: Mapping[tuple[int, str], str]) -> abt.Workflow | None:
@@ -1070,8 +1089,17 @@ class _WorkflowBuilder:
                 scatter_order = {name: i for i, name in enumerate(step.scatter)}
                 scatter_lists.sort(key=lambda pair: scatter_order[pair[0]])
             step_expr = self._wrap_scatter(step, call_args, scatter_lists)
-            bindings.append(abt.Binding(step_var_by_idx[step.index], step_expr,
-                            abt.StepMeta(sanitize_ident(f"s{step.index}_{step.step_id}"))))
+            inferred_ports = frozenset(
+                p.name for p in step.inputs
+                if (e := edge_by_sink.get((step.index, p.name))) is not None and e.inferred
+            )
+            origin = LegacyOrigin(step.step_id, step.index, inferred_ports, step.synthesized, step.span)
+            meta = abt.StepMeta(
+                sanitize_ident(f"s{step.index}_{step.step_id}"),
+                origin=origin,
+                title=step.title,
+            )
+            bindings.append(abt.Binding(step_var_by_idx[step.index], step_expr, meta))
 
         out_fields: list[tuple[str, abt.Expr]] = []
         for out_name, src_idx, src_port, pmeta in graph.promoted_outputs:

@@ -138,6 +138,7 @@ class LegacyStepOverride:
     inference_rules: dict[str, str]
     nested_steps: tuple[Self, ...]
     span: diagnostics.SourceSpan
+    title: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +150,7 @@ class WicMeta:
     default_implementation: str | None = None
     implementations: ImplMap = field(default_factory=dict)
     step_overrides: tuple[LegacyStepOverride, ...] = ()
+    title: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +168,7 @@ class LegacyStep:
     implementation: str | None
     inference_rules: dict[str, str]
     span: diagnostics.SourceSpan
+    title: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -527,6 +530,15 @@ def _parse_scatter(
     return ports, method
 
 
+def _graphviz_title(raw_wic: Any) -> str | None:
+    if not isinstance(raw_wic, (dict, CommentedMap)):
+        return None
+    gv = raw_wic.get("graphviz")
+    if isinstance(gv, (dict, CommentedMap)) and gv.get("label") is not None:
+        return str(gv["label"]).replace("\\n", "\n")
+    return None
+
+
 def _parse_step_body(
     index: int,
     step_id: str,
@@ -569,6 +581,7 @@ def _parse_step_body(
     step_impl: str | None = None
     step_inf: dict[str, str] = {}
     raw_wic = body.get("wic")
+    step_title = _graphviz_title(raw_wic)
     if isinstance(raw_wic, (dict, CommentedMap)):
         if raw_wic.get("namespace") is not None:
             step_ns = str(raw_wic["namespace"])
@@ -576,7 +589,10 @@ def _parse_step_body(
             step_impl = str(raw_wic["implementation"])
         if isinstance(raw_inf := raw_wic.get("inference"), (dict, CommentedMap)):
             step_inf = {str(k): str(v) for k, v in raw_inf.items()}
-    return LegacyStep(index, step_id, target, in_map, anchors, scatter, scatter_method, step_ns, step_impl, step_inf, span)
+    return LegacyStep(
+        index, step_id, target, in_map, anchors, scatter, scatter_method,
+        step_ns, step_impl, step_inf, span, step_title,
+    )
 
 
 def _parse_steps(
@@ -676,7 +692,9 @@ def _parse_step_overrides(
         impl: str | None = None
         inf_rules: dict[str, str] = {}
         nested: tuple[LegacyStepOverride, ...] = ()
-        if isinstance(sub_wic := body.get("wic"), (dict, CommentedMap)):
+        sub_wic = body.get("wic")
+        ov_title = _graphviz_title(sub_wic)
+        if isinstance(sub_wic, (dict, CommentedMap)):
             if sub_wic.get("namespace") is not None:
                 ns = str(sub_wic["namespace"])
             if sub_wic.get("implementation") is not None:
@@ -695,6 +713,7 @@ def _parse_step_overrides(
                 inf_rules,
                 nested,
                 _span_of(raw_steps, path, raw_k, True),
+                ov_title,
             )
         )
     return tuple(overrides)
@@ -807,7 +826,9 @@ def _parse_doc_node(
     default_impl: str | None = None
     impls: dict[str, LegacyDoc] = {}
     step_overrides: tuple[LegacyStepOverride, ...] = ()
-    if isinstance(raw_wic := doc.get("wic"), (dict, CommentedMap)):
+    raw_wic = doc.get("wic")
+    meta_title = _graphviz_title(raw_wic)
+    if isinstance(raw_wic, (dict, CommentedMap)):
         if raw_wic.get("namespace") is not None:
             meta_ns = str(raw_wic["namespace"])
         if raw_wic.get("implementation") is not None:
@@ -819,7 +840,7 @@ def _parse_doc_node(
                 impls[str(impl_name)] = _parse_doc_node(impl_body, path, ns, diags)
         step_overrides = _parse_step_overrides(raw_wic.get("steps"), path, diags)
 
-    meta = WicMeta(meta_ns, meta_impl, default_impl, impls, step_overrides)
+    meta = WicMeta(meta_ns, meta_impl, default_impl, impls, step_overrides, meta_title)
     return LegacyDoc(path, inputs, outputs, steps, meta, ns, root_span)
 
 

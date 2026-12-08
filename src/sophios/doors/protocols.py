@@ -53,7 +53,11 @@ def target_diag(
     upstream: str | None = None,
 ) -> diagnostics.Diagnostic:
     """Build an ERROR Diagnostic tagged with `target` and optional `SourceSpan` origin."""
-    span = origin if isinstance(origin, diagnostics.SourceSpan) else None
+    if isinstance(origin, diagnostics.SourceSpan):
+        span: diagnostics.SourceSpan | None = origin
+    else:
+        cand = getattr(origin, "span", None)
+        span = cand if isinstance(cand, diagnostics.SourceSpan) else None
     return diagnostics.Diagnostic(
         diagnostics.Severity.ERROR, code, msg, fix=fix, span=span, upstream=upstream, target=target
     )
@@ -345,7 +349,7 @@ def audit_workflow_common(
 
 @dataclass(frozen=True, slots=True)
 class LoadedTarget:
-    """Imported tool or workflow handle satisfying `surface.python_api.CallableTarget`."""
+    """Imported tool or workflow handle wrapping a Kernel `Task` or `Workflow`."""
 
     name: str
     ref: str

@@ -38,6 +38,12 @@ MapDict = TypedDict("MapDict", {"over": Any, "as": Any, "drop_nulls": NotRequire
 
 MatchDict = TypedDict("MatchDict", {"on": Any, "cases": dict[Any, Any]})
 
+GroupByDict = TypedDict("GroupByDict", {"over": Any, "key": str})
+
+JoinDict = TypedDict("JoinDict", {"left": Any, "right": Any, "on": str | list[str]})
+
+UnboxDict = TypedDict("UnboxDict", {"value": Any, "as": str})
+
 ChooseElseDict = TypedDict("ChooseElseDict", {"else": Any})
 
 ChooseWhenDict = TypedDict(
@@ -45,12 +51,20 @@ ChooseWhenDict = TypedDict(
     {
         "when": str,
         "then": NotRequired[Any],
-        "run": NotRequired[str],
+        "title": NotRequired[str],
+        "run": NotRequired["str | ToolDict | WorkflowDict"],
         "in": NotRequired[dict[str, Any]],
-        "out": NotRequired[dict[str, Any]],
+        "out": NotRequired[Any],
         "map": NotRequired[MapDict | list[MapDict]],
         "match": NotRequired[MatchDict],
         "choose": NotRequired[list[Any]],
+        "flatten": NotRequired[Any],
+        "zip": NotRequired[list[Any]],
+        "product": NotRequired[list[Any]],
+        "group_by": NotRequired[GroupByDict],
+        "join": NotRequired[JoinDict],
+        "box": NotRequired[Any],
+        "unbox": NotRequired[UnboxDict],
         "on_failure": NotRequired[Literal["tolerate"] | TolerateDict],
         "after": NotRequired[list[str]],
         "labels": NotRequired[list[str]],
@@ -62,13 +76,21 @@ type ChooseArmDict = ChooseWhenDict | ChooseElseDict
 StepDict = TypedDict(
     "StepDict",
     {
-        "run": str,
+        "title": str,
+        "run": "str | ToolDict | WorkflowDict",
         "in": dict[str, Any],
-        "out": dict[str, Any],
+        "out": Any,
         "map": MapDict | list[MapDict],
         "when": str,
         "match": MatchDict,
         "choose": list[ChooseArmDict],
+        "flatten": Any,
+        "zip": list[Any],
+        "product": list[Any],
+        "group_by": GroupByDict,
+        "join": JoinDict,
+        "box": Any,
+        "unbox": UnboxDict,
         "on_failure": Literal["tolerate"] | TolerateDict,
         "after": list[str],
         "labels": list[str],
@@ -219,6 +241,52 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
         "additionalProperties": False,
     }
 
+    out_s: dict[str, Any] = {"anyOf": [str_s, str_map]}
+
+    group_by_s: dict[str, Any] = {
+        "type": "object",
+        "properties": {"over": {}, "key": ident_str},
+        "required": ["over", "key"],
+        "additionalProperties": False,
+    }
+
+    join_s: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "left": {},
+            "right": {},
+            "on": {
+                "anyOf": [
+                    ident_str,
+                    {"type": "array", "items": ident_str, "minItems": 2, "maxItems": 2},
+                ]
+            },
+        },
+        "required": ["left", "right", "on"],
+        "additionalProperties": False,
+    }
+
+    unbox_s: dict[str, Any] = {
+        "type": "object",
+        "properties": {"value": {}, "as": non_empty_str},
+        "required": ["value", "as"],
+        "additionalProperties": False,
+    }
+
+    # A step's target is named, or written in place as a whole document; `parse_wic` validates an inline one.
+    run_s: dict[str, Any] = {
+        "oneOf": [
+            str_s,
+            {"type": "object", "required": ["tool"]},
+            {"type": "object", "required": ["workflow"]},
+        ]
+    }
+
+    step_kinds: list[dict[str, Any]] = [
+        {"required": [k]}
+        for k in ("run", "match", "choose", "flatten", "zip", "product", "group_by", "join", "box", "unbox")
+    ]
+
     choose_val_arm_s: dict[str, Any] = {
         "type": "object",
         "properties": {"when": str_s, "then": {}},
@@ -230,18 +298,26 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
         "type": "object",
         "properties": {
             "when": str_s,
-            "run": str_s,
+            "title": str_s,
+            "run": run_s,
             "in": {"type": "object"},
-            "out": str_map,
+            "out": out_s,
             "map": map_s,
             "match": match_s,
             "choose": {"type": "array", "minItems": 1},
+            "flatten": {},
+            "zip": {"type": "array", "minItems": 1},
+            "product": {"type": "array", "minItems": 1},
+            "group_by": group_by_s,
+            "join": join_s,
+            "box": {},
+            "unbox": unbox_s,
             "on_failure": on_failure_s,
             "after": str_list,
             "labels": str_list,
         },
         "required": ["when"],
-        "oneOf": [{"required": ["run"]}, {"required": ["match"]}, {"required": ["choose"]}],
+        "oneOf": step_kinds,
         "additionalProperties": False,
     }
 
@@ -261,18 +337,26 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
     step_s: dict[str, Any] = {
         "type": "object",
         "properties": {
-            "run": str_s,
+            "title": str_s,
+            "run": run_s,
             "in": {"type": "object"},
-            "out": str_map,
+            "out": out_s,
             "when": str_s,
             "map": map_s,
             "match": match_s,
             "choose": choose_s,
+            "flatten": {},
+            "zip": {"type": "array", "minItems": 1},
+            "product": {"type": "array", "minItems": 1},
+            "group_by": group_by_s,
+            "join": join_s,
+            "box": {},
+            "unbox": unbox_s,
             "on_failure": on_failure_s,
             "after": str_list,
             "labels": str_list,
         },
-        "oneOf": [{"required": ["run"]}, {"required": ["match"]}, {"required": ["choose"]}],
+        "oneOf": step_kinds,
         "additionalProperties": False,
     }
 
