@@ -788,7 +788,7 @@ class _CwlLowering:
                 if isinstance(out.typ, types.ListT):
                     sort_js = (
                         "${ return self.slice().sort(function(a, b) {"
-                        " var ka = a.basename, kb = b.basename;"
+                        " var ka = a.path, kb = b.path;"
                         " return ka < kb ? -1 : (ka > kb ? 1 : 0); }); }"
                     )
                     entry["outputBinding"] = {"glob": gexpr, "outputEval": sort_js}

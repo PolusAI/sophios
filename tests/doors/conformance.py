@@ -150,8 +150,8 @@ def build_abt_constructors_wf(tmp_dir: Path) -> tuple[abt.Workflow, dict[str, ab
     globber = abt.ScriptTask(
         name="globber",
         inputs=(),
-        outputs=(abt.OutputDecl("items", types.ListT(types.FileT()), abt.GlobCapture(("*.dat",))),),
-        body="printf 'b' > b_2.dat; printf 'B' > B_1.dat; printf 'a' > a_3.dat; printf 'x' > .hidden.dat\n",
+        outputs=(abt.OutputDecl("items", types.ListT(types.FileT()), abt.GlobCapture(("*/*.dat",))),),
+        body="mkdir x y; printf b > x/b_2.dat; printf B > x/B_1.dat; printf a > y/a_3.dat; printf x > x/.hidden.dat\n",
     )
     mode_t = types.enum_t("Fast", "Full")
     sub_mode_t = types.enum_t("C", "D")
