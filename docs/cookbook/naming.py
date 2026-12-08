@@ -1,20 +1,21 @@
-"""Naming conventions: the report should read the summary, not the details."""
+"""Summarize a text and pass `output_summary` to `report`."""
 from pathlib import Path
 
-from sophios.api.python.workflow import Step, Workflow
+from sophios.api.python import Step, Tool, Workflow, types
 
-
-#: The example CWL tools in this repository.
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
+HERE = Path(__file__).resolve().parent
 
 
 def workflow() -> Workflow:
-    """Write a text, summarize it, and report on it, every connection left to inference."""
-    echo = Step(clt_path=ADAPTERS / 'echo.cwl')
-    echo.inputs.message = 'The quick brown fox jumps over the lazy dog'
-    summarize = Step(clt_path=Path(__file__).with_name('summarize.cwl'))
-    report = Step(clt_path=Path(__file__).with_name('report.cwl'))
-    return Workflow([echo, summarize, report], 'naming')
+    """Write a text, summarize it, and report on the summary."""
+    echo = Step(
+        Tool.load(ADAPTERS / 'echo.cwl')(message='The quick brown fox jumps over the lazy dog'),
+        name='echo',
+    )
+    summarize = Step(Tool.load(HERE / 'summarize.cwl')(text=echo.outputs.stdout), name='summarize')
+    report = Step(Tool.load(HERE / 'report.cwl')(input_summary=summarize.outputs.output_summary), name='report')
+    return Workflow('naming', steps=[echo, summarize, report], outputs=types.Outputs(report=report.outputs.report))
 
 
 if __name__ == '__main__':

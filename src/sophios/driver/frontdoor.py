@@ -1,7 +1,9 @@
 """Stage 1 load & cross-dialect `run:` resolution (`CompositeResolver` and Python `load()`)."""
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
+
+import yaml
 
 from sophios import diagnostics, std
 from sophios.doors import legacy
@@ -374,6 +376,49 @@ class CompositeResolver:
             )
         finally:
             self._in_progress.discard(prog_key)
+
+    def resolve_inline_cwl(
+        self,
+        raw_cwl: Mapping[str, Any],
+        name: str,
+        span: diagnostics.SourceSpan,
+    ) -> tuple[legacy.ResolvedTarget | None, tuple[diagnostics.Diagnostic, ...]]:
+        """Resolve an inline CWL `run:` mapping against `self._base_dir`."""
+        cwl_imp = CwlImporter()
+        clean_name = sanitize_ident(name)
+        raw_yaml = yaml.safe_dump(dict(raw_cwl), sort_keys=False)
+        obj, ds = cwl_imp.load_string(raw_yaml, clean_name, base_dir=self._base_dir, span=span)
+        if obj is None or _has_errors(ds):
+            return None, ds
+        in_fmts, out_fmts = legacy.extract_cwl_doc_port_formats(raw_cwl)
+        resolved = legacy.ResolvedTarget(
+            name=clean_name,
+            ref=name,
+            kernel=obj,
+            in_formats=in_fmts,
+            out_formats=out_fmts,
+        )
+        return resolved, ds
+
+    def resolve_wic_text(
+        self,
+        text: str,
+        virtual_name: str = "workflow.wic",
+    ) -> tuple[abt.Task | abt.Workflow | None, tuple[diagnostics.Diagnostic, ...]]:
+        """Parse and elaborate `.wic` text in memory against `self._base_dir`."""
+        virtual_path = str(self._base_dir / virtual_name)
+        dialect = legacy.peek_wic_dialect(text, path=virtual_path)
+        if dialect == "0.0.1":
+            lres = legacy.load_legacy_wic(
+                text,
+                virtual_path,
+                self,
+                policy=self._legacy_policy,
+                is_root=True,
+            )
+            self._declarations.extend(lres.declarations)
+            return lres.workflow, lres.diagnostics
+        return wic.from_wic(text, resolver=self, path=virtual_path)
 
     def list_converters(self, span: diagnostics.SourceSpan) -> tuple[legacy.ConverterSpec, ...]:
         """Discover `insert_steps_automatically_*` tools/workflows across search directories in sorted name order."""

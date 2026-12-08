@@ -526,8 +526,30 @@ class CwlImporter:
 
     @classmethod
     def _extract_requirements(cls, doc: Any) -> tuple[str | None, abt.Needs, bool]:
-        # Hints first so requirements always override hints (CWL v1.2 precedence).
-        reqs = list(getattr(doc, "hints", None) or ()) + list(getattr(doc, "requirements", None) or ())
+        raw_hints = list(getattr(doc, "hints", None) or ())
+        raw_reqs = list(getattr(doc, "requirements", None) or ())
+        # Hints first so requirements override hints where merged; ResourceRequirement and
+        # CUDARequirement follow CWL v1.2 `get_requirement` lookup (first in requirements, else first in hints).
+        reqs = raw_hints + raw_reqs
+        active_res = next(
+            (r for r in reversed(raw_reqs) if type(r).__name__ == "ResourceRequirement"),
+            next((r for r in reversed(raw_hints) if type(r).__name__ == "ResourceRequirement"), None),
+        )
+        active_cuda = next(
+            (
+                r
+                for r in reversed(raw_reqs)
+                if isinstance(r, Mapping) and str(r.get("class", "")).endswith("CUDARequirement")
+            ),
+            next(
+                (
+                    r
+                    for r in reversed(raw_hints)
+                    if isinstance(r, Mapping) and str(r.get("class", "")).endswith("CUDARequirement")
+                ),
+                None,
+            ),
+        )
         container: str | None = None
         cores: int | None = None
         memory: int | None = None
@@ -545,24 +567,11 @@ class CwlImporter:
                 if isinstance(pull, str) and pull:
                     container = pull
             elif rname == "ResourceRequirement":
-                for attr, scale, target_kind in (
-                    ("coresMin", 1, "cores"),
-                    ("ramMin", 1024 * 1024, "mem"),
-                    ("outdirMin", 1024 * 1024, "disk"),
-                ):
-                    v = getattr(req, attr, None)
-                    if v is None:
-                        continue
-                    if isinstance(v, (int, float)) and not isinstance(v, bool):
-                        iv = math.ceil(float(v) * scale)
-                        if target_kind == "cores":
-                            cores = max(1, iv)
-                        elif target_kind == "mem":
-                            memory = max(1, iv)
-                        else:
-                            disk = max(1, iv)
-                    else:
-                        opaque = True
+                for min_attr, max_attr in (("coresMin", "coresMax"), ("ramMin", "ramMax"), ("outdirMin", "outdirMax")):
+                    for attr in (min_attr, max_attr):
+                        v = getattr(req, attr, None)
+                        if v is not None and not (isinstance(v, (int, float)) and not isinstance(v, bool)):
+                            opaque = True
             elif rname == "ToolTimeLimit":
                 tl = getattr(req, "timelimit", None)
                 if isinstance(tl, (int, float)) and not isinstance(tl, bool) and tl > 0:
@@ -592,16 +601,51 @@ class CwlImporter:
             elif rname == "InlineJavascriptRequirement":
                 if getattr(req, "expressionLib", None):
                     opaque = True
-            elif rname == "InitialWorkDirRequirement":
-                pass
-            elif rname == "SoftwareRequirement":
+            elif rname in ("InitialWorkDirRequirement", "SoftwareRequirement"):
                 pass
             elif isinstance(req, Mapping) and str(req.get("class", "")).endswith("CUDARequirement"):
-                g = req.get("cudaDeviceCountMin", req.get("cudaDeviceCount"))
-                if isinstance(g, int) and g >= 0:
-                    gpus = g
+                pass
             else:
                 opaque = True
+
+        if active_res is not None:
+            for min_attr, max_attr, scale, target_kind in (
+                ("coresMin", "coresMax", 1, "cores"),
+                ("ramMin", "ramMax", 1024 * 1024, "mem"),
+                ("outdirMin", "outdirMax", 1024 * 1024, "disk"),
+            ):
+                v_min = getattr(active_res, min_attr, None)
+                v_max = getattr(active_res, max_attr, None)
+                chosen: Any = None
+                if isinstance(v_min, (int, float)) and not isinstance(v_min, bool):
+                    chosen = v_min
+                elif v_min is None and isinstance(v_max, (int, float)) and not isinstance(v_max, bool):
+                    chosen = v_max
+                if chosen is not None:
+                    iv = math.ceil(float(chosen) * scale)
+                    if target_kind == "cores":
+                        cores = max(1, iv)
+                    elif target_kind == "mem":
+                        memory = max(1, iv)
+                    else:
+                        disk = max(1, iv)
+
+        if active_cuda is not None:
+            g_min = active_cuda.get("cudaDeviceCountMin", active_cuda.get("cudaDeviceCount"))
+            g_max = active_cuda.get("cudaDeviceCountMax")
+            if isinstance(g_min, (int, float)) and not isinstance(g_min, bool) and g_min >= 0:
+                gpus = math.ceil(float(g_min))
+            elif g_min is not None:
+                opaque = True
+                gpus = 1
+            elif isinstance(g_max, (int, float)) and not isinstance(g_max, bool) and g_max >= 0:
+                gpus = math.ceil(float(g_max))
+            elif g_max is not None:
+                opaque = True
+                gpus = 1
+            else:
+                gpus = 1
+
         needs = abt.Needs(
             cores=cores,
             memory_bytes=memory,

@@ -1,21 +1,21 @@
-"""The greeting with its connections left out: edge inference fills them in."""
+"""The greeting workflow constructed via the 0.2.0 Python SDK."""
 from pathlib import Path
 
-from sophios.api.python.workflow import Step, Workflow
+from sophios.api.python import Step, Tool, Workflow, types
 
-
-#: The example CWL tools in this repository.
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 def workflow() -> Workflow:
-    """The same three steps as greeting.py, with no input connected by hand."""
-    touch = Step(clt_path=ADAPTERS / 'touch.cwl')
-    touch.inputs.filename = 'greeting.txt'
-    append = Step(clt_path=ADAPTERS / 'append.cwl')
-    append.inputs.str = 'Hello, Sophios'
-    cat = Step(clt_path=ADAPTERS / 'cat.cwl')
-    return Workflow([touch, append, cat], 'greeting_inferred')
+    """Three-step greeting pipeline."""
+    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='greeting.txt'), name='touch')
+    append = Step(Tool.load(ADAPTERS / 'append.cwl')(file=touch.outputs.file, str='Hello, Sophios'), name='append')
+    cat = Step(Tool.load(ADAPTERS / 'cat.cwl')(file=append.outputs.file), name='cat')
+    return Workflow(
+        'greeting_inferred',
+        steps=[touch, append, cat],
+        outputs=types.Outputs(message=cat.outputs.output),
+    )
 
 
 if __name__ == '__main__':

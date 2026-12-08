@@ -1,4 +1,0 @@
-wic: {inlineable: false}
-steps:
-- id: xform
-  in: {name: !ii b}

@@ -1,14 +1,21 @@
 """Core 0.2.0 `Tool`, `Step`, and `Workflow` authoring and compilation classes."""
+import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 import re
+import sys
 from typing import Any, Literal, NoReturn, Self, cast
 from ruamel.yaml.comments import TaggedScalar
 
-from sophios import diagnostics, driver
+import graphviz
+
+from sophios import diagnostics, driver, runners
+from sophios.doors import legacy as legacy_door
 from sophios.doors.cwl import CwlImporter
 from sophios.doors.protocols import sanitize_ident
 from sophios.kernel import abt, statics, types as ktypes
+from sophios.runtime import RunHandle, RunResult, RunState, backends, local, preflight, realtime, setup
+from sophios.runtime._bundle import lower_for_runtime
 from sophios.surface import lift, schema, syntax, wic
 from .types import (
     CommandArg,
@@ -33,6 +40,16 @@ __all__ = ["Step", "Tool", "Workflow"]
 def _raise_diags(diags: Sequence[diagnostics.Diagnostic]) -> NoReturn:
     errors = [d for d in diags if d.severity is diagnostics.Severity.ERROR]
     raise diagnostics.SophiosError(errors if errors else diags)
+
+
+def _has_sym_expr(raw: object) -> bool:
+    if isinstance(raw, _SymExpr):
+        return True
+    if isinstance(raw, (list, tuple)):
+        return any(_has_sym_expr(it) for it in raw)
+    if isinstance(raw, Mapping):
+        return any(_has_sym_expr(v) for v in raw.values())
+    return False
 
 
 def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
@@ -66,6 +83,43 @@ def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
                 if cdiags:
                     _raise_diags(cdiags)
             return syntax.tagged("!*", raw.ref_name)
+    if expected is not None and _has_sym_expr(raw):
+        if isinstance(expected, ktypes.SumT) and ktypes.is_opt(expected):
+            return _arg_to_wic_val(raw, expected.arms["Some"])
+        if isinstance(expected, ktypes.ListT) and isinstance(raw, (list, tuple)):
+            return [_arg_to_wic_val(it, expected.elem) for it in raw]
+        if isinstance(expected, ktypes.MapT) and isinstance(raw, Mapping):
+            out_map: dict[str, Any] = {}
+            for k, v in raw.items():
+                if not isinstance(k, str):
+                    _fail(diagnostics.Code.E203, f"Map key must be str, got {k!r}", "Use string keys.")
+                out_map[k] = _arg_to_wic_val(v, expected.value)
+            return out_map
+        if isinstance(expected, ktypes.RecordT) and isinstance(raw, Mapping):
+            expected_keys = set(expected.fields)
+            for ek in raw:
+                if ek not in expected_keys:
+                    _fail(diagnostics.Code.E203,
+                          f"Unexpected Record field {ek!r}", f"Allowed: {sorted(expected_keys)}.")
+            out_rec: dict[str, Any] = {}
+            for fn, ft in expected.items:
+                if fn not in raw:
+                    _fail(diagnostics.Code.E203, f"Missing Record field {fn!r}", f"Provide field `{fn}`.")
+                out_rec[fn] = _arg_to_wic_val(raw[fn], ft)
+            return out_rec
+        if isinstance(expected, ktypes.SumT) and syntax.is_union_sum(expected):
+            hits: list[Any] = []
+            for _, arm in expected.items:
+                try:
+                    hits.append(_arg_to_wic_val(raw, arm))
+                except diagnostics.SophiosError:
+                    continue
+            if len(hits) == 1:
+                return hits[0]
+        if isinstance(expected, ktypes.SumT) and isinstance(raw, Mapping) and len(raw) == 1:
+            tag, payload = next(iter(raw.items()))
+            if isinstance(tag, str) and tag in expected.arms:
+                return {tag: _arg_to_wic_val(payload, expected.arms[tag])}
     if expected is not None:
         checked = check_python_constant(raw, expected)
         return lift.val_to_yaml(checked, expected)
@@ -585,12 +639,12 @@ class Step:
 
     def _port_binder(self, port: str) -> str:
         """The name a workflow reads this step's `port` by."""
-        return sanitize_ident(f"{self.name}_{port}")
+        return sanitize_ident(f"_out_{self.name}_{port}")
 
     def _whole_binder(self) -> str:
         """The name a workflow reads this step's whole value by, moved aside when a port already has that name."""
         taken = {self._port_binder(port) for port in _record_fields(self._result_type())}
-        whole = f"{self.name}_out"
+        whole = f"_out_{self.name}"
         while whole in taken:
             whole += "_"
         return whole
@@ -683,7 +737,7 @@ class Step:
         after: Sequence[Self] = (),
         labels: Sequence[Label] = (),
     ) -> Self:
-        """Order-preserving parallel map over one `List` or lockstep equal-length `List`s."""
+        """Order-preserving parallel map over one `List` or lockstep equal-length `List` handles."""
         if not isinstance(over, _SymExpr):
             items = list(over)
             if not items:
@@ -1037,13 +1091,27 @@ class Workflow:
     _run_ref: str | None
     _base_dir: Path | None
     _loaded: dict[str, abt.Task | abt.Workflow]
+    _declarations: tuple[legacy_door.RealtimeDecl, ...]
+    _search_dirs: tuple[Path, ...]
+    _namespace_dirs: Mapping[str, tuple[Path, ...]] | None
 
-    __slots__ = ("_base_dir", "_compiled", "_doc", "_loaded", "_run_ref", "name")
+    __slots__ = (
+        "_base_dir",
+        "_compiled",
+        "_declarations",
+        "_doc",
+        "_loaded",
+        "_namespace_dirs",
+        "_run_ref",
+        "_search_dirs",
+        "name",
+    )
 
     def __init__(
         self,
         name: str,
         *,
+        title: str | None = None,
         inputs: Inputs | None = None,
         steps: Sequence[Step] = (),
         outputs: Outputs | None = None,
@@ -1076,6 +1144,8 @@ class Workflow:
             step_map[s.name] = s._to_step_dict()
 
         data: wic.WorkflowDict = {"workflow": name}
+        if title is not None:
+            data["title"] = title
         if inputs is not None and (in_d := inputs.wic_dict()):
             data["inputs"] = in_d
         if step_map:
@@ -1104,6 +1174,9 @@ class Workflow:
         object.__setattr__(self, "_run_ref", None)
         object.__setattr__(self, "_base_dir", None)
         object.__setattr__(self, "_loaded", resolver.resolved)
+        object.__setattr__(self, "_declarations", ())
+        object.__setattr__(self, "_search_dirs", ())
+        object.__setattr__(self, "_namespace_dirs", None)
 
     def __setattr__(self, attr: str, value: object) -> None:
         raise AttributeError("`Workflow` instances are immutable")
@@ -1118,6 +1191,9 @@ class Workflow:
         run_ref: str | None = None,
         base_dir: Path | None = None,
         loaded: Mapping[str, abt.Task | abt.Workflow] | None = None,
+        declarations: tuple[legacy_door.RealtimeDecl, ...] = (),
+        search_dirs: Sequence[Path] = (),
+        namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
     ) -> Self:
         inst = object.__new__(cls)
         object.__setattr__(inst, "name", name)
@@ -1126,6 +1202,10 @@ class Workflow:
         object.__setattr__(inst, "_run_ref", run_ref)
         object.__setattr__(inst, "_base_dir", base_dir)
         object.__setattr__(inst, "_loaded", dict(loaded or {}))
+        object.__setattr__(inst, "_declarations", declarations)
+        object.__setattr__(inst, "_search_dirs", tuple(Path(p) for p in search_dirs))
+        norm_ns = {k: tuple(Path(p) for p in v) for k, v in namespace_dirs.items()} if namespace_dirs else None
+        object.__setattr__(inst, "_namespace_dirs", norm_ns)
         return inst
 
     @classmethod
@@ -1140,8 +1220,17 @@ class Workflow:
         """Load a `0.2.0` `.wic`, `0.0.1` `.wic`, `.cwl` `Workflow`, or `.nf` workflow via `driver`."""
         loaded = driver.load(ref, base_dir=base_dir, search_dirs=search_dirs, namespace_dirs=namespace_dirs)
         obj = loaded.kernel
+        eff_dir = base_dir or (Path(ref).resolve().parent if Path(ref).exists() else Path.cwd())
         if isinstance(obj, abt.Workflow):
-            return cls._from_kernel(loaded.name, obj, run_ref=str(ref), base_dir=base_dir)
+            return cls._from_kernel(
+                loaded.name,
+                obj,
+                run_ref=str(ref),
+                base_dir=eff_dir,
+                declarations=cast(tuple[legacy_door.RealtimeDecl, ...], loaded.declarations),
+                search_dirs=search_dirs,
+                namespace_dirs=namespace_dirs,
+            )
         if (
             isinstance(obj, abt.OpaqueTask)
             and obj.dialect == "cwl"
@@ -1225,18 +1314,6 @@ class Workflow:
                 )
         return wic.write_wic(self._doc)
 
-    def check(self, *, target: str | None = None) -> tuple[diagnostics.Diagnostic, ...]:
-        """Verify static validity and optional Stage-3 target compatibility (`target='cwl' | 'nextflow'`)."""
-        checked = statics.check_workflow(self._compiled)
-        if not checked.ok:
-            _raise_diags([wic.static_error_to_diagnostic(e) for e in checked.errors])
-        if target is None:
-            return ()
-        res = driver.compile_workflow(self._compiled, target=target)
-        if not res.ok:
-            _raise_diags(res.diagnostics)
-        return res.diagnostics
-
     def compile(
         self,
         *,
@@ -1245,11 +1322,250 @@ class Workflow:
         pack: bool = False,
     ) -> driver.CompileResult:
         """Compile this `Workflow` through `driver` to `target`, optionally writing emitted files to `out_dir`."""
+        if target not in ("cwl", "nextflow"):
+            raise ValueError(f"unknown target {target!r}; the targets are cwl, nextflow")
         dest = Path(out_dir) if out_dir is not None else None
         res = driver.compile_workflow(self._compiled, target=target, out_dir=dest, pack=pack)
         if not res.ok:
             _raise_diags(res.diagnostics)
         return res
+
+    def draw(
+        self,
+        *,
+        dark_theme: bool = False,
+        label_edges: bool = False,
+        label_stepname: bool = False,
+        inline_depth: int = sys.maxsize,
+        background: str | None = None,
+    ) -> graphviz.Digraph:
+        """Render this `Workflow` into a Graphviz `Digraph` via `driver.draw_workflow`."""
+        opts = driver.GraphOptions(
+            dark_theme=dark_theme,
+            label_edges=label_edges,
+            label_stepname=label_stepname,
+            inline_depth=inline_depth,
+            background=background,
+        )
+        return driver.draw_workflow(self._compiled, options=opts, name=self.name)
+
+    def _prepare_local_request(
+        self,
+        *,
+        inputs: Mapping[str, Any] | None,
+        runner: runners.Runner | None,
+        target: str | None,
+        config: runners.RunConfig | None,
+        policy: runners.RunPolicy | None,
+        basepath: Path | str,
+        inputs_file: Path | str,
+        generate_run_script: bool,
+        env: Mapping[str, str] | None,
+        check: bool = False,
+    ) -> backends.RunRequest:
+        eff_target = target if target is not None else (runner.target if runner is not None else "cwl")
+        if eff_target not in ("cwl", "nextflow"):
+            raise ValueError(f"unknown target {eff_target!r}; the targets are cwl, nextflow")
+        eff_runner = runner if runner is not None else runners.build(eff_target, None, ())
+        if eff_runner.target != eff_target:
+            _fail(
+                diagnostics.Code.E404,
+                f"Runner {eff_runner.name!r} targets {eff_runner.target!r}, not {eff_target!r}",
+                f"Pass `target={eff_runner.target!r}` (or omit `target=`) when using `{type(eff_runner).__name__}`.",
+            )
+        if inputs_file and eff_target != "cwl":
+            raise ValueError(f"`inputs_file` is supported only on `target='cwl'`, not {eff_target!r}")
+
+        read_cfg = runners.read_config(config, local=True)
+        if read_cfg.problems:
+            raise ValueError("\n".join(read_cfg.problems))
+
+        given = runners.answer_policy(policy if policy is not None else runners.RunPolicy(), eff_runner.name)
+        eff_runner = eff_runner.evolve(flags=(*given.flags, *eff_runner.flags))
+
+        if read_cfg.log_level is not None and eff_runner.name == runners.Toil.name:
+            eff_runner = eff_runner.evolve(flags=("--logLevel", read_cfg.log_level, *eff_runner.flags))
+
+        root_dir = (
+            Path(read_cfg.relative_to).resolve()
+            if read_cfg.relative_to is not None
+            else (self._base_dir or Path.cwd()).resolve()
+        )
+        outdir = ""
+        if read_cfg.out_dir is not None:
+            raw_out = Path(read_cfg.out_dir)
+            outdir = str(raw_out if raw_out.is_absolute() else (root_dir / raw_out).resolve())
+
+        base_dir_path = Path(basepath)
+        if (prob := preflight.unwritable(base_dir_path, "the compiled workflow", "choose a writable `basepath=`")) is not None:
+            raise diagnostics.SophiosError(prob)
+
+        run_settings = runners.RunSettings(
+            runner=eff_runner,
+            outdir=outdir,
+            inputs_file=str(inputs_file) if inputs_file else "",
+            generate_run_script=generate_run_script,
+            config=given.config,
+        )
+        lowered = lower_for_runtime(
+            self._compiled,
+            target=eff_target,
+            inputs=inputs,
+            root_dir=root_dir,
+            resolve_relative=True,
+            inline_cwl=True,
+            container_engine=eff_runner.container_engine,
+            declarations=self._declarations,
+        )
+        analyses = realtime.for_run(
+            run_settings,
+            self._declarations,
+            search_dirs=(root_dir, *self._search_dirs),
+            namespace_dirs=self._namespace_dirs,
+            running=not generate_run_script and not check,
+        )
+        stage_settings = setup.Settings(
+            run=run_settings,
+            root_dir=root_dir,
+            bound=lowered.bound_inputs,
+            inputs_file_named="inputs_file=",
+            check=check,
+        )
+        prepared = backends.backend(eff_runner).prepare(lowered, base_dir_path, stage_settings)
+        beside = realtime.prepare(analyses, base_dir_path, prepared.name, stage_settings, env or {})
+        notes = (*lowered.notes, *(n for a in analyses for n in a.diagnostics))
+        if not check:
+            diagnostics.report(notes)
+        return backends.RunRequest(
+            workflow_name=prepared.name,
+            basepath=base_dir_path,
+            run=beside.run,
+            env=dict(env or {}),
+            beside=beside.context,
+            diagnostics=notes,
+        )
+
+    def check(
+        self,
+        *,
+        inputs: Mapping[str, Any] | None = None,
+        runner: runners.Runner | None = None,
+        target: str | None = None,
+        config: runners.RunConfig | None = None,
+        policy: runners.RunPolicy | None = None,
+        basepath: Path | str = "autogenerated",
+        inputs_file: Path | str = "",
+        env: Mapping[str, str] | None = None,
+    ) -> tuple[diagnostics.Diagnostic, ...]:
+        """Validate and pre-flight this `Workflow` for a local run without writing or executing."""
+        request = self._prepare_local_request(
+            inputs=inputs,
+            runner=runner,
+            target=target,
+            config=config,
+            policy=policy,
+            basepath=basepath,
+            inputs_file=inputs_file,
+            generate_run_script=False,
+            env=env,
+            check=True,
+        )
+        return request.diagnostics
+
+    def start(
+        self,
+        *,
+        inputs: Mapping[str, Any] | None = None,
+        runner: runners.Runner | None = None,
+        target: str | None = None,
+        config: runners.RunConfig | None = None,
+        policy: runners.RunPolicy | None = None,
+        basepath: Path | str = "autogenerated",
+        inputs_file: Path | str = "",
+        env: Mapping[str, str] | None = None,
+    ) -> RunHandle:
+        """Compile, pre-flight, and start this `Workflow` locally in a supervised child process."""
+        request = self._prepare_local_request(
+            inputs=inputs,
+            runner=runner,
+            target=target,
+            config=config,
+            policy=policy,
+            basepath=basepath,
+            inputs_file=inputs_file,
+            generate_run_script=False,
+            env=env,
+        )
+        return local.start(request)
+
+    def run(
+        self,
+        *,
+        inputs: Mapping[str, Any] | None = None,
+        runner: runners.Runner | None = None,
+        target: str | None = None,
+        config: runners.RunConfig | None = None,
+        policy: runners.RunPolicy | None = None,
+        basepath: Path | str = "autogenerated",
+        inputs_file: Path | str = "",
+        generate_run_script: bool = False,
+        env: Mapping[str, str] | None = None,
+    ) -> RunResult:
+        """Compile, pre-flight, execute locally until completion, and return `RunResult` (or raise `WorkflowRunError`)."""
+        request = self._prepare_local_request(
+            inputs=inputs,
+            runner=runner,
+            target=target,
+            config=config,
+            policy=policy,
+            basepath=basepath,
+            inputs_file=inputs_file,
+            generate_run_script=generate_run_script,
+            env=env,
+        )
+        if generate_run_script:
+            local.run(request)
+            launched = local.launch(request, backends.backend(request.run.runner))
+            return RunResult(
+                state=RunState.COMPLETED,
+                outputs=None,
+                outdir=Path(launched.outdir),
+                log_file=local.log_path(request).absolute(),
+                exit_code=0,
+                diagnostics=request.diagnostics,
+            )
+        return local.start(request).collect()
+
+    async def run_async(
+        self,
+        *,
+        inputs: Mapping[str, Any] | None = None,
+        runner: runners.Runner | None = None,
+        target: str | None = None,
+        config: runners.RunConfig | None = None,
+        policy: runners.RunPolicy | None = None,
+        basepath: Path | str = "autogenerated",
+        inputs_file: Path | str = "",
+        env: Mapping[str, str] | None = None,
+    ) -> RunResult:
+        """Run this `Workflow` asynchronously; permanently refuses real-time `cwl_subinterpreter` declarations."""
+        if self._declarations:
+            _raise_diags(realtime.refused(self._declarations, "Workflow.run_async()"))
+        handle = self.start(
+            inputs=inputs,
+            runner=runner,
+            target=target,
+            config=config,
+            policy=policy,
+            basepath=basepath,
+            inputs_file=inputs_file,
+            env=env,
+        )
+        try:
+            return await asyncio.to_thread(handle.collect)
+        except asyncio.CancelledError:
+            handle.cancel()
+            raise
 
 
 def _refuse_unconverted(kind: str, name: str, run_ref: str | None) -> NoReturn:

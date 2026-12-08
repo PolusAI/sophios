@@ -1,4 +1,0 @@
-why: An optional File output is null or one file; two matches are neither.
-log: matched 2 files
-step: maybe_log
-cwltool: fails

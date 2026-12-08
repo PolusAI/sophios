@@ -5,8 +5,7 @@ import shlex
 import subprocess
 from typing import Final
 
-from ..lang.diagnostics import SophiosError
-from ..lang.error_codes import SophiosErrorCode as Code
+from ..diagnostics import Code, SophiosError
 
 
 #: Every call: your own ssh, so your keys, agent, `~/.ssh/config` and jump hosts apply. It asks for nothing, so a host
@@ -69,7 +68,11 @@ def _call(url: str, script: str) -> bytes:
 
 
 def _unreachable(url: str, why: str) -> SophiosError:
-    return SophiosError.error(Code.SITE_UNREACHABLE, f'{host(url)} cannot be used as a site: {why}.')
+    return SophiosError.error(
+        Code.E503,
+        f"{host(url)} cannot be used as a site: {why}.",
+        fix="Verify SSH connectivity, host key/agent setup, and remote shell configuration.",
+    )
 
 
 #: A script's function that prints a file from byte `$2` on: its length in bytes on a line, then the bytes; -1 for no

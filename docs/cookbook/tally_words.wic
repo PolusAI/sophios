@@ -1,5 +1,8 @@
+tool: tally_words
+container: debian:bookworm-slim
+inputs:
+  text: File
+outputs:
+  counts: File = stdout
 command: wc -w {text}
-inputs: {text: File}
-outputs: {counts: stdout}
 stdout: counts.txt
-docker: debian:bookworm-slim

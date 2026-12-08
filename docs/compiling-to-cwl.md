@@ -342,8 +342,7 @@ Everything else you wrote at the top level of a `.wic` document or on a step
 (`doc`, `label`, `hints`, `$schemas`, a `requirements:` body) is copied
 through as it is;
 `inputs` and `outputs` are merged into, the compiler winning on a name
-collision. The [language specification](dev/language_spec.md) lists what
-happens to each CWL field.
+collision.
 
 ## The tools
 

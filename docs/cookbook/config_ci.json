@@ -1,20 +1,16 @@
 // NOTE: This file should be in one of the directories listed in 'search_paths_wic'
-// tag of config.json
-// (Technically comments are not allowed in JSON, but we are manually
-// stripping out all lines that start with // before parsing.)
+// (Lines starting with // are stripped before JSON parsing.)
 {
-    // These read a workflow input, which a run must be given, or a file
-    // (data.txt) that has to exist beside them.
+    // These read a workflow input, which a run must be given, or are tool documents.
     "fragments": [
         "cat_file",
         "greeting_if",
         "greeting_input",
-        "raw_cwl",
         "tally_words",
         "when",
         "workflow_input"
     ],
-    // Stops with wic055 on purpose: docs/edge-inference.md shows why.
+    // Stops with ambiguity error on purpose: docs/edge-inference.md shows why.
     "refused": [
         "greeting_graph_inferred"
     ]

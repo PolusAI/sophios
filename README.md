@@ -6,7 +6,7 @@ Sophios is a workflow compiler. You write a workflow in Python, or in `.wic`, a 
 
 An analysis is rarely one program: you clean the raw data, fit a model and compute statistics on it side by side, and put both into a figure. Steps, and the data that flows between them, make a graph. Run by hand or from a shell script, that graph works on your machine today; Sophios makes it a workflow that runs the same way on next month's data, on a colleague's machine and on a cluster. You describe each step: which program it runs, what you give it and which earlier results it reads. Sophios fills in the connections you leave out and tells you what it chose, stops on a value of the wrong type, a missing input file or a container engine that is not running, and runs every program in the container it asks for.
 
-Sophios's Python API has two halves. `sophios.api.python.workflow` builds workflows from `Step` and `Workflow` objects. `sophios.api.python.tool_builder` builds the tools themselves, so a program of your own becomes a step without hand-written CWL.
+Sophios's Python API lives under `sophios.api.python`: `Workflow`, `Step` and `Tool` compose workflows and declarative tools, `sophios.api.python.types` defines port types, schemas, labels and combinators, and `sophios.api.python.legacy` holds the quarantined CWL v1.2 `CommandLineTool` builder.
 
 ## Documentation
 
@@ -46,21 +46,29 @@ This workflow makes an empty file, writes a greeting into it, and reads the file
 
 ```yaml
 # greeting.wic
+workflow: greeting
 steps:
-- id: touch
-  in:
-    filename: !ii greeting.txt
-  out:
-  - file: !& empty_file
-- id: append
-  in:
-    file: !* empty_file
-    str: !ii Hello, Sophios
-  out:
-  - file: !& greeting_file
-- id: cat
-  in:
-    file: !* greeting_file
+  touch:
+    run: touch.cwl
+    in:
+      filename: greeting.txt
+    out:
+      file: !& empty_file
+  append:
+    run: append.cwl
+    in:
+      file: !* empty_file
+      str: Hello, Sophios
+    out:
+      file: !& greeting_file
+  cat:
+    run: cat.cwl
+    in:
+      file: !* greeting_file
+    out:
+      output: !& message
+outputs:
+  message: !* message
 ```
 
 ```python
@@ -68,30 +76,24 @@ steps:
 """Create a file, write a greeting into it, and read it back."""
 from pathlib import Path
 
-from sophios.api.python.workflow import Step, Workflow
+from sophios.api.python import Step, Tool, Workflow, types
 
-
-#: The example CWL tools in this repository.
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 def workflow() -> Workflow:
     """The same three steps as greeting.wic."""
-    touch = Step(clt_path=ADAPTERS / 'touch.cwl')
-    touch.inputs.filename = 'greeting.txt'
-    append = Step(clt_path=ADAPTERS / 'append.cwl')
-    append.inputs.file = touch.outputs.file
-    append.inputs.str = 'Hello, Sophios'
-    cat = Step(clt_path=ADAPTERS / 'cat.cwl')
-    cat.inputs.file = append.outputs.file
-    return Workflow([touch, append, cat], 'greeting')
+    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='greeting.txt'), name='touch')
+    append = Step(Tool.load(ADAPTERS / 'append.cwl')(file=touch.outputs.file, str='Hello, Sophios'), name='append')
+    cat = Step(Tool.load(ADAPTERS / 'cat.cwl')(file=append.outputs.file), name='cat')
+    return Workflow('greeting', steps=[touch, append, cat], outputs=types.Outputs(message=cat.outputs.output))
 
 
 if __name__ == '__main__':
     workflow().run()
 ```
 
-`!ii` marks a value written into the workflow; `!&` names a step's output and `!*` feeds it into a later step's input. In Python, an assignment does each, and `ADAPTERS` is the repository's directory of example tools, which the `.wic` finds through the repository's `sophios.toml`. From `docs/cookbook/`, run either form:
+`!&` names a step's output and `!*` feeds it into a later step's input or a workflow output. In Python, typed call bindings and `Step.outputs` handles do each, and `ADAPTERS` is the repository's directory of example tools, which the `.wic` finds through the repository's `sophios.toml`. From `docs/cookbook/`, run either form:
 
 ```bash
 sophios --yaml greeting.wic --run_local
@@ -109,42 +111,35 @@ When a program has no CWL description yet, the tool builder writes one, and the 
 """Build a tool in Python, then run it in a workflow."""
 from pathlib import Path
 
-from sophios.api.python.tool_builder import (
-    CommandLineTool, Input, Inputs, Output, Outputs, cwl,
-)
-from sophios.api.python.workflow import Step, Workflow
+from sophios.api.python import Step, Tool, Workflow, types
 
-#: The example CWL tools in this repository.
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
-word_count = (
-    CommandLineTool('word_count',
-                    Inputs(text=Input(cwl.file, position=1)),
-                    Outputs(counts=Output(cwl.file, glob='counts.txt')))
-    .base_command('wc', '-w')
-    .stdout('counts.txt')
-    .docker('debian:bookworm-slim')
+wc_inputs = types.Inputs(text=types.File())
+word_count = Tool(
+    'word_count',
+    inputs=wc_inputs,
+    outputs=types.Outputs(counts=types.Output(types.File(), stdout=True)),
+    container='debian:bookworm-slim',
+    command=['wc', '-w', wc_inputs.text],
+    stdout='counts.txt',
 )
 
 
 def workflow() -> Workflow:
     """Create a file, write a line into it, and count its words."""
-    touch = Step(clt_path=ADAPTERS / 'touch.cwl')
-    touch.inputs.filename = 'greeting.txt'
-    append = Step(clt_path=ADAPTERS / 'append.cwl')
-    append.inputs.file = touch.outputs.file
-    append.inputs.str = 'Hello, Sophios'
-    count = Step(word_count)
-    count.inputs.text = append.outputs.file
-    return Workflow([touch, append, count], 'count_words')
+    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='greeting.txt'), name='touch')
+    append = Step(Tool.load(ADAPTERS / 'append.cwl')(file=touch.outputs.file, str='Hello, Sophios'), name='append')
+    count = Step(word_count(text=append.outputs.file), name='word_count')
+    return Workflow('count_words', steps=[touch, append, count], outputs=types.Outputs(counts=count.outputs.counts))
 
 
 if __name__ == '__main__':
-    word_count.write_cwl('word_count.cwl', validate=True)
+    Path('word_count.wic').write_text(word_count.write_wic(), encoding='utf-8')
     workflow().run()
 ```
 
-The run writes `word_count.cwl`, a tool file any `.wic` workflow can use, and leaves `counts.txt` in the output directory. [Writing tools in Python](docs/tool-builder.md) takes the builder one part at a time.
+The run writes `word_count.wic`, a tool file any `.wic` workflow can use, and leaves `counts.txt` in the output directory. [Writing tools in Python](docs/tool-builder.md) takes `Tool` one part at a time.
 
 ## License
 

@@ -386,6 +386,14 @@ class _CwlLowering:
         return entry, stdout_name, stderr_name
 
     @classmethod
+    def _tmpl_str_or_js(cls, tmpl: abt.Template, port_types: Mapping[str, types.Type]) -> str:
+        if all(isinstance(part, str) for part in tmpl):
+            lit = "".join(part for part in tmpl if isinstance(part, str))
+            if "$(" not in lit and "${" not in lit:
+                return lit
+        return f"$({cls._tmpl_js(tmpl, port_types)})"
+
+    @classmethod
     def _stage_entries(
         cls, stages: tuple[abt.Stage, ...], port_types: Mapping[str, types.Type]
     ) -> list[dict[str, Any]]:
@@ -395,15 +403,15 @@ class _CwlLowering:
                 case abt.StageInput(port, as_name, writable):
                     entry: dict[str, Any] = {
                         "entry": f"$(inputs[{json.dumps(port)}])",
-                        "entryname": f"$({cls._tmpl_js(as_name, port_types)})",
+                        "entryname": cls._tmpl_str_or_js(as_name, port_types),
                     }
                     if writable:
                         entry["writable"] = True
                     listing.append(entry)
                 case abt.StageText(name_t, content_t):
                     listing.append({
-                        "entryname": f"$({cls._tmpl_js(name_t, port_types)})",
-                        "entry": f"$({cls._tmpl_js(content_t, port_types)})",
+                        "entryname": cls._tmpl_str_or_js(name_t, port_types),
+                        "entry": cls._tmpl_str_or_js(content_t, port_types),
                     })
                 case _:
                     assert_never(st)
@@ -417,7 +425,7 @@ class _CwlLowering:
         emit_done: bool = False,
     ) -> str:
         port_types = {p.name: p.typ for p in task.inputs}
-        reqs: list[dict[str, Any]] = [{"class": "InlineJavascriptRequirement"}]
+        reqs: list[dict[str, Any]] = []
         nreqs, hints, ns = self._needs_reqs(task.needs, port_types)
         reqs.extend(nreqs)
 
@@ -455,8 +463,8 @@ class _CwlLowering:
                 else:
                     cwl_args.append({"valueFrom": f"$({self._word_to_js_array(w, port_types)})"})
             stdin_s = f"$({self._port_js(task.stdin, port_types)})" if task.stdin is not None else None
-            stdout_s = f"$({self._tmpl_js(task.stdout, port_types)})" if task.stdout else None
-            stderr_s = f"$({self._tmpl_js(task.stderr, port_types)})" if task.stderr else None
+            stdout_s = self._tmpl_str_or_js(task.stdout, port_types) if task.stdout else None
+            stderr_s = self._tmpl_str_or_js(task.stderr, port_types) if task.stderr else None
 
         listing.extend(self._stage_entries(task.stage, port_types))
         if listing:
@@ -488,7 +496,6 @@ class _CwlLowering:
         doc: dict[str, Any] = {"cwlVersion": "v1.2", "class": "CommandLineTool"}
         if ns:
             doc["$namespaces"] = ns
-        doc["requirements"] = reqs
         if hints:
             doc["hints"] = hints
         doc["baseCommand"] = base_cmd
@@ -504,10 +511,24 @@ class _CwlLowering:
             doc["stderr"] = stderr_s
         if tolerate_codes:
             doc["successCodes"] = [0, *sorted(tolerate_codes)]
+        if self._contains_cwl_expr(doc) or self._contains_cwl_expr(reqs):
+            reqs = [{"class": "InlineJavascriptRequirement"}, *reqs]
+        if reqs:
+            doc["requirements"] = reqs
         suffix = f"_tol_{'_'.join(str(c) for c in sorted(tolerate_codes))}" if tolerate_codes else ""
         if emit_done and not task.outputs:
             suffix = f"{suffix}_done"
         return self._tool_file(f"{task.name}{suffix}", doc)
+
+    @classmethod
+    def _contains_cwl_expr(cls, node: Any) -> bool:
+        if isinstance(node, str):
+            return "$(" in node or "${" in node
+        if isinstance(node, list):
+            return any(cls._contains_cwl_expr(it) for it in node)
+        if isinstance(node, Mapping):
+            return any(cls._contains_cwl_expr(v) for v in node.values())
+        return False
 
     def emit_task(
         self, task: abt.Task, tolerate_codes: frozenset[int] | None = None, *, emit_done: bool = False

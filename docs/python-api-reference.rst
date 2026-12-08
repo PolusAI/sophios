@@ -1,36 +1,36 @@
 Python API reference
 ====================
 
-What are the exact signatures of the Python API? Two modules make it up:
-``sophios.api.python.workflow`` builds workflows, and
-``sophios.api.python.tool_builder`` builds the tools they run. Import from the
-concrete modules:
+What are the exact signatures of the Python API? Three modules make it up:
+
+- ``sophios.api.python`` exports ``Workflow``, ``Step``, and ``Tool``;
+- ``sophios.api.python.types`` exports 0.2.0 port types, ``Inputs``/``Outputs``, ``Output``, ``Needs``, ``Stage``/``StageText``, ``Runtime``, ``Label``/``Labels``, ``Enum``/``symbol``, ``Null``, ``box``/``unbox``, and relational combinators (``flatten``, ``zip``, ``product``, ``group_by``, ``join``);
+- ``sophios.api.python.legacy`` holds the quarantined CWL v1.2 ``CommandLineTool`` builder, bridged into 0.2.0 workflows via ``Tool.from_clt(clt)``.
 
 .. code-block:: python
 
-   from sophios.api.python.workflow import Inference, RunPolicy, Step, StepInput, Workflow
-   from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
+   from sophios.api.python import Step, Tool, Workflow, types
+   from sophios.api.python.legacy import CommandLineTool, Input, Inputs, Output, Outputs, cwl
 
-The guides explain how the pieces fit: the pages under **Write workflows**
-for ``Step`` and ``Workflow``, and :doc:`tool-builder` for ``CommandLineTool``.
-``RunConfig`` and ``SlurmSettings`` are also what a site (:doc:`sites`) and the
-compute service (:doc:`compute`) take; ``sophios.sites`` and ``sophios.compute``
-are not part of the Python API.
+Execution settings and runner configurations (``RunConfig``, ``SlurmSettings``,
+``Cwltool``, ``Toil``, ``Nextflow``) live in ``sophios.runners``, and
+stage-indexed diagnostics (``SophiosError``, ``Diagnostic``, ``Code``) live in
+``sophios.diagnostics``.
 
-sophios.api.python.workflow
----------------------------
+sophios.api.python
+------------------
 
-.. automodule:: sophios.api.python.workflow
-   :members: Step, StepInput, Inference, RunPolicy, RunConfig, SlurmSettings, Workflow, CompiledWorkflow, CompiledNextflowWorkflow, RunHandle, RunResult, RunState, RunStatus, StepStatus, ApiError, InvalidInferenceError, InvalidInputValueError, InvalidStepError, InvalidLinkError, InvalidCLTError, WorkflowRunError, SophiosError, SophiosErrorCode
+.. automodule:: sophios.api.python
+   :members: Workflow, Step, Tool
 
-sophios.api.python.tool_builder
--------------------------------
+sophios.api.python.types
+------------------------
 
-.. automodule:: sophios.api.python.tool_builder
+.. automodule:: sophios.api.python.types
    :members:
 
-sophios.api.python.nextflow
----------------------------
+sophios.api.python.legacy
+-------------------------
 
-.. automodule:: sophios.api.python.nextflow
+.. automodule:: sophios.api.python.legacy
    :members:

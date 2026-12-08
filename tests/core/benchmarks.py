@@ -1,104 +1,164 @@
-"""Compile-cost cases and a scatter's run time, timed weekly; no timing fails anything. Not hermetic, since the
-corpus trend is the point: a case that raises is reported, the others still run, and `main` returns 1."""
+"""Weekly compile-cost and scatter-scaling benchmarks (`python tests/core/benchmarks.py`)."""
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
-from functools import partial
-from pathlib import Path
-from typing import Callable, Final
+from typing import Final
 
-# Run as `python tests/core/benchmarks.py`, outside any package: `core.*` is imported absolutely with its parent on
-# sys.path (pytest puts it there already), so the imports follow; hence the blanket disable.
-if __package__ in (None, ''):
+if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core.hermetic import compile_hermetic, nested_workflow
-from core.synthetic_tools import SYNTHETIC_TOOLS
 from core.test_setup import load_test_registry, workflow_paths
 
-from sophios import frontdoor
-import sophios.cli
-import sophios.compiler
-from sophios.lang import parse
+from sophios import driver
+from sophios.api.python import Step, Tool, Workflow, types
+from sophios.doors import legacy
+from sophios.kernel import abt
+from sophios.surface import wic
 
 
 @dataclass(frozen=True, slots=True)
 class Case:
-    """One thing worth timing, and why it is on the list."""
+    """One timed benchmark case and why it is tracked."""
+
     name: str
     rationale: str
     run: Callable[[], object]
 
 
 def _compile_corpus_file(path: Path) -> None:
-    """Compile one corpus workflow from disk against the real registry, as test_examples.run_workflows does."""
     registry = load_test_registry()
-    bundle = frontdoor.bundle_from_disk(path, registry.workflows, registry.tools)
-    settings, _graph_settings = sophios.cli.settings_from_args(sophios.cli.get_args(str(path)))
-    sophios.compiler.compile_source(bundle, settings)
+    text = path.read_text(encoding="utf-8")
+    if legacy.peek_wic_dialect(text, path=str(path)) != "0.0.1" and "tool:" in text:
+        Tool.load(path, search_dirs=registry.search_dirs, namespace_dirs=registry.namespace_dirs)
+        return
+    driver.compile_workflow(
+        path,
+        target="cwl",
+        search_dirs=registry.search_dirs,
+        namespace_dirs=registry.namespace_dirs,
+        legacy_policy=registry.legacy_policy,
+    )
+
+
+def _build_deep_nesting(depth: int) -> Workflow:
+    inp = types.Inputs(msg=types.String(default="hello"))
+    echo = Tool(
+        "echo_leaf",
+        inputs=types.Inputs(text=types.String()),
+        outputs=types.Outputs(out=types.Output(types.String(), stdout=True, text=True)),
+        command=["echo", "{text}"],
+    )
+    leaf = Step(echo(text=inp.msg), name="leaf")
+    curr = Workflow("level_0", inputs=inp, steps=[leaf], outputs=types.Outputs(out=leaf.outputs.out))
+    for level in range(1, depth + 1):
+        outer_in = types.Inputs(msg=types.String(default="hello"))
+        call = Step(curr(msg=outer_in.msg), name=f"call_{level}")
+        curr = Workflow(f"level_{level}", inputs=outer_in, steps=[call], outputs=types.Outputs(out=call.outputs.out))
+    return curr
+
+
+def _compile_wide_legacy_inference() -> None:
+    registry = load_test_registry()
+    lines = ["steps:"]
+    for _ in range(100):
+        lines.extend(["- id: touch", "  in:", "    filename: !ii item.txt"])
+    resolver = driver.CompositeResolver(
+        search_dirs=registry.search_dirs,
+        namespace_dirs=registry.namespace_dirs,
+        legacy_policy=registry.legacy_policy,
+    )
+    wf, _ = resolver.resolve_wic_text("\n".join(lines) + "\n", virtual_name="wide.wic")
+    assert isinstance(wf, abt.Workflow)
+    driver.compile_workflow(wf, target="cwl")
 
 
 _CORPUS: Final = sorted(path for paths in workflow_paths().values() for path in paths.values())
-_DEEP_NESTING_YML: Final = nested_workflow(15)
-_WIDE_INFERENCE_YML: Final = {'steps': [{'id': 'mk_file'} for _ in range(100)]}
-_SCATTER: Final = Path(__file__).with_name('scattering_scaling.wic')
+_SCATTER: Final = Path(__file__).with_name("scattering_scaling.wic")
 
 
 def _parse_corpus() -> None:
     for path in _CORPUS:
-        parse(path.read_text(encoding='utf-8'), filename=path.name)
+        text = path.read_text(encoding="utf-8")
+        if legacy.peek_wic_dialect(text, path=str(path)) == "0.0.1":
+            legacy.parse_legacy_wic(text, path=str(path))
+        else:
+            wic.parse_wic(text, path=str(path))
 
 
 def _run_scatter(runner: str, size: int) -> None:
-    """Run scattering_scaling.wic over `size` elements under `runner`, as the command line runs it."""
     with tempfile.TemporaryDirectory() as tmp:
-        (job := Path(tmp) / 'job.yml').write_text(f'array_int~maxval: {size}\n', encoding='utf-8')
-        subprocess.run([sys.executable, '-m', 'sophios.main', '--yaml', _SCATTER, '--run_local', '--quiet',
-                        '--cwl_runner', runner, '--inputs_file', job, '--basepath', tmp],
-                       cwd=tmp, check=True, capture_output=True)
+        job = Path(tmp) / "job.yml"
+        job.write_text(f"maxval: {size}\n", encoding="utf-8")
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "sophios.main",
+                "--yaml",
+                str(_SCATTER),
+                "--run_local",
+                "--quiet",
+                "--cwl_runner",
+                runner,
+                "--inputs_file",
+                str(job),
+                "--basepath",
+                tmp,
+            ],
+            cwd=tmp,
+            check=True,
+            capture_output=True,
+        )
 
 
-CASES: Final[tuple[Case, ...]] = tuple(
-    Case(f'corpus/{path.parent.name}/{path.name}',
-         "One of the corpus's reachable workflows, compiled for real "
-         "against this environment's plugin registry — the trend everyone "
-         "actually cares about.",
-         run=partial(_compile_corpus_file, path))
-    for path in _CORPUS
-) + (
-    Case('deep_nesting',
-         "A workflow partitioned fifteen levels deep with "
-         "hermetic.subworkflow_step. Namespacing cost grows with depth and "
-         "nothing else on this list has depth.",
-         run=lambda: compile_hermetic(_DEEP_NESTING_YML, 'oracle', tools=SYNTHETIC_TOOLS)),
-    Case('wide_inference',
-         "One hundred steps, every input inferred and never matched, so "
-         "Infer's backward scan always runs to completion. "
-         "It scans backwards over previous steps, so this is the quadratic "
-         "one.",
-         run=lambda: compile_hermetic(_WIDE_INFERENCE_YML, 'oracle', tools=SYNTHETIC_TOOLS)),
-    Case('parse_only',
-         "sophios.lang.parse over the corpus, no compilation. Separates a "
-         "parser regression from a compiler regression; without it a slow "
-         "week has two candidate causes and no way to choose.",
-         run=_parse_corpus),
-) + tuple(
-    Case(f'scatter/{runner}/{size}',
-         "A scatter's run time should grow linearly with its size; Toil's once did not, on Slurm "
-         "(DataBiosphere/toil#4434). Two sizes per runner show what each element costs.",
-         run=partial(_run_scatter, runner, size))
-    for runner in ('cwltool', 'toil-cwl-runner') for size in (200, 2000)
+CASES: Final[tuple[Case, ...]] = (
+    tuple(
+        Case(
+            f"corpus/{path.parent.name}/{path.name}",
+            "Corpus workflow compiled against the discovered tool and workflow registry.",
+            run=partial(_compile_corpus_file, path),
+        )
+        for path in _CORPUS
+    )
+    + (
+        Case(
+            "deep_nesting",
+            "Workflow nested 15 levels deep to track subworkflow elaboration and CWL emission cost.",
+            run=lambda: _build_deep_nesting(15).compile(target="cwl"),
+        ),
+        Case(
+            "wide_inference",
+            "100-step workflow exercising backward edge-inference scanning.",
+            run=_compile_wide_legacy_inference,
+        ),
+        Case(
+            "parse_only",
+            "Surface/legacy YAML parsing across the corpus without elaboration or lowering.",
+            run=_parse_corpus,
+        ),
+    )
+    + tuple(
+        Case(
+            f"scatter/{runner}/{size}",
+            "Scatter execution scaling over 200 and 2000 elements.",
+            run=partial(_run_scatter, runner, size),
+        )
+        for runner in ("cwltool", "toil-cwl-runner")
+        for size in (200, 2000)
+    )
 )
 
 
 def main() -> int:
-    """Time every case and print a table. Returns 1 if a case raised, else 0."""
-    load_test_registry()  # Discovery is shared setup, not the first corpus case's cost.
-
-    print('| case | seconds |')
-    print('|---|---:|')
+    """Time every benchmark case and print a Markdown table; return 1 if any case raised."""
+    load_test_registry()
+    print("| case | seconds |")
+    print("|---|---:|")
     corpus_total = 0.0
     all_total = 0.0
     failed = 0
@@ -107,19 +167,19 @@ def main() -> int:
         try:
             case.run()
             elapsed_seconds = time.perf_counter() - start
-            elapsed = f'{elapsed_seconds:.3f}'
-        except Exception as exc:
+            elapsed = f"{elapsed_seconds:.3f}"
+        except Exception as exc:  # noqa: BLE001
             elapsed_seconds = time.perf_counter() - start
-            elapsed = f'error: {type(exc).__name__}'
+            elapsed = f"error: {type(exc).__name__}"
             failed += 1
         all_total += elapsed_seconds
-        if case.name.startswith('corpus/'):
+        if case.name.startswith("corpus/"):
             corpus_total += elapsed_seconds
-        print(f'| {case.name} | {elapsed} |')
-    print(f'| corpus (total) | {corpus_total:.3f} |')
-    print(f'| all cases (total) | {all_total:.3f} |')
+        print(f"| {case.name} | {elapsed} |")
+    print(f"| corpus (total) | {corpus_total:.3f} |")
+    print(f"| all cases (total) | {all_total:.3f} |")
     return 1 if failed else 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())

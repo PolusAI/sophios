@@ -1,10 +1,17 @@
+workflow: explicit_edge
 steps:
-- id: touch
-  in:
-    filename: !ii hello.txt
-  out:
-  - file: !& created
-- id: append
-  in:
-    file: !* created
-    str: !ii Hello
+  touch:
+    run: touch.cwl
+    in:
+      filename: hello.txt
+    out:
+      file: !& touched
+  append:
+    run: append.cwl
+    in:
+      file: !* touched
+      str: Hello
+    out:
+      file: !& written
+outputs:
+  written: !* written

@@ -378,6 +378,17 @@ def assert_stage3_totality(backdoor: Backdoor, wf: abt.Workflow) -> None:
             assert_no_proprietary_keys(artifact.files)
 
 
+def _typed_wire_eq(a: Any, b: Any) -> bool:
+    """Compare JSON/CWL wire values without Python's `False == 0` / `True == 1` conflation."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_typed_wire_eq(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, Mapping):
+        return set(a) == set(b) and all(_typed_wire_eq(a[k], b[k]) for k in a)
+    return bool(a == b)
+
+
 def assert_codec_laws(
     adapter: TargetAdapter, typ: types.Type, v1: abt.Val, v2: abt.Val, tmp_dir: Path
 ) -> None:
@@ -394,7 +405,7 @@ def assert_codec_laws(
     dec1 = adapter.decode(enc1, typ)
     assert dynamics.observable_equiv(dec1, mv1), f"Round-trip mismatch on {typ}: {dec1!r} != {mv1!r}"
     if not dynamics.observable_equiv(mv1, mv2):
-        assert enc1 != enc2, f"Non-injective encoding on {typ}: {mv1!r} vs {mv2!r} -> {enc1!r}"
+        assert not _typed_wire_eq(enc1, enc2), f"Non-injective encoding on {typ}: {mv1!r} vs {mv2!r} -> {enc1!r}"
 
 
 def assert_one_way_conformance(

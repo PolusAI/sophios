@@ -1,7 +1,14 @@
+workflow: nested
 steps:
-- id: make_greeting.wic
-  out:
-  - greeting: !& made
-- id: cat
-  in:
-    file: !* made
+  make_greeting:
+    run: make_greeting.wic
+    out:
+      greeting: !& made
+  cat:
+    run: cat.cwl
+    in:
+      file: !* made
+    out:
+      output: !& message
+outputs:
+  message: !* message

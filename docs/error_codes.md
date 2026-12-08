@@ -3,43 +3,33 @@
 What does a code in a Sophios message mean, and what do I change? This page is
 the catalog, one row per code; `sophios --explain <code>` prints the same row.
 
-Every problem Sophios reports carries a code: `wic0NN` for a document or for
-what running it needs from this machine or a [site](sites.md), `api0NN` for a Python API call, and
-`nf-sNNN` for what the Nextflow target cannot run yet. A
-diagnostic reads `file:line:col: error [code] message (step, port)`; the
-position and the step are there when Sophios knows them. A note reports a
-choice Sophios made and stops nothing.
+Every problem Sophios reports carries one of 23 stage-indexed codes (`E101` to
+`E504`), paired with a stable slug (`bad_yaml`, `type_mismatch`, `target_limit`,
+`missing_path`, `step_failed`, ...). A diagnostic reads
+`file:line:col: error [E203] message Fix: ...` (or single-line JSON under
+`--diagnostics json`). A `note` reports an inference or lowering choice Sophios
+made and stops nothing.
 
-The kind says what to change:
+The first digit names the stage:
 
-- `document`: the `.wic` file, the Python workflow, a tool's CWL file, or an imported Nextflow pipeline;
-- `call`: the Python API call;
-- `machine`: this machine or a site, what is installed, running, readable or writable;
-- `run`: nothing in Sophios, a tool failed while it ran;
-- `target`: nothing in the workflow; the target cannot run it yet. Change the
-  construct the message names, or compile with `--target cwl`.
+- `E1xx` (`syntax`): YAML parsing, `.wic` schema, foreign `.cwl`/`.nf` parsing, or missing source files;
+- `E2xx` (`static`): unbound or duplicate names, type mismatches, missing inputs, non-exhaustive `match`, predicates, version import direction, or edge inference (`E208`);
+- `E3xx` (`target`): opaque foreign tasks across targets (`E301`), reserved constructs (`E302`), or target capability limits (`E303`);
+- `E4xx` (`preflight`): missing/unwritable paths, missing runners or container engines, unmet execution policy, or unsupported `(target, runner)` pairs;
+- `E5xx` (`run`): failing workflow steps, runner failures, remote site/SSH errors, or dynamic `unbox` evaluation checks.
 
-An `nf-sNNN` code is the Nextflow target's support table: when the target
-learns a construct, its code is retired and never reused.
-
-`wic040`, `wic041` and `wic042` are not assigned. Section numbers (§) refer to the
-[`.wic` reference](wic-reference.md). [Checks and errors](checks-and-errors.md)
-explains when each kind of check runs and how a diagnostic is laid out. In a
-checkout the rows are in `src/sophios/lang/error_codes.py`; the site builds the
-table from it.
+[Checks and errors](checks-and-errors.md) explains when each stage runs and how
+diagnostics are formatted. In a checkout the rows live in
+`src/sophios/diagnostics.py`; the site builds the table from it.
 
 <!-- error-code-table -->
 
 ## Pinning an inference choice
 
-A `wic043` note lists the edges inference guessed, one row each, as
-`sink <- source`, and `wic055` says which inputs would read one output. To
-settle one, write the edge yourself: mark the output with `!&` and read it on
-the input with `!*`. For `word_count.text <- shout.shouted` that is
-`out: - shouted: !& text` on `shout` and `in: text: !* text` on
-`word_count`. For `wic055`, write the edge each of the named inputs should
-read. An output inside a subworkflow is pinned on the inner step its path
-names, as `sub.wic/inner.file`, and an input that a row names at a
-subworkflow, as `sub.wic.file`, on the inner step that declares that port. A
-written edge is not a guess, so its row goes away.
-[Edge inference](edge-inference.md) walks through each case.
+An `E208` note reports an inferred edge when more than one upstream output is
+compatible, and an `E208` error stops compilation when two inputs of one step
+would read the same upstream output or when `--inference_strict` is enabled. To
+settle an edge explicitly, bind the output with `!&` and reference it with `!*`
+in `.wic` (or pass `step.outputs.<port>` in Python). A written edge is not
+inferred, so its `E208` diagnostic disappears. [Edge inference](edge-inference.md)
+walks through each case.

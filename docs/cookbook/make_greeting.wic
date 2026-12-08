@@ -1,16 +1,17 @@
+workflow: make_greeting
 steps:
-- id: touch
-  in:
-    filename: !ii greeting.txt
-  out:
-  - file: !& blank
-- id: append
-  in:
-    file: !* blank
-    str: !ii Hello
-  out:
-  - file: !& greeting
+  touch:
+    run: touch.cwl
+    in:
+      filename: greeting.txt
+    out:
+      file: !& blank
+  append:
+    run: append.cwl
+    in:
+      file: !* blank
+      str: Hello
+    out:
+      file: !& greeting
 outputs:
-  greeting:
-    type: File
-    outputSource: append/file
+  greeting: !* greeting

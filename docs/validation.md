@@ -9,8 +9,9 @@ promises the user pages make.
 
 | Layer | Artifact | Question | Where |
 |---|---|---|---|
-| Parser | a `.wic` file | is it a well-formed document? | `sophios.lang.parse`; codes `wic001`–`wic010` and the other `PARSE` codes of the [language specification](dev/language_spec.md) |
-| Compiler | the document and the tools it names | is each tool a step runs valid CWL, and does every step, port, reference and literal resolve and type-check? | `sophios.compiler.compile_source`: cwltool's validator on each tool (`wic057`), then Resolve, Lower, Link and Infer |
+| Parser & schema | a `.wic` file | is it well-formed YAML matching the `.wic` schema? | `sophios.surface.wic` (`0.2.0`) and `sophios.doors.legacy` (`0.0.1`); stage-1 codes `E101`–`E104` |
+| Elaborator & kernel statics | the surface AST and referenced tools | does every port, step, binder, predicate, and type check cleanly? | `sophios.surface.elaborate` and `sophios.kernel.statics.check_workflow`; stage-2 codes `E201`–`E208` |
+| Target lowering | a checked `abt.Workflow` | can the chosen target (`cwl` or `nextflow`) represent every step and type? | `sophios.doors.cwl.emit` and `sophios.doors.nextflow.emit`; stage-3 codes `E301`–`E303` |
 | Tool builder | a `CommandLineTool` document | is it a valid CWL v1.2 tool? | `CommandLineTool.validate()` and `write_cwl(validate=True)`, which load it with cwltool; `--validate_plugins` runs the compiler's check on every tool on the search paths |
 | Editor schema | a `.wic` file in an editor | is its shape right? | `sophios --generate_schemas`, a JSON Schema generated from the AST |
 | Pre-flight | this machine | can it run the compiled CWL? | `sophios.runtime.preflight`, before every local run |
@@ -48,24 +49,23 @@ Three kinds of test carry the promises the documentation makes:
   directory's `config_ci.json` lists as `fragments` (they read an input or
   edge a parent supplies) or `intensive` (the weekly lane runs those);
   those named `run_partial_failures` run with `--partial_failure_enable`. `tests/core/test_examples.py` drives it.
-- **The catalog.** `docs/error_codes.md` is built from `EXPLANATIONS`, and `tests/core/test_diagnostics.py`
-  keeps `sophios --explain` equal to it; every code has a provocation,
-  a document under `tests/core/data/parse` or a callable in `tests/core/provocations.py`, and an
-  explanation, or the suite fails.
+- **The catalog.** `docs/error_codes.md` is built from `CATALOG` in `src/sophios/diagnostics.py`, and
+  `sophios --explain` prints the same catalog entries directly; every `Code` (`E101`–`E504`) carries a
+  summary, stage, and explanation tested by the kernel, surface, door, and driver suites.
 
 ## Property-Based Testing
 
-Sophios generates synthetic workflows from the language's own generators
-(`tests/core/strategies.py`, `tests/core/ast_strategies.py`, with Hypothesis)
-and checks that the language and the compiler behave consistently over them:
+Sophios generates well-typed synthetic Kernel and `0.2.0` surface workflows
+(`tests/kernel/strategies.py`, `tests/surface/strategies.py`, with Hypothesis)
+and checks algebraic and operational laws across the stack:
 
-- the two spellings of every construct compile alike, and `parse` and
-  `render` are inverses;
-- compilation does not depend on how a workflow is partitioned into
-  subworkflows: a flattened graph and the nested one agree at
-  `UP_TO_RENAMING` (`tests/core/equivalence.py`);
-- the emitted CWL says nothing CWL cannot read, and passthrough fields
-  survive byte for byte (`tests/core/test_leak_boundary.py`).
+- `parse_yaml` and `render_yaml` round-trip, and elaborated `.wic` and Python
+  SDK workflows agree up to `alpha_equiv` (`sophios.kernel.equiv`);
+- `statics.check_workflow` and `dynamics.evaluate_workflow` satisfy progress,
+  preservation, and substitution invariants (`tests/kernel/test_kernel.py`);
+- emitted CWL v1.2 and Nextflow DSL2 bundles carry zero proprietary keys, pass
+  `cwltool --validate` / Nextflow execution, and conform to `dynamics.evaluate_workflow`
+  (`tests/doors/`).
 
 Every property's example budget goes through `tests/core/budgets.py`.
 `SOPHIOS_PROPERTY_SCALE` multiplies all of them; the weekly property lane

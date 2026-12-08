@@ -1,20 +1,26 @@
+workflow: greeting_if
 inputs:
-  show:
-    type: boolean
+  show: Bool
 steps:
-- id: touch
-  in:
-    filename: !ii greeting.txt
-  out:
-  - file: !& empty_file
-- id: append
-  in:
-    file: !* empty_file
-    str: !ii Hello, Sophios
-  out:
-  - file: !& greeting_file
-- id: cat
-  when: $(inputs.show)
-  in:
-    file: !* greeting_file
-    show: !cwl {source: show}
+  touch:
+    run: touch.cwl
+    in:
+      filename: greeting.txt
+    out:
+      file: !& empty_file
+  append:
+    run: append.cwl
+    in:
+      file: !* empty_file
+      str: Hello, Sophios
+    out:
+      file: !& greeting_file
+  cat:
+    run: cat.cwl
+    when: show
+    in:
+      file: !* greeting_file
+    out:
+      output: !& message
+outputs:
+  message: !* message

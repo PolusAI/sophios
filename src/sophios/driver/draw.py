@@ -252,21 +252,22 @@ def _step_kind_suffix(core: abt.Expr) -> str:
 
 
 def _primary_bindings(wf: abt.Workflow) -> tuple[list[abt.Binding], dict[str, tuple[str, str | None]]]:
-    step_vars = {b.var for b in wf.bindings}
+    primary_vars: set[str] = set()
     projections: dict[str, tuple[str, str | None]] = {}
     primary: list[abt.Binding] = []
     for b in wf.bindings:
-        if isinstance(b.expr, abt.Var) and b.expr.name in step_vars and b.expr.name.startswith("_step_"):
+        if isinstance(b.expr, abt.Var) and b.expr.name in primary_vars:
             projections[b.var] = (b.expr.name, None)
             continue
         matched = False
-        for cand_sv in step_vars:
-            if cand_sv.startswith("_step_") and (port := _extract_projected_port(b.expr, cand_sv)) is not None:
+        for cand_sv in primary_vars:
+            if (port := _extract_projected_port(b.expr, cand_sv)) is not None:
                 projections[b.var] = (cand_sv, port)
                 matched = True
                 break
         if not matched:
             primary.append(b)
+            primary_vars.add(b.var)
     return primary, projections
 
 
@@ -308,7 +309,8 @@ def _render_cluster(
     fg = _fg(opts)
     exp_col = _explicit_color(opts)
     cluster = graphviz.Digraph(name=f"cluster_{cluster_id}")
-    cluster.attr(label=_dot_label(cluster_title), color="lightblue")
+    cluster.attr(label=_dot_label(cluster_title))
+    cluster.attr(color="lightblue")
 
     primary, projections = _primary_bindings(wf)
     names_map = _step_names_for_workflow(primary)
@@ -382,7 +384,7 @@ def _render_cluster(
             continue
 
         if opts.label_stepname:
-            box_label = local_id
+            box_label = qual_id
         elif b.meta.title is not None:
             box_label = b.meta.title
         elif isinstance(core, abt.CallExpr) and isinstance(core.target, abt.Workflow) and core.target.title is not None:
@@ -445,12 +447,10 @@ def draw_workflow(
     root_name = name or workflow.name
     fg = _fg(opts)
     root = graphviz.Digraph(name=root_name)
-    root.attr(
-        newrank="True",
-        compound="true",
-        bgcolor=opts.background or "transparent",
-        fontcolor=fg,
-    )
+    root.attr(newrank="True")
+    root.attr(compound="true")
+    root.attr(bgcolor=opts.background or "transparent")
+    root.attr(fontcolor=fg)
     root_edges: list[tuple[str, str, dict[str, str]]] = []
     top_title = workflow.title if workflow.title is not None else root_name
     top_cluster, _ = _render_cluster(

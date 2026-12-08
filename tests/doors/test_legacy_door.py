@@ -11,9 +11,7 @@ from sophios import diagnostics, driver
 from sophios.doors import legacy
 from sophios.doors.legacy.parse import InlineLiteral, LegacyStep, LegacyStepOverride
 from sophios.doors.legacy.wire import _apply_step_overrides
-from sophios.ir.resolve import _merged_sidecar, _stale_key_reason, step_sidecar
 from sophios.kernel import abt, dynamics, statics
-from sophios.lang import StepKey, WicSidecar
 from .harness import (
     CWL_ADAPTER,
     DOORS_FIXTURES,
@@ -80,13 +78,6 @@ _OV_LAYER = st.lists(
 )
 
 
-def _sidecar_from_layer(layer: list[tuple[tuple[int | None, str], dict[str, int]]]) -> WicSidecar:
-    return WicSidecar(
-        tuple((StepKey(idx, name), WicSidecar((), (("in", dict(vals)),))) for (idx, name), vals in layer),
-        (),
-    )
-
-
 def _legacy_layer(layer: list[tuple[tuple[int | None, str], dict[str, int]]]) -> legacy.OverrideLayer:
     span = diagnostics.SourceSpan("<test>", 1, 1)
     return tuple(
@@ -97,48 +88,55 @@ def _legacy_layer(layer: list[tuple[tuple[int | None, str], dict[str, int]]]) ->
     )
 
 
+def _oracle_apply_layers(
+    step_ids: list[str],
+    layers: tuple[list[tuple[tuple[int | None, str], dict[str, int]]], ...],
+) -> tuple[list[dict[str, int]], int]:
+    """Reference specification for layered `wic: steps:` overrides: bare < positional per layer, outer layers win."""
+    state = [{"p": 0} for _ in step_ids]
+    stale_notes = 0
+    for layer in layers:
+        matched: list[tuple[int, bool, dict[str, int]]] = []
+        for (idx, name), vals in layer:
+            if idx is None:
+                if step_ids.count(name) == 1:
+                    matched.append((step_ids.index(name), False, vals))
+                else:
+                    stale_notes += 1
+            elif 1 <= idx <= len(step_ids) and step_ids[idx - 1] == name:
+                matched.append((idx - 1, True, vals))
+            else:
+                stale_notes += 1
+        for pos, _, vals in sorted(matched, key=lambda item: item[1]):
+            state[pos].update(vals)
+    return state, stale_notes
+
+
 @pytest.mark.fast
 @given(
     step_ids=st.lists(st.sampled_from(["a", "b", "c"]), min_size=1, max_size=4),
     layer1=_OV_LAYER,
     layer2=_OV_LAYER,
 )
-def test_step_overrides_match_ir_step_sidecar_oracle(
+def test_step_overrides_precedence_and_stale_notes(
     step_ids: list[str],
     layer1: list[tuple[tuple[int | None, str], dict[str, int]]],
     layer2: list[tuple[tuple[int | None, str], dict[str, int]]],
 ) -> None:
-    """_apply_step_overrides matches ir.resolve.step_sidecar on uniqueness, bare<positional order, and stale notes."""
+    """_apply_step_overrides obeys uniqueness, bare < positional order per layer, layer precedence, and stale notes."""
     span = diagnostics.SourceSpan("<test>", 1, 1)
     base_steps = tuple(
         LegacyStep(i, sid, sid, {"p": InlineLiteral(0, span)}, {}, (), "dotproduct", None, None, {}, span)
         for i, sid in enumerate(step_ids, start=1)
     )
-    diags1: list[diagnostics.Diagnostic] = []
-    out1, _ = _apply_step_overrides(base_steps, (_legacy_layer(layer1),), diags1)
-    sc1 = _sidecar_from_layer(layer1)
-    stale1 = sum(1 for (idx, name), _ in layer1 if _stale_key_reason(StepKey(idx, name), step_ids) is not None)
-    assert sum(1 for d in diags1 if d.severity is diagnostics.Severity.NOTE) == stale1
-    for step in out1:
-        expected = {"p": 0}
-        sc_step = step_sidecar(sc1, step.index, step.step_id, step_ids.count(step.step_id))
-        if sc_step is not None and isinstance(raw_in := dict(sc_step.entries).get("in"), dict):
-            expected.update({str(k): int(v) for k, v in raw_in.items() if isinstance(v, int)})
-        actual = {k: v.value for k, v in step.inputs.items() if isinstance(v, InlineLiteral)}
-        assert actual == expected
-
-    # Two-layer precedence: canonicalize bare before positional in layer2 so _merged_sidecar matches layer order.
-    canon2 = sorted(layer2, key=lambda item: item[0][0] is not None)
-    diags2: list[diagnostics.Diagnostic] = []
-    out2, _ = _apply_step_overrides(base_steps, (_legacy_layer(layer1), _legacy_layer(canon2)), diags2)
-    merged_sc = _merged_sidecar(sc1, _sidecar_from_layer(canon2), step_ids)
-    for step in out2:
-        expected = {"p": 0}
-        sc_step = step_sidecar(merged_sc, step.index, step.step_id, step_ids.count(step.step_id))
-        if sc_step is not None and isinstance(raw_in := dict(sc_step.entries).get("in"), dict):
-            expected.update({str(k): int(v) for k, v in raw_in.items() if isinstance(v, int)})
-        actual = {k: v.value for k, v in step.inputs.items() if isinstance(v, InlineLiteral)}
-        assert actual == expected
+    for layers in ((layer1,), (layer1, layer2)):
+        diags: list[diagnostics.Diagnostic] = []
+        out, _ = _apply_step_overrides(base_steps, tuple(_legacy_layer(l) for l in layers), diags)
+        expected_state, expected_stale = _oracle_apply_layers(step_ids, layers)
+        assert sum(1 for d in diags if d.severity is diagnostics.Severity.NOTE) == expected_stale
+        for step, expected in zip(out, expected_state, strict=True):
+            actual = {k: v.value for k, v in step.inputs.items() if isinstance(v, InlineLiteral)}
+            assert actual == expected
 
 
 @pytest.mark.fast
@@ -252,16 +250,16 @@ def test_legacy_inference_benchmark_suite(tmp_path: Path) -> None:
 
 
 def test_cookbook_001_compile_and_validate(tmp_path: Path) -> None:
-    """Every active 0.0.1 cookbook workflow compiles to standard CWL v1.2; intentional error/dropped cases fail cleanly."""
+    """Every cookbook workflow `.wic` compiles to standard CWL v1.2; standalone tool and ambiguous-infer fail cleanly."""
     cookbook_dir = _REPO_ROOT / "docs/cookbook"
-    dropped_e102 = {"greeting_if.wic", "raw_cwl.wic", "record.wic", "when.wic", "tally_words.wic", "tool_document.wic"}
+    standalone_tools = {"tally_words.wic"}
     search_dirs = [_REPO_ROOT / "cwl_adapters", cookbook_dir]
     compiled = 0
     for wf in sorted(cookbook_dir.glob("*.wic")):
         res = driver.compile_workflow(wf, search_dirs=search_dirs, out_dir=tmp_path / wf.stem)
         if wf.name == "greeting_graph_inferred.wic":
             assert not res.ok and any(d.code is diagnostics.Code.E208 for d in res.diagnostics)
-        elif wf.name in dropped_e102:
+        elif wf.name in standalone_tools:
             assert not res.ok and any(d.code is diagnostics.Code.E102 for d in res.diagnostics)
         else:
             assert res.ok and res.root_path is not None and res.artifact is not None, (wf.name, res.diagnostics)

@@ -35,8 +35,7 @@ requirements:   # CWL; this and any other CWL key is copied to the output
 Sophios reads `steps`, `inputs`, `outputs` and the `wic:` block. Everything
 else is CWL and is carried into the compiled workflow as written. Sophios
 adds the requirements the workflow needs to a `requirements:` you wrote and
-keeps what you wrote; the [language specification](dev/language_spec.md)
-lists what happens to each CWL field.
+keeps what you wrote.
 
 A document that is not a mapping is `wic002`; a file that is not valid YAML
 is `wic001`. A key whose value has the wrong shape is reported where the value
@@ -244,8 +243,7 @@ what it takes, and Sophios writes the CWL. A `.wic` file is a tool when it
 has `command:` or `script:`, as `steps:` makes it a workflow; a document with
 two of these keys is `wic058` at the second. A tool document has no `class:`
 and no `cwlVersion:`: Sophios writes them, and a `class:` you write is
-replaced. A tool is `lang_version` 0.1.0 syntax ([language
-specification](dev/language_spec.md)).
+replaced. A tool document uses `0.2.0` `tool:` syntax (or `0.1.0` legacy tool syntax).
 
 ```yaml
 command: grep -n {pattern} {file}
@@ -460,8 +458,6 @@ steps:
     in:
       message: !cwl greeting
 ```
-
-The cookbook's `raw_cwl` pair shows the Python twin, `flow.inputs.greeting`.
 
 ### 3.5 Step-input records: `!cwl` on a mapping
 
@@ -846,12 +842,8 @@ child. Any other key is `wic033`, at the key; a value of the wrong shape
 (`inlineable: sometimes`) is `wic034`, at the value. A bare `wic:` with
 nothing under it is an empty block.
 
-- `lang_version` pins the language version the document is read as (see the
-  [language specification](dev/language_spec.md)). An unknown version is
-  `wic017`; two pins that disagree within one compilation are `wic018`; a pin
-  below 0.1.0 on a compile that reaches a tool is `wic060`. A
-  `cwlVersion:` Sophios cannot run (anything but `v1.0`, `v1.1` or `v1.2`) is
-  `wic035`; the compiled workflow always says `v1.2`.
+- `lang_version` pins the language version (`0.2.0` or legacy `0.0.1` / `0.1.0`)
+  the document is read as.
 - `namespace` on a `wic: steps:` entry selects the search-path namespace the
   step's process comes from ([Configuration](configuration.md)).
 - `implementations` and `default_implementation` on a document make it a

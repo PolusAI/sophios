@@ -1,20 +1,21 @@
 """A run on a site: its status, its logs, waiting for it and cancelling it."""
+from ._states import Decision, Folder, decide
+from ._ssh import _ALIVE, _PUT, _Said, _call, _q
+from ._runners import _emptied
 import shlex
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import Any, Final, TYPE_CHECKING
 
+from ..runners import RunSettings, Toil, build
 from ..runtime import backends
 from ..runtime.backends import RunRequest
-from ..runners import RunSettings, Toil, build
 from ..runtime.status import RunState, RunStatus, StepStatus
-from ..lang.aliases import Json
 
-from ._runners import _emptied
-from ._ssh import _ALIVE, _PUT, _Said, _call, _q
-from ._states import Decision, Folder, decide
+type Json = dict[str, Any]
+
 
 if TYPE_CHECKING:
     from ._site import _Site

@@ -8,10 +8,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
-from ..lang.diagnostics import Diagnostic, Severity, SophiosError
-from ..lang.error_codes import SophiosErrorCode
-from ..lang.aliases import Json
+from ..diagnostics import Code, Diagnostic, Severity, SophiosError
+
+type Json = dict[str, Any]
 
 
 class RunState(Enum):
@@ -86,12 +87,17 @@ class WorkflowRunError(SophiosError):
     run status's: how the run ended. The lines printed before this error say why.
     """
 
-    code = SophiosErrorCode.WORKFLOW_RUN_FAILED
+    code = Code.E502
 
     def __init__(self, workflow_name: str, exit_code: int, reason: str) -> None:
-        super().__init__(Diagnostic(Severity.ERROR, self.code, message) for message in (
-            f'workflow {workflow_name!r} did not complete: {reason}',
-            'the lines printed above this error say why'))
+        fix = "Inspect the runner log lines printed above for the failing command."
+        super().__init__(
+            Diagnostic(Severity.ERROR, self.code, message, fix=fix)
+            for message in (
+                f"workflow {workflow_name!r} did not complete: {reason}",
+                "the lines printed above this error say why",
+            )
+        )
         self.workflow_name = workflow_name
         self.exit_code = exit_code
         self.reason = reason

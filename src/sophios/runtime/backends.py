@@ -1,83 +1,59 @@
-"""What a run asks of the program that runs a workflow, one backend per (target, runner).
-
-A run is described once, as a `RunRequest`, by every front door: the command line,
-`Workflow.run()` and the CI harness. The backend for its target and runner describes
-the run, and acts only on this machine, only in `prepare`:
-
-- write: what the runner reads, written under a folder, and what its machine must still do;
-- needs: what the run asks of the machine it runs on, which the pre-flight judges on this one;
-- prepare: `write`, then this machine's part: the check, the images, the folders;
-- launch: the runner's command line, environment and working directory, from the request alone;
-- outcome: after the runner exits, its outputs and the steps that failed, read from what it left.
-
-`runtime.local` starts the launch as a child process and reports the outcome. A target
-is the language a workflow is handed to its runner in: `cwl`, run by cwltool or Toil,
-or `nextflow`, run by Nextflow.
-"""
-import json
-import re
-import tempfile
+"""Runner backends (`cwltool`, `toil-cwl-runner`, `nextflow`) for local and remote site execution."""
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+import json
 from pathlib import Path
+import re
+import tempfile
 from types import MappingProxyType
 from typing import Any, Final, Protocol
 
-from . import preflight, setup
-from ..cwl.artifacts import CompilationArtifact
-from ..cwl.containers import cwl_containers
-from ..lang.diagnostics import Diagnostic, SophiosError
-from ..lang.tools import ContainerImage
-from ..lang.values import FileKind, FileValue, Location
-from ..nextflow import render as io_nf
-from ..nextflow.lower import nextflow_names
-from ..nextflow.model import ExecutableNextflowWorkflow
-from ..nextflow.reader import read_nextflow
+from sophios.doors.nextflow import (
+    NEXTFLOW_CONFIG,
+    NEXTFLOW_PARAMS,
+    NEXTFLOW_SCRIPT,
+    NF_ENGINE_CONFIG,
+    NF_OUTPUT_MARKER,
+)
+from ..diagnostics import Diagnostic, SophiosError
+from ..driver import write_artifact
 from ..runners import Cwltool, Nextflow, Runner, RunSettings, Toil
-from ..targets import Lowered
-from ..cwl.inputs import directory_literal
-from ..ir.inputs import output_target_inputs
 from ..utils import strip_terminal_codes
-from ..lang.aliases import Json
+from . import preflight, setup
+from ._bundle import PreparedLowered, cwl_containers_from_files, directory_literal
+from .preflight import ContainerImage
 
-_ENV_VAR_NAME: Final = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+type Json = dict[str, Any]
+type Read = Callable[[str], str | None]
+
+_ENV_VAR_NAME: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_NEXTFLOW_NAMES: Final = "nextflow_names.json"
+
+_JOB_ENDED: Final = re.compile(
+    r"\[job (?P<job>.+?)\] (?:exited with status: (?P<status>-?\d+)"
+    r"|was terminated by signal: (?P<signal>\w+)|completed (?P<completed>\w+))\s*$"
+)
+_NEXTFLOW_FAILED: Final = re.compile(
+    r"Error executing process > '(?P<failed>[^']+)'"
+    r"|Process `(?P<exited>[^`]+)` terminated with an error exit status "
+    r"\((?P<status>-?\d+)\)"
+)
 
 
 def _check_env_var_names(env_vars: Mapping[str, str]) -> None:
-    """Raise ValueError naming each key that is not an environment variable name.
-
-    Values are not checked: they reach the runner through an environment mapping and never
-    through a shell, so every character in them is passed as given.
-    """
     invalid = [key for key in env_vars if not _ENV_VAR_NAME.fullmatch(key)]
     if invalid:
-        names = ', '.join(repr(key) for key in invalid)
-        raise ValueError(f'Not an environment variable name: {names}. A name is letters, digits '
-                         'and underscores, and does not start with a digit.')
+        names = ", ".join(repr(key) for key in invalid)
+        raise ValueError(
+            f"Not an environment variable name: {names}. A name is letters, digits "
+            "and underscores, and does not start with a digit."
+        )
 
 
 @dataclass(frozen=True, slots=True)
 class RunRequest:
-    """One run of a workflow, as every front door describes it.
-
-    A backend launches it as it is given; `runtime.local.launch` first makes its paths absolute, as this machine reads
-    them, and names its output directory; a site gives them as its computer reads them.
-
-    Attributes:
-        workflow_name: The workflow's name: its files are `<name>.cwl`, `output_<name>.json`, ...
-        basepath: The directory the workflow was written to, and the run's files go.
-        run: The runner, with its settings and flags, and what is given to the job.
-        documents: The workflow, then its job file if it has one, as a CWL runner is given them.
-            None: the files `prepare` wrote, `<basepath>/<name>.cwl` and `<basepath>/<name>_inputs.yml`.
-            Nextflow is always given the files `prepare` wrote.
-        env: Environment variables the runner gets on top of this process's.
-        beside: Entered when the runner starts, and left when it ends or is cancelled.
-        diagnostics: The notes compiling and preparing the run made, which the run's result carries.
-
-    Raises:
-        ValueError: A key of `env` is not an environment variable name.
-    """
+    """Description of a workflow execution across CLI, `Workflow.run`, and remote sites."""
 
     workflow_name: str
     basepath: Path
@@ -93,11 +69,7 @@ class RunRequest:
 
 @dataclass(frozen=True, slots=True)
 class Launch:
-    """How the runner is started: its command line, the variables it gets on top of its machine's environment, and
-    its working directory, None for wherever it is started.
-
-    `outdir` is where the runner puts the workflow's outputs.
-    """
+    """Child process argv, environment overlay, working directory, and output folder."""
 
     argv: tuple[str, ...]
     env: Mapping[str, str]
@@ -107,377 +79,350 @@ class Launch:
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
-    """What a run left once its runner exited.
-
-    Attributes:
-        outputs: The workflow's output object, when the runner gave one.
-        failed: Each step that failed, in the order it failed: its exit status, the name of the
-            signal that ended it, or None when the runner said neither.
-    """
+    """Parsed workflow outputs and failed step statuses after runner exit."""
 
     outputs: Json | None
     failed: Mapping[str, int | str | None]
 
 
-#: How an outcome reads a file the run left, named relative to the run's folder: its text, None when there is none.
-Read = Callable[[str], str | None]
-
-
 class Backend(Protocol):
-    """The questions a run asks of the program that runs it. Nothing here starts a process."""
+    """Target/runner backend interface."""
 
     @property
     def writes_summary(self) -> bool:
-        """Whether the runner writes the run's summary, `output_<name>.json`, itself; else the caller writes there
-        the output object `outcome` returns."""
+        """Whether the runner writes `output_<name>.json` directly."""
 
-    def write(self, lowered: Lowered[Any], basepath: Path, *, run: RunSettings) -> setup.Prepared:
-        """Write what `run`'s runner reads of the model its target `lowered` under `basepath`, and nothing elsewhere:
-        `run.inputs_file` holds values that win over the workflow's.
-        What the runner's machine must still do before the run starts is in what it returns."""
+    def write(self, lowered: PreparedLowered, basepath: Path, *, run: RunSettings) -> setup.Prepared:
+        """Write runner documents under `basepath`."""
 
     def needs(self, documents: Sequence[Path], jobs: Sequence[preflight.Job]) -> preflight.Needs:
-        """What running `documents` with `jobs` asks of its machine: the paths the jobs name and the images."""
+        """Inspect container and job requirements of `documents`."""
 
-    def prepare(self, lowered: Lowered[Any], basepath: Path, settings: setup.Settings) -> setup.Prepared:
-        """`write` under `basepath`, then make this machine ready to run it."""
+    def prepare(self, lowered: PreparedLowered, basepath: Path, settings: setup.Settings) -> setup.Prepared:
+        """Write documents under `basepath` and run local pre-flight checks / image pulls."""
 
     def launch(self, request: RunRequest) -> Launch:
-        """The runner's command line, environment and working directory for `request`, from it alone."""
+        """Construct the runner's `Launch` specification."""
 
     def outcome(self, request: RunRequest, exit_code: int, stdout: str, log: str, read: Read) -> Outcome:
-        """What the run left, without writing anything: `stdout` is everything the runner printed there, `log`
-        both its streams, and `read` reads the other files it left."""
+        """Extract outputs and failed step records after runner completion."""
 
 
 def container_flags(container_engine: str) -> list[str]:
-    """The runner flags that select the container engine `container_engine`."""
-    if container_engine == 'docker':
+    """Return CWL runner CLI flags selecting `container_engine`."""
+    if container_engine == "docker":
         return []
-    if container_engine == 'singularity':
-        return ['--singularity']
-    return ['--user-space-docker-cmd', container_engine]
+    if container_engine == "singularity":
+        return ["--singularity"]
+    return ["--user-space-docker-cmd", container_engine]
 
 
 def _documents(basepath: str, request: RunRequest) -> list[str]:
     if request.documents is not None:
         return list(request.documents)
-    return [f'{basepath}/{request.workflow_name}.cwl', f'{basepath}/{request.workflow_name}_inputs.yml']
+    return [f"{basepath}/{request.workflow_name}.cwl", f"{basepath}/{request.workflow_name}_inputs.yml"]
 
 
 def _provenance_flags(basepath: str, request: RunRequest) -> list[str]:
-    return ['--provenance', f'{basepath}/provenance/{request.workflow_name}'] if request.run.runner.provenance else []
-
-
-#: cwltool's messages for a job that did not succeed (cwltool/job.py), as its log prints them.
-_JOB_ENDED: Final = re.compile(r'\[job (?P<job>.+?)\] (?:exited with status: (?P<status>-?\d+)'
-                               r'|was terminated by signal: (?P<signal>\w+)|completed (?P<completed>\w+))\s*$')
+    return ["--provenance", f"{basepath}/provenance/{request.workflow_name}"] if request.run.runner.provenance else []
 
 
 def failed_steps(lines: Iterable[str]) -> dict[str, int | str | None]:
-    """Each job the runner's log says did not succeed, in the order it failed.
-
-    Read from cwltool's own lines, `[job <name>] exited with status: <n>` or `was terminated by
-    signal: <name>`, then `[job <name>] completed <status>`. A job is failed by its `completed`
-    line, which carries its exit status or signal when one came first, else None.
-    """
+    """Extract failed CWL jobs and their exit codes or signals from cwltool log lines."""
     ended: dict[str, int | str] = {}
     failed: dict[str, int | str | None] = {}
     for line in lines:
-        found = _JOB_ENDED.search(strip_terminal_codes(line))
-        if found is None:
+        hit = _JOB_ENDED.search(strip_terminal_codes(line))
+        if hit is None:
             continue
-        job = found['job']
-        if found['status'] is not None:
-            ended[job] = int(found['status'])
-        elif found['signal'] is not None:
-            ended[job] = found['signal']
-        elif found['completed'] != 'success':
+        job = hit["job"]
+        if hit["status"] is not None:
+            ended[job] = int(hit["status"])
+        elif hit["signal"] is not None:
+            ended[job] = hit["signal"]
+        elif hit["completed"] != "success":
             failed[job] = ended.get(job)
     return failed
 
 
 class _Cwl:
-    """What every CWL runner shares: `setup` writes the files, the pre-flight checks the machine."""
+    """Shared CWL file-writing and container-inspection behavior for `cwltool` and `Toil`."""
 
-    #: An empty output directory, as this runner takes one in its job.
     empty_directory = staticmethod(directory_literal)
 
-    def write(self, lowered: Lowered[CompilationArtifact], basepath: Path, *,
-              run: RunSettings) -> setup.Prepared:
-        """The workflow and its job under `basepath`; the runner makes every folder."""
-        return setup.write(lowered.model, basepath, inputs_file=run.inputs_file,
-                           output_targets=output_target_inputs(lowered.view),
-                           empty_directory=self.empty_directory)
+    def write(self, lowered: PreparedLowered, basepath: Path, *, run: RunSettings) -> setup.Prepared:
+        """Write CWL workflow bundle and job file under `basepath`."""
+        return setup.write(lowered, basepath, inputs_file=run.inputs_file, empty_directory=self.empty_directory)
 
     def needs(self, documents: Sequence[Path], jobs: Sequence[preflight.Job]) -> preflight.Needs:
-        """Every DockerRequirement of the documents, as cwl-docker-extract reads them."""
-        return preflight.Needs(tuple(documents), cwl_containers(documents), tuple(jobs))
+        """Extract `ContainerImage` entries from CWL documents on disk."""
+        raw_reqs = cwl_containers_from_files(documents)
+        images = tuple(
+            ContainerImage(
+                pull=r["pull"],
+                image_id=r["image_id"],
+                load=r["load"],
+                import_=r["import_"],
+                build=r["build"],
+            )
+            for r in raw_reqs
+        )
+        return preflight.Needs(tuple(documents), images, tuple(jobs))
 
-    def prepare(self, lowered: Lowered[CompilationArtifact], basepath: Path,
-                settings: setup.Settings) -> setup.Prepared:
-        """The workflow and its job under `basepath`, and its images pulled.
-
-        The artifact written is the model, as the front door rewrote it.
-        """
-        return setup.prepare(lowered.model, basepath, settings, output_target_inputs(lowered.view),
-                             empty_directory=self.empty_directory, needs=self.needs)
+    def prepare(self, lowered: PreparedLowered, basepath: Path, settings: setup.Settings) -> setup.Prepared:
+        """Write CWL bundle and execute pre-flight checks and image pulls."""
+        return setup.prepare(lowered, basepath, settings, empty_directory=self.empty_directory, needs=self.needs)
 
 
 class CwltoolBackend(_Cwl):
-    """cwltool, through Sophios's `cwltool_filterlog` on this machine, which silences known noise in its log."""
+    """`cwltool` runner backend."""
 
     writes_summary: Final = True
 
     def launch(self, request: RunRequest) -> Launch:
-        """`cwltool_filterlog` with the flags every Sophios run gives cwltool, then the documents."""
+        """Build `cwltool_filterlog` argv."""
         basepath = str(request.basepath)
-        # --skip-schemas: cwltool would download each $schemas file on every run, and a firewall or VPN
-        # turns each download into a ~30 s timeout.
-        # --disable-pull: the pre-flight pulled every image (cwl-docker-extract).
         runner, outdir = request.run.runner, request.run.outdir
-        argv = [runner.program, '--disable-pull', *(['--quiet'] if runner.quiet else []),
-                *_provenance_flags(basepath, request), *container_flags(runner.container_engine),
-                '--write-summary', f'{basepath}/output_{request.workflow_name}.json',
-                '--skip-schemas', '--relax-path-checks', '--move-outputs', '--enable-ext', '--outdir', outdir]
+        argv = [
+            runner.program,
+            "--disable-pull",
+            *(["--quiet"] if runner.quiet else []),
+            *_provenance_flags(basepath, request),
+            *container_flags(runner.container_engine),
+            "--write-summary",
+            f"{basepath}/output_{request.workflow_name}.json",
+            "--skip-schemas",
+            "--relax-path-checks",
+            "--move-outputs",
+            "--enable-ext",
+            "--outdir",
+            outdir,
+        ]
         if runner.cachedir:
-            argv += ['--cachedir', runner.cachedir]
+            argv += ["--cachedir", runner.cachedir]
         argv += [*runner.flags, *_documents(basepath, request)]
         return Launch(tuple(argv), dict(request.env), None, outdir)
 
     def outcome(self, request: RunRequest, exit_code: int, stdout: str, log: str, read: Read) -> Outcome:
-        """cwltool writes the output object to the summary it is given, and prints none."""
-        summary = read(f'output_{request.workflow_name}.json') if exit_code == 0 else None
+        """Read `output_<name>.json` summary and failed cwltool job lines."""
+        del stdout
+        summary = read(f"output_{request.workflow_name}.json") if exit_code == 0 else None
         return Outcome(None if summary is None else json.loads(summary), failed_steps(log.splitlines()))
 
 
 class ToilBackend(_Cwl):
-    """Toil's CWL runner, `toil-cwl-runner`."""
+    """`toil-cwl-runner` backend."""
 
     writes_summary: Final = False
 
     @staticmethod
     def empty_directory(name: str) -> Json:
-        """An empty directory named `name` in Toil's own form. Toil drops the empty listing of a CWL Directory
-        literal in a step's job, then fails reading it (DataBiosphere/toil#5692)."""
+        """Encode an empty directory using Toil's `encode_directory` URI."""
         from toil.lib.directory import encode_directory
-        return {'class': 'Directory', 'basename': name, 'location': encode_directory({})}
+
+        return {"class": "Directory", "basename": name, "location": encode_directory({})}
 
     def launch(self, request: RunRequest) -> Launch:
-        """`toil-cwl-runner` with a job store per workflow under the base path, then the documents."""
+        """Build `toil-cwl-runner` argv."""
         basepath = str(request.basepath)
         runner, outdir = request.run.runner, request.run.outdir
-        argv = [runner.program, *container_flags(runner.container_engine), '--relax-path-checks']
-        # Toil writes no provenance under Slurm: an argument that is exactly `slurm` (as in
-        # `--batchSystem slurm`) drops the provenance flags.
-        if 'slurm' not in runner.flags:
+        argv = [runner.program, *container_flags(runner.container_engine), "--relax-path-checks"]
+        if "slurm" not in runner.flags:
             argv += _provenance_flags(basepath, request)
-        argv += ['--outdir', outdir,
-                 # Toil's equivalent of cwltool's --cachedir.
-                 '--jobStore', f'file:{basepath}/jobStore_{request.workflow_name}',
-                 '--clean', 'always', '--noLinkImports',
-                 '--disableProgress',  # no progress bar in the terminal
-                 *runner.flags, *_documents(basepath, request)]
+        argv += [
+            "--outdir",
+            outdir,
+            "--jobStore",
+            f"file:{basepath}/jobStore_{request.workflow_name}",
+            "--clean",
+            "always",
+            "--noLinkImports",
+            "--disableProgress",
+            *runner.flags,
+            *_documents(basepath, request),
+        ]
         return Launch(tuple(argv), dict(request.env), None, outdir)
 
     def outcome(self, request: RunRequest, exit_code: int, stdout: str, log: str, read: Read) -> Outcome:
-        """Toil prints the output object on stdout and writes no summary.
-
-        No failed steps: the job lines Toil relays from its workers name its own jobs, not the
-        workflow's steps, so a failure is reported by the runner's own messages.
-        """
+        """Parse Toil's trailing JSON output object from stdout."""
         del request, log, read
         return Outcome(_last_json_object(stdout) if exit_code == 0 else None, {})
 
 
 def _last_json_object(text: str) -> Json | None:
-    """The JSON object `text` ends with, printed from a line of its own; None when it ends with none."""
-    start = text.rfind('\n{') + 1
-    if not text.startswith('{', start):
+    start = text.rfind("\n{") + 1
+    if not text.startswith("{", start):
         return None
     try:
-        found = json.loads(text[start:])
+        parsed = json.loads(text[start:])
     except json.JSONDecodeError:
         return None
-    return found if isinstance(found, dict) else None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def nextflow_directory(basepath: Path, workflow_name: str) -> Path:
-    """Where `NextflowBackend` writes and runs `workflow_name`'s pipeline: the four artifacts, `nextflow_names.json`
-    with the Sophios name of each process and workflow output by its Nextflow name, the work directory `work`, and
-    Nextflow's own log and cache; the outputs are published into the run's outputs folder.
-
-    Named after the workflow, as a CWL run's `<name>.cwl` and `<name>_inputs.yml` are, so two workflows run
-    together from one base path never read or overwrite each other's pipeline.
-    """
-    return basepath / f'nextflow_{workflow_name}'
-
-
-#: The file in a workflow's `nextflow_directory` that maps each Nextflow name back to its Sophios one.
-_NEXTFLOW_NAMES: Final = 'nextflow_names.json'
-
-
-#: Nextflow's lines for a failed task, as its log prints them: `Error executing process > '<task>'`, then, for a
-#: task that exited non-zero, `Process `<task>` terminated with an error exit status (<n>)`.
-_NEXTFLOW_FAILED: Final = re.compile(r"Error executing process > '(?P<failed>[^']+)'"
-                                     r"|Process `(?P<exited>[^`]+)` terminated with an error exit status "
-                                     r"\((?P<status>-?\d+)\)")
+    """Return `<basepath>/nextflow_<workflow_name>` holding Nextflow pipeline files and work dir."""
+    return basepath / f"nextflow_{workflow_name}"
 
 
 def nextflow_failed_steps(lines: Iterable[str]) -> dict[str, int | None]:
-    """Each process Nextflow's log says failed, in the order it failed, with its exit status when Nextflow gives one.
-
-    A task is named `<workflow>:<process>`, followed by ` (<index>)` for a task of a scattered process.
-    """
+    """Extract failed Nextflow process names and exit statuses from log lines."""
     failed: dict[str, int | None] = {}
     for line in lines:
-        found = _NEXTFLOW_FAILED.search(line)
-        if found is None:
+        hit = _NEXTFLOW_FAILED.search(line)
+        if hit is None:
             continue
-        process = (found['failed'] or found['exited']).split(' (', 1)[0].rsplit(':', 1)[-1]
-        if found['status'] is None:
+        process = (hit["failed"] or hit["exited"]).split(" (", 1)[0].rsplit(":", 1)[-1]
+        if hit["status"] is None:
             failed.setdefault(process, None)
         else:
-            failed[process] = int(found['status'])
+            failed[process] = int(hit["status"])
     return failed
 
 
-def recorded_outputs(stdout: str) -> Iterator[tuple[str, Json]]:
-    """Each workflow output the pipeline printed, by its Nextflow name, as `nextflow.render` renders the record.
-
-    A record may follow other text on its line: the launcher's download notice has no newline.
-    """
+def recorded_outputs(stdout: str) -> Iterator[tuple[str, Any]]:
+    """Yield `(output_name, wire_value)` pairs from `sophios-output` marker lines on Nextflow stdout."""
     for line in stdout.splitlines():
-        _, found, record = line.partition(f'{io_nf.NF_OUTPUT_MARKER} ')
-        if found:
-            name, value = json.loads(record)
-            yield name, value
+        _, has_marker, record = line.partition(f"{NF_OUTPUT_MARKER} ")
+        if not has_marker:
+            continue
+        parsed = json.loads(record)
+        if isinstance(parsed, list) and len(parsed) == 2 and isinstance(parsed[0], str):
+            yield parsed[0], parsed[1]
+        elif isinstance(parsed, Mapping):
+            for out_name, out_val in parsed.items():
+                yield str(out_name), out_val
 
 
 def cwl_objects(value: Any) -> Any:
-    """`value` with each path the pipeline recorded made a CWL File or Directory object, named by the `basename` a
-    local run's record gives, its own, or, from a compute service, by its copy's; one that has its location, as a CWL
-    runner's has, is that object already, and stays as it is."""
+    """Normalize Nextflow File/Directory output records into CWL File/Directory objects."""
     match value:
-        case {'class': 'File' | 'Directory' as kind, 'path': str() as path} if 'location' not in value:
-            return {'class': kind, 'location': Path(path).as_uri(), 'path': path,
-                    'basename': value.get('basename', Path(path).name)}
+        case {"class": "File" | "Directory" as kind, "path": str() as path} if "location" not in value:
+            return {
+                "class": kind,
+                "location": Path(path).as_uri(),
+                "path": path,
+                "basename": value.get("basename", Path(path).name),
+            }
         case list():
             return [cwl_objects(item) for item in value]
     return value
 
 
 class NextflowBackend:
-    """Nextflow, which runs the pipeline the Nextflow target lowers the workflow to."""
+    """`nextflow` DSL2 runner backend."""
 
     writes_summary: Final = False
 
     def needs(self, documents: Sequence[Path], jobs: Sequence[preflight.Job]) -> preflight.Needs:
-        """The image of each process that has one, read from the pipeline `write` wrote into the directory of
-        `documents`, as the import reads it."""
-        workflow, _ = read_nextflow(documents[0].parent)
-        containers = tuple(ContainerImage(pull=process.container)
-                           for process in workflow.processes if process.container is not None)
-        return preflight.Needs(tuple(documents), containers, tuple(jobs))
+        """Inspect container images from `nextflow_names.json` or `container` directives in `workflow.nf`."""
+        containers: list[ContainerImage] = []
+        if documents:
+            names_path = documents[0].parent / _NEXTFLOW_NAMES
+            if names_path.is_file():
+                meta = json.loads(names_path.read_text(encoding="utf-8"))
+                for img in (meta.get("containers") or {}).values():
+                    if isinstance(img, str):
+                        containers.append(ContainerImage(pull=img))
+            elif documents[0].is_file():
+                text = documents[0].read_text(encoding="utf-8")
+                for match in re.finditer(r'^\s*container\s+[\'"]([^\'"]+)[\'"]', text, re.MULTILINE):
+                    containers.append(ContainerImage(pull=match.group(1)))
+        return preflight.Needs(tuple(documents), tuple(containers), tuple(jobs))
 
     def check(self, needs: preflight.Needs, settings: RunSettings) -> None:
-        """The paths the jobs name, the outputs folder, `nextflow`, starting with a Java it can run, and the container
-        engine when a process has a container."""
-        problems = (preflight.path_problems(needs.jobs) + preflight.outdir_problems(settings)
-                    + preflight.nextflow_problems(settings))
+        """Run local Nextflow pre-flight checks (paths, outdir, `nextflow -version`, container engine)."""
+        problems = (
+            preflight.path_problems(needs.jobs)
+            + preflight.outdir_problems(settings)
+            + preflight.nextflow_problems(settings)
+        )
         if needs.containers:
             problems += preflight.engine_problems(needs.images, settings)
         if problems:
             raise SophiosError(problems)
 
-    def write(self, lowered: Lowered[ExecutableNextflowWorkflow], basepath: Path, *,
-              run: RunSettings) -> setup.Prepared:
-        """The four artifacts, the pipeline written for `run`'s container engine, and `nextflow_names.json` in the
-        workflow's `nextflow_directory`; the folders are each output-target Directory input, which the pipeline
-        stages, so it must exist, where a CWL runner makes it.
+    def write(self, lowered: PreparedLowered, basepath: Path, *, run: RunSettings) -> setup.Prepared:
+        """Write the compiled pipeline as it is into `<basepath>/nextflow_<workflow>/`, the run's config lines added."""
+        engine = run.runner.container_engine
+        if engine not in NF_ENGINE_CONFIG:
+            raise ValueError(f"Nextflow supports container engines {NF_ENGINE_CONFIG}, got {engine!r}")
+        wf_name = lowered.workflow.name
+        directory = nextflow_directory(basepath, wf_name)
+        files = dict(lowered.artifact.files)
+        files[NEXTFLOW_CONFIG] = files.get(NEXTFLOW_CONFIG, "") + "".join(f"{line}\n" for line in run.config)
+        write_artifact(replace(lowered.artifact, files=files), directory)
+        written_docs = [directory / rel for rel in (NEXTFLOW_SCRIPT, NEXTFLOW_CONFIG, NEXTFLOW_PARAMS) if rel in files]
 
-        The workflow was lowered from a view whose relative File or Directory paths were written absolute
-        (`targets.for_run`): Nextflow runs from its `nextflow_directory`. An inputs file is a CWL runner's.
+        folders: list[str] = []
+        for out_port in sorted(lowered.output_targets):
+            raw_v = lowered.job_inputs.get(out_port)
+            if isinstance(raw_v, Mapping) and raw_v.get("class") == "Directory":
+                p = raw_v.get("path")
+                if isinstance(p, str) and "://" not in p:
+                    folders.append(p)
+        return setup.Prepared(wf_name, tuple(written_docs), tuple(folders))
 
-        Raises:
-            ValueError: An engine other than Docker or Singularity.
-        """
-        view, workflow = lowered.view, lowered.model
-        directory = nextflow_directory(basepath, view.name)
-        io_nf.remove_nextflow_artifacts(directory)
-        documents = io_nf.write_nextflow_artifacts(workflow, directory, run.runner.container_engine)
-        (directory / _NEXTFLOW_NAMES).write_text(json.dumps(nextflow_names(view), indent=2) + '\n',
-                                                 encoding='utf-8')
-        folders = []
-        for name in sorted(output_target_inputs(view)):
-            match view.values.get(name):
-                case FileValue(kind=FileKind.DIRECTORY, location=Location(text=path, uri=False)):
-                    folders.append(path)
-        return setup.Prepared(view.name, documents, tuple(folders))
-
-    def prepare(self, lowered: Lowered[ExecutableNextflowWorkflow], basepath: Path,
-                settings: setup.Settings) -> setup.Prepared:
-        """`write`, the check, and each of its folders that names nothing yet made.
-
-        A check (`settings.check`) writes into a temporary directory instead, removed when the check ends,
-        so it leaves `basepath` as it found it, and makes no folder.
-
-        Raises:
-            SophiosError: What the check found in the way.
-        """
+    def prepare(self, lowered: PreparedLowered, basepath: Path, settings: setup.Settings) -> setup.Prepared:
+        """Write Nextflow bundle, verify machine pre-flight, and create writable output folders."""
         if not settings.check:
             return self._prepare(lowered, basepath, settings)
-        with tempfile.TemporaryDirectory(prefix='sophios-check-') as scratch:
+        with tempfile.TemporaryDirectory(prefix="sophios-check-") as scratch:
             return self._prepare(lowered, Path(scratch), settings)
 
-    def _prepare(self, lowered: Lowered[ExecutableNextflowWorkflow], basepath: Path,
-                 settings: setup.Settings) -> setup.Prepared:
-        """`prepare`, writing under `basepath`."""
+    def _prepare(self, lowered: PreparedLowered, basepath: Path, settings: setup.Settings) -> setup.Prepared:
         written = self.write(lowered, basepath, run=settings.run)
-        targets = output_target_inputs(lowered.view)
-        # A folder need not exist yet: it is made below.
-        job = preflight.Job({name: value for name, value in settings.bound.items() if name not in targets},
-                            settings.root_dir, 'the workflow')
+        job = preflight.Job(
+            {name: val for name, val in settings.bound.items() if name not in lowered.output_targets},
+            settings.root_dir,
+            "the workflow",
+        )
         self.check(self.needs(written.documents, (job,)), settings.run)
         if not settings.check:
             for folder in written.folders:
-                if not Path(folder).exists():
-                    Path(folder).mkdir(parents=True)
+                Path(folder).mkdir(parents=True, exist_ok=True)
         return written
 
     def launch(self, request: RunRequest) -> Launch:
-        """`nextflow` reading only the generated configuration, with the pipeline, its parameters, its work directory,
-        the outputs folder it publishes into and no ANSI log, then the passthrough arguments, from the workflow's
-        `nextflow_directory`.
-
-        From there, Nextflow's own log and cache are with the pipeline they belong to.
-        """
+        """Build `nextflow` CLI invocation running inside `nextflow_directory`."""
         directory = nextflow_directory(request.basepath, request.workflow_name)
         runner, outdir = request.run.runner, request.run.outdir
-        argv = [runner.program, '-C', str(directory / io_nf.NEXTFLOW_CONFIG), 'run',
-                str(directory / io_nf.NEXTFLOW_SCRIPT), '-params-file', str(directory / io_nf.NEXTFLOW_PARAMS),
-                '-work-dir', str(directory / 'work'), '-output-dir', outdir, '-ansi-log', 'false', *runner.flags]
-        return Launch(tuple(argv), {**request.env, 'NXF_SYNTAX_PARSER': 'v2'}, directory, outdir)
+        argv = [
+            runner.program,
+            "-C",
+            str(directory / NEXTFLOW_CONFIG),
+            "run",
+            str(directory / NEXTFLOW_SCRIPT),
+            "-params-file",
+            str(directory / NEXTFLOW_PARAMS),
+            "-work-dir",
+            str(directory / "work"),
+            "-output-dir",
+            outdir,
+            "-ansi-log",
+            "false",
+            *runner.flags,
+        ]
+        return Launch(tuple(argv), {**request.env, "NXF_SYNTAX_PARSER": "v2"}, directory, outdir)
 
     def outcome(self, request: RunRequest, exit_code: int, stdout: str, log: str, read: Read) -> Outcome:
-        """The outputs the pipeline recorded, as it published them, by their Sophios names; the failed processes from
-        Nextflow's log, by their Sophios step names."""
+        """Map recorded Nextflow outputs and failed processes back to Sophios names."""
         names_file = read(str(nextflow_directory(Path(), request.workflow_name) / _NEXTFLOW_NAMES))
-        assert names_file is not None, 'write writes it'
-        names = json.loads(names_file)
-        failed = {names['processes'][process]: status
-                  for process, status in nextflow_failed_steps(log.splitlines()).items()}
+        names = json.loads(names_file) if names_file is not None else {"processes": {}, "outputs": {}}
+        proc_map = names.get("processes", {})
+        out_map = names.get("outputs", {})
+        failed = {proc_map.get(proc, proc): status for proc, status in nextflow_failed_steps(log.splitlines()).items()}
         if exit_code != 0:
             return Outcome(None, failed)
-        return Outcome({names['outputs'][name]: cwl_objects(value) for name, value in recorded_outputs(stdout)},
-                       failed)
+        outputs = {out_map.get(name, name): cwl_objects(val) for name, val in recorded_outputs(stdout)}
+        return Outcome(outputs, failed)
 
 
-#: The backend of each runner, by its name.
-_BACKENDS: Final[Mapping[str, Backend]] = MappingProxyType({
-    Cwltool.name: CwltoolBackend(), Toil.name: ToilBackend(), Nextflow.name: NextflowBackend()})
+_BACKENDS: Final[Mapping[str, Backend]] = MappingProxyType(
+    {Cwltool.name: CwltoolBackend(), Toil.name: ToilBackend(), Nextflow.name: NextflowBackend()}
+)
 
 
 def backend(runner: Runner) -> Backend:
-    """The backend that runs a workflow with `runner`."""
+    """Return the `Backend` corresponding to `runner`."""
     return _BACKENDS[runner.name]
