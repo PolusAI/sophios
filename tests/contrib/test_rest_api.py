@@ -6,6 +6,8 @@ import shutil
 import subprocess as sub
 import traceback
 
+from typing import Any
+
 from fastapi import Request
 from hypothesis import example, given, strategies as st
 import pytest
@@ -15,11 +17,11 @@ from core.budgets import budget
 from core.cases import match
 from core.helpers import ADAPTERS, search_config
 from sophios.runtime import backends, preflight
-from sophios.contrib.converter import update_payload_missing_inputs_outputs, wfb_to_wic
+from sophios.contrib.converter import Key, update_payload_missing_inputs_outputs, wfb_to_wic
 from sophios.contrib.rest import api
 from sophios.runners import Cwltool, RunSettings
-from sophios.utils_yaml import Key
-from sophios.lang.aliases import Json
+
+type Json = dict[str, Any]
 
 try:
     import cwltool.main

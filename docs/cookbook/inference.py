@@ -1,21 +1,17 @@
-"""Inference: an input left unbound is connected by the compiler."""
+"""Three-step pipeline feeding `echo`'s output to `cat`."""
 from pathlib import Path
 
-from sophios.api.python.workflow import Step, Workflow
+from sophios.api.python import Step, Tool, Workflow, types
 
-
-#: The example CWL tools in this repository.
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 def workflow() -> Workflow:
-    """Print a file; which file is left to inference."""
-    touch = Step(clt_path=ADAPTERS / 'touch.cwl')
-    touch.inputs.filename = 'empty.txt'
-    echo = Step(clt_path=ADAPTERS / 'echo.cwl')
-    echo.inputs.message = 'Hello'
-    cat = Step(clt_path=ADAPTERS / 'cat.cwl')
-    return Workflow([touch, echo, cat], 'inference')
+    """Touch `empty.txt`, echo `Hello`, and print `echo`'s file."""
+    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='empty.txt'), name='touch')
+    echo = Step(Tool.load(ADAPTERS / 'echo.cwl')(message='Hello'), name='echo')
+    cat = Step(Tool.load(ADAPTERS / 'cat.cwl')(file=echo.outputs.stdout), name='cat')
+    return Workflow('inference', steps=[touch, echo, cat], outputs=types.Outputs(printed=cat.outputs.output))
 
 
 if __name__ == '__main__':

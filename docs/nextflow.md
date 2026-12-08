@@ -989,17 +989,4 @@ given as a bare name that names nothing yet.
 
 ## Field support
 
-Every field the Nextflow target considers is in one of three states.
-*Lowered*: the lowering to Nextflow reads it; the note says what it becomes,
-and a declaration such as `ScatterFeatureRequirement` becomes nothing of its
-own. *Compile-time*: Sophios uses it while compiling, and the Nextflow output
-carries nothing for it. *Rejected*: compiling stops, naming the field with the
-note as the reason and the code the note ends with, and writes no artifacts. A field or class missing from
-these tables is rejected too, except the document keys Sophios writes:
-`$namespaces` and `$schemas` on a tool or workflow, and `sophios:lang_version`
-on a workflow, which the Nextflow output carries nothing for. For Sophios's
-own classes, the *Sophios* column is what Sophios does with the field when it
-compiles to CWL: *native* when Sophios reads it and acts on it, *passthrough*
-when it copies it out unchanged, and *rejected* when it refuses it.
-
-<!-- nf-support-table -->
+The Nextflow DSL2 target lowers the typed Kernel ABT directly (`src/sophios/doors/nextflow/emit.py`). Opaque foreign tasks imported from another target are refused with `E301`, reserved kernel constructs with `E302`, and target representation or capability boundaries (such as subworkflow scatter, unsupported CWL expressions, or unrepresentable bounds) with `E303` ([error codes](error_codes.md)).

@@ -1,0 +1,14 @@
+workflow: file_reader
+inputs:
+  data: File
+  folder: Dir
+steps:
+  cat:
+    run: cat.cwl
+    in:
+      file: !* data
+    out:
+      output: !& copied
+outputs:
+  copied: !* copied
+  staged: !* folder

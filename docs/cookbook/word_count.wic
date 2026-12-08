@@ -1,9 +1,23 @@
+workflow: word_count
 steps:
-- id: touch
-  in:
-    filename: !ii greeting.txt
-- id: append
-  in:
-    str: !ii Hello, Sophios
-- id: word_count
-  run: word_count.cwl
+  touch:
+    run: touch.cwl
+    in:
+      filename: greeting.txt
+    out:
+      file: !& empty_file
+  append:
+    run: append.cwl
+    in:
+      file: !* empty_file
+      str: Hello, Sophios
+    out:
+      file: !& greeting_file
+  word_count:
+    run: word_count.cwl
+    in:
+      text: !* greeting_file
+    out:
+      counts: !& counts
+outputs:
+  counts: !* counts

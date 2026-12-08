@@ -1,9 +1,17 @@
+workflow: renamed_step
 steps:
-- id: hello
-  run: echo
-  in:
-    message: !ii Hello
-- id: goodbye
-  run: echo
-  in:
-    message: !ii Goodbye
+  hello:
+    run: echo.cwl
+    in:
+      message: Hello
+    out:
+      stdout: !& hello_out
+  goodbye:
+    run: echo.cwl
+    in:
+      message: Goodbye
+    out:
+      stdout: !& goodbye_out
+outputs:
+  hello: !* hello_out
+  goodbye: !* goodbye_out

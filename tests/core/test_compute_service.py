@@ -1,6 +1,7 @@
 """`sophios.compute` against the slurm driver (vjaganat90/compute, vasu_revamp; Node 26+) under fake Slurm and Toil.
 A local-only lane: `SOPHIOS_SLURM_DRIVER=<checkout>/packages/slurm-driver pytest <file>`;
 with `SOPHIOS_NEXTFLOW_ENV=<a conda env holding nextflow>` it runs Nextflow runs too."""
+from .helpers import import_python_file
 import getpass
 import json
 import os
@@ -13,7 +14,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 import requests
@@ -21,16 +22,22 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
-from sophios import compute, settings
+from sophios import compute, runners, settings
+from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python.legacy import (
+    CommandLineTool,
+    Input as LegacyInput,
+    Inputs as LegacyInputs,
+    Output as LegacyOutput,
+    Outputs as LegacyOutputs,
+    cwl,
+)
 from sophios.compute import RunConfig
-from sophios import runners
-from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
-from sophios.api.python.workflow import Step, Workflow
 from sophios.runtime.status import RunState, RunStatus
 from sophios.sites._runners import nextflow_on_slurm
-from sophios.wic_types import TargetName
 
-from .helpers import import_python_file
+type TargetName = Literal['cwl', 'nextflow']
+
 
 pytestmark = [pytest.mark.skip_pypi_ci, pytest.mark.skipif(
     'SOPHIOS_SLURM_DRIVER' not in os.environ,
@@ -173,18 +180,20 @@ def _nextflow_cluster(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Clus
         yield cluster
 
 
-def _reader() -> CommandLineTool:
-    inputs = Inputs(file=Input(cwl.file, position=1))
-    return CommandLineTool('reader', inputs, Outputs()).base_command('cat')
+def _reader() -> Tool:
+    clt = CommandLineTool('reader', LegacyInputs(file=LegacyInput(
+        cwl.file, position=1)), LegacyOutputs()).base_command('cat')
+    return Tool.from_clt(clt)
 
 
-def _workflow(cluster: Cluster, location: str | None = None, name: str = 'svc') -> Workflow:
+def _workflow(cluster: Cluster, location: str | None = None, name: str = 'svc') -> tuple[Workflow, dict[str, Any]]:
     """A step that reads `location`, by default a file on the shared filesystem, by its absolute path."""
     (cluster.shared / 'data').mkdir(exist_ok=True)
     (cluster.shared / 'data' / 'a.txt').write_text('a\n', encoding='utf-8')
-    step = Step(_reader(), step_name='show')
-    step.inputs.file = location or str(cluster.shared / 'data' / 'a.txt')
-    return Workflow([step], name)
+    loc = location or str(cluster.shared / 'data' / 'a.txt')
+    inp = types.Inputs(show_file=types.File())
+    step = Step(_reader()(file=inp.show_file), name='show')
+    return Workflow(name, inputs=inp, steps=[step]), {'show_file': loc}
 
 
 def test_the_client_runs_on_the_contract_and_the_schema_the_driver_serves(cluster: Cluster) -> None:
@@ -200,7 +209,8 @@ def test_a_run_is_submitted_followed_and_reattached_and_its_answers_are_the_cont
     """201 with its id printed; the status until COMPLETED with the output object; the same run from a new
     Service; every answer valid against the contract the driver serves."""
     service = compute.Service(cluster.url)
-    run = service.submit(_workflow(cluster))
+    wf, job = _workflow(cluster)
+    run = service.submit(wf, inputs=job)
     assert run.id.startswith('svc-') and run.slurm_job
     assert f'Submitted run {run.id}' in capsys.readouterr().out
     cluster.leader(run, 'COMPLETED')
@@ -229,14 +239,15 @@ def test_a_request_the_driver_refuses_names_each_input_and_says_to_send_basepath
     basepath is told to send it, and the outputs folder relative to it."""
     service = compute.Service(cluster.url)
     with pytest.raises(compute.RequestRefused) as refused:
-        service.submit(_workflow(cluster, location='data/missing.txt'),
-                       RunConfig('results').relative_to(str(cluster.shared)))
+        wf_missing, job_missing = _workflow(cluster, location='data/missing.txt')
+        service.submit(wf_missing, RunConfig('results').relative_to(str(cluster.shared)), inputs=job_missing)
     (problem,) = refused.value.messages
-    assert problem.startswith('input show~file: data/missing.txt') and 'does not exist' in problem
+    assert problem.startswith('input show_file: data/missing.txt') and 'does not exist' in problem
     with pytest.raises(compute.RequestRefused) as refused:
-        service.submit(_workflow(cluster, location='data/a.txt'))
+        wf_rel, job_rel = _workflow(cluster, location='data/a.txt')
+        service.submit(wf_rel, inputs=job_rel)
     assert refused.value.messages == (
-        'input show~file: data/a.txt is relative: send basepath, the cluster directory it is relative to, and '
+        'input show_file: data/a.txt is relative: send basepath, the cluster directory it is relative to, and '
         'workflowOutDir, the outputs folder relative to basepath',)
     with pytest.raises(compute.RequestRefused, match='there is no run nope'):
         service.attach('nope')
@@ -257,7 +268,8 @@ def test_the_client_refuses_an_output_folder_and_relative_to_exactly_as_the_driv
         for relative_to in (None, str(cluster.shared)):
             config = RunConfig(folder) if relative_to is None else RunConfig(folder).relative_to(relative_to)
             ours = runners.read_config(config, local=False).problems
-            request = compute.build_request(_workflow(cluster, location=str(cluster.shared / 'missing.txt')))
+            wf_miss, job_miss = _workflow(cluster, location=str(cluster.shared / 'missing.txt'))
+            request = compute.build_request(wf_miss, inputs=job_miss)
             request |= {'workflowOutDir': folder} | ({} if relative_to is None else {'basepath': relative_to})
             theirs = [error['message'] for error in client.call('POST', '/runs', body=request).json()['errors']]
             assert [any('is an absolute path, and relative_to(' in line for line in ours),
@@ -277,7 +289,8 @@ def test_the_client_refuses_a_time_of_0_exactly_as_the_driver_does(cluster: Clus
     for limit in ('0', '00', '0:0', '0:00', '00:00:00', '0-0', '0-00', '0-0:0', '0-0:0:0', '000-00:00:00',
                   '1', '01', '10', '0:1', '1:0', '0:0:1', '0-1', '1-0', '0-0:1', '0-0:0:1', '0-00:00:01'):
         ours = settings.slurm_problems(compute.SlurmSettings(time=limit, steps_time=limit))
-        request = compute.build_request(_workflow(cluster, location=str(cluster.shared / 'missing.txt')))
+        wf_miss, job_miss = _workflow(cluster, location=str(cluster.shared / 'missing.txt'))
+        request = compute.build_request(wf_miss, inputs=job_miss)
         request |= {'leader': {'time': limit}, 'steps': {'time': limit}}
         theirs = [error['message'] for error in client.call('POST', '/runs', body=request).json()['errors']]
         assert [any(line.startswith(f'SlurmSettings({name}=...)') for line in ours) for name in ('time', 'steps_time')
@@ -292,8 +305,9 @@ def test_a_slurm_site_sends_each_nextflow_task_where_the_driver_sends_it_for_the
     the queue and the time the driver's configuration gives it."""
     for limit in ('30', '1:30', '2:00:00', '0-12', '1-0', '0-0:20', '0-1:2:3'):
         placed = {'steps_partition': 'normal', 'steps_time': limit, 'gpu_partition': 'normal_gpu'}
-        run = compute.Service(cluster.url).submit(_workflow(cluster), RunConfig().slurm_settings(
-            compute.SlurmSettings(**placed)), target='nextflow')
+        wf, job = _workflow(cluster)
+        run = compute.Service(cluster.url).submit(wf, RunConfig().slurm_settings(
+            compute.SlurmSettings(**placed)), inputs=job, target='nextflow')
         written = (cluster.directory(run) / 'service.config').read_text('utf-8')
         theirs = dict(line.strip().split(' = ', 1) for line in written.splitlines()
                       if line.strip().startswith(('queue = ', 'time = ')))
@@ -305,9 +319,10 @@ def test_a_path_written_for_a_shell_is_sent_as_written_and_the_driver_refuses_it
     """Sophios walks no paths: the driver, the one authority on them, refuses `~` at the authored input, naming the
     shared roots, the only paths it reads."""
     with pytest.raises(compute.RequestRefused) as refused:
-        compute.Service(cluster.url).submit(_workflow(cluster, location='~/Desktop/raw'))
+        wf_shell, job_shell = _workflow(cluster, location='~/Desktop/raw')
+        compute.Service(cluster.url).submit(wf_shell, inputs=job_shell)
     assert refused.value.messages == (
-        'input show~file: ~/Desktop/raw starts with "~", which a shell expands on the machine that wrote it; no '
+        'input show_file: ~/Desktop/raw starts with "~", which a shell expands on the machine that wrote it; no '
         f'shell reads the request, and the driver reads only paths under its shared roots, {cluster.shared}: send '
         'the path as it is on the cluster',)
 
@@ -319,7 +334,8 @@ def test_a_run_that_fails_is_a_status_from_wait_naming_why_and_its_log_says_so(c
     failing = cluster.slurm.parent / 'toil' / 'bin' / 'toil-cwl-runner.fail'
     failing.write_text('', encoding='utf-8')
     try:
-        run = compute.Service(cluster.url).submit(_workflow(cluster))
+        wf, job = _workflow(cluster)
+        run = compute.Service(cluster.url).submit(wf, inputs=job)
         cluster.leader(run, 'FAILED')
     finally:
         failing.unlink()
@@ -332,7 +348,8 @@ def test_a_run_that_fails_is_a_status_from_wait_naming_why_and_its_log_says_so(c
 def test_a_failed_step_is_named_in_the_status_and_the_logs_stay_the_leaders(cluster: Cluster) -> None:
     """The step's name as the author wrote it, with its exit code in the reason; `logs` is `leader.log`, Toil's log
     of the whole run, not the step's."""
-    run = compute.Service(cluster.url).submit(_workflow(cluster))
+    wf, job = _workflow(cluster)
+    run = compute.Service(cluster.url).submit(wf, inputs=job)
     directory = cluster.directory(run)
     processes = json.loads((directory / 'run.json').read_text('utf-8'))['processes']
     (process,) = (key for key, path in processes.items() if path == 'show')
@@ -358,7 +375,8 @@ def test_a_run_whose_leader_slurm_never_starts_fails_naming_why_and_has_no_log(c
         "sed -e 's|^#SBATCH --output=.*|#SBATCH --output=/dev/null|' \"$script\" > \"$script.x\" "
         '&& mv "$script.x" "$script"\n', encoding='utf-8')
     try:
-        run = compute.Service(cluster.url).submit(_workflow(cluster))
+        wf, job = _workflow(cluster)
+        run = compute.Service(cluster.url).submit(wf, inputs=job)
         status = run.wait()
     finally:
         (cluster.slurm / 'sbatch.then').unlink()
@@ -370,14 +388,15 @@ def test_a_run_whose_leader_slurm_never_starts_fails_naming_why_and_has_no_log(c
 def test_cancel_says_whether_the_run_is_cancelled_as_future_cancel_does(cluster: Cluster) -> None:
     """True once the run is CANCELLED by request, and again when sent again; a run that had ended COMPLETED stays
     so, and cancel is False."""
-    run = compute.Service(cluster.url).submit(_workflow(cluster))
+    wf, job = _workflow(cluster)
+    run = compute.Service(cluster.url).submit(wf, inputs=job)
     cluster.leader(run, 'RUNNING')
     assert run.cancel() is True
     status = run.status()
     assert (status.state, status.reason) == (RunState.CANCELLED, 'cancelled by request')
     assert run.cancel() is True
 
-    done = compute.Service(cluster.url).submit(_workflow(cluster))
+    done = compute.Service(cluster.url).submit(wf, inputs=job)
     cluster.leader(done, 'COMPLETED')
     assert done.wait().state is RunState.COMPLETED
     assert done.cancel() is False and done.status().state is RunState.COMPLETED
@@ -387,7 +406,8 @@ def test_waiting_ends_at_its_timeout_and_the_run_goes_on(cluster: Cluster, monke
                                                          capsys: pytest.CaptureFixture[str]) -> None:
     """A QUEUED run not ended within the timeout raises, and is still there."""
     monkeypatch.setattr(compute, 'POLL', 0.05)
-    run = compute.Service(cluster.url).submit(_workflow(cluster))
+    wf, job = _workflow(cluster)
+    run = compute.Service(cluster.url).submit(wf, inputs=job)
     with pytest.raises(TimeoutError, match=f'run {run.id} has not ended within 0.2 s; it goes on'):
         run.wait(timeout=0.2)
     assert f'{run.id}: QUEUED' in capsys.readouterr().out
@@ -397,7 +417,8 @@ def test_waiting_ends_at_its_timeout_and_the_run_goes_on(cluster: Cluster, monke
 def test_a_busy_service_is_asked_again_every_5_s_and_then_given_up_on(
         cluster: Cluster, monkeypatch: pytest.MonkeyPatch) -> None:
     """503 while Slurm cannot be asked: the call is made again every 5 s, until PATIENCE runs out."""
-    run = compute.Service(cluster.url).submit(_workflow(cluster))
+    wf, job = _workflow(cluster)
+    run = compute.Service(cluster.url).submit(wf, inputs=job)
     failing = cluster.slurm / 'sacct.fail'
     failing.write_text('sacct: error: Problem talking to the database\n', encoding='utf-8')
     try:
@@ -433,12 +454,14 @@ arguments: [$(inputs.out.basename)]
 """
 
 
-def _writes(directory: Path, out: str) -> Workflow:
-    tool = directory / 'writer.cwl'
-    tool.write_text(_WRITER, encoding='utf-8')
-    step = Step(clt_path=tool, step_name='write')
-    step.inputs.out = out
-    return Workflow([step], 'writes')
+def _writes(directory: Path, out: str) -> tuple[Workflow, dict[str, Any]]:
+    tool_path = directory / 'writer.cwl'
+    tool_path.write_text(_WRITER, encoding='utf-8')
+    tool = Tool.load(tool_path)
+    inp = types.Inputs(write_out=types.Dir())
+    step = Step(tool(out=inp.write_out), name='write')
+    wf = Workflow('writes', inputs=inp, steps=[step], outputs=types.Outputs(write_out=step.outputs.out))
+    return wf, {'write_out': out}
 
 
 def _ended(cluster: Cluster, run: compute.Run) -> RunStatus:
@@ -455,13 +478,15 @@ def test_workflow_out_dir_files_an_output_folder_given_as_a_name_under_that_name
     results = toil_cluster.shared / 'results'
     config = RunConfig('results').relative_to(str(toil_cluster.shared))
     service = compute.Service(toil_cluster.url)
-    run = service.submit(_writes(tmp_path, 'segmentation'), config)
+    wf1, job1 = _writes(tmp_path, 'segmentation')
+    run = service.submit(wf1, config, inputs=job1)
     status = _ended(toil_cluster, run)
     assert status.state is RunState.COMPLETED, run.logs()
     assert (results / 'segmentation' / 'result.txt').read_text('utf-8') == 'segmented\n'
     assert not (toil_cluster.shared / 'segmentation').exists()
     with pytest.raises(compute.RequestRefused) as refused:
-        service.submit(_writes(tmp_path, 'segmentation'), config)
+        wf2, job2 = _writes(tmp_path, 'segmentation')
+        service.submit(wf2, config, inputs=job2)
     assert refused.value.messages == (
         f'workflowOutDir: results (against {toil_cluster.shared}: {results}) is not empty, and what a run writes '
         'there replaces same-named files and merges into same-named folders; name a new or an empty folder',)
@@ -471,13 +496,14 @@ def test_without_a_folder_the_outputs_land_in_the_runs_own_folder_under_the_subm
         toil_cluster: Cluster, tmp_path: Path) -> None:
     """With real Toil: `RunConfig()` names no folder, so the output folder given as a name lands in the run's own,
     `runs/<account>/<id>/out`, which `outputs()` names."""
-    run = compute.Service(toil_cluster.url).submit(_writes(tmp_path, 'segmentation'), RunConfig())
+    wf, job = _writes(tmp_path, 'segmentation')
+    run = compute.Service(toil_cluster.url).submit(wf, RunConfig(), inputs=job)
     status = _ended(toil_cluster, run)
     assert status.state is RunState.COMPLETED, run.logs()
     folder = toil_cluster.directory(run) / 'out' / 'segmentation'
     assert (folder / 'result.txt').read_text('utf-8') == 'segmented\n'
     outputs = run.outputs()
-    assert outputs is not None and outputs['write~out']['path'] == str(folder)
+    assert outputs is not None and outputs['write_out']['path'] == str(folder)
 
 
 def test_an_absolute_output_folder_is_written_there_in_place_without_a_copy_or_a_warning(
@@ -485,12 +511,13 @@ def test_an_absolute_output_folder_is_written_there_in_place_without_a_copy_or_a
     """With real Toil, and no RunConfig: the folder, created by the service, holds the result, and `outputs()` names
     it there, under its output's id; nothing is copied into the run's own folder, and nothing is warned of."""
     folder = toil_cluster.shared / 'in_place'
-    run = compute.Service(toil_cluster.url).submit(_writes(tmp_path, str(folder)))
+    wf, job = _writes(tmp_path, str(folder))
+    run = compute.Service(toil_cluster.url).submit(wf, inputs=job)
     assert 'WARNING' not in capsys.readouterr().err
     status = _ended(toil_cluster, run)
     assert status.state is RunState.COMPLETED, run.logs()
     assert (folder / 'result.txt').read_text('utf-8') == 'segmented\n'
-    assert run.outputs() == {'write~out': {'class': 'Directory', 'location': folder.as_uri(), 'path': str(folder),
+    assert run.outputs() == {'write_out': {'class': 'Directory', 'location': folder.as_uri(), 'path': str(folder),
                                            'basename': 'in_place'}}
     assert not list((toil_cluster.directory(run) / 'out').rglob('result.txt'))
 
@@ -501,15 +528,16 @@ def test_one_run_config_sent_again_while_its_first_run_goes_on_is_refused_naming
     left the folder empty."""
     config = RunConfig(str(cluster.shared / 'busy'))
     service = compute.Service(cluster.url)
-    first = service.submit(_workflow(cluster), config)
+    wf, job = _workflow(cluster)
+    first = service.submit(wf, config, inputs=job)
     with pytest.raises(compute.RequestRefused) as refused:
-        service.submit(_workflow(cluster), config)
+        service.submit(wf, config, inputs=job)
     assert refused.value.messages == (
         f'workflowOutDir: {cluster.shared / "busy"} is in use by run {first.id}, which is still going; name another '
         'folder',)
     cluster.leader(first, 'RUNNING')
     assert first.cancel() is True
-    assert service.submit(_workflow(cluster), config).id != first.id
+    assert service.submit(wf, config, inputs=job).id != first.id
 
 
 @pytest.mark.parametrize('script', ['ichnaea_compact', 'ichnaea_integrated'])
@@ -545,26 +573,57 @@ def test_the_ichnaea_examples_run_on_the_service(cluster: Cluster, script: str, 
         assert 'WARNING' not in printed.err
 
 
-def _segments(root: str, scatter: bool, container: bool) -> Workflow:
-    """The owner's segmentation shape, but for its command, which reads its folder at `root`, and `./models`, and
-    copies them into its output folder, staged writable and given a name, which it returns: `cp -RL <input> models
-    <output>`; in a container, asking for a GPU, when `container`; scattered over two output folders, or one."""
-    inputs = Inputs(input=Input(cwl.directory, position=1), output=Input(cwl.directory, position=3),
-                    model=Input(cwl.directory))
-    tool = (CommandLineTool('segment', inputs, Outputs(output=Output(cwl.directory, glob='$(inputs.output.basename)')))
-            .base_command('cp', '-RL').argument('models', position=2)
-            .stage(inputs.output, writable=True).stage(inputs.model, entryname='models'))
+def _segments(root: str, scatter: bool, container: bool) -> tuple[Workflow, dict[str, Any]]:
+    """Build segmentation workflow shape for CWL/Nextflow service cluster verification."""
+    in_ports = LegacyInputs(
+        input=LegacyInput(cwl.directory, position=1),
+        output=LegacyInput(cwl.directory, position=3),
+        model=LegacyInput(cwl.directory),
+    )
+    out_ports = LegacyOutputs(output=LegacyOutput(cwl.directory, glob='$(inputs.output.basename)'))
+    clt = (
+        CommandLineTool('segment', in_ports, out_ports)
+        .base_command('cp', '-RL')
+        .argument('models', position=2)
+        .stage(in_ports.output, writable=True)
+        .stage(in_ports.model, entryname='models')
+    )
     if container:
-        tool = tool.gpu(cuda_version_min='12.6', compute_capability='3.0', device_count_min=1).docker(
-            'debian:bookworm-slim')
-    step = Step(tool, step_name='autoseg')
-    step.inputs.input, step.inputs.model = f'{root}/input_directory', f'{root}/model_directory'
-    step.inputs.output = ['segmentation-a', 'segmentation-b'] if scatter else 'segmentation'
+        clt = clt.gpu(cuda_version_min='12.6', compute_capability='3.0', device_count_min=1).docker(
+            'debian:bookworm-slim'
+        )
+    tool = Tool.from_clt(clt)
     if scatter:
-        step.scatter_on(step.inputs.output)
-    workflow = Workflow([step], 'autoseg')
-    workflow.outputs.segmentation = step.outputs.output
-    return workflow
+        inp = types.Inputs(
+            autoseg_input=types.Dir(),
+            autoseg_output=types.List(types.Dir()),
+            autoseg_model=types.Dir(),
+        )
+        mapped = Step.map(
+            inp.autoseg_output,
+            lambda item: Step(tool(input=inp.autoseg_input, output=item, model=inp.autoseg_model), name='autoseg'),
+            name='autoseg_map',
+        )
+        wf = Workflow('autoseg', inputs=inp, steps=[mapped], outputs=types.Outputs(segmentation=mapped.outputs.output))
+        job: dict[str, Any] = {
+            'autoseg_input': f'{root}/input_directory',
+            'autoseg_output': ['segmentation-a', 'segmentation-b'],
+            'autoseg_model': f'{root}/model_directory',
+        }
+        return wf, job
+    inp = types.Inputs(
+        autoseg_input=types.Dir(),
+        autoseg_output=types.Dir(),
+        autoseg_model=types.Dir(),
+    )
+    step = Step(tool(input=inp.autoseg_input, output=inp.autoseg_output, model=inp.autoseg_model), name='autoseg')
+    wf = Workflow('autoseg', inputs=inp, steps=[step], outputs=types.Outputs(segmentation=step.outputs.output))
+    job = {
+        'autoseg_input': f'{root}/input_directory',
+        'autoseg_output': 'segmentation',
+        'autoseg_model': f'{root}/model_directory',
+    }
+    return wf, job
 
 
 def _made(value: Any) -> Any:
@@ -600,10 +659,19 @@ def test_a_containerized_gpu_tool_returns_on_nextflow_the_output_folders_it_retu
     for scatter, made in ((False, {'segmentation': ('Directory', 'segmentation', held)}),
                           (True, {'segmentation': [('Directory', 'segmentation-a', held),
                                                    ('Directory', 'segmentation-b', held)]})):
-        runs = {target: compute.Service(cluster.url).submit(
-            _segments('lab' if scatter else str(cluster.shared / 'lab'), scatter, container=target == 'nextflow'),
-            RunConfig('segmented').relative_to(str(cluster.shared)) if scatter else None, target=target)
-            for cluster, target in targets}
+        runs = {}
+        for cluster, target in targets:
+            seg_wf, seg_job = _segments(
+                'lab' if scatter else str(cluster.shared / 'lab'),
+                scatter,
+                container=target == 'nextflow',
+            )
+            runs[target] = compute.Service(cluster.url).submit(
+                seg_wf,
+                RunConfig('segmented').relative_to(str(cluster.shared)) if scatter else None,
+                inputs=seg_job,
+                target=target,
+            )
         for cluster, target in targets:
             run = runs[target]
             assert _ended(cluster, run).state is RunState.COMPLETED, run.logs()
@@ -632,27 +700,56 @@ def test_outputs_of_one_file_name_and_a_folder_staged_writable_agree_on_nextflow
     Toil's basename of a copy named `_2` is the name before the copy. A tool that stages a folder writable and returns
     something else reads the folder it is given, the user's files in it, on both: it is no output folder, which a
     tool returns."""
-    say = (CommandLineTool('say', Inputs(word=Input(cwl.string, position=1)),
-                           Outputs(out=Output(cwl.file, glob='out.txt'))).base_command('echo').stdout('out.txt'))
-    first, second = Step(say, step_name='first'), Step(say, step_name='second')
-    data = Inputs(data=Input(cwl.directory, position=1))
-    count = Step(CommandLineTool('count', data, Outputs(n=Output(cwl.file, glob='n.txt')))
-                 .base_command('sh', '-c', 'ls "$0" | wc -l | tr -d " " > n.txt').stage(data.data, writable=True),
-                 step_name='count')
-    keep = Step(CommandLineTool('keep', Inputs(), Outputs(kept=Output(cwl.directory, glob='kept'),
-                                                          held=Output(cwl.file, glob='kept/out.txt')))
-                .base_command('sh', '-c', 'mkdir kept && echo kept > kept/out.txt'), step_name='keep')
-    first.inputs.word, second.inputs.word, count.inputs.data = 'first', 'second', 'plate1'
-    workflow = Workflow([first, second, count, keep], 'copies')
-    workflow.outputs.z, workflow.outputs.a = first.outputs.out, second.outputs.out
-    workflow.outputs.m, workflow.outputs.n = first.outputs.out, count.outputs.n
-    workflow.outputs.k, workflow.outputs.b = keep.outputs.kept, keep.outputs.held
+    say = Tool.from_clt(
+        CommandLineTool(
+            'say',
+            LegacyInputs(word=LegacyInput(cwl.string, position=1)),
+            LegacyOutputs(out=LegacyOutput(cwl.file, glob='out.txt')),
+        )
+        .base_command('echo')
+        .stdout('out.txt')
+    )
+    c_in = LegacyInputs(data=LegacyInput(cwl.directory, position=1))
+    count_tool = Tool.from_clt(
+        CommandLineTool('count', c_in, LegacyOutputs(n=LegacyOutput(cwl.file, glob='n.txt')))
+        .base_command('sh', '-c', 'ls "$0" | wc -l | tr -d " " > n.txt')
+        .stage(c_in.data, writable=True)
+    )
+    keep_tool = Tool.from_clt(
+        CommandLineTool(
+            'keep',
+            LegacyInputs(),
+            LegacyOutputs(
+                kept=LegacyOutput(cwl.directory, glob='kept'),
+                held=LegacyOutput(cwl.file, glob='kept/out.txt'),
+            ),
+        ).base_command('sh', '-c', 'mkdir kept && echo kept > kept/out.txt')
+    )
+    inp = types.Inputs(count_data=types.Dir())
+    first = Step(say(word='first'), name='first')
+    second = Step(say(word='second'), name='second')
+    count = Step(count_tool(data=inp.count_data), name='count')
+    keep = Step(keep_tool(), name='keep')
+    workflow = Workflow(
+        'copies',
+        inputs=inp,
+        steps=[first, second, count, keep],
+        outputs=types.Outputs(
+            z=first.outputs.out,
+            a=second.outputs.out,
+            m=first.outputs.out,
+            n=count.outputs.n,
+            k=keep.outputs.kept,
+            b=keep.outputs.held,
+        ),
+    )
     targets: tuple[tuple[Cluster, TargetName], ...] = ((toil_cluster, 'cwl'), (nextflow_cluster, 'nextflow'))
     for cluster, _ in targets:
         (cluster.shared / 'plate1').mkdir()
         (cluster.shared / 'plate1' / 'a.tif').write_text('a.tif', encoding='utf-8')
         (cluster.shared / 'plate1' / 'b.tif').write_text('b.tif', encoding='utf-8')
     runs = {target: compute.Service(cluster.url).submit(workflow, RunConfig('copies').relative_to(str(cluster.shared)),
+                                                        inputs={'count_data': 'plate1'},
                                                         target=target) for cluster, target in targets}
     for cluster, target in targets:
         run, folder = runs[target], cluster.shared / 'copies'

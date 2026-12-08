@@ -57,13 +57,12 @@ tree, with `codespellwords.txt` as its allow list.
 ## Tests
 
 A behaviour change comes with a test through a public entry point: the
-command line, `Workflow`, `Step`, `CommandLineTool`, or `compile_source`. A
+command line, `Workflow`, `Step`, `Tool`, or `driver.compile_workflow`. A
 test that pins existing behaviour should fail under a plausible mutation of
 it. Markers are listed in [Validation and testing](../validation.md); a test
 that pulls images or runs a container is marked so that the quick lanes skip
-it. Every new error code lands with its provocation, a document under
-`tests/core/data/parse` or a callable in `tests/core/provocations.py`, and its
-explanation in `EXPLANATIONS`, or the suite fails.
+it. Every new error code lands in `CATALOG` (`src/sophios/diagnostics.py`)
+with a test triggering that code.
 
 ## Before pushing
 

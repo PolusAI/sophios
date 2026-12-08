@@ -25,8 +25,7 @@ from typing import Any
 import pytest
 import yaml
 
-from sophios.lang.diagnostics import Diagnostic
-from sophios.lang.error_codes import SophiosErrorCode
+from sophios.diagnostics import Code, Diagnostic
 
 DATA = Path(__file__).resolve().parent / 'data'
 
@@ -87,13 +86,13 @@ def case_dirs(name: str, *keys: str) -> list[Any]:
 
 
 def diagnostic(found: Diagnostic) -> dict[str, Any]:
-    """`found` as `--diagnostics json` prints it, but with its code by name, as cases write it."""
-    return {**found.to_json(), 'code': found.code.name}
+    """`found` as `--diagnostics json` prints it, with its code by enum name."""
+    return {**found.to_dict(), 'code': found.code.name}
 
 
 def printed(err: str) -> list[dict[str, Any]]:
-    """The diagnostics `--diagnostics json` printed on `err`, each with its code by name, as cases write it."""
-    return [{**found, 'code': SophiosErrorCode(found['code']).name}
+    """The diagnostics `--diagnostics json` printed on `err`, each with its code by enum name."""
+    return [{**found, 'code': Code[str(found['code'])].name}
             for found in map(json.loads, (line for line in err.splitlines() if line.startswith('{')))]
 
 

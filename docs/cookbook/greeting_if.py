@@ -1,26 +1,23 @@
 """A condition: cat reads the greeting back only when the workflow input ``show`` is true."""
 from pathlib import Path
 
-from sophios.api.python.workflow import Step, StepInput, Workflow
+from sophios.api.python import Step, Tool, Workflow, types
 
-
-#: The example CWL tools in this repository.
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 def workflow() -> Workflow:
     """The greeting workflow, whose last step runs only when asked."""
-    touch = Step(clt_path=ADAPTERS / 'touch.cwl')
-    touch.inputs.filename = 'greeting.txt'
-    append = Step(clt_path=ADAPTERS / 'append.cwl')
-    append.inputs.file = touch.outputs.file
-    append.inputs.str = 'Hello, Sophios'
-    cat = Step(clt_path=ADAPTERS / 'cat.cwl')
-    cat.inputs.file = append.outputs.file
-    flow = Workflow([touch, append, cat], 'greeting_if')
-    cat.inputs.show = StepInput(source=flow.inputs.show.as_type('boolean'))
-    cat.when = '$(inputs.show)'
-    return flow
+    inp = types.Inputs(show=types.Bool())
+    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='greeting.txt'), name='touch')
+    append = Step(Tool.load(ADAPTERS / 'append.cwl')(file=touch.outputs.file, str='Hello, Sophios'), name='append')
+    cat = Step(Tool.load(ADAPTERS / 'cat.cwl')(file=append.outputs.file), name='cat', when=inp.show)
+    return Workflow(
+        'greeting_if',
+        inputs=inp,
+        steps=[touch, append, cat],
+        outputs=types.Outputs(message=cat.outputs.output),
+    )
 
 
 if __name__ == '__main__':

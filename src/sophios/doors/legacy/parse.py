@@ -139,6 +139,7 @@ class LegacyStepOverride:
     nested_steps: tuple[Self, ...]
     span: diagnostics.SourceSpan
     title: str | None = None
+    inline_run: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +170,7 @@ class LegacyStep:
     inference_rules: dict[str, str]
     span: diagnostics.SourceSpan
     title: str | None = None
+    inline_run: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -376,18 +378,12 @@ class _LegacyYaml:
                 cls.check_forbidden_tags(item, path, diags, _span_of(node, path, idx))
 
 
-@lru_cache(maxsize=512)
-def _read_cwl_port_formats_cached(
-    resolved: Path,
+def extract_cwl_doc_port_formats(
+    doc: Mapping[str, Any],
 ) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
+    """Extract raw CWL multi-format tuples from a parsed CWL document mapping."""
     in_fmts: dict[str, tuple[str, ...]] = {}
     out_fmts: dict[str, tuple[str, ...]] = {}
-    try:
-        doc, ds = _LegacyYaml.load_raw(resolved.read_text(encoding="utf-8"), str(resolved))
-    except OSError:
-        return in_fmts, out_fmts
-    if ds or not isinstance(doc, (dict, CommentedMap)):
-        return in_fmts, out_fmts
     raw_ns = doc.get("$namespaces")
     ns = {str(k): str(v) for k, v in raw_ns.items()} if isinstance(raw_ns, (dict, CommentedMap)) else {}
 
@@ -406,6 +402,19 @@ def _read_cwl_port_formats_cached(
     collect(doc.get("inputs"), in_fmts)
     collect(doc.get("outputs"), out_fmts)
     return in_fmts, out_fmts
+
+
+@lru_cache(maxsize=512)
+def _read_cwl_port_formats_cached(
+    resolved: Path,
+) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
+    try:
+        doc, ds = _LegacyYaml.load_raw(resolved.read_text(encoding="utf-8"), str(resolved))
+    except OSError:
+        return {}, {}
+    if ds or not isinstance(doc, (dict, CommentedMap)):
+        return {}, {}
+    return extract_cwl_doc_port_formats(doc)
 
 
 def normalize_format(raw: str, namespaces: Mapping[str, str] | None = None) -> str:
@@ -435,12 +444,20 @@ def peek_wic_dialect(text: str, path: str = "<string>") -> str:
     return "unknown"
 
 
+def _unwrap_inline_dict(value: Any) -> Any:
+    if isinstance(value, dict) and set(value) == {"wic_inline_input"}:
+        return _unwrap_inline_dict(value["wic_inline_input"])
+    if isinstance(value, list):
+        return [_unwrap_inline_dict(item) for item in value]
+    return value
+
+
 def _parse_value(
     node: Any, path: str, span: diagnostics.SourceSpan, diags: list[diagnostics.Diagnostic]
 ) -> LegacyValue:
     tag = _tag_of(node)
     if tag == "!ii":
-        return InlineLiteral(_LegacyYaml.plain_python(node), span)
+        return InlineLiteral(_unwrap_inline_dict(_LegacyYaml.plain_python(node)), span)
     if tag == "!*":
         if not isinstance(node, TaggedScalar):
             diags.append(diag_err(diagnostics.Code.E102,
@@ -453,7 +470,7 @@ def _parse_value(
     if isinstance(node, (list, CommentedSeq)):
         return tuple(_parse_value(it, path, _span_of(node, path, i), diags) for i, it in enumerate(node))
     if isinstance(node, (dict, CommentedMap)):
-        return InlineLiteral(_LegacyYaml.plain_python(node), span)
+        return InlineLiteral(_unwrap_inline_dict(_LegacyYaml.plain_python(node)), span)
     if isinstance(node, str):
         text = node.strip()
         if text.startswith("~"):
@@ -589,10 +606,24 @@ def _parse_step_body(
             step_impl = str(raw_wic["implementation"])
         if isinstance(raw_inf := raw_wic.get("inference"), (dict, CommentedMap)):
             step_inf = {str(k): str(v) for k, v in raw_inf.items()}
+    raw_run = body.get("run")
+    inline_run: dict[str, Any] | None = None
+    if isinstance(raw_run, (dict, CommentedMap)):
+        plain = _LegacyYaml.plain_python(raw_run)
+        if isinstance(plain, dict):
+            inline_run = {str(k): v for k, v in plain.items()}
     return LegacyStep(
         index, step_id, target, in_map, anchors, scatter, scatter_method,
-        step_ns, step_impl, step_inf, span, step_title,
+        step_ns, step_impl, step_inf, span, step_title, inline_run,
     )
+
+
+def _step_target(default_id: str, body: Any) -> str:
+    if isinstance(body, (dict, CommentedMap)):
+        raw_run = body.get("run")
+        if raw_run and not isinstance(raw_run, (dict, CommentedMap)):
+            return str(raw_run)
+    return default_id
 
 
 def _parse_steps(
@@ -604,7 +635,7 @@ def _parse_steps(
     if isinstance(raw_steps, (dict, CommentedMap)):
         for idx, (raw_k, body) in enumerate(raw_steps.items(), start=1):
             key = str(raw_k)
-            target = str(body["run"]) if isinstance(body, (dict, CommentedMap)) and body.get("run") else key
+            target = _step_target(key, body)
             steps.append(_parse_step_body(idx, key, target, body, path, _span_of(raw_steps, path, raw_k, True), diags))
         return tuple(steps)
     if isinstance(raw_steps, (list, CommentedSeq)):
@@ -615,13 +646,13 @@ def _parse_steps(
             elif isinstance(entry, (dict, CommentedMap)):
                 if "id" in entry:
                     sid = str(entry["id"])
-                    target = str(entry["run"]) if entry.get("run") else sid
+                    target = _step_target(sid, entry)
                     steps.append(_parse_step_body(idx, sid, target, entry, path, espan, diags))
                 elif len(entry) == 1:
                     raw_k = next(iter(entry.keys()))
                     key = str(raw_k)
                     body = entry[raw_k]
-                    target = str(body["run"]) if isinstance(body, (dict, CommentedMap)) and body.get("run") else key
+                    target = _step_target(key, body)
                     steps.append(_parse_step_body(idx, key, target, body, path, espan, diags))
                 else:
                     diags.append(diag_err(diagnostics.Code.E102, "Ambiguous list step entry without `id:`",

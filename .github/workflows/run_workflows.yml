@@ -213,20 +213,9 @@ jobs:
       run: cd sophios/ && pytest tests/core/test_examples.py -k test_cwl_docker_extract -n "${PYTEST_WORKERS}" --durations=0
       # For self-hosted runners, make sure the docker cache is up-to-date.
 
-    - name: PyTest Tool Builder
+    - name: PyTest Python SDK and Cookbook
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/core/test_python_api_tool_builder.py
-
-    - name: PyTest Python API
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/core/test_python_api_workflow.py
-
-    # Workflow.from_wic and write_wic over every .wic root the config reaches.
-    # No other lane runs this round trip over the mm-workflows and
-    # image-workflows roots, so a break on those roots alone would be green.
-    - name: PyTest Python API from .wic (corpus round trip)
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/core/test_python_api_from_wic.py
+      run: cd sophios/ && pytest tests/surface/test_python_sdk.py tests/core/test_cookbook.py
 
     - name: PyTest Contrib (REST core and WFB, ICT to CLT, WFB payload)
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
@@ -245,7 +234,7 @@ jobs:
     # installs (install/system_deps_ci.yml).
     - name: PyTest Run Workflows under Nextflow
       if: ${{ !cancelled() && steps.setup.outcome == 'success' && inputs.event_type == 'push' }}
-      run: cd sophios/ && pytest tests/core/nextflow/test_corpus.py -m nextflow_corpus --durations=0
+      run: cd sophios/ && pytest tests/doors/test_nextflow_door.py -m nextflow_corpus --durations=0
 
     # NOTE: The steps below are for repository_dispatch only. For all other steps, please insert above
     # this comment.

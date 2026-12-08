@@ -6,7 +6,8 @@ from typing import Any, TYPE_CHECKING, cast
 from sophios.contrib.ict.ict_spec.hardware import HardwareRequirements
 from sophios.contrib.ict.ict_spec.io import IO
 from sophios.contrib.ict.ict_spec.ui import UIItem
-from sophios.lang.cwl import CWL_VERSION
+
+CWL_VERSION = "v1.2"
 
 if TYPE_CHECKING:
     from sophios.contrib.ict.ict_spec.model import ICT

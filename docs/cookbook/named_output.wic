@@ -1,8 +1,10 @@
+workflow: named_output
 steps:
   echo:
+    run: echo.cwl
     in:
-      message: !ii Hello
+      message: Hello
+    out:
+      stdout: !& printed
 outputs:
-  greeting:
-    type: File
-    outputSource: echo/stdout
+  greeting: !* printed

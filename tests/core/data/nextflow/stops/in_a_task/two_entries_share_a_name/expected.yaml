@@ -1,4 +1,0 @@
-why: Two entries cannot both be called data in one directory.
-log: "already exists in the task directory: data"
-step: list_both
-cwltool: fails

@@ -1,13 +1,30 @@
+workflow: two_lines
 steps:
-- id: touch
-  in:
-    filename: !ii greeting.txt
-- id: hello
-  run: append
-  in:
-    str: !ii Hello, Sophios
-- id: goodbye
-  run: append
-  in:
-    str: !ii Goodbye for now
-- id: cat
+  touch:
+    run: touch.cwl
+    in:
+      filename: greeting.txt
+    out:
+      file: !& empty_file
+  hello:
+    run: append.cwl
+    in:
+      file: !* empty_file
+      str: Hello, Sophios
+    out:
+      file: !& first_line
+  goodbye:
+    run: append.cwl
+    in:
+      file: !* first_line
+      str: Goodbye for now
+    out:
+      file: !& both_lines
+  cat:
+    run: cat.cwl
+    in:
+      file: !* both_lines
+    out:
+      output: !& message
+outputs:
+  message: !* message

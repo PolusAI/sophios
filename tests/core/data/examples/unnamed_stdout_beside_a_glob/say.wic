@@ -1,4 +1,0 @@
-script: |
-  echo logged
-  echo made > result.txt
-outputs: {log: stdout, result: "*.txt"}

@@ -75,7 +75,6 @@
 
    dev/devguide
    dev/architecture
-   dev/language_spec
    validation
    dev/codingstandards
    dev/gitetiquette

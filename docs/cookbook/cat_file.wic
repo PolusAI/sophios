@@ -1,4 +1,12 @@
+workflow: cat_file
+inputs:
+  data: File
 steps:
   cat:
+    run: cat.cwl
     in:
-      file: !ii {class: File, location: data.txt}
+      file: !* data
+    out:
+      output: !& contents
+outputs:
+  contents: !* contents

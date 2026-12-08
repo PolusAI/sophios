@@ -1,3 +1,0 @@
-command: cat {text}
-inputs: {text: File}
-outputs: {said: stdout}

@@ -5,13 +5,22 @@ from pathlib import Path
 from typing import Any
 import json
 from jsonschema import Draft202012Validator
-from sophios.utils_yaml import Key
 
-from sophios.cwl.artifacts import Cwl
-from sophios.lang.aliases import Json
-from sophios.contrib.ict.ict_spec.model import ICT
 from sophios.contrib.ict.ict_spec.cast import cast_to_ict
+from sophios.contrib.ict.ict_spec.model import ICT
 from sophios.contrib.wfb_util import PluginNodeConfig, get_node_config
+
+type Cwl = dict[str, Any]
+type Json = dict[str, Any]
+
+
+class Key:
+    """Desugared WFB dictionary keys for 0.0.1 `.wic` tags."""
+
+    ANCHOR = "wic_anchor"
+    ALIAS = "wic_alias"
+    INLINE_INPUT = "wic_inline_input"
+
 
 SCHEMA_FILE = Path(__file__).parent / "input_object_schema.json"
 SCHEMA: Json = {}

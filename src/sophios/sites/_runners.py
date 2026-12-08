@@ -8,10 +8,10 @@ from functools import reduce
 from pathlib import Path, PurePosixPath
 from typing import Final
 
-from ..targets import groovy_literal
+from ..doors.nextflow import groovy_single_quote as groovy_literal
+from ..runners import Cwltool, Nextflow, Runner, RunSettings, Toil
 from ..runtime import backends
 from ..runtime.backends import Launch, RunRequest
-from ..runners import Cwltool, Nextflow, Runner, RunSettings, Toil
 
 from ._ssh import _q
 

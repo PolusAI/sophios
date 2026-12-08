@@ -1,5 +1,0 @@
-inputs:
-  name: string
-steps:
-- id: xform
-  in: {name: name}

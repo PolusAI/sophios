@@ -3,8 +3,7 @@
 How do I work on Sophios itself: set up a checkout, run the tests and checks,
 build these docs, and find my way around the source? This page is the
 entry point for the Developers section. [Architecture](architecture.md)
-describes the compiler, the [language specification](language_spec.md) the
-contract between its two surfaces, and [Validation and testing](../validation.md)
+describes the compiler and kernel ABT, and [Validation and testing](../validation.md)
 what the suite promises.
 
 ## A source checkout
@@ -109,23 +108,22 @@ Chromium (`CHROME_BIN` names one). Pages are Markdown (MyST); the API pages
 use autodoc, so the build imports `sophios` from `src/`. Every workflow a page
 shows in both forms is a cookbook pair, which
 `tests/core/test_cookbook.py` keeps honest; `docs/error_codes.md` is
-built from `EXPLANATIONS` in `src/sophios/lang/error_codes.py`.
+built from `CATALOG` in `src/sophios/diagnostics.py`.
 
 ## The layout of `src/sophios`
 
 | Where | What |
 |---|---|
-| `lang/` | the language: parser, AST, renderer, JSON Schema, diagnostics, error codes, versions, the CWL support matrix |
-| `ir/` | the compiler's phases: front door, resolve, lower, link, infer, namespaces, the resolved view, the run policy, and the graph types |
-| `cwl/` | the CWL target: lowering (`emit.py`), post-compile rewrites (`post_compile.py`), job inputs (`inputs.py`), YAML I/O (`io.py`), and cwltool helpers (`tools.py`) |
-| `nextflow/` | the Nextflow DSL2 target: capability analysis, lowering, model, rendering, and inverse reading |
-| `runners/` | the runners and their settings: `Cwltool`, `Toil`, `Nextflow`, `RunSettings`, `RunConfig` |
-| `runtime/` | local execution: pre-flight checks, staging (`setup.py`), backends, images without entrypoints, process supervision (`local.py`), the cwltool run's real-time analysis (`realtime.py`), and status types |
-| `compiler.py`, `targets.py` | `compile_source`, and the target registry with the compile helpers the entry points share |
-| `api/python/` | the public Python API: `workflow.py`, `tool_builder.py`, `nextflow.py`, and the private modules behind them |
-| `main.py`, `cli.py` | the command line: argument parsing and the adapter from arguments to settings |
-| `plugins.py`, `config.py` | tool and workflow discovery, and the configuration |
-| `drawing.py` | `--graphviz` and `Workflow.draw()` |
+| `diagnostics.py` | leaf stage-indexed diagnostic catalog (`E101`–`E504`), spans, locators, and `SophiosError` |
+| `kernel/` | typed Abstract Binding Tree (`types.py`, `abt.py`, `statics.py`, `equiv.py`, `eval.py`) |
+| `surface/` | `0.2.0` `.wic` parser/renderer, JSON Schema, ABT elaborator, and ABT-to-`.wic` lift |
+| `doors/` | boundary translators: `cwl/` (`import_`/`emit`), `nextflow/` (`import_`/`emit`), and `legacy/` (`0.0.1` `.wic`) |
+| `api/python/` | public `0.2.0` Python SDK (`Workflow`, `Step`, `Tool`, `types`, and quarantined `legacy`) |
+| `runners/` | runners and execution settings: `Cwltool`, `Toil`, `Nextflow`, `RunSettings`, `RunConfig` |
+| `runtime/` | local pre-flight, staging, backends, container entrypoint stripping, supervision, and real-time analysis |
+| `driver/` | multi-door resolver, compilation pipeline, and ABT Graphviz DOT projection (`draw.py`) |
+| `sites/`, `compute.py` | SSH/Slurm remote execution and compute-service submission |
+| `main.py`, `cli.py`, `config.py` | CLI flags, `sophios import`, and `sophios.toml` configuration |
 | `contrib/` | see [Contrib](../contrib.md) |
 
 ## Runtime notes

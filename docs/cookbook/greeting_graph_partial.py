@@ -1,25 +1,27 @@
-"""The greeting graph with only the edges at the branch and at the join written."""
+"""The greeting graph with branch and join inputs disambiguated."""
 from pathlib import Path
 
-from sophios.api.python.workflow import Step, Workflow
+from sophios.api.python import Step, Tool, Workflow, types
 
-
-#: The example CWL tools in this repository.
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
+HERE = Path(__file__).resolve().parent
 
 
 def workflow() -> Workflow:
-    """The steps of greeting_graph.py; `word_count` and `combine` say which file they read, inference does the rest."""
-    touch = Step(clt_path=ADAPTERS / 'touch.cwl')
-    touch.inputs.filename = 'greeting.txt'
-    append = Step(clt_path=ADAPTERS / 'append.cwl')
-    append.inputs.str = 'Hello, Sophios'
-    shout = Step(clt_path=Path(__file__).with_name('shout.cwl'))
-    word_count = Step(clt_path=Path(__file__).with_name('word_count.cwl'))
-    word_count.inputs.text = append.outputs.file
-    combine = Step(clt_path=Path(__file__).with_name('combine.cwl'))
-    combine.inputs.text = shout.outputs.shouted
-    return Workflow([touch, append, shout, word_count, combine], 'greeting_graph_partial')
+    """Shout the greeting and count its words, then combine both outputs."""
+    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='greeting.txt'), name='touch')
+    append = Step(Tool.load(ADAPTERS / 'append.cwl')(file=touch.outputs.file, str='Hello, Sophios'), name='append')
+    shout = Step(Tool.load(HERE / 'shout.cwl')(text=append.outputs.file), name='shout')
+    word_count = Step(Tool.load(HERE / 'word_count.cwl')(text=append.outputs.file), name='word_count')
+    combine = Step(
+        Tool.load(HERE / 'combine.cwl')(text=shout.outputs.shouted, counts=word_count.outputs.counts),
+        name='combine',
+    )
+    return Workflow(
+        'greeting_graph_partial',
+        steps=[touch, append, shout, word_count, combine],
+        outputs=types.Outputs(report=combine.outputs.report),
+    )
 
 
 if __name__ == '__main__':

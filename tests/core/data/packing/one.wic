@@ -1,3 +1,0 @@
-steps:
-- id: relcat
-  run: tools/relcat.cwl

@@ -1,121 +1,115 @@
-"""What a local run does between compiling and starting the runner.
-
-The one path from a compiled artifact to the files a runner is given, shared by
-the command line and `Workflow.run()`: bind the job values, write the workflow,
-check the machine and pull the images, and name the images without entrypoints
-when asked.
-"""
-from dataclasses import dataclass
+"""Local run preparation between Stage-3 lowering and spawning the runner process."""
 from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 import tempfile
+from typing import Any
 
-from ..cwl import io as cwl_io
-from . import entrypoints, preflight
-from ..cwl.artifacts import CompilationArtifact
 from ..runners import RunSettings
-from ..cwl.inputs import EmptyDirectory, directory_literal, runner_job_inputs
-from ..lang.aliases import Yaml
+from . import entrypoints, preflight
+from ._bundle import (
+    EmptyDirectory,
+    PreparedLowered,
+    directory_literal,
+    read_inputs_yaml,
+    runner_job_inputs,
+    write_cwl_bundle,
+)
+
+type Yaml = dict[str, Any]
+type NeedsReader = Callable[[Sequence[Path], Sequence[preflight.Job]], preflight.Needs]
 
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    """How one run is prepared.
-
-    Attributes:
-        run: The run: its runner, whose settings the pre-flight checks the machine for, and what is given to the job.
-        root_dir: Where a relative path bound in the workflow is read: the `.wic`'s
-            directory from the command line; from Python, the working directory, or the config's `relative_to`.
-        bound: The values bound in the workflow as the runner reads them, a relative path as the author wrote it
-            (`Target.run_values`): what the pre-flight checks, and its messages name.
-        inputs_file_named: How the user named `run.inputs_file`, for the pre-flight's messages.
-        check: Check the machine and stop: nothing is pulled.
-        pull: Pull the images the run uses; off when an earlier step pulled them.
-    """
+    """Configuration for staging and pre-flighting a local run."""
 
     run: RunSettings
     root_dir: Path
     bound: Yaml
-    inputs_file_named: str = '--inputs_file'
+    inputs_file_named: str = "--inputs_file"
     check: bool = False
     pull: bool = True
 
 
 @dataclass(frozen=True, slots=True)
 class Prepared:
-    """A run's files, written: the name of the workflow the runner gets, the documents written for it, and the
-    folders its machine makes before it starts."""
+    """Written run artifacts and writable output directories to create before execution."""
 
     name: str
     documents: tuple[Path, ...]
     folders: tuple[str, ...] = ()
 
 
-def write(artifact: CompilationArtifact, basepath: Path, *, inputs_file: str, output_targets: Collection[str],
-          empty_directory: EmptyDirectory) -> Prepared:
-    """Write `artifact` under `basepath` as it is given, and nothing elsewhere.
-
-    `artifact` is written as it is: a tree from the command line, one document under
-    `--cwl_inline_runtag` and from Python. Its job is the values bound in the workflow, as `targets.for_run` made
-    them for the runner, under the inputs file's. Each of `output_targets` (`ir.inputs.output_target_inputs`)
-    is a name for the run to create, written in the job as `empty_directory` gives the runner an empty directory.
-    """
-    cwl_io.write_artifacts_to_disk(artifact, basepath, inputs_file, output_targets=output_targets,
-                                   empty_directory=empty_directory)
-    return Prepared(artifact.name, (basepath / f'{artifact.name}.cwl',))
-
-
-NeedsReader = Callable[[Sequence[Path], Sequence[preflight.Job]], preflight.Needs]
-
-
-def prepare(artifact: CompilationArtifact, basepath: Path, settings: Settings, output_targets: Collection[str], *,
-            empty_directory: EmptyDirectory = directory_literal,
-            needs: NeedsReader) -> Prepared:
-    """`write`, then make this machine ready to run what it wrote. The pre-flight reads `settings.bound`, the same
-    values as written.
-
-    A check (`settings.check`) writes them into a temporary directory instead, removed
-    when the check ends, so it leaves `basepath` as it found it.
-
-    Raises:
-        SophiosError: What the pre-flight found in the way, before anything is pulled.
-    """
-    if not settings.check:
-        return _prepare(artifact, basepath, settings, output_targets,
-                        empty_directory=empty_directory, needs=needs)
-    with tempfile.TemporaryDirectory(prefix='sophios-check-') as scratch:
-        return _prepare(artifact, Path(scratch), settings, output_targets,
-                        empty_directory=empty_directory, needs=needs)
+def write(
+    lowered: PreparedLowered,
+    basepath: Path,
+    *,
+    inputs_file: str,
+    empty_directory: EmptyDirectory = directory_literal,
+) -> Prepared:
+    """Write CWL `lowered` bundle and job inputs file under `basepath`."""
+    root_cwl = write_cwl_bundle(lowered, basepath, inputs_file=inputs_file, empty_directory=empty_directory)
+    return Prepared(root_cwl.stem, (root_cwl,))
 
 
 def inputs_job(inputs_file: str, named: str, output_targets: Collection[str] = ()) -> preflight.Job | None:
-    """The values of `inputs_file`, as the runner gets them (`output_targets` as names to create), with the
-    directory their relative paths are read from; None without one. `named` is how the user named the file."""
+    """Load `inputs_file` as a `preflight.Job` anchored at its parent directory."""
     if not inputs_file:
         return None
-    return preflight.Job(runner_job_inputs(cwl_io.read_inputs_file(inputs_file), output_targets),
-                         Path(inputs_file).parent.absolute(), named)
+    return preflight.Job(
+        runner_job_inputs(read_inputs_yaml(inputs_file), output_targets),
+        Path(inputs_file).parent.absolute(),
+        named,
+    )
 
 
-def _prepare(artifact: CompilationArtifact, basepath: Path, settings: Settings, output_targets: Collection[str], *,
-             empty_directory: EmptyDirectory, needs: NeedsReader) -> Prepared:
-    """`prepare`, writing under `basepath`."""
+def prepare(
+    lowered: PreparedLowered,
+    basepath: Path,
+    settings: Settings,
+    *,
+    empty_directory: EmptyDirectory = directory_literal,
+    needs: NeedsReader,
+) -> Prepared:
+    """Write `lowered`, run pre-flight checks, pull images, and rebuild `-noentrypoint` images if requested."""
+    if not settings.check:
+        return _prepare(lowered, basepath, settings, empty_directory=empty_directory, needs=needs)
+    with tempfile.TemporaryDirectory(prefix="sophios-check-") as scratch:
+        return _prepare(lowered, Path(scratch), settings, empty_directory=empty_directory, needs=needs)
+
+
+def _prepare(
+    lowered: PreparedLowered,
+    basepath: Path,
+    settings: Settings,
+    *,
+    empty_directory: EmptyDirectory,
+    needs: NeedsReader,
+) -> Prepared:
     inputs_file, root_dir = settings.run.inputs_file, settings.root_dir
-    write_here = partial(write, basepath=basepath, inputs_file=inputs_file, output_targets=output_targets,
-                         empty_directory=empty_directory)
-    # The pre-flight reads the CWL the runner will get, so it runs after the write.
-    written = write_here(artifact)
-    extra = inputs_job(inputs_file, settings.inputs_file_named, output_targets)
-    # The inputs file wins over a value bound in the workflow for the same input when the job is written.
-    bound = runner_job_inputs(settings.bound, output_targets)
-    jobs = (preflight.Job({key: value for key, value in bound.items() if extra is None or key not in extra.values},
-                          root_dir, 'the workflow'), *((extra,) if extra else ()))
-    preflight.ready(written.documents, settings.run, jobs,
-                    containers=lambda: needs(written.documents, jobs).containers,
-                    pulling=settings.pull and not settings.check)
+    write_here = partial(write, basepath=basepath, inputs_file=inputs_file, empty_directory=empty_directory)
+    written = write_here(lowered)
+    extra = inputs_job(inputs_file, settings.inputs_file_named, lowered.output_targets)
+    bound = runner_job_inputs(settings.bound, lowered.output_targets)
+    jobs = (
+        preflight.Job(
+            {key: value for key, value in bound.items() if extra is None or key not in extra.values},
+            root_dir,
+            "the workflow",
+        ),
+        *((extra,) if extra else ()),
+    )
+    preflight.ready(
+        written.documents,
+        settings.run,
+        jobs,
+        containers=lambda: needs(written.documents, jobs).containers,
+        pulling=settings.pull and not settings.check,
+    )
     if settings.check or not settings.run.runner.remove_entrypoints:
         return written
-    entrypoints.remove_entrypoints(settings.run.runner.container_engine, (artifact,))
-    # The images are built from the ones the pre-flight pulled, so the rewrite is written over the first write.
-    return write_here(entrypoints.dockerPull_append_noentrypoint_artifact(artifact))
+    entrypoints.remove_entrypoints(settings.run.runner.container_engine, (lowered.artifact,))
+    no_ep = replace(lowered, artifact=entrypoints.dockerPull_append_noentrypoint_artifact(lowered.artifact))
+    return write_here(no_ep)

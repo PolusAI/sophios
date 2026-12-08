@@ -1,9 +1,13 @@
+workflow: when_wf
 inputs:
-  loud:
-    type: boolean
+  loud: Bool
 steps:
   echo:
-    when: $(inputs.enabled)
+    run: echo.cwl
+    when: loud
     in:
-      message: !ii Hello
-      enabled: !cwl {source: loud}
+      message: Hello
+    out:
+      stdout: !& printed
+outputs:
+  printed: !* printed

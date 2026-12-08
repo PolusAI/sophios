@@ -1,10 +1,17 @@
+workflow: conditional_example
 steps:
-  toString:
+  to_string:
+    run: toString.cwl
     in:
-      input: !ii 27
+      input: 27
     out:
-    - output: !& string_int
+      output: !& string_int
   echo:
-    when: '$(inputs.message < "27")'
+    run: echo.cwl
+    when: string_int != "27"
     in:
       message: !* string_int
+    out:
+      stdout: !& printed
+outputs:
+  printed: !* printed

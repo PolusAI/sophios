@@ -432,6 +432,16 @@ def _resolve_ref(
     return expr, cur
 
 
+def _contains_ref_tag(raw: Any) -> bool:
+    if isinstance(raw, TaggedScalar) and syntax.tag_of(raw) == "!*":
+        return True
+    if isinstance(raw, list):
+        return any(_contains_ref_tag(it) for it in raw)
+    if isinstance(raw, dict):
+        return any(_contains_ref_tag(v) for v in raw.values())
+    return False
+
+
 def _elab_val(
     raw: Any,
     expected: types.Type | None,
@@ -446,6 +456,8 @@ def _elab_val(
         coerced, cd = coerce_expr(expr, act, expected, span)
         diags.extend(cd)
         return (coerced, expected) if coerced is not None else (None, None)
+    if _contains_ref_tag(raw):
+        return _elab_compound_val(raw, expected, span, env, diags)
     if expected is not None:
         le, ld = check_yaml_literal(raw, expected, span)
         diags.extend(ld)
@@ -453,6 +465,65 @@ def _elab_val(
     if (sv := _scalar_val(raw)) is not None:
         return abt.Lit(sv[0], sv[1]), sv[1]
     _err(diags, diagnostics.Code.E203, "Literal needs a type context", "Provide expected type.", span)
+    return None, None
+
+
+def _elab_compound_val(
+    raw: Any,
+    expected: types.Type | None,
+    span: diagnostics.SourceSpan,
+    env: Mapping[str, types.Type],
+    diags: list[diagnostics.Diagnostic],
+) -> tuple[abt.Expr | None, types.Type | None]:
+    start = len(diags)
+    if isinstance(expected, types.SumT) and types.is_opt(expected):
+        ie, _ = _elab_val(raw, expected.arms["Some"], span, env, diags)
+        return (abt.InjExpr("Some", ie, expected), expected) if ie is not None else (None, None)
+    if isinstance(expected, types.ListT) and isinstance(raw, list):
+        items: list[abt.Expr] = []
+        for idx, it in enumerate(raw):
+            ie, _ = _elab_val(it, expected.elem, syntax.span_of(raw, span.path, idx), env, diags)
+            if ie is not None:
+                items.append(ie)
+        return (abt.ListExpr(tuple(items), expected.elem), expected) if len(diags) == start else (None, None)
+    if isinstance(expected, types.RecordT) and isinstance(raw, dict):
+        expected_keys = set(expected.fields)
+        for ek in raw:
+            if ek not in expected_keys:
+                _err(diags, diagnostics.Code.E203, f"Unexpected record field {ek!r}", "Remove unknown field.", span)
+        fields: list[tuple[str, abt.Expr]] = []
+        for fn, ft in expected.items:
+            if fn not in raw:
+                _err(diags, diagnostics.Code.E203, f"Missing field {fn!r}", f"Add `{fn}`.", span)
+            else:
+                f_pair = _elab_val(raw[fn], ft, syntax.span_of(raw, span.path, fn), env, diags)
+                if f_pair[0] is not None:
+                    fields.append((fn, f_pair[0]))
+        return (abt.RecordExpr(tuple(fields)), expected) if len(diags) == start else (None, None)
+    if isinstance(expected, types.SumT) and syntax.is_union_sum(expected):
+        hits: list[tuple[str, abt.Expr]] = []
+        for lbl, arm_t in expected.items:
+            arm_diags: list[diagnostics.Diagnostic] = []
+            ae, _ = _elab_val(raw, arm_t, span, env, arm_diags)
+            if ae is not None and not arm_diags:
+                hits.append((lbl, ae))
+        if len(hits) == 1:
+            return abt.InjExpr(hits[0][0], hits[0][1], expected), expected
+    if isinstance(expected, types.SumT) and isinstance(raw, dict) and len(raw) == 1:
+        tag, payload = next(iter(raw.items()))
+        if isinstance(tag, str) and tag in expected.arms:
+            pe, _ = _elab_val(payload, expected.arms[tag], syntax.span_of(raw, span.path, tag), env, diags)
+            return (abt.InjExpr(tag, pe, expected), expected) if pe is not None else (None, None)
+    if expected is None and isinstance(raw, dict):
+        inferred_fields: list[tuple[str, abt.Expr, types.Type]] = []
+        for fk, fv in raw.items():
+            field_e, field_t = _elab_val(fv, None, syntax.span_of(raw, span.path, fk), env, diags)
+            if isinstance(fk, str) and field_e is not None and field_t is not None:
+                inferred_fields.append((fk, field_e, field_t))
+        if len(diags) == start:
+            rec_t = types.RecordT({k: t for k, _, t in inferred_fields})
+            return abt.RecordExpr(tuple((k, e) for k, e, _ in inferred_fields)), rec_t
+    _err(diags, diagnostics.Code.E203, f"Compound binding does not match {expected}", "Match expected type.", span)
     return None, None
 
 

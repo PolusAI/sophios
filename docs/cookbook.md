@@ -69,7 +69,6 @@ More small examples, one construct each:
 |---|---|
 | `inline_literal` | a value written into the workflow |
 | `workflow_input` | a value given when the workflow runs |
-| `raw_cwl` | `!cwl` on a string, and its Python twin |
 | `explicit_edge` | a connection written by hand |
 | `named_output` | a workflow output under a name you choose |
 | `inference` | an inferred connection and the note it prints |
@@ -78,8 +77,8 @@ More small examples, one construct each:
 | `when` | a step run only when a workflow input is true |
 
 Some pairs need something from you before they run. `cat_file` reads a
-`data.txt` beside it. `greeting_input`, `greeting_if`, `workflow_input`,
-`when` and `raw_cwl` take a value for their workflow input from an inputs
+`data.txt` beside it. `greeting_input`, `greeting_if`, `workflow_input` and
+`when` take a value for their workflow input from an inputs
 file; the first two read `job.yml` in their own `__main__`:
 
 ```bash

@@ -1,2 +1,0 @@
-steps: {mytool: {run: {class: CommandLineTool, cwlVersion: v1.2, baseCommand: echo, inputs: {x: string}, outputs: {}},
-    in: {x: !ii hi}}}

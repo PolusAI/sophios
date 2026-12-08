@@ -116,6 +116,14 @@ class LegacyResolver(Protocol):
     ) -> tuple[ResolvedTarget | None, tuple[diagnostics.Diagnostic, ...]]:
         """Resolve a tool or subworkflow reference from a 0.0.1 workflow."""
 
+    def resolve_inline_cwl(
+        self,
+        raw_cwl: Mapping[str, Any],
+        name: str,
+        span: diagnostics.SourceSpan,
+    ) -> tuple[ResolvedTarget | None, tuple[diagnostics.Diagnostic, ...]]:
+        """Resolve an inline CWL `run:` mapping inside a 0.0.1 step."""
+
     def list_converters(self, span: diagnostics.SourceSpan) -> tuple[ConverterSpec, ...]:
         """List available `insert_steps_automatically_*` converters in deterministic name order."""
 
@@ -825,10 +833,17 @@ class _WorkflowBuilder:
         if raw_step.target == "cwl_subinterpreter":
             self.declarations.append(RealtimeDecl(self.wf_name, raw_step.step_id, dict(raw_step.inputs), raw_step.span))
             return
-        ns = raw_step.namespace or self.active.meta.namespace or "global"
-        res, r_diags = self.resolver.resolve_legacy_target(
-            raw_step.target, raw_step.span, namespace=ns, implementation=raw_step.implementation, step_overrides=sub_overrides
-        )
+        if raw_step.inline_run is not None:
+            res, r_diags = self.resolver.resolve_inline_cwl(raw_step.inline_run, raw_step.step_id, raw_step.span)
+        else:
+            ns = raw_step.namespace or self.active.meta.namespace or "global"
+            res, r_diags = self.resolver.resolve_legacy_target(
+                raw_step.target,
+                raw_step.span,
+                namespace=ns,
+                implementation=raw_step.implementation,
+                step_overrides=sub_overrides,
+            )
         self.diags.extend(r_diags)
         if res is None:
             return

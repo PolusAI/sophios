@@ -1,7 +1,12 @@
+workflow: workflow_input
 inputs:
-  filename:
-    type: string
+  filename: String
 steps:
   touch:
+    run: touch.cwl
     in:
-      filename: filename
+      filename: !* filename
+    out:
+      file: !& created
+outputs:
+  created: !* created
