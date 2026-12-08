@@ -1,0 +1,17 @@
+workflow: zip_seg
+inputs:
+  ins: List(Dir)
+  outs: List(Dir)
+steps:
+  s:
+    map:
+      over: [!* ins, !* outs]
+      as: [!& in_d, !& out_d]
+    run: ./lockstep_seg.wic
+    in:
+      in_dir: !* in_d
+      out_dir: !* out_d
+    out:
+      out: !& seg
+outputs:
+  segmentation: !* seg

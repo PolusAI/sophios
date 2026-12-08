@@ -1,0 +1,14 @@
+tool: gather_into_dir
+inputs:
+  items: List(String)
+  out_dir: Dir
+env:
+  OUT_DIR: "{out_dir.basename}"
+stage:
+  - input: out_dir
+    as: "{out_dir.basename}"
+    writable: true
+outputs:
+  filled: Dir = glob("{out_dir.basename}")
+script: |
+  printf 'ok' > "$OUT_DIR/res.txt"

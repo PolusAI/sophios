@@ -318,7 +318,7 @@ jobs:
           NXF_ANSI_LOG: "false"
           NXF_OFFLINE: "true"
           NXF_VER: "26.10.5"
-        run: cd sophios/ && pytest tests/core/nextflow tests/core/test_sites.py -m "nextflow and not nextflow_corpus"
+        run: cd sophios/ && pytest tests/core/nextflow tests/core/test_sites.py tests/doors -m "nextflow and not nextflow_corpus"
 
       # NOTE: The steps below are for repository_dispatch only. For all other steps, please insert above
       # this comment.

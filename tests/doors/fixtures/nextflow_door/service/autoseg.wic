@@ -1,0 +1,16 @@
+tool: autoseg
+container: vjaganat90/ichnaea-segmentation-plugin:devn
+needs:
+  cores: 4
+  memory: "64000 MiB"
+  gpus: 1
+inputs:
+  inp: Dir
+  output: Dir
+stage:
+  - input: output
+    as: "{output.basename}"
+    writable: true
+outputs:
+  output: Dir = glob("{output.basename}")
+entrypoint: --inpDir {inp} --outDir {output}

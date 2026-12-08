@@ -1,0 +1,11 @@
+tool: lockstep_seg
+inputs:
+  in_dir: Dir
+  out_dir: Dir
+stage:
+  - input: out_dir
+    as: "{out_dir.basename}"
+    writable: true
+outputs:
+  out: Dir = glob("{out_dir.basename}")
+command: "true"

@@ -1,0 +1,15 @@
+tool: fill_dir
+inputs:
+  out_dir: Dir
+  tag: String
+env:
+  TAG: "{tag}"
+  OUT_DIR: "{out_dir.basename}"
+stage:
+  - input: out_dir
+    as: "{out_dir.basename}"
+    writable: true
+outputs:
+  filled: Dir = glob("{out_dir.basename}")
+script: |
+  printf '%s' "$TAG" > "$OUT_DIR/note.txt"

@@ -1,0 +1,7 @@
+tool: nf_64_probe
+inputs:
+  big: Int
+  nz: Float
+outputs:
+  line: String = text(stdout)
+command: printf "%s|%s" {big} {nz}

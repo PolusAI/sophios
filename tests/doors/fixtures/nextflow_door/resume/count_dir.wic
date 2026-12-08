@@ -1,0 +1,9 @@
+tool: count_dir
+inputs:
+  d: Dir
+env:
+  D: "{d}"
+outputs:
+  n: String = text(stdout)
+script: |
+  ls -1 "$D" | wc -l
