@@ -1,0 +1,31 @@
+inputs:
+  greeting:
+    type: string
+
+steps:
+  - echo_tag.cwl:
+      in:
+        msg: ~greeting
+      out:
+        - out: !& first_out
+  - legacy_sub.wic:
+      in:
+        sub_msg: ~greeting
+
+outputs:
+  first_out:
+    type: File
+    outputSource: !* first_out
+
+wic:
+  graphviz:
+    label: Top Legacy Workflow
+  steps:
+    (1, echo_tag.cwl):
+      wic:
+        graphviz:
+          label: 'Greet\nUser'
+    (2, legacy_sub.wic):
+      wic:
+        graphviz:
+          label: 'Override\nSub'

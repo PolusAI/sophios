@@ -137,13 +137,13 @@ Task t ::=
 
 ### 2.4 Expressions (`e`), Erasable `StepMeta`, & Workflows (`W`)
 
-`StepMeta` (`{id, labels, origin}`) is erasable metadata with no effect on typing or evaluation (`origin` is an opaque
-front-door handle; `labels` route scheduling). Both `tolerate` and `after` are first-class ABT expressions (`after`
-references bound `Var`s, preserving α-equivalence).
+`StepMeta` (`{id, labels, origin, title}`) is erasable metadata with no effect on typing or evaluation (`origin` is an
+opaque front-door handle; `labels` route scheduling; `title` carries optional display text for drawings). Both
+`tolerate` and `after` are first-class ABT expressions (`after` references bound `Var`s, preserving α-equivalence).
 
 ```text
 FailureCodes ::= frozenset[int]              -- explicit, non-empty set of non-zero exit codes
-StepMeta     ::= { id: Name, labels: frozenset[Label], origin: object? }
+StepMeta     ::= { id: Name, labels: frozenset[Label], origin: object?, title: str? }
 
 Expr e ::=
   -- Values, products, sums, & explicit boundary coercions (9)
@@ -409,7 +409,7 @@ str_list     = "[" [ string { "," string } ] "]" ;
 yaml_literal = "true" | "false" | "null" | number | string | "[" ... "]" | "{" ... "}" ;
 
 type_expr    = type_atom { "|" type_atom } ;
-type_atom    = "Bool" | "Int" | "Float" | "String" | "Unit"
+type_atom    = "Bool" | "Int" | "Float" | "String" | "Unit" | "Any"
              | "File" [ "(" fmt_path [ "," "enc=" enc ] [ "," "companions=" str_list ] ")" ]
              | "Dir"  [ "(" ( fmt_path | "of=" type_expr ) ")" ]
              | ( "List" | "Map" | "Opt" ) "(" type_expr ")"
@@ -446,6 +446,18 @@ pred_atom    = number | string | "true" | "false" | "null" | "." ident   (* "." 
   either a plain string (`interp` defaults to `["bash", "-euo", "pipefail"]`) or `{ interp, body }` where `interp: bash`
   expands to `["bash", "-euo", "pipefail"]`, any other string `s` expands to `[s]`, and a list `[...]` is kept verbatim.
   `stage:` uses `as:` in both forms (`{ input: port, as: "...", writable?: bool }` and `{ text: "...", as: "..." }`).
+- **Step forms & metadata (`title:`, `out:`):** Every step may carry optional `title: <text>` (`StepMeta.title`; in
+  `0.0.1` imports, `wic: graphviz: label` populates `title`, converting `\n` to a newline), `when:`, `map:`,
+  `on_failure:`, `after:`, and `labels:`. Beside `run:`, `match:`, and `choose:`, a step may invoke Kernel collection
+  or dynamic operators directly (`flatten: !* xs`, `zip: [!* a, !* b]`, `product: [!* a, !* b]`,
+  `group_by: { over: !* rows, key: id }`, `join: { left: !* a, right: !* b, on: [lk, rk] | id }`, `box: !* x`,
+  `unbox: { value: !* x, as: Type }`), binding whole-step results with `out: !& v` (or `out: { port: !& v }` for
+  `Record`-returning steps). `title:` and `labels:` are `StepMeta`, which only a step of the workflow has: an arm of
+  `match:` or `choose:` that carries either is refused (`E102`).
+- **What a step runs (`run:`):** `run:` holds the name or path of its target, or the target's whole `tool:` or
+  `workflow:` document written in place. A document in place is validated and elaborated exactly as a file of its own
+  would be, and its names are its own. So one `.wic` text can hold a workflow together with every tool and
+  sub-workflow it calls and load with no registry and no files beside it.
 - **Branching (`choose:`):** `choose:` is a flat list of guarded arms `{ when: pred, <step keys> }` (or
   `{ when: pred, then: val }`) ending with a mandatory `{ else: <step or val> }` arm.
 - **Command holes:** `{port}` is `Hole(port)` (adjacent text merges into `Join`; `File`/`Dir` supports `.basename`,
@@ -496,32 +508,51 @@ outputs:
 
 ### 6.2 Python API (1-to-1 with `.wic`)
 
-The Python API builds canonical `0.2.0` documents and compiles through the same elaboration path as `.wic`, using typed
-handles instead of string port/binder names. `Map` (including lockstep `Map([xs, ys], lambda a, b: ...)`), `Match`,
-`OptArg(port, lambda x: [...])`, and `Repeat(port, lambda x: [...])` trace callables symbolically once at build time
-(preserving parameter names for `write_wic()`), and `bool()` on a symbolic value raises `E206`.
+`sophios.api.python` exports `{Workflow, Step, Tool}`, `sophios.api.python.types` exports types, port schemas, tool
+specs, labels, and relational/dynamic combinators, and `sophios.api.python.legacy` quarantines the CWL v1.2
+`CommandLineTool` builder (bridging into `0.2.0` explicitly via `Tool.from_clt(clt)`). Calling a `Tool` or
+sub-`Workflow` binds input ports by keyword (`tool(p=v) -> Step`) with eager bidirectional checking (`File`/`Dir` ports
+require symbolic handles, `Enum` ports require typed `Enum` symbols, `None` is refused in favor of omitting kwargs or
+passing `types.Null`, and `bool()` on a symbolic value raises `E206`). `Step.map`, `Step.match`, `Step.choose`,
+`port.opt`, and `port.repeat` trace callables symbolically once at build time, preserving parameter names for
+`write_wic()`.
+
+`write_wic()` writes the workflow as it was built and converts nothing. A step holds in place, in `run:`, a `Tool`
+or `Workflow` built in Python, and names by its reference, as given, one read from a file (`Tool.load`,
+`Workflow.load`, or `from_wic` of a file). So the text reads back as the same workflow wherever those references
+resolve. `write_wic(convert=True)` also converts every piece read from a file to `.wic` and writes it in place; it
+fails with `E301`, naming the piece, when one cannot be converted or does not load back with the same inputs and
+output types. A `Tool` or `Workflow` that was only loaded has no `.wic` text of its own, so writing it takes
+`convert=True`. One `Step` may be used by several workflows; reading both `.output` and `.outputs.<port>` of a step
+in one workflow is `E102`.
 
 ```python
+from sophios.api.python import Step, Tool, Workflow
+from sophios.api.python.types import (
+    Bool, Enum, File, Inputs, Label, Labels, List, Needs, Output, Outputs, Runtime, symbol,
+)
+
 class Mode(Enum):
     Fast = symbol()
     Accurate = symbol()
 
 docking = Label("docking")
-inp = Inputs(reads=Types.File("bio/fastq"), mode=Mode, quiet=Types.Bool(default=False))
-out = Outputs(report=Output(Types.File("report/html"), glob="*.html"))
+inp = Inputs(reads=File("bio/fastq"), mode=Mode(default=Mode.Fast), quiet=Bool(default=False))
+out = Outputs(report=Output(File("report/html"), glob="*.html"))
 
 fastqc = Tool(
     "fastqc",
-    inputs=inp, outputs=out,
-    body=Exec(program="fastqc", args=["-t", Runtime.cores, Flag("--quiet", inp.quiet), inp.reads]),
+    inputs=inp,
+    outputs=out,
+    command=["fastqc", "-t", Runtime.cores, inp.quiet.flag("--quiet"), inp.reads],
     container="biocontainers/fastqc:0.12.1",
     needs=Needs(cores=4, memory="4 GiB", time="30 m"),
     labels=[Labels.high_cpu, docking],
 )
 
-wf_in = Inputs(reads=Types.List(Types.File("bio/fastq")), mode=Mode)
-qc    = Map(wf_in.reads, lambda read: Step(fastqc).bind(reads=read, mode=wf_in.mode))
-wf    = Workflow("qc_pipeline", inputs=wf_in, steps=[qc], outputs=Outputs(reports=qc.outputs.report))
+wf_in = Inputs(reads=List(File("bio/fastq")), mode=Mode)
+qc = Step.map(wf_in.reads, lambda read: fastqc(reads=read, mode=wf_in.mode), name="qc", title="Quality\nControl")
+wf = Workflow("qc_pipeline", inputs=wf_in, steps=[qc], outputs=Outputs(reports=qc.outputs.report))
 ```
 
 ---

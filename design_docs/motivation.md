@@ -69,7 +69,7 @@ Kernel in the waist, and independent back doors and runners below. Adding a new 
   │ src/sophios/surface/      │  │ doors/legacy/    │  │ Foreign Importers        │
   │ • syntax.py (+ ToolRes.)  │◄─┤ (quarantined     │  │ • doors/cwl/importer     │
   │ • schema · wic · elaborate│  │  0.0.1 only)     │  │ • doors/nextflow/importer│
-  │ • python_api.py           │  └────────┬─────────┘  └────────────┬─────────────┘
+  │ • lift.py                 │  └────────┬─────────┘  └────────────┬─────────────┘
   └─────────────┬─────────────┘           │                         │
                 └─────────────────────────┼────────────┬────────────┘
                                           ▼            │ (sophios.std: 0.2.0 .wic tools)
@@ -113,7 +113,7 @@ New packages are built beside the frozen legacy pipeline with no top-level filen
   │   ├── schema.py              # single-source Draft-07 JSON Schema (--generate_schemas + Stage-1 validation)
   │   ├── wic.py                 # 0.2.0 TypedDict surface AST, Stage-1 parse_wic, format_type, write_wic, from_wic
   │   ├── elaborate.py           # Stage-2a literal checking, §3.2 coercions, Kernel task/workflow elaboration
-  │   └── python_api.py          # 0.2.0 zero-string Python builders -> canonical 0.2.0 dicts -> wic.elaborate_*
+  │   └── lift.py                # Kernel task/workflow -> one 0.2.0 .wic document that loads back (inverse of elaborate)
   ├── doors/                     # LAYER 1 — independent siblings (no door imports another door)
   │   ├── protocols.py           # Importer, Backdoor, TargetReport protocols (kernel + diagnostics)
   │   ├── legacy/                # quarantined 0.0.1 (isolated from surface/ and doors/cwl/)
@@ -127,10 +127,14 @@ New packages are built beside the frozen legacy pipeline with no top-level filen
   ├── runners/                   # LAYER 1 PEER (imports diagnostics; peer to doors/)
   │   ├── protocols.py           # Runner protocol, RunPolicy, PolicySupport, require(), RunSettings, RunConfig
   │   └── cwltool.py · toil.py · nextflow.py · <future>.py
-  └── driver/                    # LAYER 2 — straight-line compiler driver (Stages 1 -> 2 -> 3)
-      ├── frontdoor.py           # Stage 1 LOAD: CompositeResolver (surface + importers + legacy + std)
-      ├── targets.py             # Stage 3 LOWER: closed target capability table + artifact writer
-      └── compile.py             # frontdoor -> elaborate -> kernel.statics -> targets
+  ├── driver/                    # LAYER 2 — straight-line compiler driver (Stages 1 -> 2 -> 3)
+  │   ├── frontdoor.py           # Stage 1 LOAD: CompositeResolver (surface + importers + legacy + std)
+  │   ├── targets.py             # Stage 3 LOWER: closed target capability table + artifact writer
+  │   └── compile.py             # frontdoor -> elaborate -> kernel.statics -> targets
+  └── api/python/                # LAYER 3 — 0.2.0 Python SDK (imports surface/ and driver/)
+      ├── _model.py              # Workflow, Step, Tool: zero-string builders -> canonical 0.2.0 dicts -> wic.elaborate_*
+      ├── types.py               # types, port schemas, tool specs, labels, relational and dynamic combinators
+      └── legacy.py              # quarantined CWL v1.2 CommandLineTool builder, bridged by Tool.from_clt
 ```
 
 Foreign tools (`.cwl`, `.nf`) follow a two-tier import philosophy: declarative tools flatten automatically to portable

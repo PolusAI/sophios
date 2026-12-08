@@ -1,0 +1,19 @@
+inputs:
+  sub_msg:
+    type: string
+
+steps:
+  - echo_tag.cwl:
+      in:
+        msg: ~sub_msg
+      out:
+        - out: !& sub_out
+
+wic:
+  graphviz:
+    label: Default Sub Title
+  steps:
+    (1, echo_tag.cwl):
+      wic:
+        graphviz:
+          label: Inner Echo

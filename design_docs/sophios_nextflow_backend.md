@@ -144,7 +144,7 @@ sophios --yaml workflow.wic --target nextflow
 
 `--target nextflow` is sufficient by itself. With `--run_local` Sophios runs the pipeline, with `--generate_run_script` it writes the command that runs it to `run.sh`, and with `--check` it checks the machine for it (§4.4); these three, `--passthrough_flags`, `--outdir`, the output folder the pipeline publishes into, and `--container_engine`, which the pipeline is written for (§4.5), act under either target, and every option only a CWL run reads is rejected under `--target nextflow`. A compile under `--container_engine singularity` writes the four artifacts for Singularity. Nested workflows are inlined from the view (§6, Topology); a construct on a workflow-call boundary or a child workflow is lowered or rejected by name before the boundary is crossed. `--partial_failure_enable` and its two code options are CWL options, so they are rejected under `--target nextflow` like every other; the view carries the run policy, and the backend rejects partial failure by construct as well, which is how a Python workflow compiled with `policy=RunPolicy(partial_failure=True)` is refused.
 
-Import (§4.2) is exposed from the concrete `sophios.api.python.nextflow` module. The removed generic API aggregator is not restored.
+Import (§4.2) is exposed from the concrete `sophios.api.python.nextflow` module. `sophios.api.python` itself exports only the `0.2.0` SDK's `Workflow`, `Step` and `Tool` (`kernel_spec.md` §6.2); it does not re-export this module.
 
 ### 4.4 Running
 
