@@ -251,6 +251,7 @@ class _NfEmitter:
         self.process_names: dict[str, str] = {}
         self.process_containers: dict[str, str] = {}
         self._cur_step_label: str = ""
+        self._notes: list[diagnostics.Diagnostic] = []
 
     def _fresh(self, prefix: str = "v") -> str:
         self._counter += 1
@@ -312,9 +313,29 @@ class _NfEmitter:
                     assert_never(out.capture)
         return specs, needs_stdout, needs_stderr
 
+    def _note_gpu_scheduler(self, task: abt.ExecTask | abt.ScriptTask) -> None:
+        needs = task.needs
+        if needs.gpu_runtime is None and needs.gpu_capability is None:
+            return
+        count = needs.gpus if needs.gpus is not None else 0
+        noun = "GPU" if count == 1 else "GPUs"
+        self._notes.append(
+            diagnostics.Diagnostic(
+                diagnostics.Severity.NOTE,
+                diagnostics.Code.E303,
+                (
+                    f"Ignoring GPU runtime or capability on {task.name!r}: "
+                    "Nextflow has nothing native to say about them. "
+                    f"The process asks for {count} {noun} and does not check them."
+                ),
+                target="nextflow",
+            )
+        )
+
     def _emit_task(
         self, task: abt.ExecTask | abt.ScriptTask, tol_codes: frozenset[int]
     ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+        self._note_gpu_scheduler(task)
         self._proc_seq += 1
         pname = f"PROC_{sanitize_ident(task.name)}_{self._proc_seq}"
         sh_fn = f"_nf_sh_{pname}"
@@ -1192,7 +1213,7 @@ class NextflowBackdoor:
             "nextflow_params.json": params_txt,
             "nextflow_names.json": names_txt,
         }
-        return Lowered(Artifact("nextflow", "workflow.nf", files))
+        return Lowered(Artifact("nextflow", "workflow.nf", files), tuple(emitter._notes))
 
     def compile_service(
         self,

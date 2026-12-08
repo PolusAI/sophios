@@ -1,16 +1,18 @@
 """PR 3A-1 proof gates: CWL Hypothesis codec/totality properties, one-way soundness, and corpus census."""
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import json
 from pathlib import Path
 import tempfile
 from hypothesis import given, strategies as st
 import pytest
+import yaml
 
 from core.budgets import budget
 from kernel.gen import GeneratedWorkflow, st_mixed_members, st_type, st_typed_workflow, st_val
 from sophios import diagnostics, driver, std
 from sophios.doors.cwl import CWL_MAX_SAFE_INT, CwlBackdoor, CwlImporter, CwlIntOverflowError, decode_cwl, encode_cwl
-from sophios.doors.protocols import Refused
+from sophios.doors.nextflow import NextflowBackdoor
+from sophios.doors.protocols import Lowered, Refused
 from sophios.kernel import abt, dynamics, types
 from sophios.api.python import Step, Tool, Workflow
 from sophios.api.python.types import Inputs, Outputs, String
@@ -399,3 +401,84 @@ def test_cwl_importer_coerces_string_file_dir_defaults(tmp_path: Path) -> None:
     spaced.write_text("uri ok", encoding="utf-8")
     dec = decode_cwl({"class": "File", "location": spaced.resolve().as_uri()}, types.FileT())
     assert isinstance(dec, abt.FileVal) and Path(dec.loc) == spaced.resolve() and dec.sha256
+
+
+_CUDA = DOORS_FIXTURES / "cwl" / "cuda"
+
+
+def _cuda_hints(files: Mapping[str, str]) -> list[dict[str, object]]:
+    found: list[dict[str, object]] = []
+    for text in files.values():
+        loaded = yaml.safe_load(text)
+        if not isinstance(loaded, dict):
+            continue
+        entries = list(loaded.get("hints") or []) + list(loaded.get("requirements") or [])
+        for entry in entries:
+            if isinstance(entry, dict) and str(entry.get("class", "")).endswith("CUDARequirement"):
+                found.append(dict(entry))
+    return found
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("name", "kind", "gpus", "runtime", "capability"),
+    [
+        ("count_and_strings.cwl", abt.ExecTask, 2, "12.6", "8.0"),
+        ("count_only.cwl", abt.ExecTask, 4, None, None),
+        ("absent_count.cwl", abt.ExecTask, 1, "12.6", "3.0"),
+        ("blank_version.cwl", abt.ExecTask, 1, None, "3.0"),
+        ("js_count.cwl", abt.OpaqueTask, None, "12.6", "3.0"),
+        ("cap_list.cwl", abt.OpaqueTask, 1, "12.6", None),
+        ("req_overrides_hint.cwl", abt.ExecTask, 3, "12.6", "8.0"),
+    ],
+)
+def test_cwl_cuda_requirement_fills_needs(
+    name: str,
+    kind: type[abt.Task],
+    gpus: int | None,
+    runtime: str | None,
+    capability: str | None,
+) -> None:
+    """A CUDA requirement fills Needs, and a list or a non-numeric count stays foreign."""
+    path = _CUDA / name
+    task, ds = CwlImporter().load(path, path.name)
+    assert not ds and isinstance(task, kind)
+    assert (task.needs.gpus, task.needs.gpu_runtime, task.needs.gpu_capability) == (gpus, runtime, capability)
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("name", "hint", "noted"),
+    [
+        (
+            "count_and_strings.cwl",
+            {
+                "class": "cwltool:CUDARequirement",
+                "cudaVersionMin": "12.6",
+                "cudaComputeCapability": "8.0",
+                "cudaDeviceCountMin": 2,
+            },
+            True,
+        ),
+        (
+            "count_only.cwl",
+            {"class": "cwltool:CUDARequirement", "cudaDeviceCountMin": 4},
+            False,
+        ),
+    ],
+)
+def test_gpu_scheduler_strings_lower_on_cwl_and_note_on_nextflow(
+    name: str, hint: dict[str, object], noted: bool
+) -> None:
+    """CWL emits the author's CUDA fields. Nextflow notes runtime and capability and still requests the count."""
+    path = _CUDA / name
+    task, ds = CwlImporter().load(path, path.name)
+    assert not ds and isinstance(task, abt.ExecTask)
+    wf = abt.Workflow("gpu", (), (abt.Binding("s", abt.CallExpr(task, ()), abt.StepMeta("s")),), ())
+    cwl = CwlBackdoor().compile(wf)
+    assert isinstance(cwl, Lowered) and _cuda_hints(cwl.artifact.files) == [hint]
+    nf = NextflowBackdoor().compile(wf)
+    assert isinstance(nf, Lowered)
+    notes = [d for d in nf.notes if d.severity is diagnostics.Severity.NOTE]
+    assert [d.code for d in notes] == ([diagnostics.Code.E303] if noted else [])
+    assert f"accelerator {hint['cudaDeviceCountMin']}" in nf.artifact.files["workflow.nf"]

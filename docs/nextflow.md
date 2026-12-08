@@ -606,11 +606,11 @@ seconds, `memory` 4 GiB, which a process's own `memory` beats, and
 `cudaDeviceCountMax`, else 1, the count cwltool asks for. A count is a whole
 number; an expression is rejected. `cudaVersionMin` and
 `cudaComputeCapability` have no Nextflow counterpart: the pipeline does not
-check them, and compiling reports each one with the note
-[`wic046`](error_codes.md). The command line prints the note with the other
-diagnostics. In Python, `compile(target="nextflow")` prints it on stderr, in the
-same words, and keeps it in `diagnostics`; a run, `run()`, `start()` or
-`run_async()`, prints it too and keeps it on the result. Where a task runs is
+check them. Compiling keeps one `E303` note for the task and still writes
+`accelerator`. The command line prints that note with the other
+diagnostics. In Python the note is in `compile(target="nextflow")`'s
+`diagnostics`; a run, `run()`, `start()` or
+`run_async()`, prints it and keeps it on the result. Where a task runs is
 the executor's choice: the local executor accepts the directive and runs the
 task on the machine as it is, and the `slurm` executor asks Slurm for no GPU.
 On a `Slurm` site the site asks for them itself: such a task goes to the GPU

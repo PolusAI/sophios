@@ -372,9 +372,13 @@ class Artifact:
 
 @dataclass(frozen=True, slots=True)
 class Lowered:
-    """Successful Stage-3 back-door lowering."""
+    """Successful Stage-3 back-door lowering.
+
+    `notes` are reported and do not refuse the artifact.
+    """
 
     artifact: Artifact
+    notes: tuple[diagnostics.Diagnostic, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

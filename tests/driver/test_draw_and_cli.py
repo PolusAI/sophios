@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from sophios import diagnostics, driver
+from sophios.doors.nextflow import has_nextflow_jvm
 from sophios.api.python import Step, Tool, Workflow, types
 from sophios.api.python.legacy import (
     CommandLineTool,
@@ -239,7 +240,12 @@ def test_sophios_import_roundtrips_emitted_cwl_tools(
     ("source_path", "frag", "expect_kind"),
     [
         (SURFACE_FIXTURES / "echo_tag.cwl", "", wic.ToolWicDoc),
-        (SURFACE_FIXTURES / "upper_proc.nf", "#UPPER", wic.ToolWicDoc),
+        pytest.param(
+            SURFACE_FIXTURES / "upper_proc.nf",
+            "#UPPER",
+            wic.ToolWicDoc,
+            marks=pytest.mark.nextflow,
+        ),
         (SURFACE_FIXTURES / "legacy_titled.wic", "", wic.WorkflowWicDoc),
     ],
 )
@@ -251,14 +257,17 @@ def test_sophios_import_lifts_cwl_nextflow_and_legacy_wic(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`sophios import` lifts `.cwl`, `.nf#PROC`, and `0.0.1` `.wic` sources into valid `0.2.0` `.wic`."""
+    if frag == "#UPPER" and not has_nextflow_jvm():
+        pytest.skip("Java 17+ and Nextflow 26+ required")
     out_dest = tmp_path / "out" if expect_kind is wic.WorkflowWicDoc else tmp_path / "lifted.wic"
     rc = run_cli(monkeypatch, "import", f"{source_path}{frag}", "-o", out_dest)
     assert rc in (0, None)
-    target_wic = next(out_dest.glob("*.wic")) if out_dest.is_dir() else out_dest
+    target_wic = out_dest / "legacy_titled.wic" if expect_kind is wic.WorkflowWicDoc else out_dest
     doc, diags = wic.parse_wic(target_wic.read_text(encoding="utf-8"), path=str(target_wic))
     assert not diags and isinstance(doc, expect_kind)
     if expect_kind is wic.WorkflowWicDoc:
-        res = driver.compile_workflow(target_wic, target="cwl", search_dirs=(out_dest, SURFACE_FIXTURES))
+        assert doc.data["workflow"] == "legacy_titled"
+        res = driver.compile_workflow(target_wic, target="cwl", search_dirs=(out_dest,))
         assert res.ok, res.diagnostics
 
 

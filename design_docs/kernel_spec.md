@@ -103,10 +103,14 @@ Pred p ::=                                   -- pure, terminating; used in guard
 `container` is a first-class field on `Exec`/`Script`/`Tool` (never `image`, which collides with imaging workflows).
 `Needs` stores hardware/scheduler requirements (`Bytes` and `Seconds` internally) together with task `env` bindings
 (authored as top-level `env:` on `tool:` in `.wic`, keeping `needs:` purely hardware/scheduler).
+`gpu_runtime` and `gpu_capability` are optional uninterpreted scheduler strings (a blank is not a value) that
+dynamics does not read: a door with a native spelling lowers them, and a door without one emits a NOTE and still
+lowers `gpus`.
 
 ```text
 Needs ::= { cores: Int?, memory: Bytes?, disk: Bytes?, gpus: Int?, time: Seconds?,
-            network: Bool?, env: Map[str, Template] }
+            network: Bool?, env: Map[str, Template],
+            gpu_runtime: String?, gpu_capability: String? }
 
 PortRef ::= (port: Name, field: Name?)       -- port or enclosing word binder; Record field, runtime.{cores,memory},
                                              -- File/Dir .basename (POSIX), or File .{nameroot,nameext} (splitext of basename)
@@ -358,8 +362,9 @@ coordinated by `driver/`. Sibling doors do not import each other, and adding a d
 
 - **Closed capability table:** Every back door `B` declares a total capability table over every Kernel construct. Each
   entry either lowers to standard target code (no proprietary runtime wrappers) or refuses at Stage 3 (`E303`) with an
-  actionable `fix`. Foreign `Opaque(dialect)` runs verbatim on its native target and refuses (`E301`) on other targets.
-  Reserved `0.9.0` constructs (`Code`, `loop`) refuse with `E302`.
+  actionable `fix`. `Needs.gpu_runtime` and `Needs.gpu_capability` are not a refusal: a door without a native spelling
+  emits a NOTE and still lowers `gpus`. Foreign `Opaque(dialect)` runs verbatim on its native target and refuses
+  (`E301`) on other targets. Reserved `0.9.0` constructs (`Code`, `loop`) refuse with `E302`.
 - **Representation injectivity (`B.check_type(τ)`):** Back door `B` accepts `τ` iff it has an injective native wire
   encoding `encode_B : Val(τ) ⇀ Wire_B` with partial inverse `decode_B` (`decode_B(encode_B(v)) ≈ v`) on `B`'s
   representable domain. Non-injective types refuse uniformly with `E303`.

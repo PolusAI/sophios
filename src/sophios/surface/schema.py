@@ -17,6 +17,8 @@ NeedsDict = TypedDict(
         "gpus": int,
         "time": str,
         "network": bool,
+        "gpu_runtime": str,
+        "gpu_capability": str,
     },
     total=False,
 )
@@ -169,6 +171,8 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "gpus": {"type": "integer", "minimum": 0},
             "time": str_s,
             "network": {"type": "boolean"},
+            "gpu_runtime": non_empty_str,
+            "gpu_capability": non_empty_str,
         },
         "additionalProperties": False,
     }

@@ -548,6 +548,10 @@ def lower_for_runtime(
         files["nextflow_params.json"] = dumps_nextflow_params(job_inputs)
         artifact = Artifact("nextflow", artifact.root_file, files)
 
+    merged: list[diagnostics.Diagnostic] = []
+    for note in (*notes, *report.notes):
+        if note not in merged:
+            merged.append(note)
     return PreparedLowered(
         workflow=workflow,
         artifact=artifact,
@@ -555,7 +559,7 @@ def lower_for_runtime(
         job_inputs=job_inputs,
         bound_inputs=bound_cwl,
         output_targets=out_targets,
-        notes=notes,
+        notes=tuple(merged),
         declarations=declarations,
     )
 

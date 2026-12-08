@@ -106,6 +106,6 @@ def compile_workflow(
     match report:
         case Refused(diags):
             return CompileResult(wf, None, (*notes, *diags), declarations=decls)
-        case Lowered(artifact):
+        case Lowered(artifact, door_notes):
             written = write_artifact(artifact, out_dir, pack=pack) if out_dir is not None else None
-            return CompileResult(wf, artifact, tuple(notes), written, declarations=decls)
+            return CompileResult(wf, artifact, (*notes, *door_notes), written, declarations=decls)

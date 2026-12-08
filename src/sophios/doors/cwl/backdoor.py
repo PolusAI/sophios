@@ -270,14 +270,16 @@ class _CwlLowering:
             reqs.append({"class": "ToolTimeLimit", "timelimit": needs.time_seconds})
         if needs.network is not None:
             reqs.append({"class": "NetworkAccess", "networkAccess": needs.network})
+        cuda: dict[str, Any] = {}
+        if needs.gpu_runtime is not None:
+            cuda["cudaVersionMin"] = needs.gpu_runtime
+        if needs.gpu_capability is not None:
+            cuda["cudaComputeCapability"] = needs.gpu_capability
         if needs.gpus is not None and needs.gpus > 0:
+            cuda["cudaDeviceCountMin"] = needs.gpus
+        if cuda:
             namespaces["cwltool"] = "http://commonwl.org/cwltool#"
-            hints.append({
-                "class": "cwltool:CUDARequirement",
-                "cudaVersionMin": "11.0",
-                "cudaComputeCapability": "3.0",
-                "cudaDeviceCountMin": needs.gpus,
-            })
+            hints.append({"class": "cwltool:CUDARequirement", **cuda})
         if needs.env:
             reqs.append({
                 "class": "EnvVarRequirement",
