@@ -13,7 +13,7 @@ from typing import Any, assert_never
 from ruamel.yaml import YAML
 
 from sophios import diagnostics
-from sophios.doors.protocols import Artifact, Lowered, Refused, TargetReport, sanitize_ident
+from sophios.doors.protocols import Artifact, Lowered, Refused, TargetReport, file_uri_to_path, sanitize_ident
 from sophios.kernel import abt, statics, types
 from .importer import EdamCodec
 
@@ -318,7 +318,7 @@ class _CwlCodec:
 
     @classmethod
     def _file_val_from_cwl(cls, raw: Mapping[str, Any]) -> abt.FileVal:
-        loc = str(raw.get("path") or raw.get("location", "").removeprefix("file://"))
+        loc = str(raw.get("path") or file_uri_to_path(str(raw.get("location", ""))))
         p = Path(loc)
         bname = str(raw.get("basename") or p.name)
         sha = hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else ""
@@ -332,7 +332,7 @@ class _CwlCodec:
 
     @classmethod
     def _dir_val_from_cwl(cls, raw: Mapping[str, Any]) -> abt.DirVal:
-        loc = str(raw.get("path") or raw.get("location", "").removeprefix("file://"))
+        loc = str(raw.get("path") or file_uri_to_path(str(raw.get("location", ""))))
         root = Path(loc)
         entries: list[tuple[str, str | None]] = []
         if root.is_dir():
