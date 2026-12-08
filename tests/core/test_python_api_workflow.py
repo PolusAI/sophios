@@ -45,11 +45,11 @@ PYTHON_API: Final = DATA / 'python_api'
 @pytest.mark.fast
 def test_importing_sophios_leaves_the_root_logger_alone(tmp_path: Path) -> None:
     """A library that adds a handler to the root logger on import changes the logging of every program
-    that imports it. Each module of the Python API is an attribute of its package, imported on first use."""
+    that imports it. Importing `sophios.api.python` loads `Workflow`, `Step` and `Tool` with it, so they count too."""
     # A new interpreter: pytest puts handlers on the root logger before any test imports Sophios.
     run = python_process('-c', 'import logging\nimport sophios.main\nimport sophios.api.python as api\n'
-                         'assert api.workflow.Workflow\nprint(logging.getLogger().handlers)\n', cwd=tmp_path,
-                         capture_output=True)
+                         'assert api.Workflow and api.Step and api.Tool\nprint(logging.getLogger().handlers)\n',
+                         cwd=tmp_path, capture_output=True)
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == '[]'
 

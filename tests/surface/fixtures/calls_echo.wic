@@ -1,0 +1,12 @@
+workflow: calls_echo
+inputs:
+  msg: String
+steps:
+  echo:
+    run: echo_tag.cwl
+    in:
+      msg: !* msg
+    out:
+      out: !& echoed
+outputs:
+  out: !* echoed

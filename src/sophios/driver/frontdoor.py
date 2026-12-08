@@ -9,7 +9,7 @@ from sophios.doors.cwl import CwlImporter
 from sophios.doors.nextflow import NextflowImporter, split_nf_ref
 from sophios.doors.protocols import Importer, LoadedTarget, sanitize_ident
 from sophios.kernel import abt
-from sophios.surface import python_api, wic
+from sophios.surface import wic
 
 __all__ = ["CompositeResolver", "load"]
 
@@ -186,8 +186,11 @@ class CompositeResolver:
         file_ref, frag = split_nf_ref(ref)
         target_path = self._find_file(file_ref)
         if target_path is None:
-            if not frag and not Path(file_ref).suffix and (std_src := std.read_std_tool(file_ref)) is not None:
-                return wic.from_wic(std_src, path=f"std/{file_ref}.wic", resolver=self)
+            std_key = file_ref.removeprefix("std/").removesuffix(".wic") if file_ref.startswith("std/") else (
+                file_ref if not Path(file_ref).suffix else ""
+            )
+            if not frag and std_key and (std_src := std.read_std_tool(std_key)) is not None:
+                return wic.from_wic(std_src, path=f"std/{std_key}.wic", resolver=self)
             return None, (
                 _err(
                     diagnostics.Code.E104,
@@ -327,6 +330,7 @@ class CompositeResolver:
                     needed_anchors=lres.needed_anchors,
                     input_aliases=lres.input_aliases,
                     declarations=lres.declarations,
+                    title=lres.title,
                 )
                 if not step_overrides:
                     self._legacy_cache[cache_key] = (resolved, lres.diagnostics)
@@ -403,7 +407,7 @@ def load(
     obj, ds = resolver.resolve(ref_str)
     errors = [d for d in ds if d.severity is diagnostics.Severity.ERROR]
     if errors or obj is None:
-        raise python_api.SurfaceError(errors[0] if errors else ds[0])
+        raise diagnostics.SophiosError(errors if errors else ds)
     file_part, frag = split_nf_ref(ref_str)
     step_name = sanitize_ident(frag or Path(file_part).stem)
     return LoadedTarget(name=step_name, ref=ref_str, kernel=obj)

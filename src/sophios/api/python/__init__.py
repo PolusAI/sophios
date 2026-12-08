@@ -1,31 +1,9 @@
-"""Concrete Python API modules for workflow and tool authoring.
+"""Public 0.2.0 Python authoring SDK (`{Workflow, Step, Tool}`).
 
-Import user-facing symbols from the concrete modules so the API boundaries stay
-visible:
-
-``sophios.api.python.workflow``
-    Graph construction with ``Step`` and ``Workflow``.
-
-``sophios.api.python.tool_builder``
-    CWL ``CommandLineTool`` authoring helpers.
+User-facing types, schemas, tool specs, labels, and relational combinators live
+in `sophios.api.python.types`. The quarantined CWL v1.2 `CommandLineTool`
+builder lives in `sophios.api.python.legacy`.
 """
+from ._model import Step, Tool, Workflow
 
-from importlib import import_module
-from types import ModuleType
-
-
-__all__ = ["nextflow", "tool_builder", "workflow"]
-
-
-def __getattr__(name: str) -> ModuleType:
-    if name in __all__:
-        return import_module(f".{name}", __name__)
-    raise AttributeError(
-        f"module {__name__!r} exposes concrete modules only; "
-        "import symbols from sophios.api.python.nextflow, "
-        "sophios.api.python.workflow, or sophios.api.python.tool_builder"
-    )
-
-
-def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+__all__ = ["Step", "Tool", "Workflow"]

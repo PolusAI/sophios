@@ -8,10 +8,12 @@ from hypothesis import assume, given, strategies as st
 import pytest
 
 from core.budgets import budget
-from kernel.gen import st_type, st_val
+from kernel.gen import GeneratedWorkflow, st_type, st_typed_workflow, st_val
 from sophios import diagnostics
+from sophios.api.python import Step, Tool, Workflow
+from sophios.api.python import types as T
 from sophios.kernel import abt, dynamics, statics, types
-from sophios.surface import python_api as py, syntax, wic
+from sophios.surface import lift, syntax, wic
 
 FAST = budget(150)
 _IDENT = st.from_regex(r"[a-z][a-z0-9_]{2,10}", fullmatch=True).filter(
@@ -50,13 +52,13 @@ class _ConstExec:
 
 
 def _expect_wf(text: str, resolver: syntax.ToolResolver) -> abt.Workflow:
-    wf, diags = py.from_wic(text, resolver=resolver)
+    wf, diags = wic.from_wic(text, resolver=resolver)
     assert diags == () and isinstance(wf, abt.Workflow)
     return wf
 
 
-def _named_fn(param: str, fn: Callable[[py.SymExpr], py.Step]) -> Callable[[py.SymExpr], py.Step]:
-    def wrapper(arg: py.SymExpr) -> py.Step:
+def _named_fn(param: str, fn: Callable[[Any], Step]) -> Callable[[Any], Step]:
+    def wrapper(arg: Any) -> Step:
         return fn(arg)
     sig = inspect.Signature([inspect.Parameter(param, inspect.Parameter.POSITIONAL_OR_KEYWORD)])
     setattr(wrapper, "__signature__", sig)
@@ -121,89 +123,108 @@ def test_coercion_elaboration_soundness_and_non_coercions(
     assert wic.check_yaml_literal(float("inf"), types.FLOAT)[1][0].code is diagnostics.Code.E203
 
 
-class _Mode(py.Enum):
-    Fast = py.symbol()
-    Accurate = py.symbol()
+from typing import Any  # noqa: E402
 
 
-def _build_roundtrip_tools() -> tuple[py.Tool, py.Tool, py.Tool, py.Tool]:
-    t_in = py.Inputs(
-        filename=py.Types.String(), quiet=py.Types.Bool(default=False), tag=py.Types.Opt(py.Types.String())
+class _Mode(T.Enum):
+    Fast = T.symbol()
+    Accurate = T.symbol()
+
+
+def _build_roundtrip_tools() -> tuple[Tool, Tool, Tool, Tool]:
+    t_in = T.Inputs(
+        filename=T.String(), quiet=T.Bool(default=False), tag=T.Opt(T.String())
     )
-    touch = py.Tool(
-        "touch", inputs=t_in, outputs=py.Outputs(file=py.Output(py.Types.File("text/plain"), glob="réport/*.txt")),
-        body=py.Exec(
+    touch = Tool(
+        "touch",
+        inputs=t_in,
+        outputs=T.Outputs(file=T.Output(T.File("text/plain"), glob="réport/*.txt")),
+        command=[
             "touch",
-            [
-                "-t", py.Runtime.cores,
-                py.Flag("--msg", t_in.quiet, extra=("hello world",)),
-                py.OptArg(t_in.tag, lambda tg: ["--tag", tg]),
-                "", "{x}", t_in.filename,
-            ],
-        ),
+            "-t", T.Runtime.cores,
+            t_in.quiet.flag("--msg", "hello world"),
+            t_in.tag.opt(lambda tg: ["--tag", tg]),
+            "", "{x}", t_in.filename,
+        ],
         container="alpine:3.20",
-        needs=py.Needs(cores=2, memory="2 GiB", disk="10 GiB", time="10 m"),
+        needs=T.Needs(cores=2, memory="2 GiB", disk="10 GiB", time="10 m"),
         env={"LC_ALL": "C"},
-        labels=[py.Labels.cpu, py.Label("io_light")],
-        stdin=t_in.filename, stdout="out.txt", stderr="err.txt", stage=[{"as": "cfg.txt", "text": "{filename}"}],
+        labels=[T.Labels.cpu, T.Label("io_light")],
+        stdin=t_in.filename,
+        stdout="out.txt",
+        stderr="err.txt",
+        stage=[T.StageText("{filename}", "cfg.txt")],
     )
-    cat_in = py.Inputs(file=py.Types.File("text/plain"))
-    cat = py.Tool(
-        "cat", inputs=cat_in, outputs=py.Outputs(stdout=py.Output(py.Types.String(), stdout=True, text=True)),
-        env={"FILE": "{file}"},
-        body=py.Script('cat "$FILE"\n'),
+    cat_in = T.Inputs(file=T.File("text/plain"))
+    cat = Tool(
+        "cat",
+        inputs=cat_in,
+        outputs=T.Outputs(stdout=T.Output(T.String(), stdout=True, text=True)),
+        env={"FILE": cat_in.file},
+        script='cat "$FILE"\n',
     )
-    a_in = py.Inputs(items=py.Types.List(py.Types.String()))
-    quick = py.Tool(
-        "quick_align", inputs=a_in, outputs=py.Outputs(bam=py.Output(py.Types.File(), glob="*.bam")),
-        body=py.Entrypoint([py.Repeat(a_in.items, lambda item: ["-i", item])]), container="biocontainers/align:1.0",
+    a_in = T.Inputs(items=T.List(T.String()))
+    quick = Tool(
+        "quick_align",
+        inputs=a_in,
+        outputs=T.Outputs(bam=T.Output(T.File(), glob="*.bam")),
+        entrypoint=[a_in.items.repeat(lambda item: ["-i", item])],
+        container="biocontainers/align:1.0",
     )
-    deep = py.Tool(
-        "deep_align", inputs=a_in, outputs=py.Outputs(bam=py.Output(py.Types.File(), glob="*.bam")),
-        body=py.Exec("da", [py.Repeat(a_in.items, lambda item: [item])]),
+    deep = Tool(
+        "deep_align",
+        inputs=a_in,
+        outputs=T.Outputs(bam=T.Output(T.File(), glob="*.bam")),
+        command=["da", a_in.items.repeat(lambda item: [item])],
     )
     return touch, cat, quick, deep
 
 
 def _build_roundtrip_wf(
-    tools: tuple[py.Tool, py.Tool, py.Tool, py.Tool], b_map: str, b_match: str
-) -> py.Workflow:
+    tools: tuple[Tool, Tool, Tool, Tool], b_map: str, b_match: str
+) -> Workflow:
     touch, cat, quick, deep = tools
-    wf_in = py.Inputs(
-        names=py.Types.List(py.Types.String()), grid=py.Types.List(py.Types.List(py.Types.String())),
-        mode=_Mode, opt_name=py.Types.Opt(py.Types.String()),
-        meta=py.Types.Record(tag=py.Types.String()), flag=py.Types.Bool(), threshold=py.Types.Int(),
+    wf_in = T.Inputs(
+        names=T.List(T.String()), grid=T.List(T.List(T.String())),
+        mode=_Mode, opt_name=T.Opt(T.String()),
+        meta=T.Record(tag=T.String()), flag=T.Bool(), threshold=T.Int(),
     )
-    make = py.Map(
+    make = Step.map(
         wf_in.names,
         _named_fn(
             b_map,
-            lambda item: py.Step(touch, name="make", tolerate=True, labels=[py.Label("step_lbl")]).bind(filename=item),
+            lambda item: Step(touch(filename=item), name="make", tolerate=True, labels=[T.Label("step_lbl")]),
         ),
     )
-    nested = py.Map(
-        wf_in.grid, lambda row: py.Map(row, lambda cell: py.Step(touch, name="nested").bind(filename=cell))
+    nested = Step.map(
+        wf_in.grid, lambda row: Step.map(row, lambda cell: Step(touch(filename=cell), name="nested"))
     )
-    show = py.Map(make.outputs.file, lambda f: py.Step(cat, name="show").bind(file=f), drop_nulls=True)
-    opt_pick = py.Match(
-        wf_in.opt_name, name="opt_pick",
-        Some=_named_fn(b_match, lambda v: py.Step(touch).bind(filename=v)),
-        Null=lambda _: py.Step(touch).bind(filename=wf_in.meta.tag),
+    show = Step.map(make.outputs.file, lambda f: Step(cat(file=f), name="show"), drop_nulls=True)
+    opt_pick = Step.match(
+        wf_in.opt_name,
+        name="opt_pick",
+        Some=_named_fn(b_match, lambda v: touch(filename=v)),
+        Null=lambda _: touch(filename=wf_in.meta.tag),
     )
-    align = py.Match(
-        wf_in.mode, name="align",
-        Fast=lambda _: py.Step(quick).bind(items=show.outputs.stdout),
-        Accurate=lambda _: py.Step(deep).bind(items=show.outputs.stdout),
+    align = Step.match(
+        wf_in.mode,
+        name="align",
+        Fast=lambda _: quick(items=show.outputs.stdout),
+        Accurate=lambda _: deep(items=show.outputs.stdout),
     )
-    guarded = py.Step(touch, name="guarded", when=wf_in.flag).bind(filename=wf_in.meta.tag)
-    pick = py.Choose(
-        (wf_in.flag & (wf_in.threshold > 2), py.Step(quick).bind(items=show.outputs.stdout)),
-        (~wf_in.flag, py.Step(quick).bind(items=show.outputs.stdout)),
-        default=py.Step(deep).bind(items=show.outputs.stdout), name="pick", after=[align],
+    guarded = Step(touch(filename=wf_in.meta.tag), name="guarded", when=wf_in.flag)
+    pick = Step.choose(
+        (wf_in.flag & (wf_in.threshold > 2), quick(items=show.outputs.stdout)),
+        (~wf_in.flag, quick(items=show.outputs.stdout)),
+        default=deep(items=show.outputs.stdout),
+        name="pick",
+        after=[align],
     )
-    return py.Workflow(
-        "greet", inputs=wf_in, steps=[make, nested, show, opt_pick, align, guarded, pick],
-        outputs=py.Outputs(
+    return Workflow(
+        "greet",
+        inputs=wf_in,
+        steps=[make, nested, show, opt_pick, align, guarded, pick],
+        outputs=T.Outputs(
             out=pick.outputs.bam, shown=show.outputs.stdout,
             grid_out=nested.outputs.file, opt_out=opt_pick.outputs.file,
         ),
@@ -232,7 +253,7 @@ def test_python_wic_equivalence(
     tools = _build_roundtrip_tools()
     touch_k = tools[0].to_kernel()
     assert (
-        all(py.from_wic(t.write_wic()) == (t.to_kernel(), ()) for t in tools)
+        all(wic.from_wic(t.write_wic()) == (t.to_kernel(), ()) for t in tools)
         and isinstance(touch_k, abt.ExecTask)
         and touch_k.needs.disk_bytes == 10 * 2**30
         and touch_k.stdin == abt.PortRef("filename")
@@ -243,7 +264,7 @@ def test_python_wic_equivalence(
 
     py_wf = _build_roundtrip_wf(tools, b_map, b_match)
     wic_s = py_wf.write_wic()
-    wic_wf = _expect_wf(wic_s, syntax.DictResolver({t.name: t.to_kernel() for t in tools}))
+    wic_wf = _expect_wf(wic_s, syntax.DictResolver({}))
     assert (
         f"as: !& {b_map}" in wic_s and f"as: !& {b_match}" in wic_s
         and abt.alpha_equiv(py_wf.to_kernel(), wic_wf)
@@ -277,29 +298,29 @@ def test_python_wic_equivalence(
 @pytest.mark.fast
 def test_python_guards_symbolic_bool_and_duplicate_steps() -> None:
     """Python guards reject bool()/non-Bool when (E206), reserved binders (E102), and duplicate steps/tools (E202)."""
-    inp = py.Inputs(flag=py.Types.Bool(), x=py.Types.String(), xs=py.Types.List(py.Types.String()))
+    inp = T.Inputs(flag=T.Bool(), x=T.String(), xs=T.List(T.String()))
     touch = _build_roundtrip_tools()[0]
-    with pytest.raises(py.SurfaceError) as exc_expr:
+    with pytest.raises(diagnostics.SophiosError) as exc_expr:
         bool(inp.flag)
-    with pytest.raises(py.SurfaceError) as exc_pred:
+    with pytest.raises(diagnostics.SophiosError) as exc_pred:
         bool(inp.flag == True)  # noqa: E712
-    with pytest.raises(py.SurfaceError) as exc_when:
-        py.Step(touch, when=inp.x)
+    with pytest.raises(diagnostics.SophiosError) as exc_when:
+        Step(touch(filename=inp.x), when=inp.x)
     assert {exc_expr.value.diagnostic.code, exc_pred.value.diagnostic.code, exc_when.value.diagnostic.code} == {
         diagnostics.Code.E206
     }
 
-    with pytest.raises(py.SurfaceError) as exc_res:
-        py.Map(inp.xs, lambda null: py.Step(touch).bind(filename=null))
-    with pytest.raises(py.SurfaceError) as exc_dup:
-        s1 = py.Step(touch).bind(filename=inp.x)
-        s2 = py.Step(touch).bind(filename=inp.x)
-        py.Workflow("dup", inputs=inp, steps=[s1, s2], outputs=py.Outputs(out=s2.outputs.file))
-    alt = py.Tool("touch", inputs=py.Inputs(x=py.Types.String()), outputs=py.Outputs(), body=py.Exec("echo", ["alt"]))
-    with pytest.raises(py.SurfaceError) as exc_tool:
-        s1 = py.Step(touch, name="a").bind(filename=inp.x)
-        s2 = py.Step(alt, name="b").bind(x=inp.x)
-        py.Workflow("dup_t", inputs=inp, steps=[s1, s2], outputs=py.Outputs(out=s1.outputs.file))
+    with pytest.raises(diagnostics.SophiosError) as exc_res:
+        Step.map(inp.xs, lambda null: touch(filename=null))
+    with pytest.raises(diagnostics.SophiosError) as exc_dup:
+        s1 = touch(filename=inp.x)
+        s2 = touch(filename=inp.x)
+        Workflow("dup", inputs=inp, steps=[s1, s2], outputs=T.Outputs(out=s2.outputs.file))
+    alt = Tool("touch", inputs=T.Inputs(x=T.String()), outputs=T.Outputs(), command=["echo", "alt"])
+    with pytest.raises(diagnostics.SophiosError) as exc_tool:
+        s1 = Step(touch(filename=inp.x), name="a")
+        s2 = Step(alt(x=inp.x), name="b")
+        Workflow("dup_t", inputs=inp, steps=[s1, s2], outputs=T.Outputs(out=s1.outputs.file))
     assert exc_res.value.diagnostic.code is diagnostics.Code.E102
     assert exc_dup.value.diagnostic.code is diagnostics.Code.E202
     assert exc_tool.value.diagnostic.code is diagnostics.Code.E202
@@ -338,6 +359,13 @@ def _st_surface_error_case(draw: st.DrawFn) -> tuple[str, diagnostics.Code]:
         ("workflow: w\ninputs:\n  m: Enum(A, B)\nsteps:\n  s: { match: { on: !* m, cases: { A: 1 } } }\n", diagnostics.Code.E205),
         ("workflow: w\ninputs: { x: Int }\nsteps:\n  s: { run: t, when: 'x', in: { n: !* x } }\n",
          diagnostics.Code.E206),
+        ("workflow: w\ninputs: { x: Int }\nsteps:\n"
+         "  s: { choose: [{ when: 'x > 0', title: Big, run: t, in: { n: !* x } }, { else: 0 }] }\n",
+         diagnostics.Code.E102),
+        ("workflow: w\ninputs: { m: Opt(Int) }\nsteps:\n"
+         "  s: { match: { on: !* m, cases: { Some: { as: !& v, labels: [gpu], run: t, in: { n: !* v } }, Null: 0 } } }\n",
+         diagnostics.Code.E102),
+        ("workflow: w\nsteps:\n  s: { run: { tool: inner, command: 'echo {typo}' } }\n", diagnostics.Code.E201),
     )
     return draw(st.sampled_from(cases))
 
@@ -350,12 +378,26 @@ def test_stage_barriers_and_e1xx_e2xx_diagnostics(case: tuple[str, diagnostics.C
     text, expected_code = case
     t_task = abt.ExecTask("t", (abt.PortDecl("n", types.INT),),
                           (abt.OutputDecl("y", types.INT),), abt.Command(abt.LitWord("t")))
-    _, diags = py.from_wic(text, resolver=syntax.DictResolver({"t": t_task}), path="bad.wic")
+    _, diags = wic.from_wic(text, resolver=syntax.DictResolver({"t": t_task}), path="bad.wic")
     assert any(
         d.code is expected_code and d.fix and d.span is not None and (
             expected_code is not diagnostics.Code.E101 or bool(d.upstream))
         for d in diags
     )
+
+
+@pytest.mark.fast
+@FAST
+@given(gen=st_typed_workflow())
+def test_a_lifted_workflow_loads_alone_and_evaluates_the_same(gen: GeneratedWorkflow) -> None:
+    """The lift refuses with E301 or E302, or writes text that loads with no registry and evaluates as the original."""
+    doc, diags = lift.to_wic_doc(gen.workflow)
+    if doc is None:
+        assert diags and all(diag.code in (diagnostics.Code.E301, diagnostics.Code.E302) for diag in diags)
+        return
+    reloaded = Workflow.from_wic(wic.write_wic(doc)).to_kernel()
+    original_result = dynamics.evaluate_workflow(gen.workflow, gen.inputs, gen.executor)
+    assert dynamics.evaluate_workflow(reloaded, gen.inputs, gen.executor) == original_result
 
 
 @st.composite
@@ -387,20 +429,20 @@ def test_when_plus_tolerate_single_opt_property(tv: tuple[types.Type, abt.Val], 
 @pytest.mark.fast
 def test_union_ports_at_step_call_sites_and_sci_utf8() -> None:
     """Union tool ports accept arm handles/literals in both Python API and `.wic`; UTF-8 and sci floats round-trip."""
-    t_in = py.Inputs(
-        src=py.Types.File() | py.Types.Dir(),
-        val=py.Types.Int() | py.Types.String(),
-        unit=py.Types.String(default="μm"),
+    t_in = T.Inputs(
+        src=T.File() | T.Dir(),
+        val=T.Int() | T.String(),
+        unit=T.String(default="μm"),
     )
-    tool = py.Tool(
+    tool = Tool(
         "inspect_union",
         inputs=t_in,
-        outputs=py.Outputs(out=py.Output(py.Types.String(), stdout=True, text=True)),
-        body=py.Exec("echo", [t_in.unit]),
+        outputs=T.Outputs(out=T.Output(T.String(), stdout=True, text=True)),
+        command=["echo", t_in.unit],
     )
-    wf_in = py.Inputs(f=py.Types.File(), x=py.Types.Float(), tag=py.Types.String(default="café"))
-    step = py.Step(tool, name="call", when=(wf_in.x > 1e-5) & (wf_in.tag == "café")).bind(src=wf_in.f, val=5)
-    py_wf = py.Workflow("u_wf", inputs=wf_in, steps=[step], outputs=py.Outputs(res=step.outputs.out))
+    wf_in = T.Inputs(f=T.File(), x=T.Float(), tag=T.String(default="café"))
+    step = Step(tool(src=wf_in.f, val=5), name="call", when=(wf_in.x > 1e-5) & (wf_in.tag == "café"))
+    py_wf = Workflow("u_wf", inputs=wf_in, steps=[step], outputs=T.Outputs(res=step.outputs.out))
     wic_s = py_wf.write_wic()
     assert '"café"' in wic_s and '"μm"' in tool.write_wic()
     resolver = syntax.DictResolver({tool.name: tool.to_kernel()})
@@ -419,57 +461,51 @@ def test_union_ports_at_step_call_sites_and_sci_utf8() -> None:
 @pytest.mark.fast
 def test_match_binder_rules_and_non_finite_float_guard() -> None:
     """Match rejects shadowing an existing input with E202, allows multiple Null arms, and rejects non-finite floats."""
-    t_in = py.Inputs(v=py.Types.String())
-    echo = py.Tool(
+    t_in = T.Inputs(v=T.String())
+    echo = Tool(
         "echo_s",
         inputs=t_in,
-        outputs=py.Outputs(out=py.Output(py.Types.String(), stdout=True, text=True)),
-        body=py.Exec("echo", [t_in.v]),
+        outputs=T.Outputs(out=T.Output(T.String(), stdout=True, text=True)),
+        command=["echo", t_in.v],
     )
-    wf_in = py.Inputs(m=py.Types.Opt(py.Types.String()), some=py.Types.String(), x=py.Types.Float())
-    clash = py.Match(
+    wf_in = T.Inputs(m=T.Opt(T.String()), some=T.String(), x=T.Float())
+    clash = Step.match(
         wf_in.m,
         name="clash",
-        Some=lambda some: py.Step(echo).bind(v=some),
-        Null=lambda _: py.Step(echo).bind(v=wf_in.some),
+        Some=lambda some: echo(v=some),
+        Null=lambda _: echo(v=wf_in.some),
     )
-    with pytest.raises(py.SurfaceError) as exc_clash:
-        py.Workflow("clash_wf", inputs=wf_in, steps=[clash], outputs=py.Outputs(o=clash.outputs.out))
+    with pytest.raises(diagnostics.SophiosError) as exc_clash:
+        Workflow("clash_wf", inputs=wf_in, steps=[clash], outputs=T.Outputs(o=clash.outputs.out))
     assert exc_clash.value.diagnostic.code is diagnostics.Code.E202
 
-    m1 = py.Match(
-        wf_in.m, name="m1", Some=lambda v1: py.Step(echo).bind(v=v1), Null=lambda _: py.Step(echo).bind(v=wf_in.some)
-    )
-    m2 = py.Match(
-        wf_in.m, name="m2", Some=lambda v2: py.Step(echo).bind(v=v2), Null=lambda _: py.Step(echo).bind(v=wf_in.some)
-    )
-    ok_wf = py.Workflow(
-        "two_nulls", inputs=wf_in, steps=[m1, m2], outputs=py.Outputs(a=m1.outputs.out, b=m2.outputs.out)
-    )
+    m1 = Step.match(wf_in.m, name="m1", Some=lambda v1: echo(v=v1), Null=lambda _: echo(v=wf_in.some))
+    m2 = Step.match(wf_in.m, name="m2", Some=lambda v2: echo(v=v2), Null=lambda _: echo(v=wf_in.some))
+    ok_wf = Workflow("two_nulls", inputs=wf_in, steps=[m1, m2], outputs=T.Outputs(a=m1.outputs.out, b=m2.outputs.out))
     ok_res = syntax.DictResolver({"echo_s": echo.to_kernel()})
     assert abt.alpha_equiv(ok_wf.to_kernel(), _expect_wf(ok_wf.write_wic(), ok_res))
 
-    with pytest.raises(py.SurfaceError) as exc_inf:
+    with pytest.raises(diagnostics.SophiosError) as exc_inf:
         _ = wf_in.x > float("inf")
-    assert exc_inf.value.diagnostic.code is diagnostics.Code.E203
+    assert exc_inf.value.diagnostic.code is diagnostics.Code.E206
 
 
 @pytest.mark.fast
 def test_lockstep_map_roundtrip_and_eval() -> None:
     """Lockstep map zips parallel lists in Python/.wic, works in `when:`, and fails on length mismatch."""
-    t_in = py.Inputs(n=py.Types.Int(), s=py.Types.String())
-    pair = py.Tool(
+    t_in = T.Inputs(n=T.Int(), s=T.String())
+    pair = Tool(
         "pair_t",
         inputs=t_in,
-        outputs=py.Outputs(out=py.Output(py.Types.String(), stdout=True, text=True)),
-        body=py.Exec("echo", [t_in.n, t_in.s]),
+        outputs=T.Outputs(out=T.Output(T.String(), stdout=True, text=True)),
+        command=["echo", t_in.n, t_in.s],
     )
-    wf_in = py.Inputs(ns=py.Types.List(py.Types.Int()), ss=py.Types.List(py.Types.String()))
-    step = py.Map(
+    wf_in = T.Inputs(ns=T.List(T.Int()), ss=T.List(T.String()))
+    step = Step.map(
         [wf_in.ns, wf_in.ss],
-        lambda n, s: py.Step(pair, name="p", when=n > 0).bind(n=n, s=s),
+        lambda n, s: Step(pair(n=n, s=s), name="p", when=n > 0),
     )
-    wf_py = py.Workflow("lockstep_wf", inputs=wf_in, steps=[step], outputs=py.Outputs(res=step.outputs.out))
+    wf_py = Workflow("lockstep_wf", inputs=wf_in, steps=[step], outputs=T.Outputs(res=step.outputs.out))
     res = syntax.DictResolver({"pair_t": pair.to_kernel()})
     wf_wic = _expect_wf(wf_py.write_wic(), res)
     assert abt.alpha_equiv(wf_py.to_kernel(), wf_wic)
@@ -507,24 +543,22 @@ def test_lockstep_map_roundtrip_and_eval() -> None:
     assert any(d.code is diagnostics.Code.E102 for d in bad_d)
 
     # Nested Opt(List(File)) command binders round-trip; shadowing and Dir.nameroot fail cleanly
-    nb_in = py.Inputs(extras=py.Types.Opt(py.Types.List(py.Types.File())), out_dir=py.Types.Dir())
-    nb_tool = py.Tool(
+    nb_in = T.Inputs(extras=T.Opt(T.List(T.File())), out_dir=T.Dir())
+    nb_tool = Tool(
         "nested_bams",
         inputs=nb_in,
-        outputs=py.Outputs(ok=py.Output(py.Types.String(), stdout=True, text=True)),
-        body=py.Exec(
+        outputs=T.Outputs(ok=T.Output(T.String(), stdout=True, text=True)),
+        command=[
             "samtools",
-            [
-                nb_in.out_dir.basename,
-                py.OptArg(nb_in.extras, lambda xs: ["--bams", py.Repeat(xs, lambda x: [x.nameroot, x.nameext])]),
-            ],
-        ),
+            nb_in.out_dir.basename,
+            nb_in.extras.opt(lambda xs: ["--bams", xs.repeat(lambda x: [x.nameroot, x.nameext])]),
+        ],
     )
     assert "extras as xs: --bams {xs as x:" in nb_tool.write_wic()
-    assert py.from_wic(nb_tool.write_wic()) == (nb_tool.to_kernel(), ())
-    _, shadow_d = py.from_wic("tool: t\ninputs: {xs: Opt(Int)}\noutputs: {}\ncommand: 'echo {xs as xs: {xs}}'\n")
+    assert wic.from_wic(nb_tool.write_wic()) == (nb_tool.to_kernel(), ())
+    _, shadow_d = wic.from_wic("tool: t\ninputs: {xs: Opt(Int)}\noutputs: {}\ncommand: 'echo {xs as xs: {xs}}'\n")
     assert any(d.code is diagnostics.Code.E202 for d in shadow_d)
-    _, dir_nr_d = py.from_wic("tool: t\ninputs: {d: Dir}\noutputs: {}\ncommand: echo {d.nameroot}\n")
+    _, dir_nr_d = wic.from_wic("tool: t\ninputs: {d: Dir}\noutputs: {}\ncommand: echo {d.nameroot}\n")
     assert any(d.code is diagnostics.Code.E203 for d in dir_nr_d)
 
     # Raw script body (no brace interpolation), interp forms, functional outputs, and flat choose arms
@@ -535,7 +569,7 @@ def test_lockstep_map_roundtrip_and_eval() -> None:
         (f"script:\n  interp: python3\n  body: |\n    {raw_body}", ("python3",)),
         (f"script:\n  interp: [bash]\n  body: |\n    {raw_body}", ("bash",)),
     ):
-        stask, sdiags = py.from_wic(
+        stask, sdiags = wic.from_wic(
             f"tool: sc\ninputs: {{f: File}}\nenv: {{F: '{{f}}'}}\n"
             f'outputs:\n  a: File = glob("*.txt")\n  b: File = path("x")\n  c: File = stdout\n'
             f'  d: File = stderr\n  e: String = text(stdout)\n  g: String = text(stderr)\n  h: String = text("m.txt")\n'

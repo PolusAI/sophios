@@ -27,7 +27,6 @@ from sophios.doors.nextflow import (
 from sophios.doors.nextflow._jvm import extract_nf_ast
 from sophios.doors.protocols import Lowered
 from sophios.kernel import abt, dynamics, statics, types
-from sophios.surface.python_api import SurfaceError
 from .conformance import POSITIVE_BUILDERS
 from .harness import (
     CWL_ADAPTER,
@@ -587,7 +586,7 @@ def test_a_reference_loads_the_file_or_the_process_it_names(
     if isinstance(expected, type):
         assert isinstance(driver.load(full_ref).to_kernel(), expected)
         return
-    with pytest.raises(SurfaceError) as refused:
+    with pytest.raises(diagnostics.SophiosError) as refused:
         driver.load(full_ref)
     assert (refused.value.diagnostic.code, refused.value.diagnostic.target) == expected
 
