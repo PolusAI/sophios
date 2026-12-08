@@ -2,10 +2,10 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 import re
-from typing import assert_never
 
 from sophios import diagnostics
-from sophios.kernel import abt, statics, types
+from sophios.doors.protocols import IntDomain, audit_workflow_common
+from sophios.kernel import abt, types
 from .codec import NF_MAX_SAFE_INT, check_nf_service_type, check_nf_type, nf_diag
 
 __all__ = [
@@ -19,248 +19,9 @@ __all__ = [
 
 OPAQUE_PROC_RE = re.compile(r"(?m)^\s*process\s+([A-Za-z_][A-Za-z0-9_]*)\b")
 OPAQUE_WF_RE = re.compile(r"(?m)^\s*workflow(?:\s+([A-Za-z_][A-Za-z0-9_]*))?\s*\{")
-
-
-def _audit_val_ints(val: abt.Val, origin: object | None, out: list[diagnostics.Diagnostic]) -> None:
-    match val:
-        case abt.IntVal(n):
-            if not (-NF_MAX_SAFE_INT <= n <= NF_MAX_SAFE_INT):
-                out.append(
-                    nf_diag(
-                        diagnostics.Code.E303,
-                        f"Integer literal {n} exceeds Nextflow 64-bit signed Long domain (±{NF_MAX_SAFE_INT})",
-                        "Use an integer within ±(2^63 - 1).",
-                        origin,
-                    )
-                )
-        case abt.ListVal(items):
-            for it in items:
-                _audit_val_ints(it, origin, out)
-        case abt.MapVal(items) | abt.RecordVal(items):
-            for _, v in items:
-                _audit_val_ints(v, origin, out)
-        case abt.InjVal(_, p) | abt.DynVal(p):
-            _audit_val_ints(p, origin, out)
-        case _:
-            pass
-
-
-def _audit_pred(pred: abt.Pred, origin: object | None, out: list[diagnostics.Diagnostic]) -> None:
-    match pred:
-        case abt.PLit(val):
-            _audit_val_ints(val, origin, out)
-        case abt.PVar():
-            pass
-        case abt.PField(t, _) | abt.PIsTag(t, _) | abt.PNot(t):
-            _audit_pred(t, origin, out)
-        case abt.PIndex(a, b) | abt.PAnd(a, b) | abt.POr(a, b) | abt.PCmp(_, a, b):
-            _audit_pred(a, origin, out)
-            _audit_pred(b, origin, out)
-        case _:
-            assert_never(pred)
-
-
-def _audit_task(
-    task: abt.Task,
-    in_map: bool,
-    in_gated: bool,
-    service: bool,
-    origin: object | None,
-    out: list[diagnostics.Diagnostic],
-) -> None:
-    type_chk = check_nf_service_type if service else check_nf_type
-    for inp in task.inputs:
-        out.extend(type_chk(inp.typ, origin))
-        if inp.default is not None:
-            _audit_val_ints(inp.default, origin, out)
-    for o in task.outputs:
-        out.extend(type_chk(o.typ, origin))
-    match task:
-        case abt.ExecTask() | abt.ScriptTask():
-            for o in task.outputs:
-                if o.capture is None:
-                    out.append(
-                        nf_diag(
-                            diagnostics.Code.E303,
-                            f"Task {task.name!r} output {o.name!r} has no capture specification",
-                            "Declare a capture on every ExecTask/ScriptTask output.",
-                            origin,
-                        )
-                    )
-            return
-        case abt.CodeTask(name):
-            out.append(
-                nf_diag(
-                    diagnostics.Code.E302,
-                    f"CodeTask {name!r} is not supported on Nextflow target in 0.8.0",
-                    "Wrap the Python callable inside an ExecTask or ScriptTask.",
-                    origin,
-                )
-            )
-        case abt.OpaqueTask(name, dialect, payload):
-            if dialect != "nextflow":
-                out.append(
-                    nf_diag(
-                        diagnostics.Code.E301,
-                        f"Opaque task {name!r} has foreign dialect {dialect!r} (target is 'nextflow')",
-                        "Rewrite the task as a portable ExecTask/ScriptTask or compile to its native target.",
-                        origin,
-                    )
-                )
-                return
-            if not isinstance(payload, Mapping):
-                out.append(
-                    nf_diag(
-                        diagnostics.Code.E301,
-                        f"Opaque Nextflow task {name!r} payload must be a Mapping",
-                        "Provide {'text': 'process ...'} or bundled module metadata in OpaqueTask.payload.",
-                        origin,
-                    )
-                )
-                return
-            is_wf = bool(payload.get("is_workflow"))
-            has_bundle = (
-                isinstance(payload.get("entry_rel"), str)
-                and isinstance(payload.get("entry_name"), str)
-                and isinstance(payload.get("module_files"), Mapping)
-            )
-            raw_txt = payload.get("text")
-            has_inline_proc = not is_wf and isinstance(raw_txt, str) and OPAQUE_PROC_RE.search(raw_txt) is not None
-            has_inline_wf = is_wf and isinstance(raw_txt, str) and OPAQUE_WF_RE.search(raw_txt) is not None
-            if not (has_bundle or has_inline_proc or has_inline_wf):
-                out.append(
-                    nf_diag(
-                        diagnostics.Code.E301,
-                        f"Opaque Nextflow task {name!r} payload contains no valid DSL2 process or workflow",
-                        "Provide a valid DSL2 `process` block or bundled module tree.",
-                        origin,
-                    )
-                )
-                return
-            if service and has_bundle:
-                out.append(
-                    nf_diag(
-                        diagnostics.Code.E303,
-                        f"Single-file Nextflow service mode cannot bundle multi-file opaque module {name!r}",
-                        "Use standard `compile()` for multi-file Nextflow modules and subworkflows.",
-                        origin,
-                    )
-                )
-            scatter_safe = bool(payload.get("scatter_safe", not is_wf))
-            if in_map and not scatter_safe:
-                out.append(
-                    nf_diag(
-                        diagnostics.Code.E303,
-                        f"Opaque Nextflow task {name!r} is not order-preserving and cannot be scattered inside Map",
-                        "Scatter over a fixed-output process without dynamic `when:`/`optional` channels.",
-                        origin,
-                    )
-                )
-            if in_gated and not task.inputs:
-                out.append(
-                    nf_diag(
-                        diagnostics.Code.E303,
-                        f"Zero-input opaque Nextflow task {name!r} cannot be gated inside Guard, Case, Choose, or After",
-                        "Add a trigger input port or import the process as a portable ExecTask/ScriptTask.",
-                        origin,
-                    )
-                )
-        case _:
-            assert_never(task)
-
-
-def _audit_expr(
-    expr: abt.Expr,
-    in_map: bool,
-    in_gated: bool,
-    service: bool,
-    origin: object | None,
-    out: list[diagnostics.Diagnostic],
-) -> None:
-    type_chk = check_nf_service_type if service else check_nf_type
-    match expr:
-        case abt.Var():
-            return
-        case abt.Lit(val, of):
-            _audit_val_ints(val, origin, out)
-            if of is not None:
-                out.extend(type_chk(of, origin))
-        case abt.RecordExpr(fields):
-            for _, fe in fields:
-                _audit_expr(fe, in_map, in_gated, service, origin, out)
-        case abt.FieldExpr(t, _) | abt.BoxExpr(t) | abt.FlattenExpr(t) | abt.GroupByExpr(t, _):
-            _audit_expr(t, in_map, in_gated, service, origin, out)
-        case abt.WidenExpr(t, to_t) | abt.UnboxExpr(t, to_t):
-            out.extend(type_chk(to_t, origin))
-            _audit_expr(t, in_map, in_gated, service, origin, out)
-        case abt.ListExpr(items, elem_t):
-            out.extend(type_chk(elem_t, origin))
-            for it in items:
-                _audit_expr(it, in_map, in_gated, service, origin, out)
-        case abt.InjExpr(_, p, as_t):
-            out.extend(type_chk(as_t, origin))
-            _audit_expr(p, in_map, in_gated, service, origin, out)
-        case abt.CallExpr(target, args):
-            for _, ae in args:
-                _audit_expr(ae, in_map, in_gated, service, origin, out)
-            if isinstance(target, abt.Workflow):
-                audit_workflow(target, in_map, out, in_gated=in_gated, service=service)
-            else:
-                _audit_task(target, in_map, in_gated, service, origin, out)
-        case abt.CaseExpr(scrut, arms):
-            _audit_expr(scrut, in_map, in_gated, service, origin, out)
-            for arm in arms:
-                _audit_expr(arm.body, in_map, True, service, origin, out)
-        case abt.GuardExpr(pred, body):
-            _audit_pred(pred, origin, out)
-            _audit_expr(body, in_map, True, service, origin, out)
-        case abt.ChooseExpr(branches, default):
-            for br in branches:
-                _audit_pred(br.pred, origin, out)
-                _audit_expr(br.body, in_map, True, service, origin, out)
-            _audit_expr(default, in_map, True, service, origin, out)
-        case abt.TolerateExpr(_, body):
-            if not isinstance(body, abt.CallExpr) or isinstance(body.target, abt.Workflow):
-                out.append(
-                    nf_diag(
-                        diagnostics.Code.E303,
-                        "Nextflow target requires Tolerate body to be a direct leaf Task call",
-                        "Apply tolerate(...) directly to a leaf Task invocation.",
-                        origin,
-                    )
-                )
-            elif isinstance(body.target, abt.OpaqueTask):
-                out.append(
-                    nf_diag(
-                        diagnostics.Code.E303,
-                        f"Nextflow target cannot wrap opaque task {body.target.name!r} in Tolerate",
-                        "Use a portable ExecTask or ScriptTask with tolerate(...).",
-                        origin,
-                    )
-                )
-            _audit_expr(body, in_map, in_gated, service, origin, out)
-        case abt.AfterExpr(_, body):
-            _audit_expr(body, in_map, True, service, origin, out)
-        case abt.MapExpr(_, body, over):
-            _audit_expr(over, in_map, in_gated, service, origin, out)
-            _audit_expr(body, True, in_gated, service, origin, out)
-        case abt.ZipExpr(lists) | abt.ProductExpr(lists):
-            for le in lists:
-                _audit_expr(le, in_map, in_gated, service, origin, out)
-        case abt.JoinExpr(l, r, _, _):
-            _audit_expr(l, in_map, in_gated, service, origin, out)
-            _audit_expr(r, in_map, in_gated, service, origin, out)
-        case abt.LoopExpr():
-            out.append(
-                nf_diag(
-                    diagnostics.Code.E302,
-                    "LoopExpr is not supported on Nextflow target in 0.8.0",
-                    "Unroll bounded iterations or run through a loop-capable driver.",
-                    origin,
-                )
-            )
-        case _:
-            assert_never(expr)
+_NF_INTS = IntDomain(
+    "nextflow", "Nextflow 64-bit signed Long domain", NF_MAX_SAFE_INT, "Use an integer within ±(2^63 - 1)."
+)
 
 
 def _param_camel(key: str) -> str:
@@ -268,21 +29,9 @@ def _param_camel(key: str) -> str:
     return parts[0] + "".join(p[:1].upper() + p[1:] for p in parts[1:])
 
 
-def audit_workflow(
-    wf: abt.Workflow,
-    in_map: bool,
-    out: list[diagnostics.Diagnostic],
-    *,
-    in_gated: bool = False,
-    service: bool = False,
-) -> None:
-    """Collect Stage-3 capability and domain diagnostics on `wf`."""
-    type_chk = check_nf_service_type if service else check_nf_type
+def _check_nf_param_collisions(wf: abt.Workflow, out: list[diagnostics.Diagnostic]) -> None:
     seen_camel: dict[str, str] = {}
     for inp in wf.inputs:
-        out.extend(type_chk(inp.typ))
-        if inp.default is not None:
-            _audit_val_ints(inp.default, None, out)
         camel = _param_camel(inp.name)
         if camel in seen_camel and seen_camel[camel] != inp.name:
             out.append(
@@ -294,13 +43,95 @@ def audit_workflow(
             )
         else:
             seen_camel[camel] = inp.name
-    checked = statics.check_workflow(wf)
-    for _, ot in checked.output_types.items():
-        out.extend(type_chk(ot))
-    for b in wf.bindings:
-        _audit_expr(b.expr, in_map, in_gated, service, b.meta.origin, out)
-    for _, oe in wf.outputs:
-        _audit_expr(oe, in_map, in_gated, service, None, out)
+
+
+def _audit_nf_opaque(
+    task: abt.OpaqueTask,
+    in_map: bool,
+    in_gated: bool,
+    service: bool,
+    origin: object | None,
+    out: list[diagnostics.Diagnostic],
+) -> None:
+    payload = task.payload
+    if not isinstance(payload, Mapping):
+        out.append(
+            nf_diag(
+                diagnostics.Code.E301,
+                f"Opaque Nextflow task {task.name!r} payload must be a Mapping",
+                "Provide {'text': 'process ...'} or bundled module metadata in OpaqueTask.payload.",
+                origin,
+            )
+        )
+        return
+    is_wf = bool(payload.get("is_workflow"))
+    has_bundle = (
+        isinstance(payload.get("entry_rel"), str)
+        and isinstance(payload.get("entry_name"), str)
+        and isinstance(payload.get("module_files"), Mapping)
+    )
+    raw_txt = payload.get("text")
+    has_inline_proc = not is_wf and isinstance(raw_txt, str) and OPAQUE_PROC_RE.search(raw_txt) is not None
+    has_inline_wf = is_wf and isinstance(raw_txt, str) and OPAQUE_WF_RE.search(raw_txt) is not None
+    if not (has_bundle or has_inline_proc or has_inline_wf):
+        out.append(
+            nf_diag(
+                diagnostics.Code.E301,
+                f"Opaque Nextflow task {task.name!r} payload contains no valid DSL2 process or workflow",
+                "Provide a valid DSL2 `process` block or bundled module tree.",
+                origin,
+            )
+        )
+        return
+    if service and has_bundle:
+        out.append(
+            nf_diag(
+                diagnostics.Code.E303,
+                f"Single-file Nextflow service mode cannot bundle multi-file opaque module {task.name!r}",
+                "Use standard `compile()` for multi-file Nextflow modules and subworkflows.",
+                origin,
+            )
+        )
+    scatter_safe = bool(payload.get("scatter_safe", not is_wf))
+    if in_map and not scatter_safe:
+        out.append(
+            nf_diag(
+                diagnostics.Code.E303,
+                f"Opaque Nextflow task {task.name!r} is not order-preserving and cannot be scattered inside Map",
+                "Scatter over a fixed-output process without dynamic `when:`/`optional` channels.",
+                origin,
+            )
+        )
+    if in_gated and not task.inputs:
+        out.append(
+            nf_diag(
+                diagnostics.Code.E303,
+                f"Zero-input opaque Nextflow task {task.name!r} cannot be gated inside Guard, Case, Choose, or After",
+                "Add a trigger input port or import the process as a portable ExecTask/ScriptTask.",
+                origin,
+            )
+        )
+
+
+def audit_workflow(
+    wf: abt.Workflow,
+    in_map: bool,
+    out: list[diagnostics.Diagnostic],
+    *,
+    in_gated: bool = False,
+    service: bool = False,
+) -> None:
+    """Collect Stage-3 capability and domain diagnostics on `wf`."""
+    audit_workflow_common(
+        wf,
+        domain=_NF_INTS,
+        check_type=check_nf_service_type if service else check_nf_type,
+        on_opaque=lambda t, m, g, orig, out_d: _audit_nf_opaque(t, m, g, service, orig, out_d),
+        out=out,
+        in_map=in_map,
+        in_gated=in_gated,
+        on_workflow_inputs=_check_nf_param_collisions,
+    )
 
 
 def _any_container_expr(expr: abt.Expr) -> bool:

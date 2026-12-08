@@ -1,26 +1,62 @@
-"""Door protocols and target result types (imports only kernel and diagnostics)."""
-from collections.abc import Mapping
+"""Door protocols, target result types, disk hashing, and shared Stage-3 capability auditing."""
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 import re
-from typing import Protocol
+from typing import Protocol, assert_never
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 from sophios import diagnostics
-from sophios.kernel import abt, types
+from sophios.kernel import abt, statics, types
 
 __all__ = [
     "Artifact",
     "Backdoor",
     "Importer",
+    "IntDomain",
     "LoadedTarget",
     "Lowered",
     "Refused",
     "TargetReport",
+    "audit_workflow_common",
     "file_uri_to_path",
     "sanitize_ident",
+    "scan_dir_entries",
+    "sha256_file",
+    "target_diag",
 ]
+
+type TypeAuditHook = Callable[[types.Type, object | None], tuple[diagnostics.Diagnostic, ...]]
+type OpaqueAuditHook = Callable[[abt.OpaqueTask, bool, bool, object | None, list[diagnostics.Diagnostic]], None]
+type AfterAuditHook = Callable[[tuple[str, ...], frozenset[str], object | None, list[diagnostics.Diagnostic]], None]
+
+
+@dataclass(frozen=True, slots=True)
+class IntDomain:
+    """The integers a target holds exactly, and what to tell a user whose literal falls outside them."""
+
+    target: str
+    label: str
+    max_int: int
+    fix: str
+
+
+def target_diag(
+    target: str,
+    code: diagnostics.Code,
+    msg: str,
+    fix: str,
+    origin: object | None = None,
+    *,
+    upstream: str | None = None,
+) -> diagnostics.Diagnostic:
+    """Build an ERROR Diagnostic tagged with `target` and optional `SourceSpan` origin."""
+    span = origin if isinstance(origin, diagnostics.SourceSpan) else None
+    return diagnostics.Diagnostic(
+        diagnostics.Severity.ERROR, code, msg, fix=fix, span=span, upstream=upstream, target=target
+    )
 
 
 def file_uri_to_path(raw: str) -> str:
@@ -38,6 +74,273 @@ def sanitize_ident(raw: str) -> str:
     if cleaned in {"true", "false", "null", "and", "or", "not"}:
         cleaned = f"{cleaned}_step"
     return cleaned
+
+
+def sha256_file(path: Path) -> str:
+    """Return hex SHA-256 of `path` if it is a regular file, else `""`."""
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
+
+
+def scan_dir_entries(root: Path) -> tuple[tuple[str, str | None], ...]:
+    """Scan `root` recursively into relative POSIX `(relpath, sha256_or_None)` pairs sorted in code-point order."""
+    if not root.is_dir():
+        return ()
+    entries: list[tuple[str, str | None]] = []
+    for child in sorted(root.rglob("*"), key=lambda p: p.relative_to(root).as_posix()):
+        rel = child.relative_to(root).as_posix()
+        if child.is_dir():
+            entries.append((rel, None))
+        elif child.is_file():
+            entries.append((rel, sha256_file(child)))
+    return tuple(entries)
+
+
+def audit_val_ints(
+    val: abt.Val, domain: IntDomain, origin: object | None, out: list[diagnostics.Diagnostic]
+) -> None:
+    """Append `E303` diagnostics for any `IntVal` inside `val` outside `domain`."""
+    match val:
+        case abt.IntVal(n):
+            if not (-domain.max_int <= n <= domain.max_int):
+                out.append(
+                    target_diag(
+                        domain.target,
+                        diagnostics.Code.E303,
+                        f"Integer literal {n} exceeds {domain.label} (±{domain.max_int})",
+                        domain.fix,
+                        origin,
+                    )
+                )
+        case abt.ListVal(items):
+            for it in items:
+                audit_val_ints(it, domain, origin, out)
+        case abt.MapVal(items) | abt.RecordVal(items):
+            for _, v in items:
+                audit_val_ints(v, domain, origin, out)
+        case abt.InjVal(_, p) | abt.DynVal(p):
+            audit_val_ints(p, domain, origin, out)
+        case _:
+            return
+
+
+def audit_pred_ints(
+    pred: abt.Pred, domain: IntDomain, origin: object | None, out: list[diagnostics.Diagnostic]
+) -> None:
+    """Append `E303` diagnostics for any out-of-range integer literals inside `pred`."""
+    match pred:
+        case abt.PLit(val):
+            audit_val_ints(val, domain, origin, out)
+        case abt.PVar():
+            return
+        case abt.PField(t, _) | abt.PIsTag(t, _) | abt.PNot(t):
+            audit_pred_ints(t, domain, origin, out)
+        case abt.PIndex(a, b) | abt.PAnd(a, b) | abt.POr(a, b) | abt.PCmp(_, a, b):
+            audit_pred_ints(a, domain, origin, out)
+            audit_pred_ints(b, domain, origin, out)
+        case _:
+            assert_never(pred)
+
+
+def _is_zero_out_opaque(expr: abt.Expr) -> bool:
+    while isinstance(expr, (abt.AfterExpr, abt.WidenExpr, abt.BoxExpr)):
+        expr = expr.body if isinstance(expr, abt.AfterExpr) else expr.expr
+    return isinstance(expr, abt.CallExpr) and isinstance(expr.target, abt.OpaqueTask) and not expr.target.outputs
+
+
+def audit_workflow_common(
+    wf: abt.Workflow,
+    *,
+    domain: IntDomain,
+    check_type: TypeAuditHook,
+    on_opaque: OpaqueAuditHook,
+    out: list[diagnostics.Diagnostic],
+    in_map: bool = False,
+    in_gated: bool = False,
+    check_expr_types: bool = False,
+    on_after: AfterAuditHook | None = None,
+    on_workflow_inputs: Callable[[abt.Workflow, list[diagnostics.Diagnostic]], None] | None = None,
+) -> None:
+    """Shared Stage-3 capability, integer-bound, and type-injectivity walker across target back doors.
+
+    `check_type` always sees workflow inputs and outputs, task ports and written annotations. A target where
+    every intermediate value crosses a step boundary sets `check_expr_types` to check each sub-expression too.
+    """
+    target = domain.target
+    if on_workflow_inputs is not None:
+        on_workflow_inputs(wf, out)
+
+    def audit_task(task: abt.Task, map_ctx: bool, gated_ctx: bool, origin: object | None) -> None:
+        for inp in task.inputs:
+            out.extend(check_type(inp.typ, origin))
+            if inp.default is not None:
+                audit_val_ints(inp.default, domain, origin, out)
+        for o in task.outputs:
+            out.extend(check_type(o.typ, origin))
+        match task:
+            case abt.ExecTask() | abt.ScriptTask():
+                for o in task.outputs:
+                    if o.capture is None:
+                        out.append(
+                            target_diag(
+                                target,
+                                diagnostics.Code.E303,
+                                f"Task {task.name!r} output {o.name!r} has no capture specification",
+                                "Declare a capture on every ExecTask/ScriptTask output.",
+                                origin,
+                            )
+                        )
+            case abt.CodeTask(name):
+                out.append(
+                    target_diag(
+                        target,
+                        diagnostics.Code.E302,
+                        f"CodeTask {name!r} is not supported on {target} target in 0.8.0",
+                        "Wrap the callable inside an ExecTask or ScriptTask.",
+                        origin,
+                    )
+                )
+            case abt.OpaqueTask(name, dialect):
+                if dialect != target:
+                    out.append(
+                        target_diag(
+                            target,
+                            diagnostics.Code.E301,
+                            f"Opaque task {name!r} has foreign dialect {dialect!r} (target is {target!r})",
+                            f"Run with `--target {dialect}` or rewrite the task as a portable ExecTask/ScriptTask.",
+                            origin,
+                        )
+                    )
+                else:
+                    on_opaque(task, map_ctx, gated_ctx, origin, out)
+            case _:
+                assert_never(task)
+
+    def audit_expr(
+        expr: abt.Expr,
+        env: Mapping[str, types.Type],
+        map_ctx: bool,
+        gated_ctx: bool,
+        zero_opaque: frozenset[str],
+        origin: object | None,
+    ) -> None:
+        if check_expr_types:
+            et, _ = statics.check_expr(env, expr, origin)
+            if et is not None:
+                out.extend(check_type(et, origin))
+        match expr:
+            case abt.Var():
+                return
+            case abt.Lit(val, of):
+                audit_val_ints(val, domain, origin, out)
+                if of is not None:
+                    out.extend(check_type(of, origin))
+            case abt.RecordExpr(fields):
+                for _, fe in fields:
+                    audit_expr(fe, env, map_ctx, gated_ctx, zero_opaque, origin)
+            case abt.FieldExpr(t, _) | abt.BoxExpr(t) | abt.FlattenExpr(t) | abt.GroupByExpr(t, _):
+                audit_expr(t, env, map_ctx, gated_ctx, zero_opaque, origin)
+            case abt.WidenExpr(t, to_t) | abt.UnboxExpr(t, to_t):
+                out.extend(check_type(to_t, origin))
+                audit_expr(t, env, map_ctx, gated_ctx, zero_opaque, origin)
+            case abt.ListExpr(items, elem_t):
+                out.extend(check_type(elem_t, origin))
+                for it in items:
+                    audit_expr(it, env, map_ctx, gated_ctx, zero_opaque, origin)
+            case abt.InjExpr(_, p, as_t):
+                out.extend(check_type(as_t, origin))
+                audit_expr(p, env, map_ctx, gated_ctx, zero_opaque, origin)
+            case abt.CallExpr(callee, args):
+                for _, ae in args:
+                    audit_expr(ae, env, map_ctx, gated_ctx, zero_opaque, origin)
+                if isinstance(callee, abt.Workflow):
+                    audit_workflow_common(
+                        callee,
+                        domain=domain,
+                        check_type=check_type,
+                        on_opaque=on_opaque,
+                        out=out,
+                        in_map=map_ctx,
+                        in_gated=gated_ctx,
+                        check_expr_types=check_expr_types,
+                        on_after=on_after,
+                        on_workflow_inputs=on_workflow_inputs,
+                    )
+                else:
+                    audit_task(callee, map_ctx, gated_ctx, origin)
+            case abt.CaseExpr(scrut, arms):
+                audit_expr(scrut, env, map_ctx, gated_ctx, zero_opaque, origin)
+                st, _ = statics.check_expr(env, scrut, origin)
+                arm_types = st.arms if isinstance(st, types.SumT) else {}
+                for arm in arms:
+                    sub_env = dict(env) | ({arm.binder: arm_types[arm.label]} if arm.label in arm_types else {})
+                    audit_expr(arm.body, sub_env, map_ctx, True, zero_opaque, origin)
+            case abt.GuardExpr(pred, body):
+                audit_pred_ints(pred, domain, origin, out)
+                audit_expr(body, env, map_ctx, True, zero_opaque, origin)
+            case abt.ChooseExpr(branches, default):
+                for br in branches:
+                    audit_pred_ints(br.pred, domain, origin, out)
+                    audit_expr(br.body, env, map_ctx, True, zero_opaque, origin)
+                audit_expr(default, env, map_ctx, True, zero_opaque, origin)
+            case abt.TolerateExpr(_, body):
+                if not (isinstance(body, abt.CallExpr) and isinstance(body.target, (abt.ExecTask, abt.ScriptTask))):
+                    out.append(
+                        target_diag(
+                            target,
+                            diagnostics.Code.E303,
+                            f"{target} target supports Tolerate only on direct portable ExecTask/ScriptTask calls",
+                            "Apply tolerate(...) directly to a portable ExecTask or ScriptTask call.",
+                            origin,
+                        )
+                    )
+                audit_expr(body, env, map_ctx, gated_ctx, zero_opaque, origin)
+            case abt.AfterExpr(deps, body):
+                if on_after is not None:
+                    on_after(deps, zero_opaque, origin, out)
+                audit_expr(body, env, map_ctx, True, zero_opaque, origin)
+            case abt.MapExpr(binder, body, over):
+                audit_expr(over, env, map_ctx, gated_ctx, zero_opaque, origin)
+                ot, _ = statics.check_expr(env, over, origin)
+                sub_env = dict(env) | ({binder: ot.elem} if isinstance(ot, types.ListT) else {})
+                audit_expr(body, sub_env, True, gated_ctx, zero_opaque, origin)
+            case abt.ZipExpr(lists) | abt.ProductExpr(lists):
+                for le in lists:
+                    audit_expr(le, env, map_ctx, gated_ctx, zero_opaque, origin)
+            case abt.JoinExpr(l, r, _, _):
+                audit_expr(l, env, map_ctx, gated_ctx, zero_opaque, origin)
+                audit_expr(r, env, map_ctx, gated_ctx, zero_opaque, origin)
+            case abt.LoopExpr():
+                out.append(
+                    target_diag(
+                        target,
+                        diagnostics.Code.E302,
+                        f"LoopExpr is not supported on {target} target in 0.8.0",
+                        "Unroll bounded iterations or use Map.",
+                        origin,
+                    )
+                )
+            case _:
+                assert_never(expr)
+
+    cur_env: dict[str, types.Type] = {}
+    zero_out_opaque: set[str] = set()
+    for p in wf.inputs:
+        cur_env[p.name] = p.typ
+        out.extend(check_type(p.typ, None))
+        if p.default is not None:
+            audit_val_ints(p.default, domain, None, out)
+    for b in wf.bindings:
+        audit_expr(b.expr, cur_env, in_map, in_gated, frozenset(zero_out_opaque), b.meta.origin)
+        bt, _ = statics.check_expr(cur_env, b.expr, b.meta.origin)
+        if bt is not None:
+            cur_env[b.var] = bt
+        if _is_zero_out_opaque(b.expr):
+            zero_out_opaque.add(b.var)
+    for _, oe in wf.outputs:
+        audit_expr(oe, cur_env, in_map, in_gated, frozenset(zero_out_opaque), None)
+        output_type, _ = statics.check_expr(cur_env, oe, None)
+        if output_type is not None and not check_expr_types:
+            out.extend(check_type(output_type, None))
 
 
 @dataclass(frozen=True, slots=True)

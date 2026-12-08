@@ -277,6 +277,44 @@ def test_enum_equality_is_bool(labels: list[str]) -> None:
     assert statics.check_pred({"m1": mode, "m2": mode}, eq_pred) == (types.BOOL, ())
 
 
+_BAM = abt.FileVal("/d/a.bam", "a.bam")
+_INDEXED_BAM = abt.FileVal("/d/b.bam", "b.bam", companions=((".bai", abt.FileVal("/d/b.bam.bai", "b.bam.bai")),))
+_BAM_TYPE = types.FileT()
+_FAST = abt.InjVal("Fast", abt.UNIT_VAL)
+_ACCURATE = abt.InjVal("Accurate", abt.UNIT_VAL)
+
+
+def _some(payload: abt.Val) -> abt.Val:
+    return abt.InjVal("Some", payload)
+
+
+def _record(**fields: abt.Val) -> abt.Val:
+    return abt.RecordVal(fields)
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("members", "member_type"),
+    (
+        ((_BAM, _INDEXED_BAM), types.FileT()),
+        ((abt.DirVal("/d/x", (), "edam:format_3475"), abt.DirVal("/d/y")), types.DirT()),
+        ((_FAST, _ACCURATE), types.enum_t("Fast", "Accurate")),
+        ((_some(_BAM), _some(_INDEXED_BAM)), types.SumT({"Some": types.FileT()})),
+        ((_some(_BAM), abt.InjVal("Null", abt.UNIT_VAL)), types.opt_t(_BAM_TYPE)),
+        ((abt.ListVal((_BAM,)), abt.ListVal((_INDEXED_BAM,))), types.ListT(types.FileT())),
+        ((abt.ListVal((_BAM,)), abt.ListVal(())), types.ListT(_BAM_TYPE)),
+        ((_record(f=_BAM), _record(f=_INDEXED_BAM)), types.RecordT({"f": types.FileT()})),
+        ((_record(f=_BAM), _record(g=_BAM)), types.ANY),
+        ((_BAM, abt.IntVal(1)), types.ANY),
+    ),
+)
+def test_members_that_differ_at_any_depth_have_their_common_type(
+    members: tuple[abt.Val, ...], member_type: types.Type
+) -> None:
+    """Members are typed together, part by part; an empty List widens nothing, and members with no common shape are Any."""
+    assert abt.runtime_val_type(abt.ListVal(members)) == types.ListT(member_type)
+
+
 @pytest.mark.fast
 def test_error_isolation_duplicates_and_subworkflow_memo() -> None:
     """Failed let binders don't cascade UnboundName, duplicate names report, and subworkflows check once."""

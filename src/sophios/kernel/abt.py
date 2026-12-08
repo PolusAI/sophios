@@ -2,7 +2,7 @@
 
 Pure Python standard library: zero YAML, zero I/O, zero filenames or diagnostics.
 """
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 import math
 from types import MappingProxyType
@@ -250,6 +250,61 @@ def infer_val_type(val: Val, of_type: Type | None = None) -> Type | None:
             return ANY
         case _:
             assert_never(val)
+
+
+def _file_or_dir_type(exact: Sequence[Type], plain: Type) -> Type:
+    """The type Files (or Dirs) share: their exact type when it is one, else the plain File (or Dir)."""
+    return exact[0] if all(typ == exact[0] for typ in exact[1:]) else plain
+
+
+def _common_type(members: Sequence[Val]) -> Type:
+    """One type that every one of `members` fits, or Any when they share none (and when there are none).
+
+    Members are typed together, part by part: Files that differ in format, encoding or companions are plain
+    Files (Dirs likewise), Lists and Maps pool their members, Records with the same fields go field by field,
+    and Sums pool the payloads of each arm. An empty List adds no member, so it never widens the others.
+    """
+    if not members:
+        return ANY
+    first = members[0]
+    if not all(type(member) is type(first) for member in members[1:]):
+        return ANY
+    match first:
+        case BoolVal():
+            return BOOL
+        case IntVal():
+            return INT
+        case FloatVal():
+            return FLOAT
+        case StringVal():
+            return STRING
+        case FileVal():
+            return _file_or_dir_type([typ for m in members if (typ := infer_val_type(m)) is not None], FileT())
+        case DirVal():
+            return _file_or_dir_type([typ for m in members if (typ := infer_val_type(m)) is not None], DirT())
+        case ListVal():
+            return ListT(_common_type([item for m in members if isinstance(m, ListVal) for item in m.items]))
+        case MapVal():
+            return MapT(_common_type([value for m in members if isinstance(m, MapVal) for _, value in m.items]))
+        case RecordVal():
+            records = [m for m in members if isinstance(m, RecordVal)]
+            names = [name for name, _ in first.items]
+            if any([name for name, _ in record.items] != names for record in records):
+                return ANY
+            return RecordT({name: _common_type([record.fields[name] for record in records]) for name in names})
+        case InjVal():
+            payloads: dict[str, list[Val]] = {}
+            for member in members:
+                if isinstance(member, InjVal):
+                    payloads.setdefault(member.label, []).append(member.payload)
+            return SumT({label: _common_type(arm_payloads) for label, arm_payloads in payloads.items()})
+        case _:
+            return ANY
+
+
+def runtime_val_type(val: Val) -> Type:
+    """Synthesize a total self-describing Type for any runtime Val (including empty collections and sums)."""
+    return _common_type((val,))
 
 
 # ---------------------------------------------------------------------------
@@ -904,3 +959,64 @@ def _alpha_obj(a: object, b: object, env1: dict[str, int], env2: dict[str, int],
             return all(_alpha_obj(getattr(a, f.name), getattr(b, f.name), env1, env2, depth) for f in fields(a))
         case _:
             return a == b
+
+
+def free_vars_pred(pred: Pred) -> frozenset[str]:
+    """Return all free term variable names referenced inside `pred`."""
+    match pred:
+        case PLit():
+            return frozenset()
+        case PVar(name):
+            return frozenset({name})
+        case PField(t, _) | PIsTag(t, _) | PNot(t):
+            return free_vars_pred(t)
+        case PIndex(a, b) | PAnd(a, b) | POr(a, b) | PCmp(_, a, b):
+            return free_vars_pred(a) | free_vars_pred(b)
+        case _:
+            assert_never(pred)
+
+
+def free_vars_expr(expr: Expr) -> frozenset[str]:
+    """Return all lexically free variable names referenced inside `expr`."""
+    match expr:
+        case Var(name):
+            return frozenset({name})
+        case Lit():
+            return frozenset()
+        case RecordExpr(f_exprs) | CallExpr(_, f_exprs):
+            return frozenset(v for _, fe in f_exprs for v in free_vars_expr(fe))
+        case (
+            FieldExpr(t, _)
+            | WidenExpr(t, _)
+            | BoxExpr(t)
+            | UnboxExpr(t, _)
+            | InjExpr(_, t, _)
+            | TolerateExpr(_, t)
+            | FlattenExpr(t)
+            | GroupByExpr(t, _)
+        ):
+            return free_vars_expr(t)
+        case ListExpr(items, _) | ZipExpr(items) | ProductExpr(items):
+            return frozenset(v for it in items for v in free_vars_expr(it))
+        case CaseExpr(scrut, arms):
+            acc = set(free_vars_expr(scrut))
+            for arm in arms:
+                acc |= free_vars_expr(arm.body) - {arm.binder}
+            return frozenset(acc)
+        case GuardExpr(pred, body):
+            return free_vars_pred(pred) | free_vars_expr(body)
+        case ChooseExpr(branches, default):
+            acc = set(free_vars_expr(default))
+            for br in branches:
+                acc |= free_vars_pred(br.pred) | free_vars_expr(br.body)
+            return frozenset(acc)
+        case AfterExpr(deps, body):
+            return frozenset(deps) | free_vars_expr(body)
+        case MapExpr(binder, body, over):
+            return free_vars_expr(over) | (free_vars_expr(body) - {binder})
+        case JoinExpr(l, r, _, _):
+            return free_vars_expr(l) | free_vars_expr(r)
+        case LoopExpr(init, _, binder, until, body):
+            return free_vars_expr(init) | ((free_vars_pred(until) | free_vars_expr(body)) - {binder})
+        case _:
+            assert_never(expr)

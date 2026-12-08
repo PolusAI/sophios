@@ -1,0 +1,438 @@
+"""CWL v1.2 representation injectivity, type rendering, YAML serialization, and 53-bit exact value codecs."""
+from collections.abc import Mapping
+import io
+import json
+from pathlib import Path
+from typing import Any, assert_never
+from ruamel.yaml import YAML
+
+from sophios import diagnostics
+from sophios.doors.protocols import (
+    file_uri_to_path,
+    sanitize_ident,
+    scan_dir_entries,
+    sha256_file,
+    target_diag,
+)
+from sophios.kernel import abt, types
+from .importer import EdamCodec
+
+__all__ = [
+    "CWL_MAX_SAFE_INT",
+    "CwlIntOverflowError",
+    "check_cwl_type",
+    "cwl_diag",
+    "decode_cwl",
+    "dump_cwl",
+    "encode_cwl",
+    "to_cwl_type",
+    "wire_kind",
+    "wire_test_js",
+]
+
+CWL_MAX_SAFE_INT: int = (1 << 53) - 1
+
+
+def cwl_diag(
+    code: diagnostics.Code,
+    msg: str,
+    fix: str,
+    origin: object | None = None,
+    *,
+    upstream: str | None = None,
+) -> diagnostics.Diagnostic:
+    """Build an ERROR Diagnostic tagged with `target='cwl'`."""
+    return target_diag("cwl", code, msg, fix, origin, upstream=upstream)
+
+
+class CwlIntOverflowError(ValueError):
+    """Raised when a wire integer exceeds CWL's 53-bit IEEE-754 exact domain (Stage 5 E504)."""
+
+    def __init__(self, value: int) -> None:
+        super().__init__("INT_OVERFLOW")
+        self.value = value
+        self.diagnostic = cwl_diag(
+            diagnostics.Code.E504,
+            f"Integer {value} exceeds CWL 53-bit IEEE-754 exact domain (±{CWL_MAX_SAFE_INT})",
+            "Use an integer within ±(2^53 - 1) or run on a 64-bit target.",
+        )
+
+
+def check_safe_cwl_int(value: int) -> None:
+    """Raise `CwlIntOverflowError` if `value` is outside `±CWL_MAX_SAFE_INT`."""
+    if isinstance(value, bool) or not (-CWL_MAX_SAFE_INT <= value <= CWL_MAX_SAFE_INT):
+        raise CwlIntOverflowError(value)
+
+
+def dump_cwl(doc: Mapping[str, Any]) -> str:
+    """Serialize a CWL document mapping to standard block-style YAML."""
+    yml = YAML(typ="rt")
+    yml.default_flow_style = False
+    buf = io.StringIO()
+    yml.dump(dict(doc), buf)
+    return buf.getvalue()
+
+
+def wire_kind(typ: types.Type) -> str | None:
+    """Return the coarse CWL/JSON wire tag kind for `typ`, or `None` for `Any`."""
+    match typ:
+        case types.BoolT():
+            return "boolean"
+        case types.IntT():
+            return "long"
+        case types.FloatT():
+            return "double"
+        case types.StringT():
+            return "string"
+        case types.FileT():
+            return "File"
+        case types.DirT():
+            return "Directory"
+        case types.ListT():
+            return "array"
+        case types.MapT():
+            return "string"
+        case types.RecordT(items):
+            return "null" if not items else "record"
+        case types.SumT() as st:
+            if types.is_opt(st):
+                return "nullable"
+            if types.is_enum(st):
+                return "string"
+            return "union"
+        case types.AnyT():
+            return None
+        case _:
+            assert_never(typ)
+
+
+def wire_test_js(expr: str, typ: types.Type) -> str:
+    """Render a CWL JavaScript runtime tag test checking whether `expr` inhabits `typ`'s wire kind."""
+    wk = wire_kind(typ)
+    if wk == "boolean":
+        return f"(typeof ({expr}) === 'boolean')"
+    if wk in ("long", "double"):
+        return f"(typeof ({expr}) === 'number')"
+    if wk == "string":
+        return f"(typeof ({expr}) === 'string')"
+    if wk == "File":
+        return f"(({expr}) !== null && typeof ({expr}) === 'object' && ({expr})['class'] === 'File')"
+    if wk == "Directory":
+        return f"(({expr}) !== null && typeof ({expr}) === 'object' && ({expr})['class'] === 'Directory')"
+    if wk == "array":
+        return f"Array.isArray({expr})"
+    if wk == "record":
+        return (
+            f"(({expr}) !== null && typeof ({expr}) === 'object' && !Array.isArray({expr})"
+            f" && ({expr})['class'] !== 'File' && ({expr})['class'] !== 'Directory')"
+        )
+    return f"(({expr}) === null)"
+
+
+def _can_encode_null(typ: types.Type) -> bool:
+    match typ:
+        case types.RecordT(()) | types.AnyT():
+            return True
+        case types.SumT(items) as st:
+            if types.is_opt(st):
+                return True
+            if types.is_enum(st):
+                return False
+            return any(_can_encode_null(arm_t) for _, arm_t in items)
+        case _:
+            return False
+
+
+def _contains_path(typ: types.Type) -> bool:
+    match typ:
+        case types.FileT() | types.DirT():
+            return True
+        case types.ListT(elem) | types.MapT(elem):
+            return _contains_path(elem)
+        case types.RecordT(items) | types.SumT(items):
+            return any(_contains_path(t) for _, t in items)
+        case types.BoolT() | types.IntT() | types.FloatT() | types.StringT() | types.AnyT():
+            return False
+        case _:
+            assert_never(typ)
+
+
+def check_cwl_type(typ: types.Type, origin: object | None = None) -> tuple[diagnostics.Diagnostic, ...]:
+    """Verify CWL v1.2 representation injectivity for `typ`."""
+    match typ:
+        case types.BoolT() | types.IntT() | types.FloatT() | types.StringT() | types.FileT() | types.AnyT():
+            return ()
+        case types.DirT(_, of):
+            return check_cwl_type(of, origin) if of is not None else ()
+        case types.ListT(elem):
+            return check_cwl_type(elem, origin)
+        case types.MapT(val_t):
+            if _contains_path(val_t):
+                return (
+                    cwl_diag(
+                        diagnostics.Code.E303,
+                        f"CWL target does not support Map with File/Dir values: {typ}",
+                        "Use List(Record(...)) instead of Map(File/Dir).",
+                        origin,
+                    ),
+                )
+            return check_cwl_type(val_t, origin)
+        case types.RecordT(items):
+            diags: list[diagnostics.Diagnostic] = []
+            for _, ft in items:
+                diags.extend(check_cwl_type(ft, origin))
+            return tuple(diags)
+        case types.SumT(items) as st:
+            if types.is_opt(st):
+                inner = st.arms["Some"]
+                if _can_encode_null(inner):
+                    return (
+                        cwl_diag(
+                            diagnostics.Code.E303,
+                            f"Non-injective nullable type on CWL: {typ}",
+                            "Avoid Opt(...) wrapping a null-inhabited type (Opt, Unit, Any, or Sum with Unit) on CWL.",
+                            origin,
+                        ),
+                    )
+                return check_cwl_type(inner, origin)
+            if types.is_enum(st):
+                return ()
+            diags = []
+            seen_kinds: dict[str, str] = {}
+            for lbl, arm_t in items:
+                diags.extend(check_cwl_type(arm_t, origin))
+                wk = wire_kind(arm_t)
+                wk_key = "number" if wk in ("long", "double") else wk
+                if wk_key is None or wk_key in ("nullable", "union"):
+                    diags.append(
+                        cwl_diag(
+                            diagnostics.Code.E303,
+                            f"Non-injective Sum arm {lbl!r} ({arm_t}) on CWL",
+                            "Use disjoint native CWL arm types.",
+                            origin,
+                        )
+                    )
+                elif wk_key in seen_kinds:
+                    diags.append(
+                        cwl_diag(
+                            diagnostics.Code.E303,
+                            f"Non-injective Sum on CWL: arms {seen_kinds[wk_key]!r} and {lbl!r} share wire type {wk_key!r}",
+                            "Use wire-disjoint arm types (e.g. File | Dir, Int | String).",
+                            origin,
+                        )
+                    )
+                else:
+                    seen_kinds[wk_key] = lbl
+            return tuple(diags)
+        case _:
+            assert_never(typ)
+
+
+def to_cwl_type(typ: types.Type, name_hint: str = "t") -> Any:
+    """Render a Kernel `Type` as a standard CWL v1.2 schema descriptor."""
+    match typ:
+        case types.BoolT():
+            return "boolean"
+        case types.IntT():
+            return "long"
+        case types.FloatT():
+            return "double"
+        case types.StringT():
+            return "string"
+        case types.FileT():
+            return "File"
+        case types.DirT():
+            return "Directory"
+        case types.AnyT():
+            return "Any"
+        case types.ListT(elem):
+            return {"type": "array", "items": to_cwl_type(elem, f"{name_hint}_item")}
+        case types.MapT():
+            return "string"
+        case types.RecordT(items):
+            if not items:
+                return "null"
+            return {
+                "type": "record",
+                "name": sanitize_ident(name_hint),
+                "fields": [{"name": fn, "type": to_cwl_type(ft, f"{name_hint}_{fn}")} for fn, ft in items],
+            }
+        case types.SumT(items) as st:
+            if types.is_opt(st):
+                inner_cwl = to_cwl_type(st.arms["Some"], f"{name_hint}_some")
+                if isinstance(inner_cwl, list):
+                    return ["null", *inner_cwl]
+                return ["null", inner_cwl]
+            if types.is_enum(st):
+                return {"type": "enum", "name": sanitize_ident(name_hint), "symbols": [lbl for lbl, _ in items]}
+            return [to_cwl_type(arm_t, f"{name_hint}_{lbl}") for lbl, arm_t in items]
+        case _:
+            assert_never(typ)
+
+
+def _cwl_location(loc: str) -> str:
+    if "://" in loc:
+        return loc
+    p = Path(loc)
+    return p.as_uri() if p.is_absolute() else loc
+
+
+def encode_cwl(val: abt.Val, typ: types.Type, *, for_doc: bool = False) -> Any:
+    """Encode a Kernel `Val` into a CWL v1.2 job input or inline `default:` value."""
+    match (val, typ):
+        case (abt.BoolVal(b), types.BoolT()):
+            return b
+        case (abt.IntVal(n), types.IntT()):
+            check_safe_cwl_int(n)
+            return n
+        case (abt.FloatVal(f), types.FloatT()):
+            return f
+        case (abt.StringVal(s), types.StringT()):
+            return s
+        case (abt.FileVal(loc, _, _, fmt, _, comps), types.FileT()):
+            key = "location" if for_doc else "path"
+            obj: dict[str, Any] = {"class": "File", key: _cwl_location(loc) if for_doc else loc}
+            if (edam := EdamCodec.to_edam(fmt)) is not None:
+                obj["format"] = edam
+            if comps:
+                obj["secondaryFiles"] = [
+                    {"class": "File", key: _cwl_location(cf.loc) if for_doc else cf.loc} for _, cf in comps
+                ]
+            return obj
+        case (abt.DirVal(loc, _, fmt), types.DirT()):
+            key = "location" if for_doc else "path"
+            dobj: dict[str, Any] = {"class": "Directory", key: _cwl_location(loc) if for_doc else loc}
+            if (edam := EdamCodec.to_edam(fmt)) is not None:
+                dobj["format"] = edam
+            return dobj
+        case (abt.ListVal(items), types.ListT(elem)):
+            return [encode_cwl(it, elem, for_doc=for_doc) for it in items]
+        case (abt.MapVal(items), types.MapT(val_t)):
+            return json.dumps({k: encode_cwl(v, val_t, for_doc=for_doc) for k, v in items}, sort_keys=True)
+        case (abt.RecordVal(items), types.RecordT(t_items)):
+            if not t_items:
+                return None
+            tmap = dict(t_items)
+            return {k: encode_cwl(v, tmap[k], for_doc=for_doc) for k, v in items}
+        case (abt.InjVal(lbl, payload), types.SumT() as st):
+            # Arms that all carry nothing are told apart by their label alone, `Null` and `Some` included.
+            if types.is_enum(st):
+                return lbl
+            if types.is_opt(st):
+                return None if lbl == "Null" else encode_cwl(payload, st.arms["Some"], for_doc=for_doc)
+            return encode_cwl(payload, st.arms[lbl], for_doc=for_doc)
+        case (abt.DynVal(inner), types.AnyT()):
+            return encode_cwl(inner, abt.runtime_val_type(inner), for_doc=for_doc)
+        case (_, types.AnyT()):
+            # A member of a Dyn value that shares no type with its neighbours is written by its own type.
+            return encode_cwl(val, abt.runtime_val_type(val), for_doc=for_doc)
+        case _:
+            raise ValueError(f"Cannot encode {val!r} as {typ!r}")
+
+
+def _file_val_from_cwl(raw: Mapping[str, Any]) -> abt.FileVal:
+    loc = str(raw.get("path") or file_uri_to_path(str(raw.get("location", ""))))
+    p = Path(loc)
+    bname = str(raw.get("basename") or p.name)
+    comps: list[tuple[str, abt.FileVal]] = []
+    for sf in raw.get("secondaryFiles") or ():
+        if isinstance(sf, Mapping):
+            sfv = _file_val_from_cwl(sf)
+            suffix = sfv.basename.removeprefix(bname) if sfv.basename.startswith(bname) else sfv.basename
+            comps.append((suffix, sfv))
+    return abt.FileVal(loc, bname, sha256_file(p), EdamCodec.to_fmt(raw.get("format")), None, tuple(comps))
+
+
+def _dir_val_from_cwl(raw: Mapping[str, Any]) -> abt.DirVal:
+    loc = str(raw.get("path") or file_uri_to_path(str(raw.get("location", ""))))
+    return abt.DirVal(loc, scan_dir_entries(Path(loc)), EdamCodec.to_fmt(raw.get("format")))
+
+
+def _matches_wire(raw: Any, typ: types.Type) -> bool:
+    wk = wire_kind(typ)
+    if wk == "boolean":
+        return isinstance(raw, bool)
+    if wk == "long":
+        return isinstance(raw, int) and not isinstance(raw, bool)
+    if wk == "double":
+        return isinstance(raw, (int, float)) and not isinstance(raw, bool)
+    if wk == "string":
+        return isinstance(raw, str)
+    if wk == "File":
+        return isinstance(raw, Mapping) and raw.get("class") == "File"
+    if wk == "Directory":
+        return isinstance(raw, Mapping) and raw.get("class") == "Directory"
+    if wk == "array":
+        return isinstance(raw, list)
+    if wk == "record":
+        return isinstance(raw, Mapping) and raw.get("class") not in ("File", "Directory")
+    if wk == "null":
+        return raw is None
+    return False
+
+
+def _decode_any(raw: Any) -> abt.Val:
+    if isinstance(raw, bool):
+        return abt.BoolVal(raw)
+    if isinstance(raw, int):
+        check_safe_cwl_int(raw)
+        return abt.IntVal(raw)
+    if isinstance(raw, float):
+        return abt.FloatVal(raw)
+    if isinstance(raw, str):
+        return abt.StringVal(raw)
+    if isinstance(raw, list):
+        return abt.ListVal(tuple(_decode_any(x) for x in raw))
+    if isinstance(raw, Mapping):
+        if raw.get("class") == "File":
+            return _file_val_from_cwl(raw)
+        if raw.get("class") == "Directory":
+            return _dir_val_from_cwl(raw)
+        return abt.RecordVal({str(k): _decode_any(v) for k, v in raw.items()})
+    return abt.UNIT_VAL
+
+
+def decode_cwl(raw: Any, typ: types.Type) -> abt.Val:
+    """Decode a `cwltool` JSON output value into an observable Kernel `Val`."""
+    match typ:
+        case types.BoolT():
+            return abt.BoolVal(bool(raw))
+        case types.IntT():
+            iv = int(raw)
+            check_safe_cwl_int(iv)
+            return abt.IntVal(iv)
+        case types.FloatT():
+            return abt.FloatVal(float(raw))
+        case types.StringT():
+            return abt.StringVal(str(raw))
+        case types.FileT():
+            assert isinstance(raw, Mapping)
+            return _file_val_from_cwl(raw)
+        case types.DirT():
+            assert isinstance(raw, Mapping)
+            return _dir_val_from_cwl(raw)
+        case types.ListT(elem):
+            return abt.ListVal(tuple(decode_cwl(it, elem) for it in (raw or ())))
+        case types.MapT(val_t):
+            parsed = json.loads(raw) if isinstance(raw, str) else dict(raw)
+            return abt.MapVal({str(k): decode_cwl(v, val_t) for k, v in parsed.items()})
+        case types.RecordT(items):
+            if not items:
+                return abt.UNIT_VAL
+            assert isinstance(raw, Mapping)
+            return abt.RecordVal({fn: decode_cwl(raw.get(fn), ft) for fn, ft in items})
+        case types.SumT(items) as st:
+            if types.is_opt(st):
+                if raw is None:
+                    return abt.InjVal("Null", abt.UNIT_VAL)
+                return abt.InjVal("Some", decode_cwl(raw, st.arms["Some"]))
+            if types.is_enum(st):
+                return abt.InjVal(str(raw), abt.UNIT_VAL)
+            for lbl, arm_t in items:
+                if _matches_wire(raw, arm_t):
+                    return abt.InjVal(lbl, decode_cwl(raw, arm_t))
+            raise ValueError(f"Wire value {raw!r} matches no arm of {typ}")
+        case types.AnyT():
+            return abt.DynVal(_decode_any(raw))
+        case _:
+            assert_never(typ)

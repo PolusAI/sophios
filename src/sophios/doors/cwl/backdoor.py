@@ -1,447 +1,28 @@
-"""Standard CWL v1.2 back door with representation injectivity, closed capability table, and oracle codec."""
+"""Standard CWL v1.2 back door lowering Kernel ABTs to multi-file CWL v1.2 bundles."""
 from collections.abc import Mapping
 from dataclasses import dataclass
-import hashlib
-import io
 import json
 import math
-from pathlib import Path
-import shutil
-import subprocess
-import sys
 from typing import Any, assert_never
 from ruamel.yaml import YAML
 
 from sophios import diagnostics
-from sophios.doors.protocols import Artifact, Lowered, Refused, TargetReport, file_uri_to_path, sanitize_ident
+from sophios.doors.protocols import Artifact, Lowered, Refused, TargetReport, sanitize_ident
 from sophios.kernel import abt, statics, types
+from .audit import audit_cwl_workflow
+from .codec import (
+    CWL_MAX_SAFE_INT,
+    CwlIntOverflowError,
+    check_cwl_type,
+    decode_cwl,
+    dump_cwl,
+    encode_cwl,
+    to_cwl_type,
+    wire_test_js,
+)
 from .importer import EdamCodec
 
 __all__ = ["CWL_MAX_SAFE_INT", "CwlBackdoor", "CwlIntOverflowError", "decode_cwl", "encode_cwl"]
-
-CWL_MAX_SAFE_INT: int = (1 << 53) - 1
-
-
-def _diag(code: diagnostics.Code, msg: str, fix: str, origin: object | None = None) -> diagnostics.Diagnostic:
-    span = origin if isinstance(origin, diagnostics.SourceSpan) else None
-    return diagnostics.Diagnostic(diagnostics.Severity.ERROR, code, msg, fix=fix, span=span, target="cwl")
-
-
-class CwlIntOverflowError(ValueError):
-    """Raised when a wire integer exceeds CWL's 53-bit IEEE-754 exact domain (Stage 5 E504)."""
-
-    def __init__(self, value: int) -> None:
-        super().__init__("INT_OVERFLOW")
-        self.value = value
-        self.diagnostic = _diag(
-            diagnostics.Code.E504,
-            f"Integer {value} exceeds CWL 53-bit IEEE-754 exact domain (±{CWL_MAX_SAFE_INT})",
-            "Use an integer within ±(2^53 - 1) or run on a 64-bit target.",
-        )
-
-
-def _check_safe_int(value: int) -> None:
-    if not (-CWL_MAX_SAFE_INT <= value <= CWL_MAX_SAFE_INT):
-        raise CwlIntOverflowError(value)
-
-
-def _dump_cwl(doc: Mapping[str, Any]) -> str:
-    yml = YAML(typ="rt")
-    yml.default_flow_style = False
-    buf = io.StringIO()
-    yml.dump(dict(doc), buf)
-    return buf.getvalue()
-
-
-class _CwlCodec:
-    """Representation injectivity (`check_type`), CWL type rendering, and `encode_cwl`/`decode_cwl`."""
-
-    @classmethod
-    def wire_kind(cls, typ: types.Type) -> str | None:
-        match typ:
-            case types.BoolT():
-                return "boolean"
-            case types.IntT():
-                return "long"
-            case types.FloatT():
-                return "double"
-            case types.StringT():
-                return "string"
-            case types.FileT():
-                return "File"
-            case types.DirT():
-                return "Directory"
-            case types.ListT():
-                return "array"
-            case types.MapT():
-                return "string"
-            case types.RecordT(items):
-                return "null" if not items else "record"
-            case types.SumT() as st:
-                if types.is_opt(st):
-                    return "nullable"
-                if types.is_enum(st):
-                    return "string"
-                return "union"
-            case types.AnyT():
-                return None
-            case _:
-                assert_never(typ)
-
-    @classmethod
-    def _can_encode_null(cls, typ: types.Type) -> bool:
-        match typ:
-            case types.RecordT(()) | types.AnyT():
-                return True
-            case types.SumT(items) as st:
-                if types.is_opt(st):
-                    return True
-                if types.is_enum(st):
-                    return False
-                return any(cls._can_encode_null(arm_t) for _, arm_t in items)
-            case _:
-                return False
-
-    @classmethod
-    def check_type(cls, typ: types.Type, origin: object | None = None) -> tuple[diagnostics.Diagnostic, ...]:
-        """Verify CWL v1.2 representation injectivity for `typ`."""
-        match typ:
-            case types.BoolT() | types.IntT() | types.FloatT() | types.StringT() | types.FileT() | types.AnyT():
-                return ()
-            case types.DirT(_, of):
-                return cls.check_type(of, origin) if of is not None else ()
-            case types.ListT(elem):
-                return cls.check_type(elem, origin)
-            case types.MapT(val_t):
-                if cls._contains_path(val_t):
-                    return (
-                        _diag(
-                            diagnostics.Code.E303,
-                            f"CWL target does not support Map with File/Dir values: {typ}",
-                            "Use List(Record(...)) instead of Map(File/Dir).",
-                            origin,
-                        ),
-                    )
-                return cls.check_type(val_t, origin)
-            case types.RecordT(items):
-                diags: list[diagnostics.Diagnostic] = []
-                for _, ft in items:
-                    diags.extend(cls.check_type(ft, origin))
-                return tuple(diags)
-            case types.SumT(items) as st:
-                if types.is_opt(st):
-                    inner = st.arms["Some"]
-                    if cls._can_encode_null(inner):
-                        return (
-                            _diag(
-                                diagnostics.Code.E303,
-                                f"Non-injective nullable type on CWL: {typ}",
-                                "Avoid Opt(...) wrapping a null-inhabited type (Opt, Unit, Any, or Sum with Unit) on CWL.",
-                                origin,
-                            ),
-                        )
-                    return cls.check_type(inner, origin)
-                if types.is_enum(st):
-                    return ()
-                diags = []
-                seen_kinds: dict[str, str] = {}
-                for lbl, arm_t in items:
-                    diags.extend(cls.check_type(arm_t, origin))
-                    wk = cls.wire_kind(arm_t)
-                    wk_key = "number" if wk in ("long", "double") else wk
-                    if wk_key is None or wk_key in ("nullable", "union"):
-                        diags.append(
-                            _diag(
-                                diagnostics.Code.E303,
-                                f"Non-injective Sum arm {lbl!r} ({arm_t}) on CWL",
-                                "Use disjoint native CWL arm types.",
-                                origin,
-                            )
-                        )
-                    elif wk_key in seen_kinds:
-                        diags.append(
-                            _diag(
-                                diagnostics.Code.E303,
-                                f"Non-injective Sum on CWL: arms {
-                                    seen_kinds[wk_key]!r} and {
-                                    lbl!r} share wire type {
-                                    wk_key!r}",
-                                "Use wire-disjoint arm types (e.g. File | Dir, Int | String).",
-                                origin,
-                            )
-                        )
-                    else:
-                        seen_kinds[wk_key] = lbl
-                return tuple(diags)
-            case _:
-                assert_never(typ)
-
-    @classmethod
-    def _contains_path(cls, typ: types.Type) -> bool:
-        match typ:
-            case types.FileT() | types.DirT():
-                return True
-            case types.ListT(elem):
-                return cls._contains_path(elem)
-            case types.MapT(val_t):
-                return cls._contains_path(val_t)
-            case types.RecordT(items) | types.SumT(items):
-                return any(cls._contains_path(t) for _, t in items)
-            case types.BoolT() | types.IntT() | types.FloatT() | types.StringT() | types.AnyT():
-                return False
-            case _:
-                assert_never(typ)
-
-    @classmethod
-    def to_cwl_type(cls, typ: types.Type, name_hint: str = "t") -> Any:
-        match typ:
-            case types.BoolT():
-                return "boolean"
-            case types.IntT():
-                return "long"
-            case types.FloatT():
-                return "double"
-            case types.StringT():
-                return "string"
-            case types.FileT():
-                return "File"
-            case types.DirT():
-                return "Directory"
-            case types.AnyT():
-                return "Any"
-            case types.ListT(elem):
-                return {"type": "array", "items": cls.to_cwl_type(elem, f"{name_hint}_item")}
-            case types.MapT():
-                return "string"
-            case types.RecordT(items):
-                if not items:
-                    return "null"
-                return {
-                    "type": "record",
-                    "name": sanitize_ident(name_hint),
-                    "fields": [{"name": fn, "type": cls.to_cwl_type(ft, f"{name_hint}_{fn}")} for fn, ft in items],
-                }
-            case types.SumT(items) as st:
-                if types.is_opt(st):
-                    inner_cwl = cls.to_cwl_type(st.arms["Some"], f"{name_hint}_some")
-                    if isinstance(inner_cwl, list):
-                        return ["null", *inner_cwl]
-                    return ["null", inner_cwl]
-                if types.is_enum(st):
-                    return {"type": "enum", "name": sanitize_ident(name_hint), "symbols": [lbl for lbl, _ in items]}
-                return [cls.to_cwl_type(arm_t, f"{name_hint}_{lbl}") for lbl, arm_t in items]
-            case _:
-                assert_never(typ)
-
-    @staticmethod
-    def _cwl_location(loc: str) -> str:
-        if "://" in loc:
-            return loc
-        p = Path(loc)
-        return p.as_uri() if p.is_absolute() else loc
-
-    @classmethod
-    def encode(cls, val: abt.Val, typ: types.Type, *, for_doc: bool = False) -> Any:
-        match (val, typ):
-            case (abt.BoolVal(b), types.BoolT()):
-                return b
-            case (abt.IntVal(n), types.IntT()):
-                _check_safe_int(n)
-                return n
-            case (abt.FloatVal(f), types.FloatT()):
-                return f
-            case (abt.StringVal(s), types.StringT()):
-                return s
-            case (abt.FileVal(loc, _, _, fmt, _, comps), types.FileT()):
-                key = "location" if for_doc else "path"
-                obj: dict[str, Any] = {"class": "File", key: cls._cwl_location(loc) if for_doc else loc}
-                if (edam := EdamCodec.to_edam(fmt)) is not None:
-                    obj["format"] = edam
-                if comps:
-                    obj["secondaryFiles"] = [
-                        {"class": "File", key: cls._cwl_location(cf.loc) if for_doc else cf.loc} for _, cf in comps
-                    ]
-                return obj
-            case (abt.DirVal(loc, _, fmt), types.DirT()):
-                key = "location" if for_doc else "path"
-                dobj: dict[str, Any] = {"class": "Directory", key: cls._cwl_location(loc) if for_doc else loc}
-                if (edam := EdamCodec.to_edam(fmt)) is not None:
-                    dobj["format"] = edam
-                return dobj
-            case (abt.ListVal(items), types.ListT(elem)):
-                return [cls.encode(it, elem, for_doc=for_doc) for it in items]
-            case (abt.MapVal(items), types.MapT(val_t)):
-                return json.dumps({k: cls.encode(v, val_t, for_doc=for_doc) for k, v in items}, sort_keys=True)
-            case (abt.RecordVal(items), types.RecordT(t_items)):
-                if not t_items:
-                    return None
-                tmap = dict(t_items)
-                return {k: cls.encode(v, tmap[k], for_doc=for_doc) for k, v in items}
-            case (abt.InjVal(lbl, payload), types.SumT() as st):
-                if types.is_opt(st):
-                    return None if lbl == "Null" else cls.encode(payload, st.arms["Some"], for_doc=for_doc)
-                if types.is_enum(st):
-                    return lbl
-                return cls.encode(payload, st.arms[lbl], for_doc=for_doc)
-            case (abt.DynVal(inner), types.AnyT()):
-                return cls.encode(inner, cls._infer_val_type(inner), for_doc=for_doc)
-            case _:
-                raise ValueError(f"Cannot encode {val!r} as {typ!r}")
-
-    @classmethod
-    def _infer_val_type(cls, val: abt.Val) -> types.Type:
-        match val:
-            case abt.BoolVal():
-                return types.BOOL
-            case abt.IntVal():
-                return types.INT
-            case abt.FloatVal():
-                return types.FLOAT
-            case abt.StringVal():
-                return types.STRING
-            case abt.FileVal():
-                return types.FileT()
-            case abt.DirVal():
-                return types.DirT()
-            case abt.ListVal(items):
-                return types.ListT(cls._infer_val_type(items[0]) if items else types.ANY)
-            case abt.MapVal(items):
-                return types.MapT(cls._infer_val_type(items[0][1]) if items else types.ANY)
-            case abt.RecordVal(items):
-                return types.RecordT({k: cls._infer_val_type(v) for k, v in items})
-            case abt.InjVal(lbl, payload):
-                return types.SumT({lbl: cls._infer_val_type(payload)})
-            case abt.DynVal():
-                return types.ANY
-            case _:
-                assert_never(val)
-
-    @classmethod
-    def _file_val_from_cwl(cls, raw: Mapping[str, Any]) -> abt.FileVal:
-        loc = str(raw.get("path") or file_uri_to_path(str(raw.get("location", ""))))
-        p = Path(loc)
-        bname = str(raw.get("basename") or p.name)
-        sha = hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else ""
-        comps: list[tuple[str, abt.FileVal]] = []
-        for sf in raw.get("secondaryFiles") or ():
-            if isinstance(sf, Mapping):
-                sfv = cls._file_val_from_cwl(sf)
-                suffix = sfv.basename.removeprefix(bname) if sfv.basename.startswith(bname) else sfv.basename
-                comps.append((suffix, sfv))
-        return abt.FileVal(loc, bname, sha, EdamCodec.to_fmt(raw.get("format")), None, tuple(comps))
-
-    @classmethod
-    def _dir_val_from_cwl(cls, raw: Mapping[str, Any]) -> abt.DirVal:
-        loc = str(raw.get("path") or file_uri_to_path(str(raw.get("location", ""))))
-        root = Path(loc)
-        entries: list[tuple[str, str | None]] = []
-        if root.is_dir():
-            for child in sorted(root.rglob("*")):
-                rel = child.relative_to(root).as_posix()
-                if child.is_dir():
-                    entries.append((rel, None))
-                elif child.is_file():
-                    entries.append((rel, hashlib.sha256(child.read_bytes()).hexdigest()))
-        return abt.DirVal(loc, tuple(entries), EdamCodec.to_fmt(raw.get("format")))
-
-    @classmethod
-    def decode(cls, raw: Any, typ: types.Type) -> abt.Val:
-        match typ:
-            case types.BoolT():
-                return abt.BoolVal(bool(raw))
-            case types.IntT():
-                iv = int(raw)
-                _check_safe_int(iv)
-                return abt.IntVal(iv)
-            case types.FloatT():
-                return abt.FloatVal(float(raw))
-            case types.StringT():
-                return abt.StringVal(str(raw))
-            case types.FileT():
-                assert isinstance(raw, Mapping)
-                return cls._file_val_from_cwl(raw)
-            case types.DirT():
-                assert isinstance(raw, Mapping)
-                return cls._dir_val_from_cwl(raw)
-            case types.ListT(elem):
-                return abt.ListVal(tuple(cls.decode(it, elem) for it in (raw or ())))
-            case types.MapT(val_t):
-                parsed = json.loads(raw) if isinstance(raw, str) else dict(raw)
-                return abt.MapVal({str(k): cls.decode(v, val_t) for k, v in parsed.items()})
-            case types.RecordT(items):
-                if not items:
-                    return abt.UNIT_VAL
-                assert isinstance(raw, Mapping)
-                return abt.RecordVal({fn: cls.decode(raw.get(fn), ft) for fn, ft in items})
-            case types.SumT(items) as st:
-                if types.is_opt(st):
-                    if raw is None:
-                        return abt.InjVal("Null", abt.UNIT_VAL)
-                    return abt.InjVal("Some", cls.decode(raw, st.arms["Some"]))
-                if types.is_enum(st):
-                    return abt.InjVal(str(raw), abt.UNIT_VAL)
-                for lbl, arm_t in items:
-                    if cls._matches_wire(raw, arm_t):
-                        return abt.InjVal(lbl, cls.decode(raw, arm_t))
-                raise ValueError(f"Wire value {raw!r} matches no arm of {typ}")
-            case types.AnyT():
-                return abt.DynVal(cls._decode_any(raw))
-            case _:
-                assert_never(typ)
-
-    @classmethod
-    def _matches_wire(cls, raw: Any, typ: types.Type) -> bool:
-        wk = cls.wire_kind(typ)
-        if wk == "boolean":
-            return isinstance(raw, bool)
-        if wk == "long":
-            return isinstance(raw, int) and not isinstance(raw, bool)
-        if wk == "double":
-            return isinstance(raw, (int, float)) and not isinstance(raw, bool)
-        if wk == "string":
-            return isinstance(raw, str)
-        if wk == "File":
-            return isinstance(raw, Mapping) and raw.get("class") == "File"
-        if wk == "Directory":
-            return isinstance(raw, Mapping) and raw.get("class") == "Directory"
-        if wk == "array":
-            return isinstance(raw, list)
-        if wk == "record":
-            return isinstance(raw, Mapping) and raw.get("class") not in ("File", "Directory")
-        if wk == "null":
-            return raw is None
-        return False
-
-    @classmethod
-    def _decode_any(cls, raw: Any) -> abt.Val:
-        if isinstance(raw, bool):
-            return abt.BoolVal(raw)
-        if isinstance(raw, int):
-            _check_safe_int(raw)
-            return abt.IntVal(raw)
-        if isinstance(raw, float):
-            return abt.FloatVal(raw)
-        if isinstance(raw, str):
-            return abt.StringVal(raw)
-        if isinstance(raw, list):
-            return abt.ListVal(tuple(cls._decode_any(x) for x in raw))
-        if isinstance(raw, Mapping):
-            if raw.get("class") == "File":
-                return cls._file_val_from_cwl(raw)
-            if raw.get("class") == "Directory":
-                return cls._dir_val_from_cwl(raw)
-            return abt.RecordVal({str(k): cls._decode_any(v) for k, v in raw.items()})
-        return abt.UNIT_VAL
-
-
-def encode_cwl(val: abt.Val, typ: types.Type) -> Any:
-    """Encode a Kernel `Val` into a CWL v1.2 job input value."""
-    return _CwlCodec.encode(val, typ)
-
-
-def decode_cwl(raw: Any, typ: types.Type) -> abt.Val:
-    """Decode a `cwltool` JSON output value into an observable Kernel `Val`."""
-    return _CwlCodec.decode(raw, typ)
 
 
 class _PredJs:
@@ -475,7 +56,7 @@ class _PredJs:
                 if isinstance(tt, types.SumT) and types.is_enum(tt):
                     return f"({ts} === {json.dumps(lbl)})"
                 if isinstance(tt, types.SumT) and lbl in tt.arms:
-                    return cls._wire_test(ts, tt.arms[lbl])
+                    return wire_test_js(ts, tt.arms[lbl])
                 return "false"
             case abt.PNot(op):
                 return f"(!({cls.render(op, env, js_vars)}))"
@@ -515,42 +96,6 @@ class _PredJs:
             case _:
                 return "null"
 
-    @classmethod
-    def _wire_test(cls, expr: str, typ: types.Type) -> str:
-        wk = _CwlCodec.wire_kind(typ)
-        if wk == "boolean":
-            return f"(typeof ({expr}) === 'boolean')"
-        if wk in ("long", "double"):
-            return f"(typeof ({expr}) === 'number')"
-        if wk == "string":
-            return f"(typeof ({expr}) === 'string')"
-        if wk == "File":
-            return f"(({expr}) !== null && typeof ({expr}) === 'object' && ({expr})['class'] === 'File')"
-        if wk == "Directory":
-            return f"(({expr}) !== null && typeof ({expr}) === 'object' && ({expr})['class'] === 'Directory')"
-        if wk == "array":
-            return f"Array.isArray({expr})"
-        if wk == "record":
-            return (
-                f"(({expr}) !== null && typeof ({expr}) === 'object' && !Array.isArray({expr})"
-                f" && ({expr})['class'] !== 'File' && ({expr})['class'] !== 'Directory')"
-            )
-        return f"(({expr}) === null)"
-
-    @classmethod
-    def free_vars(cls, pred: abt.Pred) -> set[str]:
-        match pred:
-            case abt.PLit():
-                return set()
-            case abt.PVar(name):
-                return {name}
-            case abt.PField(t, _) | abt.PIsTag(t, _) | abt.PNot(t):
-                return cls.free_vars(t)
-            case abt.PIndex(a, b) | abt.PAnd(a, b) | abt.POr(a, b) | abt.PCmp(_, a, b):
-                return cls.free_vars(a) | cls.free_vars(b)
-            case _:
-                assert_never(pred)
-
 
 @dataclass(slots=True)
 class _BindingRef:
@@ -575,14 +120,10 @@ class _CwlLowering:
 
     def _tool_file(self, base: str, doc: Mapping[str, Any]) -> str:
         rel = f"_tools/{sanitize_ident(base)}.cwl"
-        if rel in self._files:
-            content = _dump_cwl(doc)
-            if self._files[rel] == content:
-                return rel
+        content = dump_cwl(doc)
+        if rel in self._files and self._files[rel] != content:
             rel = f"_tools/{sanitize_ident(base)}_{self._fresh('t')}.cwl"
-            self._files[rel] = content
-            return rel
-        self._files[rel] = _dump_cwl(doc)
+        self._files[rel] = content
         return rel
 
     def _raw_tool_file(self, base: str, raw_text: str) -> str:
@@ -762,7 +303,7 @@ class _CwlLowering:
             if nullable_for_tolerate and not (isinstance(out.typ, types.SumT) and types.is_opt(out.typ))
             else out.typ
         )
-        cwl_t = _CwlCodec.to_cwl_type(out_type, f"out_{out.name}")
+        cwl_t = to_cwl_type(out_type, f"out_{out.name}")
         stdout_name: str | None = None
         stderr_name: str | None = None
         entry: dict[str, Any] = {"type": cwl_t}
@@ -844,95 +385,92 @@ class _CwlLowering:
                 assert_never(out.capture)
         return entry, stdout_name, stderr_name
 
-    def emit_task(
-        self, task: abt.Task, tolerate_codes: frozenset[int] | None = None, *, emit_done: bool = False
-    ) -> str:
-        match task:
-            case abt.OpaqueTask(name, _, payload):
-                assert isinstance(payload, Mapping) and "text" in payload
-                raw_path = payload.get("path")
-                if isinstance(raw_path, str) and raw_path in self._packed:
-                    return self._raw_tool_file(name, self._packed[raw_path])
-                return self._raw_tool_file(name, str(payload["text"]))
-            case abt.ExecTask():
-                return self._emit_exec_task(task, tolerate_codes, emit_done=emit_done)
-            case abt.ScriptTask():
-                return self._emit_script_task(task, tolerate_codes, emit_done=emit_done)
-            case abt.CodeTask():
-                raise AssertionError("CodeTask must be refused before emit_task")
-            case _:
-                assert_never(task)
-
-    def _emit_exec_task(
-        self, task: abt.ExecTask, tolerate_codes: frozenset[int] | None, *, emit_done: bool = False
-    ) -> str:
-        port_types = {p.name: p.typ for p in task.inputs}
-        reqs: list[dict[str, Any]] = [{"class": "InlineJavascriptRequirement"}]
-        nreqs, hints, ns = self._needs_reqs(task.needs, port_types)
-        reqs.extend(nreqs)
-
-        container = task.cmd.container
-        if container is not None:
-            reqs.append({"class": "DockerRequirement", "dockerPull": container})
-
+    @classmethod
+    def _stage_entries(
+        cls, stages: tuple[abt.Stage, ...], port_types: Mapping[str, types.Type]
+    ) -> list[dict[str, Any]]:
         listing: list[dict[str, Any]] = []
-        for st in task.stage:
+        for st in stages:
             match st:
                 case abt.StageInput(port, as_name, writable):
                     entry: dict[str, Any] = {
                         "entry": f"$(inputs[{json.dumps(port)}])",
-                        "entryname": f"$({self._tmpl_js(as_name, port_types)})",
+                        "entryname": f"$({cls._tmpl_js(as_name, port_types)})",
                     }
                     if writable:
                         entry["writable"] = True
                     listing.append(entry)
                 case abt.StageText(name_t, content_t):
                     listing.append({
-                        "entryname": f"$({self._tmpl_js(name_t, port_types)})",
-                        "entry": f"$({self._tmpl_js(content_t, port_types)})",
+                        "entryname": f"$({cls._tmpl_js(name_t, port_types)})",
+                        "entry": f"$({cls._tmpl_js(content_t, port_types)})",
                     })
                 case _:
                     assert_never(st)
+        return listing
+
+    def _emit_portable_task(
+        self,
+        task: abt.ExecTask | abt.ScriptTask,
+        tolerate_codes: frozenset[int] | None,
+        *,
+        emit_done: bool = False,
+    ) -> str:
+        port_types = {p.name: p.typ for p in task.inputs}
+        reqs: list[dict[str, Any]] = [{"class": "InlineJavascriptRequirement"}]
+        nreqs, hints, ns = self._needs_reqs(task.needs, port_types)
+        reqs.extend(nreqs)
+
+        container = task.cmd.container if isinstance(task, abt.ExecTask) else task.container
+        if container is not None:
+            reqs.append({"class": "DockerRequirement", "dockerPull": container})
+
+        listing: list[dict[str, Any]] = []
+        if isinstance(task, abt.ScriptTask):
+            script_entry = f"$({json.dumps(task.body)})" if ("$(" in task.body or "${" in task.body) else task.body
+            listing.append({"entryname": "_sophios_script.sh", "entry": script_entry})
+            base_cmd = list(task.interp)
+            cwl_args: list[Any] = ["_sophios_script.sh"]
+            stdin_s: str | None = None
+            stdout_s: str | None = None
+            stderr_s: str | None = None
+        else:
+            match task.cmd:
+                case abt.Command(prog, args):
+                    all_words = (prog, *args)
+                    base_cmd = [prog.text] if isinstance(prog, abt.LitWord) else []
+                    arg_words = all_words[1:] if isinstance(prog, abt.LitWord) else all_words
+                case abt.Entrypoint(_, args):
+                    base_cmd = []
+                    arg_words = args
+                case _:
+                    assert_never(task.cmd)
+            cwl_args = []
+            for w in arg_words:
+                if isinstance(w, abt.LitWord):
+                    if "$(" in w.text or "${" in w.text:
+                        cwl_args.append({"valueFrom": f"$({json.dumps(w.text)})"})
+                    else:
+                        cwl_args.append(w.text)
+                else:
+                    cwl_args.append({"valueFrom": f"$({self._word_to_js_array(w, port_types)})"})
+            stdin_s = f"$({self._port_js(task.stdin, port_types)})" if task.stdin is not None else None
+            stdout_s = f"$({self._tmpl_js(task.stdout, port_types)})" if task.stdout else None
+            stderr_s = f"$({self._tmpl_js(task.stderr, port_types)})" if task.stderr else None
+
+        listing.extend(self._stage_entries(task.stage, port_types))
         if listing:
             reqs.append({"class": "InitialWorkDirRequirement", "listing": listing})
 
         cwl_inputs: dict[str, Any] = {}
         for p in task.inputs:
-            idef: dict[str, Any] = {"type": _CwlCodec.to_cwl_type(p.typ, f"in_{p.name}")}
+            idef: dict[str, Any] = {"type": to_cwl_type(p.typ, f"in_{p.name}")}
             if isinstance(p.typ, types.FileT) and p.typ.companions:
                 idef["secondaryFiles"] = sorted(p.typ.companions)
             cwl_inputs[p.name] = idef
 
-        match task.cmd:
-            case abt.Command(prog, args):
-                all_words = (prog, *args)
-                base_cmd: list[str] = []
-                start_idx = 0
-                if isinstance(prog, abt.LitWord):
-                    base_cmd = [prog.text]
-                    start_idx = 1
-                arg_words = all_words[start_idx:]
-            case abt.Entrypoint(_, args):
-                base_cmd = []
-                arg_words = args
-            case _:
-                assert_never(task.cmd)
-
-        cwl_args: list[Any] = []
-        for w in arg_words:
-            if isinstance(w, abt.LitWord):
-                if "$(" in w.text or "${" in w.text:
-                    cwl_args.append({"valueFrom": f"$({json.dumps(w.text)})"})
-                else:
-                    cwl_args.append(w.text)
-            else:
-                js_arr = self._word_to_js_array(w, port_types)
-                cwl_args.append({"valueFrom": f"$({js_arr})"})
-
         tol = tolerate_codes is not None
         cwl_outputs: dict[str, Any] = {}
-        stdout_s: str | None = f"$({self._tmpl_js(task.stdout, port_types)})" if task.stdout else None
-        stderr_s: str | None = f"$({self._tmpl_js(task.stderr, port_types)})" if task.stderr else None
         for out in task.outputs:
             oentry, so, se = self._capture_output(
                 out, port_types, tol, stdout_glob=stdout_s or "stdout", stderr_glob=stderr_s or "stderr"
@@ -958,8 +496,8 @@ class _CwlLowering:
             doc["arguments"] = cwl_args
         doc["inputs"] = cwl_inputs
         doc["outputs"] = cwl_outputs
-        if task.stdin is not None:
-            doc["stdin"] = f"$({self._port_js(task.stdin, port_types)})"
+        if stdin_s is not None:
+            doc["stdin"] = stdin_s
         if stdout_s is not None:
             doc["stdout"] = stdout_s
         if stderr_s is not None:
@@ -971,78 +509,22 @@ class _CwlLowering:
             suffix = f"{suffix}_done"
         return self._tool_file(f"{task.name}{suffix}", doc)
 
-    def _emit_script_task(
-        self, task: abt.ScriptTask, tolerate_codes: frozenset[int] | None, *, emit_done: bool = False
+    def emit_task(
+        self, task: abt.Task, tolerate_codes: frozenset[int] | None = None, *, emit_done: bool = False
     ) -> str:
-        port_types = {p.name: p.typ for p in task.inputs}
-        reqs: list[dict[str, Any]] = [{"class": "InlineJavascriptRequirement"}]
-        nreqs, hints, ns = self._needs_reqs(task.needs, port_types)
-        reqs.extend(nreqs)
-        if task.container is not None:
-            reqs.append({"class": "DockerRequirement", "dockerPull": task.container})
-
-        script_entry = f"$({json.dumps(task.body)})" if ("$(" in task.body or "${" in task.body) else task.body
-        listing: list[dict[str, Any]] = [
-            {"entryname": "_sophios_script.sh", "entry": script_entry}
-        ]
-        for st in task.stage:
-            match st:
-                case abt.StageInput(port, as_name, writable):
-                    entry: dict[str, Any] = {
-                        "entry": f"$(inputs[{json.dumps(port)}])",
-                        "entryname": f"$({self._tmpl_js(as_name, port_types)})",
-                    }
-                    if writable:
-                        entry["writable"] = True
-                    listing.append(entry)
-                case abt.StageText(name_t, content_t):
-                    listing.append({
-                        "entryname": f"$({self._tmpl_js(name_t, port_types)})",
-                        "entry": f"$({self._tmpl_js(content_t, port_types)})",
-                    })
-                case _:
-                    assert_never(st)
-        reqs.append({"class": "InitialWorkDirRequirement", "listing": listing})
-
-        cwl_inputs = {p.name: {"type": _CwlCodec.to_cwl_type(p.typ, f"in_{p.name}")} for p in task.inputs}
-        tol = tolerate_codes is not None
-        cwl_outputs: dict[str, Any] = {}
-        stdout_s: str | None = None
-        stderr_s: str | None = None
-        for out in task.outputs:
-            oentry, so, se = self._capture_output(
-                out, port_types, tol, stdout_glob=stdout_s or "stdout", stderr_glob=stderr_s or "stderr"
-            )
-            cwl_outputs[out.name] = oentry
-            if so is not None:
-                stdout_s = so
-            if se is not None:
-                stderr_s = se
-        if tol:
-            cwl_outputs["_exit_code"] = {"type": "long", "outputBinding": {"outputEval": "$(runtime.exitCode)"}}
-        if emit_done and not cwl_outputs:
-            cwl_outputs["_done"] = {"type": "null", "outputBinding": {"outputEval": "$(null)"}}
-
-        doc: dict[str, Any] = {"cwlVersion": "v1.2", "class": "CommandLineTool"}
-        if ns:
-            doc["$namespaces"] = ns
-        doc["requirements"] = reqs
-        if hints:
-            doc["hints"] = hints
-        doc["baseCommand"] = list(task.interp)
-        doc["arguments"] = ["_sophios_script.sh"]
-        doc["inputs"] = cwl_inputs
-        doc["outputs"] = cwl_outputs
-        if stdout_s is not None:
-            doc["stdout"] = stdout_s
-        if stderr_s is not None:
-            doc["stderr"] = stderr_s
-        if tolerate_codes:
-            doc["successCodes"] = [0, *sorted(tolerate_codes)]
-        suffix = f"_tol_{'_'.join(str(c) for c in sorted(tolerate_codes))}" if tolerate_codes else ""
-        if emit_done and not task.outputs:
-            suffix = f"{suffix}_done"
-        return self._tool_file(f"{task.name}{suffix}", doc)
+        match task:
+            case abt.OpaqueTask(name, _, payload):
+                assert isinstance(payload, Mapping) and "text" in payload
+                raw_path = payload.get("path")
+                if isinstance(raw_path, str) and raw_path in self._packed:
+                    return self._raw_tool_file(name, self._packed[raw_path])
+                return self._raw_tool_file(name, str(payload["text"]))
+            case abt.ExecTask() | abt.ScriptTask():
+                return self._emit_portable_task(task, tolerate_codes, emit_done=emit_done)
+            case abt.CodeTask():
+                raise AssertionError("CodeTask must be refused before emit_task")
+            case _:
+                assert_never(task)
 
     def _raw_cast_tool(
         self, name: str, src_cwl_type: Any, dst_cwl_type: Any, js_body: str = "return {result: inputs.v};"
@@ -1070,7 +552,7 @@ class _CwlLowering:
     def _const_step_val(cls, expr: abt.Expr) -> tuple[abt.Val, types.Type] | None:
         match expr:
             case abt.Lit(val, of):
-                lt = of if of is not None else _CwlCodec._infer_val_type(val)
+                lt = of if of is not None else abt.runtime_val_type(val)
                 return val, lt
             case abt.InjExpr(lbl, payload, as_type):
                 if types.is_enum(as_type):
@@ -1148,7 +630,7 @@ class _CwlLowering:
         if (cv := cls._const_step_val(aexpr)) is not None:
             cval, ctyp = cv
             if not cls._has_record_class_field(cval):
-                enc = _CwlCodec.encode(cval, ctyp, for_doc=True)
+                enc = encode_cwl(cval, ctyp, for_doc=True)
                 if enc is not None:
                     return True, {"default": enc}
         return False, None
@@ -1205,11 +687,27 @@ class _CwlLowering:
             "cwlVersion": "v1.2",
             "class": "ExpressionTool",
             "requirements": [{"class": "InlineJavascriptRequirement"}],
-            "inputs": {k: {"type": _CwlCodec.to_cwl_type(t, f"in_{k}")} for k, t in in_types.items()},
-            "outputs": {"result": {"type": _CwlCodec.to_cwl_type(out_type, f"out_{name}")}},
+            "inputs": {k: {"type": to_cwl_type(t, f"in_{k}")} for k, t in in_types.items()},
+            "outputs": {"result": {"type": to_cwl_type(out_type, f"out_{name}")}},
             "expression": f"${{ {js_body} }}",
         }
         return self._tool_file(name, doc)
+
+    def _emit_js_step(
+        self,
+        steps: dict[str, dict[str, Any]],
+        tool_name: str,
+        step_hint: str,
+        in_types: Mapping[str, types.Type],
+        in_sources: Mapping[str, Any],
+        out_type: types.Type,
+        js_body: str,
+        after_deps: tuple[str, ...],
+        cur_refs: Mapping[str, _BindingRef],
+    ) -> _BindingRef:
+        tpath = self._expr_tool(tool_name, in_types, out_type, js_body)
+        sid = self._add_step(steps, step_hint, tpath, in_sources, ["result"], after_deps, cur_refs)
+        return _BindingRef(out_type, source=f"{sid}/result")
 
     @classmethod
     def _collect_after_targets(cls, wf: abt.Workflow) -> set[str]:
@@ -1290,14 +788,15 @@ class _CwlLowering:
         }
         for p in wf.inputs:
             wire_t = narrow.get(p.name, p.typ)
-            idef: dict[str, Any] = {"type": _CwlCodec.to_cwl_type(wire_t, f"wf_in_{p.name}")}
+            idef: dict[str, Any] = {"type": to_cwl_type(wire_t, f"wf_in_{p.name}")}
             if p.default is not None:
-                idef["default"] = _CwlCodec.encode(p.default, p.typ, for_doc=True)
+                idef["default"] = encode_cwl(p.default, p.typ, for_doc=True)
             cwl_inputs[p.name] = idef
             if p.name in narrow:
-                nt = self._expr_tool(f"narrow_{p.name}", {"v": wire_t}, p.typ, "return {result: inputs.v};")
-                nsid = self._add_step(steps, f"narrow_{p.name}", nt, {"v": p.name}, ["result"], (), {})
-                env_refs[p.name] = _BindingRef(p.typ, source=f"{nsid}/result")
+                env_refs[p.name] = self._emit_js_step(
+                    steps, f"narrow_{p.name}", f"narrow_{p.name}", {"v": wire_t}, {"v": p.name},
+                    p.typ, "return {result: inputs.v};", (), {},
+                )
             else:
                 env_refs[p.name] = _BindingRef(p.typ, source=p.name)
 
@@ -1312,7 +811,7 @@ class _CwlLowering:
             extra_bind: tuple[str, str, types.Type, types.Type] | None = None,
         ) -> _BindingRef:
             reqs.add("SubworkflowFeatureRequirement")
-            used_vars = self._expr_free_vars(body)
+            used_vars = abt.free_vars_expr(body)
             bound_name = extra_bind[0] if extra_bind is not None else None
             fvs = sorted((used_vars - ({bound_name} if bound_name else set())) & set(cur_env))
             sub_inputs: list[abt.PortDecl] = []
@@ -1338,8 +837,9 @@ class _CwlLowering:
             assert sub_checked.ok
             res_t = sub_checked.output_types["result"]
             sub_path = self.emit_workflow(sub_wf, is_root=False, narrow_inputs=sub_narrow)
-            sid = self._add_step(steps, step_hint, sub_path, step_in, [
-                                 "result"], after_deps, cur_refs, when_js, when_in)
+            sid = self._add_step(
+                steps, step_hint, sub_path, step_in, ["result"], after_deps, cur_refs, when_js, when_in
+            )
             return _BindingRef(res_t, source=f"{sid}/result")
 
         def lower_expr(
@@ -1365,35 +865,37 @@ class _CwlLowering:
                 case abt.UnboxExpr(inner, to_type):
                     iref = lower_expr(inner, f"{step_hint}_in", cur_env, cur_refs)
                     src = self._materialize(iref, f"{step_hint}_mat", steps)
-                    chk = _PredJs._wire_test("inputs.v", to_type)
-                    tpath = self._expr_tool(
+                    chk = wire_test_js("inputs.v", to_type)
+                    return self._emit_js_step(
+                        steps,
                         f"unbox_{step_hint}",
+                        step_hint,
                         {"v": types.ANY},
+                        {"v": src},
                         to_type,
                         f"if (!({chk})) throw new Error('TYPE_MISMATCH'); return {{result: inputs.v}};",
+                        after_deps,
+                        cur_refs,
                     )
-                    sid = self._add_step(steps, step_hint, tpath, {"v": src}, ["result"], after_deps, cur_refs)
-                    return _BindingRef(to_type, source=f"{sid}/result")
                 case abt.Lit(val, of):
-                    lt = of if of is not None else _CwlCodec._infer_val_type(val)
+                    lt = of if of is not None else abt.runtime_val_type(val)
                     if self._has_file_or_dir_val(val):
                         lit_in = self._fresh("_lit")
                         while lit_in in cwl_inputs:
                             lit_in = self._fresh("_lit")
                         cwl_inputs[lit_in] = {
-                            "type": _CwlCodec.to_cwl_type(lt, f"wf_in_{lit_in}"),
-                            "default": _CwlCodec.encode(val, lt, for_doc=True),
+                            "type": to_cwl_type(lt, f"wf_in_{lit_in}"),
+                            "default": encode_cwl(val, lt, for_doc=True),
                         }
                         ref = _BindingRef(lt, source=lit_in)
                         if after_deps:
                             return self._wrap_pass(step_hint, ref, cur_refs, after_deps, steps)
                         return ref
-                    enc = _CwlCodec.encode(val, lt)
-                    tpath = self._expr_tool(
-                        f"lit_{step_hint}", {}, lt, f"return {{result: {json.dumps(enc)}}};"
+                    enc = encode_cwl(val, lt)
+                    return self._emit_js_step(
+                        steps, f"lit_{step_hint}", step_hint, {}, {}, lt,
+                        f"return {{result: {json.dumps(enc)}}};", after_deps, cur_refs,
                     )
-                    sid = self._add_step(steps, step_hint, tpath, {}, ["result"], after_deps, cur_refs)
-                    return _BindingRef(lt, source=f"{sid}/result")
                 case abt.FieldExpr(target, fld):
                     tref = lower_expr(target, f"{step_hint}_t", cur_env, cur_refs)
                     assert isinstance(tref.typ, types.RecordT)
@@ -1401,29 +903,29 @@ class _CwlLowering:
                     if tref.step_ports is not None and fld in tref.step_ports and not after_deps:
                         return _BindingRef(ft, source=tref.step_ports[fld])
                     src = self._materialize(tref, f"{step_hint}_mat", steps)
-                    tpath = self._expr_tool(
-                        f"field_{step_hint}", {"r": tref.typ}, ft, f"return {{result: inputs.r[{json.dumps(fld)}]}}; "
+                    return self._emit_js_step(
+                        steps, f"field_{step_hint}", step_hint, {"r": tref.typ}, {"r": src}, ft,
+                        f"return {{result: inputs.r[{json.dumps(fld)}]}}; ", after_deps, cur_refs,
                     )
-                    sid = self._add_step(steps, step_hint, tpath, {"r": src}, ["result"], after_deps, cur_refs)
-                    return _BindingRef(ft, source=f"{sid}/result")
                 case abt.InjExpr(lbl, payload, as_type):
                     if types.is_opt(as_type) and lbl == "Null":
-                        tpath = self._expr_tool(f"null_{step_hint}", {}, as_type, "return {result: null};")
-                        sid = self._add_step(steps, step_hint, tpath, {}, ["result"], after_deps, cur_refs)
-                        return _BindingRef(as_type, source=f"{sid}/result")
-                    if types.is_enum(as_type):
-                        tpath = self._expr_tool(
-                            f"enum_{step_hint}", {}, as_type, f"return {{result: {json.dumps(lbl)}}};"
+                        return self._emit_js_step(
+                            steps, f"null_{step_hint}", step_hint, {}, {}, as_type,
+                            "return {result: null};", after_deps, cur_refs,
                         )
-                        sid = self._add_step(steps, step_hint, tpath, {}, ["result"], after_deps, cur_refs)
-                        return _BindingRef(as_type, source=f"{sid}/result")
+                    if types.is_enum(as_type):
+                        return self._emit_js_step(
+                            steps, f"enum_{step_hint}", step_hint, {}, {}, as_type,
+                            f"return {{result: {json.dumps(lbl)}}};", after_deps, cur_refs,
+                        )
                     pref = lower_expr(payload, step_hint, cur_env, cur_refs, after_deps)
                     return _BindingRef(as_type, source=pref.source, step_ports=pref.step_ports)
                 case abt.RecordExpr(f_exprs):
                     if not f_exprs:
-                        tpath = self._expr_tool(f"unit_{step_hint}", {}, types.UNIT, "return {result: null};")
-                        sid = self._add_step(steps, step_hint, tpath, {}, ["result"], after_deps, cur_refs)
-                        return _BindingRef(types.UNIT, source=f"{sid}/result")
+                        return self._emit_js_step(
+                            steps, f"unit_{step_hint}", step_hint, {}, {}, types.UNIT,
+                            "return {result: null};", after_deps, cur_refs,
+                        )
                     in_t: dict[str, types.Type] = {}
                     in_s: dict[str, Any] = {}
                     for fn, fe in f_exprs:
@@ -1432,9 +934,10 @@ class _CwlLowering:
                         in_s[fn] = self._materialize(fr, f"{step_hint}_{fn}_m", steps)
                     rec_t = types.RecordT(in_t)
                     fields_js = ", ".join(f"{json.dumps(fn)}: inputs[{json.dumps(fn)}]" for fn in in_t)
-                    tpath = self._expr_tool(f"rec_{step_hint}", in_t, rec_t, f"return {{result: {{{fields_js}}}}};")
-                    sid = self._add_step(steps, step_hint, tpath, in_s, ["result"], after_deps, cur_refs)
-                    return _BindingRef(rec_t, source=f"{sid}/result")
+                    return self._emit_js_step(
+                        steps, f"rec_{step_hint}", step_hint, in_t, in_s, rec_t,
+                        f"return {{result: {{{fields_js}}}}};", after_deps, cur_refs,
+                    )
                 case abt.ListExpr(items, elem_t):
                     in_t = {}
                     in_s = {}
@@ -1444,13 +947,14 @@ class _CwlLowering:
                         in_s[f"i{idx}"] = self._materialize(ir, f"{step_hint}_{idx}_m", steps)
                     arr_js = ", ".join(f"inputs.i{idx}" for idx in range(len(items)))
                     lt = types.ListT(elem_t)
-                    tpath = self._expr_tool(f"list_{step_hint}", in_t, lt, f"return {{result: [{arr_js}]}};")
-                    sid = self._add_step(steps, step_hint, tpath, in_s, ["result"], after_deps, cur_refs)
-                    return _BindingRef(lt, source=f"{sid}/result")
+                    return self._emit_js_step(
+                        steps, f"list_{step_hint}", step_hint, in_t, in_s, lt,
+                        f"return {{result: [{arr_js}]}};", after_deps, cur_refs,
+                    )
                 case abt.AfterExpr(deps, body):
                     return lower_expr(body, step_hint, cur_env, cur_refs, after_deps + deps, need_done)
                 case abt.GuardExpr(pred, body):
-                    fvs = sorted(_PredJs.free_vars(pred))
+                    fvs = sorted(abt.free_vars_pred(pred))
                     w_in: dict[str, tuple[str, types.Type]] = {}
                     js_vars: dict[str, str] = {}
                     for fv in fvs:
@@ -1495,9 +999,9 @@ class _CwlLowering:
                         f" {' '.join(req_checks)}"
                         f" return {{result: {{{fjs}}}}};"
                     )
-                    chk_path = self._expr_tool(f"tolchk_{step_hint}", chk_in_t, opt_t, check_js)
-                    chk_sid = self._add_step(steps, f"{step_hint}_tol", chk_path, chk_in_s, ["result"], (), cur_refs)
-                    return _BindingRef(opt_t, source=f"{chk_sid}/result")
+                    return self._emit_js_step(
+                        steps, f"tolchk_{step_hint}", f"{step_hint}_tol", chk_in_t, chk_in_s, opt_t, check_js, (), cur_refs
+                    )
                 case abt.CallExpr(target, args):
                     opaque_in: dict[str, Any] = {}
                     opaque_out: dict[str, Any] = {}
@@ -1533,7 +1037,7 @@ class _CwlLowering:
                         ):
                             cast_t = self._raw_cast_tool(
                                 f"cast_in_{step_hint}_{aname}",
-                                _CwlCodec.to_cwl_type(aref.typ, f"ci_{aname}"),
+                                to_cwl_type(aref.typ, f"ci_{aname}"),
                                 opaque_in[aname],
                                 "if (inputs.v === null) throw new Error('TYPE_MISMATCH'); return {result: inputs.v};",
                             )
@@ -1544,7 +1048,7 @@ class _CwlLowering:
                         elif aname in opaque_in and self._has_narrow_numeric(opaque_in[aname]):
                             cast_t = self._raw_cast_tool(
                                 f"cast_in_{step_hint}_{aname}",
-                                _CwlCodec.to_cwl_type(aref.typ, f"ci_{aname}"),
+                                to_cwl_type(aref.typ, f"ci_{aname}"),
                                 opaque_in[aname],
                             )
                             csid = self._add_step(
@@ -1562,7 +1066,7 @@ class _CwlLowering:
                             cast_t = self._raw_cast_tool(
                                 f"cast_out_{step_hint}_{on}",
                                 opaque_out[on],
-                                _CwlCodec.to_cwl_type(out_types[on], f"co_{on}"),
+                                to_cwl_type(out_types[on], f"co_{on}"),
                             )
                             csid = self._add_step(
                                 steps, f"{step_hint}_{on}_c", cast_t, {"v": raw_src}, ["result"], (), cur_refs
@@ -1609,7 +1113,7 @@ class _CwlLowering:
                     fv_names: dict[str, str] = {}
                     res_t: types.Type | None = None
                     for idx, br in enumerate(branches):
-                        fvs = sorted(_PredJs.free_vars(br.pred))
+                        fvs = sorted(abt.free_vars_pred(br.pred))
                         js_vars = {}
                         for fv in fvs:
                             if fv not in fv_names:
@@ -1649,15 +1153,17 @@ class _CwlLowering:
                     iref = lower_expr(inner, f"{step_hint}_fl", cur_env, cur_refs)
                     assert isinstance(iref.typ, types.ListT) and isinstance(iref.typ.elem, types.ListT)
                     src = self._materialize(iref, f"{step_hint}_fl_m", steps)
-                    out_t = iref.typ.elem
-                    tpath = self._expr_tool(
+                    return self._emit_js_step(
+                        steps,
                         f"flat_{step_hint}",
+                        step_hint,
                         {"xs": iref.typ},
-                        out_t,
+                        {"xs": src},
+                        iref.typ.elem,
                         "var out=[]; for (var i=0;i<inputs.xs.length;i++) out=out.concat(inputs.xs[i]); return {result: out};",
+                        after_deps,
+                        cur_refs,
                     )
-                    sid = self._add_step(steps, step_hint, tpath, {"xs": src}, ["result"], after_deps, cur_refs)
-                    return _BindingRef(out_t, source=f"{sid}/result")
                 case abt.ZipExpr(lists):
                     lrefs = [lower_expr(le, f"{step_hint}_z{i}", cur_env, cur_refs) for i, le in enumerate(lists)]
                     in_t = {f"l{i}": r.typ for i, r in enumerate(lrefs)}
@@ -1670,9 +1176,7 @@ class _CwlLowering:
                     )
                     rec_js = ", ".join(f"'_{i}': inputs.l{i}[k]" for i in range(len(lrefs)))
                     js = f"var n=inputs.l0.length; {len_chk} var out=[]; for (var k=0;k<n;k++) out.push({{{rec_js}}}); return {{result: out}};"
-                    tpath = self._expr_tool(f"zip_{step_hint}", in_t, out_t, js)
-                    sid = self._add_step(steps, step_hint, tpath, in_s, ["result"], after_deps, cur_refs)
-                    return _BindingRef(out_t, source=f"{sid}/result")
+                    return self._emit_js_step(steps, f"zip_{step_hint}", step_hint, in_t, in_s, out_t, js, after_deps, cur_refs)
                 case abt.ProductExpr(lists):
                     lrefs = [lower_expr(le, f"{step_hint}_p{i}", cur_env, cur_refs) for i, le in enumerate(lists)]
                     in_t = {f"l{i}": r.typ for i, r in enumerate(lrefs)}
@@ -1688,14 +1192,11 @@ class _CwlLowering:
                         " var o=Object.assign({}, acc[a]); o['_'+d]=arrs[d][b]; next.push(o); }} acc=next; }"
                         " return {result: acc};"
                     )
-                    tpath = self._expr_tool(f"prod_{step_hint}", in_t, out_t, js)
-                    sid = self._add_step(steps, step_hint, tpath, in_s, ["result"], after_deps, cur_refs)
-                    return _BindingRef(out_t, source=f"{sid}/result")
+                    return self._emit_js_step(steps, f"prod_{step_hint}", step_hint, in_t, in_s, out_t, js, after_deps, cur_refs)
                 case abt.GroupByExpr(inner, key):
                     iref = lower_expr(inner, f"{step_hint}_gb", cur_env, cur_refs)
                     assert isinstance(iref.typ, types.ListT) and isinstance(iref.typ.elem, types.RecordT)
-                    key_t = iref.typ.elem.fields[key]
-                    out_t = types.ListT(types.RecordT({"key": key_t, "items": iref.typ}))
+                    out_t = types.ListT(types.RecordT({"key": iref.typ.elem.fields[key], "items": iref.typ}))
                     src = self._materialize(iref, f"{step_hint}_gb_m", steps)
                     js = (
                         "var order=[], groups=Object.create(null); for (var i=0;i<inputs.xs.length;i++){"
@@ -1704,16 +1205,18 @@ class _CwlLowering:
                         " groups[sk].items.push(it); }"
                         " return {result: order.map(function(sk){ return groups[sk]; })};"
                     )
-                    tpath = self._expr_tool(f"gb_{step_hint}", {"xs": iref.typ}, out_t, js)
-                    sid = self._add_step(steps, step_hint, tpath, {"xs": src}, ["result"], after_deps, cur_refs)
-                    return _BindingRef(out_t, source=f"{sid}/result")
+                    return self._emit_js_step(
+                        steps, f"gb_{step_hint}", step_hint, {"xs": iref.typ}, {
+                            "xs": src}, out_t, js, after_deps, cur_refs
+                    )
                 case abt.JoinExpr(left, right, lk, rk):
                     lref = lower_expr(left, f"{step_hint}_jl", cur_env, cur_refs)
                     rref = lower_expr(right, f"{step_hint}_jr", cur_env, cur_refs)
                     assert isinstance(lref.typ, types.ListT) and isinstance(lref.typ.elem, types.RecordT)
                     assert isinstance(rref.typ, types.ListT) and isinstance(rref.typ.elem, types.RecordT)
-                    key_t = lref.typ.elem.fields[lk]
-                    out_t = types.ListT(types.RecordT({"key": key_t, "left": lref.typ.elem, "right": rref.typ.elem}))
+                    out_t = types.ListT(
+                        types.RecordT({"key": lref.typ.elem.fields[lk], "left": lref.typ.elem, "right": rref.typ.elem})
+                    )
                     lsrc = self._materialize(lref, f"{step_hint}_jl_m", steps)
                     rsrc = self._materialize(rref, f"{step_hint}_jr_m", steps)
                     js = (
@@ -1725,10 +1228,10 @@ class _CwlLowering:
                         " for (var h=0;h<hits.length;h++) out.push({key: k, left: l, right: hits[h]}); }"
                         " return {result: out};"
                     )
-                    tpath = self._expr_tool(f"join_{step_hint}", {"ls": lref.typ, "rs": rref.typ}, out_t, js)
-                    sid = self._add_step(steps, step_hint, tpath, {"ls": lsrc, "rs": rsrc}, [
-                                         "result"], after_deps, cur_refs)
-                    return _BindingRef(out_t, source=f"{sid}/result")
+                    return self._emit_js_step(
+                        steps, f"join_{step_hint}", step_hint, {"ls": lref.typ, "rs": rref.typ},
+                        {"ls": lsrc, "rs": rsrc}, out_t, js, after_deps, cur_refs,
+                    )
                 case abt.TolerateExpr() | abt.LoopExpr():
                     raise AssertionError(f"Unsupported expr reached lowering: {expr}")
                 case _:
@@ -1747,13 +1250,15 @@ class _CwlLowering:
             oref = lower_expr(oexpr, f"out_{oname}", env_types, env_refs)
             osrc = self._materialize(oref, f"out_{oname}_m", steps)
             cwl_outputs[oname] = {
-                "type": _CwlCodec.to_cwl_type(oref.typ, f"wf_out_{oname}"),
+                "type": to_cwl_type(oref.typ, f"wf_out_{oname}"),
                 "outputSource": osrc,
             }
         if emit_done and not cwl_outputs:
-            dt = self._expr_tool(f"done_{wf.name}", {}, types.UNIT, "return {result: null};")
-            dsid = self._add_step(steps, "_done", dt, {}, ["result"], tuple(b.var for b in wf.bindings), env_refs)
-            cwl_outputs["_done"] = {"type": "null", "outputSource": f"{dsid}/result"}
+            dref = self._emit_js_step(
+                steps, f"done_{wf.name}", "_done", {}, {}, types.UNIT,
+                "return {result: null};", tuple(b.var for b in wf.bindings), env_refs,
+            )
+            cwl_outputs["_done"] = {"type": "null", "outputSource": dref.source}
 
         doc: dict[str, Any] = {
             "cwlVersion": "v1.2",
@@ -1761,16 +1266,14 @@ class _CwlLowering:
             "requirements": [{"class": r} for r in sorted(reqs)],
             "inputs": cwl_inputs,
             "outputs": cwl_outputs,
-            "steps": (
-                {
-                    k: (v | {"run": str(v["run"]).removeprefix("_tools/")}) if not is_root else v
-                    for k, v in steps.items()
-                }
-            ),
+            "steps": {
+                k: (v | {"run": str(v["run"]).removeprefix("_tools/")}) if not is_root else v
+                for k, v in steps.items()
+            },
         }
         if is_root:
             root_name = f"{sanitize_ident(wf.name)}.cwl"
-            self._files[root_name] = _dump_cwl(doc)
+            self._files[root_name] = dump_cwl(doc)
             return root_name
         return self._tool_file(f"wf_{wf.name}{'_done' if emit_done else ''}", doc)
 
@@ -1791,7 +1294,7 @@ class _CwlLowering:
         elem_t = oref.typ.elem
         osrc = self._materialize(oref, f"{step_hint}_over_m", steps)
 
-        fvs = sorted((self._expr_free_vars(body) - {binder}) & set(cur_env))
+        fvs = sorted((abt.free_vars_expr(body) - {binder}) & set(cur_env))
         sub_inputs = [abt.PortDecl(binder, elem_t), *(abt.PortDecl(fv, cur_env[fv]) for fv in fvs)]
         sub_name = f"{step_hint}_map_{self._fresh('m')}"
         sub_wf = abt.Workflow(
@@ -1819,9 +1322,10 @@ class _CwlLowering:
         steps: dict[str, dict[str, Any]],
     ) -> _BindingRef:
         src = self._materialize(ref, f"{step_hint}_pass_m", steps)
-        tpath = self._expr_tool(f"pass_{step_hint}", {"v": ref.typ}, ref.typ, "return {result: inputs.v};")
-        sid = self._add_step(steps, step_hint, tpath, {"v": src}, ["result"], after_deps, cur_refs)
-        return _BindingRef(ref.typ, source=f"{sid}/result")
+        return self._emit_js_step(
+            steps, f"pass_{step_hint}", step_hint, {"v": ref.typ}, {"v": src},
+            ref.typ, "return {result: inputs.v};", after_deps, cur_refs,
+        )
 
     def _emit_pick(
         self, steps: dict[str, dict[str, Any]], hint: str, sources: list[str], res_t: types.Type
@@ -1830,30 +1334,21 @@ class _CwlLowering:
         if res_t == types.UNIT:
             pick_t = self._expr_tool(f"pick_{hint}", {"v": types.ListT(types.ANY)},
                                      types.UNIT, "return {result: null};")
-            steps[psid] = {
-                "run": pick_t,
-                "in": {"v": {"source": sources, "pickValue": "all_non_null"}},
-                "out": ["result"],
-            }
-            return psid
-        if isinstance(res_t, types.SumT) and types.is_opt(res_t):
-            inner_t = res_t.arms["Some"]
+            pick_mode = "all_non_null"
+        elif isinstance(res_t, types.SumT) and types.is_opt(res_t):
             pick_t = self._expr_tool(
                 f"pick_{hint}",
-                {"v": types.ListT(inner_t)},
+                {"v": types.ListT(res_t.arms["Some"])},
                 res_t,
                 "return {result: inputs.v.length > 0 ? inputs.v[0] : null};",
             )
-            steps[psid] = {
-                "run": pick_t,
-                "in": {"v": {"source": sources, "pickValue": "all_non_null"}},
-                "out": ["result"],
-            }
-            return psid
-        pick_t = self._expr_tool(f"pick_{hint}", {"v": res_t}, res_t, "return {result: inputs.v};")
+            pick_mode = "all_non_null"
+        else:
+            pick_t = self._expr_tool(f"pick_{hint}", {"v": res_t}, res_t, "return {result: inputs.v};")
+            pick_mode = "first_non_null"
         steps[psid] = {
             "run": pick_t,
-            "in": {"v": {"source": sources, "pickValue": "first_non_null"}},
+            "in": {"v": {"source": sources, "pickValue": pick_mode}},
             "out": ["result"],
         }
         return psid
@@ -1863,15 +1358,16 @@ class _CwlLowering:
             return ref.source
         assert ref.step_ports is not None and isinstance(ref.typ, types.RecordT)
         if not ref.typ.items:
-            tpath = self._expr_tool(f"unit_{hint}", {}, types.UNIT, "return {result: null};")
-            sid = self._add_step(steps, hint, tpath, {}, ["result"], (), {})
-            return f"{sid}/result"
+            uref = self._emit_js_step(steps, f"unit_{hint}", hint, {}, {}, types.UNIT, "return {result: null};", (), {})
+            assert uref.source is not None
+            return uref.source
         in_t = dict(ref.typ.items)
-        in_s = dict(ref.step_ports)
         fjs = ", ".join(f"{json.dumps(k)}: inputs[{json.dumps(k)}]" for k in in_t)
-        tpath = self._expr_tool(f"pack_{hint}", in_t, ref.typ, f"return {{result: {{{fjs}}}}};")
-        sid = self._add_step(steps, hint, tpath, in_s, ["result"], (), {})
-        return f"{sid}/result"
+        pref = self._emit_js_step(
+            steps, f"pack_{hint}", hint, in_t, dict(ref.step_ports), ref.typ, f"return {{result: {{{fjs}}}}};", (), {}
+        )
+        assert pref.source is not None
+        return pref.source
 
     def _add_step(
         self,
@@ -1915,46 +1411,6 @@ class _CwlLowering:
         steps[sid] = sdoc
         return sid
 
-    @classmethod
-    def _expr_free_vars(cls, expr: abt.Expr) -> set[str]:
-        match expr:
-            case abt.Var(name):
-                return {name}
-            case abt.Lit():
-                return set()
-            case abt.RecordExpr(f_exprs):
-                return {v for _, e in f_exprs for v in cls._expr_free_vars(e)}
-            case abt.FieldExpr(e, _) | abt.WidenExpr(e, _) | abt.BoxExpr(e) | abt.UnboxExpr(e, _) | abt.TolerateExpr(_, e) | abt.FlattenExpr(e) | abt.GroupByExpr(e, _):
-                return cls._expr_free_vars(e)
-            case abt.ListExpr(items, _) | abt.ZipExpr(items) | abt.ProductExpr(items):
-                return {v for e in items for v in cls._expr_free_vars(e)}
-            case abt.InjExpr(_, e, _):
-                return cls._expr_free_vars(e)
-            case abt.CallExpr(_, args):
-                return {v for _, e in args for v in cls._expr_free_vars(e)}
-            case abt.CaseExpr(scrut, arms):
-                out = cls._expr_free_vars(scrut)
-                for a in arms:
-                    out |= cls._expr_free_vars(a.body) - {a.binder}
-                return out
-            case abt.GuardExpr(pred, body):
-                return _PredJs.free_vars(pred) | cls._expr_free_vars(body)
-            case abt.ChooseExpr(branches, default):
-                out = cls._expr_free_vars(default)
-                for br in branches:
-                    out |= _PredJs.free_vars(br.pred) | cls._expr_free_vars(br.body)
-                return out
-            case abt.AfterExpr(deps, body):
-                return set(deps) | cls._expr_free_vars(body)
-            case abt.MapExpr(binder, body, over):
-                return cls._expr_free_vars(over) | (cls._expr_free_vars(body) - {binder})
-            case abt.JoinExpr(l, r, _, _):
-                return cls._expr_free_vars(l) | cls._expr_free_vars(r)
-            case abt.LoopExpr(init, _, binder, until, body):
-                return cls._expr_free_vars(init) | ((_PredJs.free_vars(until) | cls._expr_free_vars(body)) - {binder})
-            case _:
-                assert_never(expr)
-
 
 class CwlBackdoor:
     """CWL v1.2 back door enforcing injectivity and closed capability checks."""
@@ -1963,295 +1419,13 @@ class CwlBackdoor:
 
     def check_type(self, typ: types.Type) -> tuple[diagnostics.Diagnostic, ...]:
         """Check representation injectivity of `typ` on CWL v1.2."""
-        return _CwlCodec.check_type(typ)
-
-    @staticmethod
-    def _opaque_needs_pack(payload: Mapping[str, Any]) -> bool:
-        if payload.get("is_workflow"):
-            return True
-        raw_text = payload.get("text")
-        if not isinstance(raw_text, str):
-            return False
-        if "$include" not in raw_text and "$import" not in raw_text:
-            return False
-        try:
-            parsed = YAML(typ="safe").load(raw_text)
-        except Exception:  # noqa: BLE001 — already validated at import
-            return True
-        stack: list[Any] = [parsed]
-        while stack:
-            node = stack.pop()
-            if isinstance(node, Mapping):
-                if "$include" in node or "$import" in node:
-                    return True
-                stack.extend(node.values())
-            elif isinstance(node, list):
-                stack.extend(node)
-        return False
-
-    def _audit_task(
-        self,
-        task: abt.Task,
-        origin: object | None,
-        diags: list[diagnostics.Diagnostic],
-        packed: dict[str, str],
-    ) -> None:
-        match task:
-            case abt.OpaqueTask(name, dialect, payload, inputs, outputs):
-                if dialect != "cwl":
-                    diags.append(
-                        _diag(
-                            diagnostics.Code.E301,
-                            f"Opaque({dialect!r}) task {name!r} cannot run on CWL target",
-                            f"Run with `--target {dialect}` or rewrite {name!r} as a neutral 0.2.0 `.wic` tool.",
-                            origin,
-                        )
-                    )
-                elif not (isinstance(payload, Mapping) and "text" in payload):
-                    diags.append(
-                        _diag(
-                            diagnostics.Code.E303,
-                            f"Opaque('cwl') task {name!r} missing verbatim CWL payload",
-                            "Import CWL tool via CwlImporter.",
-                            origin,
-                        )
-                    )
-                elif self._opaque_needs_pack(payload):
-                    raw_path = payload.get("path")
-                    if sys.platform == "win32" or not isinstance(raw_path, str) or not shutil.which("cwltool"):
-                        diags.append(
-                            _diag(
-                                diagnostics.Code.E303,
-                                f"Opaque('cwl') {name!r} uses relative $include/$import/run references and requires cwltool --pack",
-                                "Install `cwltool` on PATH (POSIX) or pre-pack the CWL file.",
-                                origin,
-                            )
-                        )
-                    elif raw_path not in packed:
-                        try:
-                            packed[raw_path] = subprocess.run(
-                                ["cwltool", "--pack", raw_path],
-                                check=True,
-                                capture_output=True,
-                                text=True,
-                            ).stdout
-                        except subprocess.CalledProcessError as exc:
-                            diags.append(
-                                diagnostics.Diagnostic(
-                                    diagnostics.Severity.ERROR,
-                                    diagnostics.Code.E303,
-                                    f"Failed to pack Opaque('cwl') {name!r} with `cwltool --pack`",
-                                    fix="Check relative $include/$import/run paths in the CWL file.",
-                                    span=origin if isinstance(origin, diagnostics.SourceSpan) else None,
-                                    upstream=(exc.stderr or exc.stdout or str(exc)).strip(),
-                                    target="cwl",
-                                )
-                            )
-                for p in inputs:
-                    diags.extend(_CwlCodec.check_type(p.typ, origin))
-                    if p.default is not None:
-                        self._audit_val(p.default, origin, diags)
-                for o in outputs:
-                    diags.extend(_CwlCodec.check_type(o.typ, origin))
-            case abt.CodeTask(name):
-                diags.append(
-                    _diag(
-                        diagnostics.Code.E302,
-                        f"Reserved 0.9.0 CodeTask {name!r} unsupported in 0.8.0",
-                        "Use Exec or Script task in 0.8.0.",
-                        origin,
-                    )
-                )
-            case abt.ExecTask(tname, inputs, outputs) | abt.ScriptTask(tname, inputs, outputs):
-                for p in inputs:
-                    diags.extend(_CwlCodec.check_type(p.typ, origin))
-                    if p.default is not None:
-                        self._audit_val(p.default, origin, diags)
-                for o in outputs:
-                    diags.extend(_CwlCodec.check_type(o.typ, origin))
-                    if o.capture is None:
-                        diags.append(
-                            _diag(
-                                diagnostics.Code.E303,
-                                f"Task {tname!r} output {o.name!r} has no capture specification",
-                                "Declare a capture (stdout, stderr, path, glob, or text_of) on every Exec/Script output.",
-                                origin,
-                            )
-                        )
-            case _:
-                assert_never(task)
-
-    def _audit_val(self, val: abt.Val, origin: object | None, diags: list[diagnostics.Diagnostic]) -> None:
-        match val:
-            case abt.IntVal(n):
-                if not (-CWL_MAX_SAFE_INT <= n <= CWL_MAX_SAFE_INT):
-                    diags.append(
-                        _diag(
-                            diagnostics.Code.E303,
-                            f"Integer literal {n} exceeds CWL 53-bit IEEE-754 exact domain (±{CWL_MAX_SAFE_INT})",
-                            "Use an integer within ±(2^53 - 1) or compile to a 64-bit target.",
-                            origin,
-                        )
-                    )
-            case abt.ListVal(items):
-                for it in items:
-                    self._audit_val(it, origin, diags)
-            case abt.MapVal(items) | abt.RecordVal(items):
-                for _, v in items:
-                    self._audit_val(v, origin, diags)
-            case abt.InjVal(_, payload) | abt.DynVal(payload):
-                self._audit_val(payload, origin, diags)
-            case _:
-                return
-
-    def _audit_pred(self, pred: abt.Pred, origin: object | None, diags: list[diagnostics.Diagnostic]) -> None:
-        match pred:
-            case abt.PLit(val):
-                self._audit_val(val, origin, diags)
-            case abt.PVar():
-                return
-            case abt.PField(t, _) | abt.PIsTag(t, _) | abt.PNot(t):
-                self._audit_pred(t, origin, diags)
-            case abt.PIndex(a, b) | abt.PAnd(a, b) | abt.POr(a, b) | abt.PCmp(_, a, b):
-                self._audit_pred(a, origin, diags)
-                self._audit_pred(b, origin, diags)
-            case _:
-                assert_never(pred)
-
-    @staticmethod
-    def _is_zero_out_opaque(expr: abt.Expr) -> bool:
-        while isinstance(expr, (abt.AfterExpr, abt.WidenExpr, abt.BoxExpr)):
-            expr = expr.body if isinstance(expr, abt.AfterExpr) else expr.expr
-        return isinstance(expr, abt.CallExpr) and isinstance(expr.target, abt.OpaqueTask) and not expr.target.outputs
-
-    def _audit_expr(
-        self,
-        expr: abt.Expr,
-        env: Mapping[str, types.Type],
-        origin: object | None,
-        diags: list[diagnostics.Diagnostic],
-        packed: dict[str, str],
-        zero_out_opaque: frozenset[str],
-    ) -> None:
-        et, _ = statics.check_expr(env, expr, origin)
-        if et is not None:
-            diags.extend(_CwlCodec.check_type(et, origin))
-        match expr:
-            case abt.Var():
-                return
-            case abt.Lit(val, of):
-                self._audit_val(val, origin, diags)
-                if of is not None:
-                    diags.extend(_CwlCodec.check_type(of, origin))
-            case abt.RecordExpr(f_exprs):
-                for _, e in f_exprs:
-                    self._audit_expr(e, env, origin, diags, packed, zero_out_opaque)
-            case abt.FieldExpr(e, _) | abt.BoxExpr(e) | abt.FlattenExpr(e) | abt.GroupByExpr(e, _):
-                self._audit_expr(e, env, origin, diags, packed, zero_out_opaque)
-            case abt.WidenExpr(e, to_t) | abt.UnboxExpr(e, to_t):
-                diags.extend(_CwlCodec.check_type(to_t, origin))
-                self._audit_expr(e, env, origin, diags, packed, zero_out_opaque)
-            case abt.ListExpr(items, elem_t):
-                diags.extend(_CwlCodec.check_type(elem_t, origin))
-                for it in items:
-                    self._audit_expr(it, env, origin, diags, packed, zero_out_opaque)
-            case abt.InjExpr(_, e, as_t):
-                diags.extend(_CwlCodec.check_type(as_t, origin))
-                self._audit_expr(e, env, origin, diags, packed, zero_out_opaque)
-            case abt.CallExpr(target, args):
-                if isinstance(target, abt.Workflow):
-                    self._audit_workflow(target, diags, packed)
-                else:
-                    self._audit_task(target, origin, diags, packed)
-                for _, ae in args:
-                    self._audit_expr(ae, env, origin, diags, packed, zero_out_opaque)
-            case abt.CaseExpr(scrut, arms):
-                self._audit_expr(scrut, env, origin, diags, packed, zero_out_opaque)
-                st, _ = statics.check_expr(env, scrut, origin)
-                arm_types = st.arms if isinstance(st, types.SumT) else {}
-                for arm in arms:
-                    sub_env = dict(env) | ({arm.binder: arm_types[arm.label]} if arm.label in arm_types else {})
-                    self._audit_expr(arm.body, sub_env, origin, diags, packed, zero_out_opaque)
-            case abt.GuardExpr(pred, body):
-                self._audit_pred(pred, origin, diags)
-                self._audit_expr(body, env, origin, diags, packed, zero_out_opaque)
-            case abt.AfterExpr(deps, body):
-                for dep in deps:
-                    if dep in zero_out_opaque:
-                        diags.append(
-                            _diag(
-                                diagnostics.Code.E303,
-                                f"CWL cannot order a step `after:` 0-output opaque CWL step {dep!r}",
-                                "Declare an output port on the opaque CWL tool or compile to Nextflow.",
-                                origin,
-                            )
-                        )
-                self._audit_expr(body, env, origin, diags, packed, zero_out_opaque)
-            case abt.ChooseExpr(branches, default):
-                for br in branches:
-                    self._audit_pred(br.pred, origin, diags)
-                    self._audit_expr(br.body, env, origin, diags, packed, zero_out_opaque)
-                self._audit_expr(default, env, origin, diags, packed, zero_out_opaque)
-            case abt.TolerateExpr(_, body):
-                if not (isinstance(body, abt.CallExpr) and isinstance(body.target, (abt.ExecTask, abt.ScriptTask))):
-                    diags.append(
-                        _diag(
-                            diagnostics.Code.E303,
-                            "CWL back door supports `tolerate` on portable ExecTask/ScriptTask calls only",
-                            "Apply `on_failure: tolerate` directly to a portable leaf tool step.",
-                            origin,
-                        )
-                    )
-                else:
-                    self._audit_expr(body, env, origin, diags, packed, zero_out_opaque)
-            case abt.MapExpr(binder, body, over):
-                self._audit_expr(over, env, origin, diags, packed, zero_out_opaque)
-                ot, _ = statics.check_expr(env, over, origin)
-                sub_env = dict(env) | ({binder: ot.elem} if isinstance(ot, types.ListT) else {})
-                self._audit_expr(body, sub_env, origin, diags, packed, zero_out_opaque)
-            case abt.ZipExpr(lists) | abt.ProductExpr(lists):
-                for le in lists:
-                    self._audit_expr(le, env, origin, diags, packed, zero_out_opaque)
-            case abt.JoinExpr(l, r, _, _):
-                self._audit_expr(l, env, origin, diags, packed, zero_out_opaque)
-                self._audit_expr(r, env, origin, diags, packed, zero_out_opaque)
-            case abt.LoopExpr():
-                diags.append(
-                    _diag(
-                        diagnostics.Code.E302,
-                        "Reserved 0.9.0 `loop` construct unsupported in 0.8.0",
-                        "Unroll bounded iterations or use `map` in 0.8.0.",
-                        origin,
-                    )
-                )
-            case _:
-                assert_never(expr)
-
-    def _audit_workflow(
-        self, wf: abt.Workflow, diags: list[diagnostics.Diagnostic], packed: dict[str, str]
-    ) -> None:
-        cur_env: dict[str, types.Type] = {}
-        zero_out_opaque: set[str] = set()
-        for p in wf.inputs:
-            cur_env[p.name] = p.typ
-            diags.extend(_CwlCodec.check_type(p.typ))
-            if p.default is not None:
-                self._audit_val(p.default, None, diags)
-        for b in wf.bindings:
-            self._audit_expr(b.expr, cur_env, b.meta.origin, diags, packed, frozenset(zero_out_opaque))
-            bt, _ = statics.check_expr(cur_env, b.expr, b.meta.origin)
-            if bt is not None:
-                cur_env[b.var] = bt
-            if self._is_zero_out_opaque(b.expr):
-                zero_out_opaque.add(b.var)
-        for _, oe in wf.outputs:
-            self._audit_expr(oe, cur_env, None, diags, packed, frozenset(zero_out_opaque))
+        return check_cwl_type(typ)
 
     def compile(self, workflow: abt.Workflow) -> TargetReport:
         """Audit injectivity & capabilities, then emit multi-file standard CWL v1.2."""
         diags: list[diagnostics.Diagnostic] = []
         packed: dict[str, str] = {}
-        self._audit_workflow(workflow, diags, packed)
+        audit_cwl_workflow(workflow, diags, packed)
         if diags:
             return Refused(tuple(diags))
         files: dict[str, str] = {}

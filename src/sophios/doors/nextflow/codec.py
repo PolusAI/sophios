@@ -1,6 +1,5 @@
 """Nextflow 64-bit value codecs, representation injectivity, and Groovy v2 runtime loader."""
 from collections.abc import Mapping
-import hashlib
 from importlib import resources
 import json
 import math
@@ -8,6 +7,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, assert_never
 
 from sophios import diagnostics
+from sophios.doors.protocols import scan_dir_entries, sha256_file, target_diag
 from sophios.kernel import abt, types
 
 __all__ = [
@@ -18,7 +18,6 @@ __all__ = [
     "check_nf_type",
     "decode_nextflow",
     "dumps_nextflow_params",
-    "dyn_payload_type",
     "encode_nextflow",
     "nf_diag",
     "type_spec",
@@ -34,8 +33,7 @@ def nf_diag(
     code: diagnostics.Code, msg: str, fix: str, origin: object | None = None
 ) -> diagnostics.Diagnostic:
     """Build a Stage 3 / Stage 5 Diagnostic tagged with `target='nextflow'`."""
-    span = origin if isinstance(origin, diagnostics.SourceSpan) else None
-    return diagnostics.Diagnostic(diagnostics.Severity.ERROR, code, msg, fix=fix, span=span, target="nextflow")
+    return target_diag("nextflow", code, msg, fix, origin)
 
 
 class NfIntOverflowError(ValueError):
@@ -113,41 +111,6 @@ def dumps_nextflow_params(params: Mapping[str, Any]) -> str:
     """Serialize Nextflow `-params-file` JSON escaping `$` as `\\u0024` so Nextflow skips variable substitution."""
     raw = json.dumps(dict(params), indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False)
     return raw.replace("$", "\\u0024") + "\n"
-
-
-def dyn_payload_type(val: abt.Val) -> types.Type:
-    """Synthesize a self-describing wire `Type` for any `Val` (including empty collections and sums)."""
-    match val:
-        case abt.BoolVal():
-            return types.BOOL
-        case abt.IntVal():
-            return types.INT
-        case abt.FloatVal():
-            return types.FLOAT
-        case abt.StringVal():
-            return types.STRING
-        case abt.FileVal(_, _, _, fmt, enc, comps):
-            return types.FileT(fmt, enc, frozenset(sfx for sfx, _ in comps))
-        case abt.DirVal(_, _, fmt):
-            return types.DirT(fmt)
-        case abt.ListVal(items):
-            if not items:
-                return types.ListT(types.ANY)
-            elem_ts = [dyn_payload_type(it) for it in items]
-            return types.ListT(elem_ts[0] if all(t == elem_ts[0] for t in elem_ts[1:]) else types.ANY)
-        case abt.MapVal(items):
-            if not items:
-                return types.MapT(types.ANY)
-            val_ts = [dyn_payload_type(v) for _, v in items]
-            return types.MapT(val_ts[0] if all(t == val_ts[0] for t in val_ts[1:]) else types.ANY)
-        case abt.RecordVal(items):
-            return types.RecordT({k: dyn_payload_type(v) for k, v in items})
-        case abt.InjVal(lbl, payload):
-            return types.SumT({lbl: dyn_payload_type(payload)})
-        case abt.DynVal():
-            return types.ANY
-        case _:
-            assert_never(val)
 
 
 def type_spec(typ: types.Type) -> dict[str, Any]:
@@ -238,33 +201,16 @@ def encode_nextflow(val: abt.Val, typ: types.Type, *, service: bool = False) -> 
                 return lbl
             return {"__tag__": lbl, "__val__": encode_nextflow(payload, st.arms[lbl], service=service)}
         case (abt.DynVal(payload), types.AnyT()):
-            pt = dyn_payload_type(payload)
+            pt = abt.runtime_val_type(payload)
             return {"__kind__": "Dyn", "spec": type_spec(pt), "__val__": encode_nextflow(payload, pt)}
         case _:
             raise ValueError(f"Value {val!r} does not match expected type {typ!r}")
 
 
-def _sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
-
-
-def _scan_dir_entries(root: Path) -> tuple[tuple[str, str | None], ...]:
-    if not root.is_dir():
-        return ()
-    entries: list[tuple[str, str | None]] = []
-    for child in sorted(root.rglob("*"), key=lambda p: p.relative_to(root).as_posix()):
-        rel = child.relative_to(root).as_posix()
-        if child.is_dir():
-            entries.append((rel, None))
-        elif child.is_file():
-            entries.append((rel, _sha256_file(child)))
-    return tuple(sorted(entries, key=lambda pair: pair[0]))
-
-
 def _decode_file_obj(raw: Any, typ: types.FileT) -> abt.FileVal:
     if isinstance(raw, str):
         p = Path(raw)
-        return abt.FileVal(str(p), p.name, _sha256_file(p), typ.fmt, typ.enc)
+        return abt.FileVal(str(p), p.name, sha256_file(p), typ.fmt, typ.enc)
     if not isinstance(raw, Mapping):
         raise ValueError(f"Expected File mapping, got {raw!r}")
     loc = str(raw["path"])
@@ -283,8 +229,8 @@ def _decode_file_obj(raw: Any, typ: types.FileT) -> abt.FileVal:
         for sfx in sorted(typ.companions):
             cp = p.parent / f"{p.name}{sfx}"
             if cp.exists():
-                comps_list.append((sfx, abt.FileVal(str(cp), cp.name, _sha256_file(cp))))
-    return abt.FileVal(loc, bname, _sha256_file(p), fmt, enc, tuple(comps_list))
+                comps_list.append((sfx, abt.FileVal(str(cp), cp.name, sha256_file(cp))))
+    return abt.FileVal(loc, bname, sha256_file(p), fmt, enc, tuple(comps_list))
 
 
 def _decode_dir_obj(raw: Any, typ: types.DirT) -> abt.DirVal:
@@ -294,7 +240,7 @@ def _decode_dir_obj(raw: Any, typ: types.DirT) -> abt.DirVal:
         if isinstance(raw, Mapping) and isinstance(raw.get("format"), str)
         else typ.fmt
     )
-    return abt.DirVal(loc, _scan_dir_entries(Path(loc)), fmt)
+    return abt.DirVal(loc, scan_dir_entries(Path(loc)), fmt)
 
 
 def decode_nextflow(raw: Any, typ: types.Type) -> abt.Val:

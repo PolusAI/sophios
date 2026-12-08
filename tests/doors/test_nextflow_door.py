@@ -12,7 +12,7 @@ from hypothesis import given, strategies as st
 import pytest
 
 from core.budgets import budget
-from kernel.gen import GeneratedWorkflow, st_type, st_typed_workflow, st_val
+from kernel.gen import GeneratedWorkflow, st_mixed_members, st_type, st_typed_workflow, st_val
 from sophios import diagnostics, driver
 from sophios.doors import legacy
 from sophios.doors.nextflow import (
@@ -122,7 +122,8 @@ def _build_64bit_nested_opt_and_dir_wf(tmp_dir: Path) -> tuple[abt.Workflow, dic
 @FAST
 @given(data=st.data(), raw_str=st.text())
 def test_nextflow_codec_roundtrip_injectivity_and_params_escape(data: st.DataObject, raw_str: str) -> None:
-    """Every Kernel type round-trips losslessly; service-injective types and `$`-escaped params round-trip."""
+    """Every Kernel type round-trips losslessly; a Dyn value whose members differ at any depth round-trips or
+    is refused; service-injective types and `$`-escaped params round-trip."""
     typ = data.draw(st_type(max_depth=2))
     v1 = data.draw(st_val(typ))
     v2 = data.draw(st_val(typ))
@@ -130,6 +131,12 @@ def test_nextflow_codec_roundtrip_injectivity_and_params_escape(data: st.DataObj
     with tempfile.TemporaryDirectory() as raw_tmp:
         tmp_root = Path(raw_tmp)
         assert_codec_laws(NEXTFLOW_ADAPTER, typ, v1, v2, tmp_root)
+        mixed = abt.DynVal(materialize_val(data.draw(st_mixed_members()), tmp_root / "dyn"))
+        try:
+            mixed_back = decode_nextflow(encode_nextflow(mixed, types.ANY), types.ANY)
+        except ValueError:
+            mixed_back = mixed  # members that share no type are refused, as a typed value would be
+        assert dynamics.observable_equiv(mixed_back, mixed)
         if check_nf_service_type(typ) == ():
             mv1 = materialize_val(v1, tmp_root / "svc")
             svc_raw = encode_nextflow(mv1, typ, service=True)
@@ -211,6 +218,14 @@ def test_nextflow_service_bundle_contracts() -> None:
         wf_bad = abt.Workflow("svc_bad", (abt.PortDecl("x", bad_t),), (), (("y", abt.Var("x")),))
         rep_bad = bd.compile_service(wf_bad)
         assert isinstance(rep_bad, Refused) and rep_bad.diagnostics[0].code is diagnostics.Code.E303
+
+    # A guarded step holds an `Opt(Sum)` that never crosses the params or outputs boundary, so service mode accepts it.
+    choice = types.SumT({"A": types.INT, "B": types.STRING})
+    guarded = abt.Binding("g", abt.GuardExpr(abt.PVar("flag"), abt.Var("x")), abt.StepMeta("g"))
+    inner_only = abt.Workflow(
+        "svc_inner", (abt.PortDecl("x", choice), abt.PortDecl("flag", types.BOOL)), (guarded,), (("out", abt.Var("x")),)
+    )
+    assert isinstance(bd.compile_service(inner_only), ServiceBundle)
 
 
 @pytest.mark.nextflow

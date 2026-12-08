@@ -23,7 +23,6 @@ from .codec import (
     check_nf_type,
     decode_nextflow,
     dumps_nextflow_params,
-    dyn_payload_type,
     encode_nextflow,
     nf_diag,
     type_spec,
@@ -153,7 +152,7 @@ def _val_groovy(val: abt.Val, typ: types.Type | None = None) -> str:
             arm_t = typ.arms.get(lbl) if isinstance(typ, types.SumT) else None
             return f"['__tag__': {_g_str(lbl)}, '__val__': {_val_groovy(payload, arm_t)}]"
         case abt.DynVal(payload):
-            pt = dyn_payload_type(payload)
+            pt = abt.runtime_val_type(payload)
             return f"['__kind__': 'Dyn', 'spec': {_g_lit(type_spec(pt))}, '__val__': {_val_groovy(payload, pt)}]"
         case _:
             assert_never(val)
@@ -181,80 +180,10 @@ def _word_spec(word: abt.Word) -> dict[str, Any]:
             assert_never(word)
 
 
-def _free_vars_pred(pred: abt.Pred) -> set[str]:
-    match pred:
-        case abt.PLit():
-            return set()
-        case abt.PVar(name):
-            return {name}
-        case abt.PField(t, _) | abt.PIsTag(t, _) | abt.PNot(t):
-            return _free_vars_pred(t)
-        case abt.PIndex(a, b) | abt.PAnd(a, b) | abt.POr(a, b) | abt.PCmp(_, a, b):
-            return _free_vars_pred(a) | _free_vars_pred(b)
-        case _:
-            assert_never(pred)
-
-
-def _free_vars_expr(expr: abt.Expr) -> set[str]:
-    match expr:
-        case abt.Var(name):
-            return {name}
-        case abt.Lit():
-            return set()
-        case abt.RecordExpr(fields):
-            out: set[str] = set()
-            for _, fe in fields:
-                out |= _free_vars_expr(fe)
-            return out
-        case abt.FieldExpr(t, _) | abt.WidenExpr(t, _) | abt.BoxExpr(t) | abt.UnboxExpr(t, _) | abt.FlattenExpr(t) | abt.GroupByExpr(t, _):
-            return _free_vars_expr(t)
-        case abt.ListExpr(items, _):
-            out = set()
-            for it in items:
-                out |= _free_vars_expr(it)
-            return out
-        case abt.InjExpr(_, p, _):
-            return _free_vars_expr(p)
-        case abt.CallExpr(_, args):
-            out = set()
-            for _, ae in args:
-                out |= _free_vars_expr(ae)
-            return out
-        case abt.CaseExpr(scrut, arms):
-            out = _free_vars_expr(scrut)
-            for arm in arms:
-                out |= (_free_vars_expr(arm.body) - {arm.binder})
-            return out
-        case abt.GuardExpr(pred, body):
-            return _free_vars_pred(pred) | _free_vars_expr(body)
-        case abt.ChooseExpr(branches, default):
-            out = _free_vars_expr(default)
-            for br in branches:
-                out |= _free_vars_pred(br.pred) | _free_vars_expr(br.body)
-            return out
-        case abt.TolerateExpr(_, body):
-            return _free_vars_expr(body)
-        case abt.AfterExpr(deps, body):
-            return set(deps) | _free_vars_expr(body)
-        case abt.MapExpr(binder, body, over):
-            return _free_vars_expr(over) | (_free_vars_expr(body) - {binder})
-        case abt.ZipExpr(lists) | abt.ProductExpr(lists):
-            out = set()
-            for le in lists:
-                out |= _free_vars_expr(le)
-            return out
-        case abt.JoinExpr(l, r, _, _):
-            return _free_vars_expr(l) | _free_vars_expr(r)
-        case abt.LoopExpr(init, _, binder, until, body):
-            return _free_vars_expr(init) | ((_free_vars_pred(until) | _free_vars_expr(body)) - {binder})
-        case _:
-            assert_never(expr)
-
-
 def _render_pred_groovy(pred: abt.Pred, var_map: Mapping[str, str]) -> str:
     match pred:
         case abt.PLit(val, of):
-            lt = of if of is not None else dyn_payload_type(val)
+            lt = of if of is not None else abt.runtime_val_type(val)
             return f"_nf_typed({_val_groovy(val, lt)}, {_g_lit(type_spec(lt))})"
         case abt.PVar(name):
             return var_map[name]
@@ -617,7 +546,7 @@ class _NfEmitter:
                     )
                     return out_ch, env_t[name]
                 case abt.Lit(val, of):
-                    lt = of if of is not None else dyn_payload_type(val)
+                    lt = of if of is not None else abt.runtime_val_type(val)
                     out_ch = self._fresh("lit")
                     lines.append(
                         f"    {out_ch} = {ch_active}.map {{ _cid -> "
@@ -696,7 +625,7 @@ class _NfEmitter:
                     lines.append(f"    {act} = {gated}.map {{ _cid, _t -> _cid }}")
                     return lower_expr(body, act, env_t, env_c)
                 case abt.GuardExpr(pred, body):
-                    fvs = sorted(_free_vars_pred(pred))
+                    fvs = sorted(abt.free_vars_pred(pred))
                     gv = self._gather_vars(lines, ch_active, fvs, env_c)
                     vmap = {fv: f"_vals[{idx}]" for idx, fv in enumerate(fvs)}
                     p_expr = _render_pred_groovy(pred, vmap)
@@ -745,7 +674,7 @@ class _NfEmitter:
                     br_outs: list[str] = []
                     res_t = None
                     for br in branches:
-                        fvs = sorted(_free_vars_pred(br.pred))
+                        fvs = sorted(abt.free_vars_pred(br.pred))
                         gv = self._gather_vars(lines, rem_act, fvs, env_c)
                         vmap = {fv: f"_vals[{idx}]" for idx, fv in enumerate(fvs)}
                         p_expr = _render_pred_groovy(br.pred, vmap)
@@ -793,7 +722,7 @@ class _NfEmitter:
                 case abt.MapExpr(binder, body, over):
                     och, ot = lower_expr(over, ch_active, env_t, env_c)
                     assert isinstance(ot, types.ListT)
-                    fvs = sorted(_free_vars_expr(body) - {binder})
+                    fvs = sorted(abt.free_vars_expr(body) - {binder})
                     gv = self._gather_vars(lines, ch_active, fvs, env_c)
                     joined = self._fresh("mjoin")
                     mbr = self._fresh("mbr")
