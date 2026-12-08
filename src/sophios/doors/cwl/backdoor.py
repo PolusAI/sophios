@@ -593,6 +593,15 @@ class _CwlLowering:
         return rel
 
     @classmethod
+    def _ref_obj_js(
+        cls,
+        ref: abt.PortRef,
+        js_vars: Mapping[str, str] | None = None,
+    ) -> str:
+        base = js_vars[ref.port] if (js_vars is not None and ref.port in js_vars) else f"inputs[{json.dumps(ref.port)}]"
+        return f"{base}[{json.dumps(ref.field)}]" if ref.field is not None else base
+
+    @classmethod
     def _port_js(
         cls,
         ref: abt.PortRef,
@@ -673,12 +682,12 @@ class _CwlLowering:
                             assert_never(p)
                 return f"[{' + '.join(pieces)}]"
             case abt.FlagWord(src, words):
-                src_js = cls._port_js(src, port_types, active_vars)
+                src_js = cls._ref_obj_js(src, active_vars)
                 inner_arrs = [cls._word_to_js_array(w, port_types, active_vars) for w in words]
                 joined = f"[].concat({', '.join(inner_arrs)})" if inner_arrs else "[]"
                 return f"({src_js} === true ? ({joined}) : [])"
             case abt.OptWord(src, binder, words):
-                src_js = cls._port_js(src, port_types, active_vars)
+                src_js = cls._ref_obj_js(src, active_vars)
                 st = cls._src_type(src, port_types)
                 inner_t = st.arms["Some"] if (isinstance(st, types.SumT) and types.is_opt(st)) else types.ANY
                 js_var = f"_w_{binder}"
@@ -688,7 +697,7 @@ class _CwlLowering:
                 joined = f"[].concat({', '.join(inner_arrs)})" if inner_arrs else "[]"
                 return f"({src_js} !== null ? (function({js_var}){{ return {joined}; }})({src_js}) : [])"
             case abt.RepeatWord(src, binder, words):
-                src_js = cls._port_js(src, port_types, active_vars)
+                src_js = cls._ref_obj_js(src, active_vars)
                 st = cls._src_type(src, port_types)
                 elem_t = st.elem if isinstance(st, types.ListT) else types.ANY
                 js_var = f"_w_{binder}"
