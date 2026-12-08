@@ -15,7 +15,6 @@ import os
 import re
 import shutil
 import subprocess as sub
-import sysconfig
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -26,6 +25,7 @@ from urllib.request import url2pathname
 
 import requests
 
+from ..doors.programs import runner_program
 from ..ir.locations import input_paths
 from ..lang.values import FileValue, read_value
 from ..lang.diagnostics import Diagnostic, Severity, SophiosError
@@ -279,18 +279,6 @@ def written_path(value: FileValue) -> str | None:
 #: (transitively, in cwltool.provenance).
 PLATFORM_LACKS_RUNNERS: Final = ('cwltool and Toil need the pwd module, which Windows does not have'
                                  if importlib.util.find_spec('pwd') is None else None)
-
-
-def runner_program(name: str) -> str | None:
-    """Where the program `name` that runs a workflow is: this Python environment's own, else the
-    first on PATH; None when there is neither.
-
-    This environment's first, so a run started from an interpreter whose environment is not
-    activated (a notebook kernel, `/path/to/env/bin/python -m sophios`) runs the runner installed
-    beside it.
-    """
-    return shutil.which(name, path=os.pathsep.join([sysconfig.get_path('scripts'),
-                                                    os.environ.get('PATH', os.defpath)]))
 
 
 #: How to install the program that pulls a run's images.

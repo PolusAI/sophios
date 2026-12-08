@@ -6,6 +6,7 @@ from typing import Self
 from sophios import diagnostics, std
 from sophios.doors import legacy
 from sophios.doors.cwl import CwlImporter
+from sophios.doors.nextflow import NextflowImporter, split_nf_ref
 from sophios.doors.protocols import Importer, LoadedTarget, sanitize_ident
 from sophios.kernel import abt
 from sophios.surface import python_api, wic
@@ -22,7 +23,7 @@ def _has_errors(diags: tuple[diagnostics.Diagnostic, ...]) -> bool:
 
 
 class CompositeResolver:
-    """Resolve `0.2.0` `.wic`, quarantined `0.0.1` `.wic`, `.cwl`, and `std/` targets with cycle detection (`E102`)."""
+    """Resolve `0.2.0` `.wic`, quarantined `0.0.1` `.wic`, `.cwl`, `.nf`, and `std/` targets with cycle detection (`E102`)."""
 
     def __init__(
         self,
@@ -32,8 +33,9 @@ class CompositeResolver:
         namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
         importers: Mapping[str, Importer] | None = None,
         legacy_policy: legacy.InferencePolicy | None = None,
-        _in_progress: set[Path] | None = None,
-        _cache: dict[Path, tuple[abt.Task | abt.Workflow, tuple[diagnostics.Diagnostic, ...]]] | None = None,
+        _in_progress: set[tuple[Path, str]] | None = None,
+        _cache: dict[tuple[Path, str], tuple[abt.Task | abt.Workflow,
+                                             tuple[diagnostics.Diagnostic, ...]]] | None = None,
         _legacy_cache: dict[tuple[Path, str | None], tuple[legacy.ResolvedTarget, tuple[diagnostics.Diagnostic, ...]]]
         | None = None,
         _dir_index: dict[Path, tuple[dict[str, Path], dict[str, Path]]] | None = None,
@@ -45,10 +47,14 @@ class CompositeResolver:
             ns: tuple(d.resolve() for d in dirs)
             for ns, dirs in (namespace_dirs or {}).items()
         }
-        self._importers: dict[str, Importer] = dict(importers) if importers is not None else {".cwl": CwlImporter()}
+        self._importers: dict[str, Importer] = (
+            dict(importers)
+            if importers is not None
+            else {".cwl": CwlImporter(), ".nf": NextflowImporter()}
+        )
         self._legacy_policy = legacy_policy
-        self._in_progress: set[Path] = _in_progress if _in_progress is not None else set()
-        self._cache: dict[Path, tuple[abt.Task | abt.Workflow, tuple[diagnostics.Diagnostic, ...]]] = (
+        self._in_progress: set[tuple[Path, str]] = _in_progress if _in_progress is not None else set()
+        self._cache: dict[tuple[Path, str], tuple[abt.Task | abt.Workflow, tuple[diagnostics.Diagnostic, ...]]] = (
             _cache if _cache is not None else {}
         )
         self._legacy_cache: dict[
@@ -177,10 +183,11 @@ class CompositeResolver:
         self, ref: str, span: diagnostics.SourceSpan | None = None
     ) -> tuple[abt.Task | abt.Workflow | None, tuple[diagnostics.Diagnostic, ...]]:
         """Resolve `ref` into a Kernel `Task` or `Workflow`, detecting cross-workflow call cycles."""
-        target_path = self._find_file(ref)
+        file_ref, frag = split_nf_ref(ref)
+        target_path = self._find_file(file_ref)
         if target_path is None:
-            if not Path(ref).suffix and (std_src := std.read_std_tool(ref)) is not None:
-                return wic.from_wic(std_src, path=f"std/{ref}.wic", resolver=self)
+            if not frag and not Path(file_ref).suffix and (std_src := std.read_std_tool(file_ref)) is not None:
+                return wic.from_wic(std_src, path=f"std/{file_ref}.wic", resolver=self)
             return None, (
                 _err(
                     diagnostics.Code.E104,
@@ -189,9 +196,10 @@ class CompositeResolver:
                     span,
                 ),
             )
-        if target_path in self._cache:
-            return self._cache[target_path]
-        if target_path in self._in_progress:
+        cache_key = (target_path, frag)
+        if cache_key in self._cache:
+            return self._cache[cache_key]
+        if cache_key in self._in_progress:
             return None, (
                 _err(
                     diagnostics.Code.E102,
@@ -201,7 +209,7 @@ class CompositeResolver:
                 ),
             )
 
-        self._in_progress.add(target_path)
+        self._in_progress.add(cache_key)
         try:
             suffix = target_path.suffix.lower()
             if suffix == ".wic":
@@ -236,15 +244,15 @@ class CompositeResolver:
                     _err(
                         diagnostics.Code.E103,
                         f"Unsupported target extension {suffix!r} for {ref!r}",
-                        "Reference a `.wic` or `.cwl` file.",
+                        "Reference a `.wic`, `.cwl`, or `.nf` file.",
                         span,
                     ),
                 )
             if not _has_errors(ds) and obj is not None:
-                self._cache[target_path] = (obj, ds)
+                self._cache[cache_key] = (obj, ds)
             return obj, ds
         finally:
-            self._in_progress.discard(target_path)
+            self._in_progress.discard(cache_key)
 
     def resolve_legacy_target(
         self,
@@ -268,9 +276,10 @@ class CompositeResolver:
             )
 
         cache_key = (target_path, implementation)
+        prog_key = (target_path, "")
         if not step_overrides and cache_key in self._legacy_cache:
             return self._legacy_cache[cache_key]
-        if target_path in self._in_progress:
+        if prog_key in self._in_progress:
             return None, (
                 _err(
                     diagnostics.Code.E102,
@@ -280,7 +289,7 @@ class CompositeResolver:
                 ),
             )
 
-        self._in_progress.add(target_path)
+        self._in_progress.add(prog_key)
         try:
             suffix = target_path.suffix.lower()
             if suffix == ".wic":
@@ -351,7 +360,7 @@ class CompositeResolver:
                 ),
             )
         finally:
-            self._in_progress.discard(target_path)
+            self._in_progress.discard(prog_key)
 
     def list_converters(self, span: diagnostics.SourceSpan) -> tuple[legacy.ConverterSpec, ...]:
         """Discover `insert_steps_automatically_*` tools/workflows across search directories in sorted name order."""
@@ -365,7 +374,7 @@ class CompositeResolver:
         specs: list[legacy.ConverterSpec] = []
         for stem in sorted(found):
             fpath = found[stem]
-            if fpath in self._in_progress:
+            if (fpath, "") in self._in_progress:
                 continue
             res, ds = self.resolve_legacy_target(str(fpath), span)
             if res is None or res.is_v02 or _has_errors(ds):
@@ -383,7 +392,7 @@ def load(
     namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
     legacy_policy: legacy.InferencePolicy | None = None,
 ) -> LoadedTarget:
-    """Load any `.wic`, `.cwl`, or `std/` target into a Python `CallableTarget` handle."""
+    """Load any `.wic`, `.cwl`, `.nf`, or `std/` target into a Python `CallableTarget` handle."""
     ref_str = str(ref)
     resolver = CompositeResolver(
         base_dir=base_dir,
@@ -395,5 +404,6 @@ def load(
     errors = [d for d in ds if d.severity is diagnostics.Severity.ERROR]
     if errors or obj is None:
         raise python_api.SurfaceError(errors[0] if errors else ds[0])
-    step_name = sanitize_ident(Path(ref_str).stem)
+    file_part, frag = split_nf_ref(ref_str)
+    step_name = sanitize_ident(frag or Path(file_part).stem)
     return LoadedTarget(name=step_name, ref=ref_str, kernel=obj)
