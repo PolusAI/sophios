@@ -14,7 +14,7 @@ from typing import Any
 
 from sophios import diagnostics, driver
 from sophios.doors.cwl import CWL_MAX_SAFE_INT, CwlBackdoor, CwlIntOverflowError, decode_cwl, encode_cwl
-from sophios.doors.protocols import Backdoor, Lowered, Refused
+from sophios.doors.protocols import Backdoor, Lowered, Refused, scan_dir_entries
 from sophios.kernel import abt, dynamics, statics, types
 
 __all__ = [
@@ -95,13 +95,7 @@ def file_val(
 
 def dir_val(path: Path, fmt: str | None = None) -> abt.DirVal:
     """Build a canonical DirVal with sorted relative POSIX entries from a host directory."""
-    if not path.is_dir():
-        return abt.DirVal(str(path), (), fmt)
-    entries: list[tuple[str, str | None]] = []
-    for child in sorted(path.rglob("*"), key=lambda p: p.relative_to(path).as_posix()):
-        rel = child.relative_to(path).as_posix()
-        entries.append((rel, None if child.is_dir() else hashlib.sha256(child.read_bytes()).hexdigest()))
-    return abt.DirVal(str(path), tuple(entries), fmt)
+    return abt.DirVal(str(path), scan_dir_entries(path), fmt)
 
 
 def materialize_val(val: abt.Val, root: Path, counter: list[int] | None = None) -> abt.Val:

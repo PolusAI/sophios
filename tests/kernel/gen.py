@@ -106,6 +106,41 @@ def st_val(typ: types.Type) -> st.SearchStrategy[abt.Val]:
             return st_val(types.INT)
 
 
+def st_variant(typ: types.Type) -> st.SearchStrategy[types.Type]:
+    """Generate a type like `typ` whose File and Dir leaves get a format and companions of their own, and whose
+    Records may lose fields."""
+    match typ:
+        case types.FileT():
+            companions = st.sampled_from((frozenset(), frozenset({".bai"})))
+            return st.builds(types.FileT, fmt=st.sampled_from(FORMATS), companions=companions)
+        case types.DirT():
+            return st.builds(types.DirT, fmt=st.sampled_from(FORMATS))
+        case types.ListT(elem):
+            return st_variant(elem).map(types.ListT)
+        case types.MapT(value):
+            return st_variant(value).map(types.MapT)
+        case types.RecordT(items) if items:
+            names = st.sets(st.sampled_from([name for name, _ in items]), min_size=1)
+            return names.flatmap(
+                lambda kept: st.fixed_dictionaries({name: st_variant(field) for name, field in items if name in kept})
+            ).map(types.RecordT)
+        case types.SumT(items):
+            return st.fixed_dictionaries({label: st_variant(arm) for label, arm in items}).map(types.SumT)
+        case _:
+            return st.just(typ)
+
+
+@st.composite
+def st_mixed_members(draw: st.DrawFn) -> abt.Val:
+    """Generate a List or Map whose members are alike but may differ at any depth: in a File's format or
+    companions, in which arm of a Sum they are, in a Record's fields, or by being empty."""
+    base = draw(st_type(max_depth=2))
+    members = draw(st.lists(st_variant(base).flatmap(st_val), min_size=1, max_size=3))
+    if draw(st.booleans()):
+        return abt.MapVal(tuple(zip(("k1", "k2", "k3"), members)))
+    return abt.ListVal(tuple(members))
+
+
 @dataclass(frozen=True)
 class MockExecutor:
     """Pure deterministic TaskExecutor returning typed outputs or configured failures."""

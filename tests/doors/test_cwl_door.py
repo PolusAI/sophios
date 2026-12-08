@@ -1,12 +1,13 @@
 """PR 3A-1 proof gates: CWL Hypothesis codec/totality properties, one-way soundness, and corpus census."""
 from collections.abc import Callable
+import json
 from pathlib import Path
 import tempfile
 from hypothesis import given, strategies as st
 import pytest
 
 from core.budgets import budget
-from kernel.gen import GeneratedWorkflow, st_type, st_typed_workflow, st_val
+from kernel.gen import GeneratedWorkflow, st_mixed_members, st_type, st_typed_workflow, st_val
 from sophios import diagnostics, driver, std
 from sophios.doors.cwl import CWL_MAX_SAFE_INT, CwlBackdoor, CwlImporter, CwlIntOverflowError, decode_cwl, encode_cwl
 from sophios.doors.protocols import Refused
@@ -36,12 +37,15 @@ _CWL_FIX = DOORS_FIXTURES / "cwl"
 @FAST
 @given(data=st.data())
 def test_cwl_codec_roundtrip_and_injectivity(data: st.DataObject) -> None:
-    """Generated Kernel types either fail check_type with E303 or round-trip injectively on CWL."""
+    """Generated Kernel types either fail check_type with E303 or round-trip injectively on CWL; a Dyn value
+    whose members differ at any depth is written as plain JSON."""
     typ = data.draw(st_type(max_depth=2))
     v1 = data.draw(st_val(typ))
     v2 = data.draw(st_val(typ))
     with tempfile.TemporaryDirectory() as raw_tmp:
         assert_codec_laws(CWL_ADAPTER, typ, v1, v2, Path(raw_tmp))
+    mixed_wire = encode_cwl(abt.DynVal(data.draw(st_mixed_members())), types.ANY)
+    assert json.loads(json.dumps(mixed_wire)) == mixed_wire
 
 
 @pytest.mark.fast
