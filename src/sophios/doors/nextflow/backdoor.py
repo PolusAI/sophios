@@ -1,6 +1,7 @@
 """Nextflow DSL2 (v26+) back door with 64-bit exact codecs, capability audit, and service form."""
 from collections.abc import Mapping
 from dataclasses import dataclass
+import json
 import math
 import re
 from typing import Any, assert_never
@@ -29,14 +30,41 @@ from .codec import (
 )
 
 __all__ = [
+    "NF_ENGINE_CONFIG",
     "NF_MAX_SAFE_INT",
+    "NF_OUTPUT_MARKER",
+    "NEXTFLOW_CONFIG",
+    "NEXTFLOW_PARAMS",
+    "NEXTFLOW_SCRIPT",
     "NextflowBackdoor",
     "NfIntOverflowError",
     "ServiceBundle",
     "decode_nextflow",
     "dumps_nextflow_params",
     "encode_nextflow",
+    "find_service_output_folders",
+    "groovy_single_quote",
+    "writable_output_dir_ports",
 ]
+
+NEXTFLOW_SCRIPT = "workflow.nf"
+NEXTFLOW_CONFIG = "nextflow.config"
+NEXTFLOW_PARAMS = "nextflow_params.json"
+NF_OUTPUT_MARKER = "sophios-output"
+NF_ENGINE_CONFIG = ("docker", "singularity")
+
+
+def groovy_single_quote(text: str) -> str:
+    """Format `text` as a single-quoted Groovy literal without GString interpolation."""
+    escaped = (
+        text.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
+    return f"'{escaped}'"
+
 
 _NF_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NF_RESERVED = frozenset({
@@ -220,6 +248,9 @@ class _NfEmitter:
         self._wf_blocks: list[str] = []
         self._extra_files: dict[str, str] = {}
         self._config_rules: list[str] = []
+        self.process_names: dict[str, str] = {}
+        self.process_containers: dict[str, str] = {}
+        self._cur_step_label: str = ""
 
     def _fresh(self, prefix: str = "v") -> str:
         self._counter += 1
@@ -292,6 +323,9 @@ class _NfEmitter:
         out_specs, needs_out, needs_err = self._out_specs(task)
         env_specs = [[k, _tmpl_spec(v)] for k, v in task.needs.env]
         container = task.cmd.container if isinstance(task, abt.ExecTask) else task.container
+        self.process_names[pname] = self._cur_step_label or task.name
+        if container is not None:
+            self.process_containers[pname] = container
         is_sing = self._engine == "singularity"
         is_ep = isinstance(task, abt.ExecTask) and isinstance(task.cmd, abt.Entrypoint)
 
@@ -467,10 +501,17 @@ class _NfEmitter:
                     self._extra_files[str(rel_b)] = str(btxt)
             inc_path = "./" + entry_rel.removesuffix(".nf")
             self._include_lines.append(f"include {{ {entry_name} as {alias} }} from {_g_str(inc_path)}")
+            pcont = payload.get("process_container")
+            if not is_wf:
+                self.process_names[alias] = self._cur_step_label or entry_name
+                if isinstance(pcont, str) and pcont:
+                    self.process_containers[alias] = pcont
+                elif task.container is not None:
+                    self.process_containers[alias] = task.container
             cfg_items: list[str] = []
             if not is_wf and payload.get("scatter_safe", True):
                 cfg_items.append("fair = true")
-            if isinstance(pcont := payload.get("process_container"), str) and pcont:
+            if isinstance(pcont, str) and pcont:
                 cfg_items.append(f"container = {_g_str(pcont)}")
             if cfg_items:
                 sel = f"(.+:)?{alias}(:.*)?" if is_wf else f"(.+:)?{alias}"
@@ -490,6 +531,9 @@ class _NfEmitter:
         assert m is not None
         orig_name = m.group(1)
         pname = f"OPAQUE_{sanitize_ident(orig_name)}_{self._proc_seq}"
+        self.process_names[pname] = self._cur_step_label or orig_name
+        if task.container is not None:
+            self.process_containers[pname] = task.container
         rewritten = OPAQUE_PROC_RE.sub(f"process {pname}", raw_text, count=1)
         if payload.get("scatter_safe", True) and not re.search(r"(?m)^\s*fair\b", rewritten):
             rewritten = re.sub(rf"(process\s+{re.escape(pname)}\s*\{{)", r"\1\n    fair true", rewritten, count=1)
@@ -819,7 +863,12 @@ class _NfEmitter:
                     assert_never(expr)
 
         for b in wf.bindings:
+            authored = getattr(b.meta.origin, "authored_name", None)
+            prev_label = self._cur_step_label
+            local_lbl = authored if isinstance(authored, str) else b.meta.step_id
+            self._cur_step_label = f"{prev_label}~{local_lbl}" if prev_label else local_lbl
             bch, bt = lower_expr(b.expr, "_ch_active_in", cur_env, cur_chs)
+            self._cur_step_label = prev_label
             cur_env[b.var] = bt
             cur_chs[b.var] = bch
 
@@ -1125,11 +1174,23 @@ class NextflowBackdoor:
             if inp.default is not None
         }
         params_txt = dumps_nextflow_params(params)
+        names_txt = (
+            json.dumps(
+                {
+                    "processes": emitter.process_names,
+                    "outputs": {oname: oname for oname, _ in workflow.outputs},
+                    "containers": emitter.process_containers,
+                },
+                indent=2,
+            )
+            + "\n"
+        )
         files = {
             **emitter.extra_files,
             "workflow.nf": script,
             "nextflow.config": config,
             "nextflow_params.json": params_txt,
+            "nextflow_names.json": names_txt,
         }
         return Lowered(Artifact("nextflow", "workflow.nf", files))
 

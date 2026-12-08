@@ -571,6 +571,8 @@ def _lift_workflow(
     """Write `wf` as one document with every callee in place; `foreign` collects the files it names by path."""
     diags: list[diagnostics.Diagnostic] = []
     data: WorkflowDict = {"workflow": wf.name}
+    if wf.title is not None:
+        data["title"] = wf.title
     if wf.inputs:
         data["inputs"] = {p.name: format_port_decl(p) for p in wf.inputs}
 

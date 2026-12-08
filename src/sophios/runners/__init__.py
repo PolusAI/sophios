@@ -15,6 +15,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar, Final, Literal, NamedTuple, Self, TypeAlias, get_args
 
+from .protocols import AfterFailure, RunPolicy, require
+
 
 @dataclass(frozen=True, init=False)
 class _Runner:
@@ -24,7 +26,7 @@ class _Runner:
 
     #: As `--cwl_runner` and the diagnostics name it.
     name: ClassVar[str]
-    #: The language it is given a workflow in: a name of `sophios.targets.TARGETS`.
+    #: The language it is given a workflow in (`'cwl'` or `'nextflow'`).
     target: ClassVar[str]
     #: The program a run calls.
     program: ClassVar[str]

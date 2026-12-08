@@ -39,6 +39,7 @@ def compile_workflow(
     search_dirs: Sequence[Path] = (),
     namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
     legacy_policy: legacy.InferencePolicy | None = None,
+    exclude_dir: Path | None = None,
     out_dir: Path | None = None,
     pack: bool = False,
 ) -> CompileResult:
@@ -51,6 +52,7 @@ def compile_workflow(
             search_dirs=search_dirs,
             namespace_dirs=namespace_dirs,
             legacy_policy=legacy_policy,
+            exclude_dir=exclude_dir,
         )
         obj, stage12_diags = resolver.resolve(source.name)
         decls = resolver.declarations

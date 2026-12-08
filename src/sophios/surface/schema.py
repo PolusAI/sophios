@@ -122,6 +122,7 @@ WorkflowDict = TypedDict(
     "WorkflowDict",
     {
         "workflow": str,
+        "title": NotRequired[str],
         "inputs": NotRequired[dict[str, str]],
         "steps": NotRequired[dict[str, StepDict]],
         "outputs": NotRequired[dict[str, Any]],
@@ -387,6 +388,7 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
         "type": "object",
         "properties": {
             "workflow": ident_str,
+            "title": str_s,
             "inputs": str_map,
             "steps": {"type": "object", "additionalProperties": step_s},
             "outputs": {"type": "object"},

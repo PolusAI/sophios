@@ -842,6 +842,7 @@ class Workflow:
     inputs: tuple[PortDecl, ...]
     bindings: tuple[Binding, ...]
     outputs: tuple[tuple[str, Expr], ...]
+    title: str | None = None
 
 
 # ---------------------------------------------------------------------------

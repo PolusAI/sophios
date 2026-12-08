@@ -6,6 +6,8 @@ can emit structured E1xx-E5xx diagnostics without depending on kernel internals.
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from enum import StrEnum
+import json
+import sys
 from typing import Self
 
 
@@ -148,6 +150,56 @@ class Diagnostic:
         }
         return base | {k: v for k, v in optional.items() if v is not None}
 
+    def __str__(self) -> str:
+        return format_diagnostic(self, "text")
+
+
+_CODE_EXPLANATIONS: dict[Code, tuple[str, str]] = {
+    Code.E101: ("Malformed YAML or invalid syntax token.", "Fix YAML syntax at the reported line and column."),
+    Code.E102: ("Document violates `.wic` schema or reserved syntax.", "Check key names and value shapes against the schema."),
+    Code.E103: ("Foreign `.cwl` or `.nf` document failed parsing or schema check.", "Fix syntax or schema errors in the foreign file."),
+    Code.E104: ("Referenced workflow or tool file was not found.", "Check the file path or search directories."),
+    Code.E201: ("Unbound port, step, or anchor reference.", "Declare the input or reference an earlier step output."),
+    Code.E202: ("Duplicate step, binder, or tool identifier in the same scope.", "Give each step or binder a unique name."),
+    Code.E203: ("Port binding or literal does not match the expected type.", "Provide a value or handle of a compatible type."),
+    Code.E204: ("Required input port was omitted and could not be inferred.", "Bind the required input port explicitly."),
+    Code.E205: ("`match` cases do not exhaustively cover every `Sum`/`Opt`/`Enum` arm.", "Add cases for every declared arm."),
+    Code.E206: ("Invalid predicate expression or symbolic `bool()` check.", "Use `Bool`-typed predicates in `when` or `choose`."),
+    Code.E207: ("Unsupported cross-version import direction.", "Import older dialects from newer workflows, not vice versa."),
+    Code.E208: ("Ambiguous, duplicate-sink, or notable inferred edge.", "Bind the intended upstream step output explicitly."),
+    Code.E301: ("Opaque foreign task cannot be lowered to a different target dialect.", "Compile to the native target or rewrite as a portable 0.2.0 tool."),
+    Code.E302: ("Reserved kernel construct is not lowered on this target.", "Unroll bounded loops or use `map`, `match`, or `choose`."),
+    Code.E303: ("Workflow exceeds a target representation or capability boundary.", "Adjust types, integer bounds, or target-specific constructs."),
+    Code.E401: ("Local or remote input/output path is missing, unreadable, or unwritable.", "Verify file existence, type, and directory permissions."),
+    Code.E402: ("Required runner executable, container engine, or image is unavailable.", "Install/start the runner or container engine and verify image tags."),
+    Code.E403: ("Execution policy, Slurm placement, or real-time declaration is unmet.", "Adjust runner/Slurm settings or declaration parameters."),
+    Code.E404: ("Unsupported `(target, runner)` pair or execution mode.", "Select a runner matching the target and workflow capabilities."),
+    Code.E501: ("A workflow step exited non-zero or was terminated by a signal.", "Inspect the step log above for the failing command."),
+    Code.E502: ("Workflow runner process failed or was cancelled.", "Inspect the runner log file for the failure cause."),
+    Code.E503: ("Remote site or SSH transport call failed.", "Verify SSH connectivity, remote paths, and scheduler status."),
+    Code.E504: ("Runtime dynamic evaluation check failed (`unbox` or bounds error).", "Ensure runtime data matches the expected `unbox` type and bounds."),
+}
+
+
+def explain_code(code: Code) -> tuple[str, str]:
+    """Return `(meaning, default_fix)` for `code`."""
+    return _CODE_EXPLANATIONS[code]
+
+
+def format_diagnostic(diag: Diagnostic, fmt: str = "text") -> str:
+    """Format `diag` as single-line human text or single-line JSON."""
+    if fmt == "json":
+        return json.dumps(diag.to_dict())
+    prefix = f"{diag.span.path}:{diag.span.line}:{diag.span.col}: " if diag.span is not None else ""
+    fix_part = f" Fix: {diag.fix}" if diag.fix else ""
+    return f"{prefix}{diag.severity} [{diag.code}] {diag.message}{fix_part}"
+
+
+def report(diagnostics_in: Iterable[Diagnostic], fmt: str = "text") -> None:
+    """Write formatted diagnostics to `sys.stderr`."""
+    for diag in diagnostics_in:
+        print(format_diagnostic(diag, fmt), file=sys.stderr)
+
 
 class SophiosError(Exception):
     """Structured exception carrying one or more stage-indexed Diagnostics."""
@@ -164,6 +216,19 @@ class SophiosError(Exception):
         self.diagnostics = items
         summary = "\n".join(f"[{d.code}] {d.message}" for d in items)
         super().__init__(summary)
+
+    @classmethod
+    def error(
+        cls,
+        code: Code,
+        message: str,
+        fix: str = "Check configuration, paths, and inputs.",
+        *,
+        span: SourceSpan | None = None,
+        locator: Locator | None = None,
+    ) -> Self:
+        """Construct a `SophiosError` carrying a single `ERROR` `Diagnostic`."""
+        return cls(Diagnostic(Severity.ERROR, code, message, fix=fix, span=span, locator=locator))
 
     @property
     def diagnostic(self) -> Diagnostic:
