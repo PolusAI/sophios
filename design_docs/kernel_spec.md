@@ -96,8 +96,6 @@ Pred p ::=                                   -- pure, terminating; used in guard
   | is_tag(p, l)                             -- exact Sum label test
   | not(p) | and(p₁, p₂) | or(p₁, p₂)
   | cmp(op, p₁, p₂)                          -- op ∈ {==, !=, <, <=, >, >=}
-  | arith(op, p₁, p₂)                        -- op ∈ {+, -, *, /, %}
-  | math(fn, p₁, ...)                        -- fn ∈ {abs, floor, ceil, round, sqrt, min, max, pow}
 ```
 
 ### 2.3 Tasks (`t`) & Execution Needs (`Needs`)
@@ -273,9 +271,7 @@ refines(τ, τ) = true        -- where subformat(_, None) = true; subformat(a, b
 ```
 
 - **Predicates (`Γ ⊢ p : τ`):** `not`/`and`/`or` require `Bool`; `==`/`!=` require matching scalars (`Bool`, `Int`,
-  `Float`, `String`) or `Enum`; `<`/`<=`/`>`/`>=` require matching `Int`, `Float`, or `String`; `+`/`-`/`*`/`%`
-  preserve matching `Int` or `Float`; `/` takes matching `Int` or `Float` and yields `Float`; `abs`/`min`/`max` preserve
-  matching `Int` or `Float`; `floor`/`ceil`/`round` take `Float → Int`; `sqrt`/`pow` take `Float → Float`; `index`
+  `Float`, `String`) or `Enum`; `<`/`<=`/`>`/`>=` require matching `Int` or `Float`; `index`
   indexes `List(τ)` by `Int` or `Map(τ)` by `String`; `is_tag(p, l)` checks `l ∈ dom(Sum)` ⇒ `Bool`. Surface `x == null`
   / `x != null` on `Opt(τ)` elaborates to `is_tag(x, Null)` / `not(is_tag(x, Null))`.
 - **Workflow well-formedness (`⊢ W ok`):** Distinct input/output names, unique `meta.id`, each `let yᵢ = eᵢ` typed under
@@ -312,8 +308,7 @@ Kernel:
 
 Kernel evaluation yields either `Ok(v)` or one of three failure variants: `TaskFailed(step_id, exit_code)` (non-zero
 exit), `CaptureFailed(step_id, output_name)` (exit 0 with invalid capture), or `EvalError(reason)` (pure evaluation
-failure: divide/modulo by zero, out-of-bounds index, missing map key, zip length mismatch, non-finite math result,
-target integer overflow, or `unbox` type mismatch).
+failure: out-of-bounds index, missing map key, zip length mismatch, target integer overflow, or `unbox` type mismatch).
 
 - **Schedule invariance (Property P):** On `Ok`, deterministic tasks yield a unique output across all valid topological
   schedules. On uncaught `Fail`, every schedule fails from a genuinely failing node and runs no step past a failed data
@@ -324,13 +319,12 @@ target integer overflow, or `unbox` type mismatch).
 - **Erasure:** `StepMeta` and `widen(e, _)` erase (`eval(widen(e, _)) = eval(e)`).
 - **`box` / `unbox`:** `box(e)` wraps `Ok(v)` into `Ok(DynVal(v))`; `unbox(e, τ)` checks `v : τ` ⇒ `Ok(v)` or
   `Fail(EvalError)`.
-- **Predicates:** Pure and terminating; `and`/`or` short-circuit left-to-right; `%` is floored modulo (sign of divisor);
-  `round` is IEEE-754 round-half-to-even; `Int / Int` yields binary64 `Float`; `Int` `+`/`-`/`*` are exact in `ℤ` in the
-  oracle; `String` ordering compares Unicode code-point sequences.
+- **Predicates:** Pure and terminating; `and`/`or` short-circuit left-to-right; `Int` compares exact integers; `Float`
+  compares IEEE-754 numeric values (`-0.0 == 0.0` is `true`, `-0.0 < 0.0` is `false`).
 - **`call(t, args)`:** Evaluates args and executes `t` in an isolated workdir (colliding `Stage` paths fail loudly;
   unnamed `Stdout`/`Stderr` use basenames `stdout`/`stderr`):
   - `exit_code == 0` with valid captures ⇒ `Ok(RecordVal(outputs))`:
-    - `Glob` into `List` sorts by Unicode code-point order of relative POSIX path (`[]` if 0 matches).
+    - `Glob` into `List` sorts by UTF-8 byte / Unicode code-point order of relative POSIX path (`[]` if 0 matches).
     - Single `File`/`Dir` requires 1 match (0 or ≥2 ⇒ `CaptureFailed`).
     - `Opt(File)`/`Opt(Dir)`: 0 matches ⇒ `Inj(Null, unit)`, 1 ⇒ `Inj(Some, v)`, ≥2 ⇒ `CaptureFailed`.
     - `Stdout`/`Stderr` capture a `File`; `TextOf` reads UTF-8 text (≤ 64 KiB) into `String` (else `CaptureFailed`).
@@ -438,11 +432,9 @@ pred         = pred_or ;
 pred_or      = pred_and { "or" pred_and } ;
 pred_and     = pred_not { "and" pred_not } ;
 pred_not     = "not" pred_not | pred_cmp ;
-pred_cmp     = pred_add [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) pred_add ] ;
-pred_add     = pred_mul { ( "+" | "-" ) pred_mul } ;
-pred_mul     = pred_atom { ( "*" | "/" | "%" ) pred_atom } ;
+pred_cmp     = pred_atom [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) pred_atom ] ;
 pred_atom    = number | string | "true" | "false" | "null" | "." ident   (* "." ident = Enum label *)
-             | ident "(" [ pred { "," pred } ] ")" | ident { "." ident | "[" pred "]" } | "(" pred ")" ;
+             | ident { "." ident | "[" pred "]" } | "(" pred ")" ;
 ```
 
 - **Union labels:** Each arm of `τ₁ | ... | τₙ` takes its top-level constructor name (`Bool`, `Int`, `Float`, `String`,

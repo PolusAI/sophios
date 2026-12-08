@@ -7,7 +7,6 @@ strictly one-way to this oracle up to Observable Equivalence (`observable_equiv`
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import itertools
-import math
 from typing import Protocol, TypeAlias, TypeVar, assert_never
 
 from . import abt
@@ -36,7 +35,7 @@ class CaptureFailed:
 
 @dataclass(frozen=True, slots=True)
 class EvalError:
-    """Pure Kernel evaluation error (div-by-zero, OOB, KEY_NOT_FOUND, math domain, unbox)."""
+    """Pure Kernel evaluation error (OOB, KEY_NOT_FOUND, zip length mismatch, or unbox)."""
 
     reason: str
 
@@ -148,10 +147,6 @@ def evaluate_workflow(
     return Ok(abt.RecordVal(tuple(out_fields)))
 
 
-def _finite_float(val: float) -> EvalResult:
-    return Ok(abt.FloatVal(val)) if math.isfinite(val) else Fail(EvalError("NON_FINITE_FLOAT"))
-
-
 def evaluate_pred(env: Mapping[str, abt.Val], pred: abt.Pred) -> EvalResult:
     """Evaluate a pure, terminating predicate with exact cross-target operator semantics."""
     match pred:
@@ -227,110 +222,22 @@ def evaluate_pred(env: Mapping[str, abt.Val], pred: abt.Pred) -> EvalResult:
                     return Ok(abt.BoolVal(_ordered_cmp(op, ia, ib)))
                 case (Ok(abt.FloatVal(fa)), Ok(abt.FloatVal(fb))):
                     return Ok(abt.BoolVal(_ordered_cmp(op, fa, fb)))
-                case (Ok(abt.StringVal(sa)), Ok(abt.StringVal(sb))):
-                    return Ok(abt.BoolVal(_ordered_cmp(op, sa, sb)))
                 case _:
                     return Fail(EvalError("INVALID_COMPARISON"))
-        case abt.PArith(op, left, right):
-            match (evaluate_pred(env, left), evaluate_pred(env, right)):
-                case (Fail() as fail, _) | (_, Fail() as fail):
-                    return fail
-                case (Ok(abt.IntVal(ia)), Ok(abt.IntVal(ib))):
-                    return _int_arith(op, ia, ib)
-                case (Ok(abt.FloatVal(fa)), Ok(abt.FloatVal(fb))):
-                    return _float_arith(op, fa, fb)
-                case _:
-                    return Fail(EvalError("INVALID_ARITH"))
-        case abt.PMath(fn, args):
-            vals = _eval_all(args, lambda arg: evaluate_pred(env, arg))
-            return vals if isinstance(vals, Fail) else _eval_math(fn, vals)
         case _:
             assert_never(pred)
 
 
-def _ordered_cmp(op: str, a: int | float | str, b: int | float | str) -> bool:
+def _ordered_cmp(op: str, a: int | float, b: int | float) -> bool:
     match op:
         case "<":
-            return a < b  # type: ignore[operator]
+            return a < b
         case "<=":
-            return a <= b  # type: ignore[operator]
+            return a <= b
         case ">":
-            return a > b  # type: ignore[operator]
+            return a > b
         case _:
-            return a >= b  # type: ignore[operator]
-
-
-def _int_arith(op: str, a: int, b: int) -> EvalResult:
-    match op:
-        case "+":
-            return Ok(abt.IntVal(a + b))
-        case "-":
-            return Ok(abt.IntVal(a - b))
-        case "*":
-            return Ok(abt.IntVal(a * b))
-        case "/":
-            if b == 0:
-                return Fail(EvalError("DIV_BY_ZERO"))
-            try:
-                return _finite_float(float(a) / float(b))
-            except OverflowError:
-                return Fail(EvalError("NON_FINITE_FLOAT"))
-        case "%":
-            return Fail(EvalError("MOD_BY_ZERO")) if b == 0 else Ok(abt.IntVal(a % b))
-        case _:
-            return Fail(EvalError("INVALID_ARITH"))
-
-
-def _float_arith(op: str, a: float, b: float) -> EvalResult:
-    match op:
-        case "+":
-            return _finite_float(a + b)
-        case "-":
-            return _finite_float(a - b)
-        case "*":
-            return _finite_float(a * b)
-        case "/":
-            return Fail(EvalError("DIV_BY_ZERO")) if b == 0.0 else _finite_float(a / b)
-        case "%":
-            if b == 0.0:
-                return Fail(EvalError("MOD_BY_ZERO"))
-            q = a / b
-            if not math.isfinite(q):
-                return Fail(EvalError("NON_FINITE_FLOAT"))
-            return _finite_float(a - math.floor(q) * b)
-        case _:
-            return Fail(EvalError("INVALID_ARITH"))
-
-
-def _eval_math(fn: str, vals: list[abt.Val]) -> EvalResult:
-    match (fn, vals):
-        case ("abs", [abt.IntVal(a)]):
-            return Ok(abt.IntVal(abs(a)))
-        case ("abs", [abt.FloatVal(a)]):
-            return _finite_float(abs(a))
-        case ("min", [abt.IntVal(a), abt.IntVal(b)]):
-            return Ok(abt.IntVal(min(a, b)))
-        case ("max", [abt.IntVal(a), abt.IntVal(b)]):
-            return Ok(abt.IntVal(max(a, b)))
-        case ("min", [abt.FloatVal(a), abt.FloatVal(b)]):
-            return _finite_float(min(a, b))
-        case ("max", [abt.FloatVal(a), abt.FloatVal(b)]):
-            return _finite_float(max(a, b))
-        case ("floor", [abt.FloatVal(a)]):
-            return Ok(abt.IntVal(math.floor(a)))
-        case ("ceil", [abt.FloatVal(a)]):
-            return Ok(abt.IntVal(math.ceil(a)))
-        case ("round", [abt.FloatVal(a)]):
-            return Ok(abt.IntVal(round(a)))
-        case ("sqrt", [abt.FloatVal(a)]):
-            return Fail(EvalError("MATH_DOMAIN")) if a < 0.0 else _finite_float(math.sqrt(a))
-        case ("pow", [abt.FloatVal(a), abt.FloatVal(b)]):
-            try:
-                return _finite_float(math.pow(a, b))
-            except (ValueError, OverflowError):
-                return Fail(EvalError("MATH_DOMAIN"))
-        case _:
-            return Fail(EvalError("INVALID_MATH"))
+            return a >= b
 
 
 def _eval_all(items: Iterable[_T], fn: Callable[[_T], EvalResult]) -> list[abt.Val] | Fail:

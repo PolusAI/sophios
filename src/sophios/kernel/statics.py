@@ -271,38 +271,10 @@ def _check_pred(ctx: _CheckCtx, env: _Env, pred: abt.Pred, origin: object | None
                     return BOOL
                 ctx.errors.append(BadPredicate(f"{op} requires scalar or Enum operands", origin))
                 return None
-            if lt in (INT, FLOAT, STRING):
+            if lt in (INT, FLOAT):
                 return BOOL
-            ctx.errors.append(BadPredicate(f"{op} requires Int, Float, or String operands", origin))
+            ctx.errors.append(BadPredicate(f"{op} requires Int or Float operands", origin))
             return None
-        case abt.PArith(op, left, right):
-            lt = _check_pred(ctx, env, left, origin)
-            rt = _check_pred(ctx, env, right, origin)
-            if lt is None or rt is None:
-                return None
-            if lt != rt or lt not in (INT, FLOAT):
-                ctx.errors.append(BadPredicate(f"arithmetic {op} requires both Int or both Float", origin))
-                return None
-            return FLOAT if op == "/" else lt
-        case abt.PMath(fn, args):
-            arg_ts = [_check_pred(ctx, env, arg, origin) for arg in args]
-            if any(t is None for t in arg_ts):
-                return None
-            resolved = [t for t in arg_ts if t is not None]
-            match (fn, resolved):
-                case ("abs", [t]) if t in (INT, FLOAT):
-                    return t
-                case ("min" | "max", [t1, t2]) if t1 == t2 and t1 in (INT, FLOAT):
-                    return t1
-                case ("floor" | "ceil" | "round", [t]) if t == FLOAT:
-                    return INT
-                case ("sqrt", [t]) if t == FLOAT:
-                    return FLOAT
-                case ("pow", [t1, t2]) if t1 == FLOAT and t2 == FLOAT:
-                    return FLOAT
-                case _:
-                    ctx.errors.append(BadPredicate(f"invalid arguments for math.{fn}", origin))
-                    return None
         case _:
             assert_never(pred)
 

@@ -158,13 +158,7 @@ def build_abt_constructors_wf(tmp_dir: Path) -> tuple[abt.Workflow, dict[str, ab
     opt_rec_t = types.opt_t(types.RecordT({"a": types.STRING}))
     row_l = types.RecordT({"k": types.STRING, "v": types.INT})
     row_r = types.RecordT({"rk": types.STRING, "tag": types.STRING})
-    pred_choose = abt.PAnd(
-        abt.PCmp("==", abt.PArith("%", abt.PLit(abt.IntVal(-7)), abt.PLit(abt.IntVal(3))), abt.PLit(abt.IntVal(2))),
-        abt.PAnd(
-            abt.PCmp("==", abt.PMath("round", (abt.PLit(abt.FloatVal(2.5)),)), abt.PLit(abt.IntVal(2))),
-            abt.PCmp("==", abt.PIndex(abt.PVar("mp"), abt.PLit(abt.StringVal("k1"))), abt.PLit(abt.IntVal(9))),
-        ),
-    )
+    pred_choose = abt.PCmp("==", abt.PIndex(abt.PVar("mp"), abt.PLit(abt.StringVal("k1"))), abt.PLit(abt.IntVal(9)))
     left_rows = abt.ListExpr(
         (
             abt.Lit(abt.RecordVal({"k": abt.StringVal("constructor"), "v": abt.IntVal(1)}), row_l),
@@ -393,15 +387,15 @@ def _fail_zip_length_mismatch() -> tuple[abt.Workflow, dict[str, abt.Val]]:
     return wf, {"a": abt.ListVal((abt.IntVal(1), abt.IntVal(2))), "b": abt.ListVal((abt.IntVal(1),))}
 
 
-def _fail_pred_div_zero() -> tuple[abt.Workflow, dict[str, abt.Val]]:
-    pred = abt.PCmp("==", abt.PArith("/", abt.PVar("x"), abt.PVar("z")), abt.PLit(abt.FloatVal(1.0)))
+def _fail_pred_index_oob() -> tuple[abt.Workflow, dict[str, abt.Val]]:
+    pred = abt.PCmp("==", abt.PIndex(abt.PVar("xs"), abt.PLit(abt.IntVal(5))), abt.PLit(abt.IntVal(1)))
     wf = abt.Workflow(
-        "f_div0",
-        (abt.PortDecl("x", types.INT), abt.PortDecl("z", types.INT)),
+        "f_oob",
+        (abt.PortDecl("xs", types.ListT(types.INT)),),
         (abt.Binding("g", abt.GuardExpr(pred, abt.Lit(abt.IntVal(1))), abt.StepMeta("g")),),
         (("r", abt.Var("g")),),
     )
-    return wf, {"x": abt.IntVal(5), "z": abt.IntVal(0)}
+    return wf, {"xs": abt.ListVal((abt.IntVal(1),))}
 
 
 FAILURE_BUILDERS: tuple[
@@ -412,5 +406,5 @@ FAILURE_BUILDERS: tuple[
     ("capture_failed_over_64kib", _fail_over_64kib_text, dynamics.CaptureFailed),
     ("eval_error_unbox_mismatch", _fail_unbox_mismatch, dynamics.EvalError),
     ("eval_error_zip_mismatch", _fail_zip_length_mismatch, dynamics.EvalError),
-    ("eval_error_pred_div_zero", _fail_pred_div_zero, dynamics.EvalError),
+    ("eval_error_pred_index_oob", _fail_pred_index_oob, dynamics.EvalError),
 )

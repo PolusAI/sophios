@@ -553,13 +553,12 @@ class _PredParser:
     """Pratt parser compiling 0.2.0 §6.1 predicates directly into Kernel `abt.Pred`."""
 
     _Node: TypeAlias = abt.Pred | tuple[Literal["null", "sym"], str]
-    _MATH_FNS: frozenset[str] = frozenset(("abs", "floor", "ceil", "round", "sqrt", "min", "max", "pow"))
     _TOK_RE = re.compile(
         r"""
         \s*(?:
             (?P<STR>"(?:[^"\\]|\\.)*")
           | (?P<NUM>[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)
-          | (?P<OP>==|!=|<=|>=|[+\-*/%<>.,()\[\]])
+          | (?P<OP>==|!=|<=|>=|[\-<>.,()\[\]])
           | (?P<ID>[A-Za-z_][A-Za-z0-9_]*)
           | (?P<BAD>.)
         )
@@ -575,11 +574,6 @@ class _PredParser:
         ("OP", "<="): 4,
         ("OP", ">"): 4,
         ("OP", ">="): 4,
-        ("OP", "+"): 5,
-        ("OP", "-"): 5,
-        ("OP", "*"): 6,
-        ("OP", "/"): 6,
-        ("OP", "%"): 6,
     }
 
     def __init__(
@@ -623,8 +617,6 @@ class _PredParser:
             return abt.POr(self._req(left), self._req(right))
         if op == "and":
             return abt.PAnd(self._req(left), self._req(right))
-        if op in ("+", "-", "*", "/", "%"):
-            return abt.PArith(cast(abt.ArithOp, op), self._req(left), self._req(right))
         cmp_op = cast(abt.CmpOp, op)
         if cmp_op in ("==", "!="):
             if isinstance(left, tuple) and left[0] == "null":
@@ -665,7 +657,8 @@ class _PredParser:
         if self._cur.eat("-"):
             tok = self._cur.peek()
             if tok is None or tok[0] != "NUM":
-                raise _SyntaxFail("Unary `-` is only allowed on numeric literals", "Write `0 - x` or `0.0 - x`.")
+                raise _SyntaxFail("Unary `-` is only allowed on numeric literals",
+                                  "Negate numeric literals directly (e.g. `-5`).")
             self._cur.take()
             return self._parse_num(tok[1], neg=True)
         node = self._atom()
@@ -703,19 +696,6 @@ class _PredParser:
                 return ("null", "")
             if val in ("and", "or", "not"):
                 raise _SyntaxFail(f"Unexpected keyword {val!r}", "Check predicate syntax.")
-            if self._cur.eat("("):
-                if val not in self._MATH_FNS:
-                    self.extra.append(
-                        diag_err(
-                            diagnostics.Code.E206,
-                            f"Unknown math function {val!r}",
-                            "Use a 0.2.0 math function.",
-                            self._span,
-                        )
-                    )
-                    raise _SyntaxFail("", "")
-                args = tuple(self._cur.sep_by(lambda: self._req(self._expr(1)), ")", allow_empty=True))
-                return abt.PMath(cast(abt.MathFn, val), args)
             return abt.PVar(val)
         raise _SyntaxFail(f"Unexpected token {val!r}", "Check predicate syntax.")
 
@@ -726,12 +706,14 @@ def parse_pred(
     span: diagnostics.SourceSpan | None = None,
 ) -> tuple[abt.Pred | None, tuple[diagnostics.Diagnostic, ...]]:
     """Parse a 0.2.0 predicate directly into Kernel `abt.Pred` (only §6.1 keywords reserved)."""
-    parser = _PredParser(text, env, span)
+    extra: list[diagnostics.Diagnostic] = []
     try:
+        parser = _PredParser(text, env, span)
+        extra = parser.extra
         return parser.parse(), ()
     except _SyntaxFail as exc:
-        if parser.extra:
-            return None, tuple(parser.extra)
+        if extra:
+            return None, tuple(extra)
         return None, (diag_err(diagnostics.Code.E102, exc.msg, exc.fix, span),)
 
 
