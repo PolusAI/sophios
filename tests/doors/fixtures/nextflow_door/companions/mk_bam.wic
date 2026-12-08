@@ -7,8 +7,12 @@ outputs:
   bam: File(companions=[".bai"]) = path("out.bam")
   late_plain: File = path("late.bam")
   late: File(companions=[".bai"]) = path("late.bam")
+  solo_bai: File = path("solo.bam.bai")
+  solo: File(companions=[".bai"]) = path("solo.bam")
 script: |
   printf 'bam:%s' "$TAG" > out.bam
   printf 'bai:%s' "$TAG" > out.bam.bai
   printf 'late:%s' "$TAG" > late.bam
   printf 'lbai:%s' "$TAG" > late.bam.bai
+  printf 'solo:%s' "$TAG" > solo.bam
+  printf 'sbai:%s' "$TAG" > solo.bam.bai

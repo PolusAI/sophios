@@ -313,6 +313,8 @@ def test_nextflow_fixture_edge_cases_and_scattered_companions(tmp_path: Path) ->
     assert [(p.parent / "out.bam.bai").read_text(encoding="utf-8") for p in paths] == ["bai:A", "bai:B"]
     late_paths = [Path(item["path"]) for item in out_json["lates"]]
     assert [(p.parent / "late.bam.bai").read_text(encoding="utf-8") for p in late_paths] == ["lbai:A", "lbai:B"]
+    solo_paths = [Path(item["path"]) for item in out_json["solos"]]
+    assert [(p.parent / "solo.bam.bai").read_text(encoding="utf-8") for p in solo_paths] == ["sbai:A", "sbai:B"]
 
     edge_wf = _load_wic_wf("edge/edge_semantics.wic")
     ora_e = assert_one_way_conformance(NEXTFLOW_ADAPTER, edge_wf, {"z": abt.FloatVal(-0.0)}, tmp_path / "edge")
