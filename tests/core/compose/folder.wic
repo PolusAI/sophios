@@ -1,0 +1,12 @@
+workflow: folder
+inputs:
+  folder: Dir
+steps:
+  child:
+    run: child_dir
+    in:
+      folder: !* folder
+    out:
+      filled: !& out
+outputs:
+  out: !* out

@@ -1,2 +1,0 @@
-message: hello
-file: {class: File, location: nope.txt}

@@ -1,0 +1,26 @@
+workflow: leaves
+inputs:
+  message: String
+steps:
+  native:
+    run: echo
+    in:
+      message: !* message
+    out:
+      stdout: !& native_out
+  cwl:
+    run: clt_a.cwl
+    in:
+      message: !* message
+    out:
+      stdout: !& cwl_out
+  nf:
+    run: proc_a.nf#SAY
+    in:
+      msg: !* message
+    out:
+      txt: !& nf_out
+outputs:
+  native_out: !* native_out
+  cwl_out: !* cwl_out
+  nf_out: !* nf_out

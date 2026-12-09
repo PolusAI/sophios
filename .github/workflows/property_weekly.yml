@@ -4,7 +4,7 @@ name: Property Weekly
 # property's budget is `tests/core/budgets.py::budget(n)`, and this lane sets
 # the one knob that multiplies all of them, SOPHIOS_PROPERTY_SCALE.
 #
-# Hermetic: every input is generated (workflows over tests/core/synthetic_tools.py),
+# Hermetic: every input is generated (workflows from tests/properties/kernel/gen.py),
 # so nothing here needs a plugin checkout, a config, a container or the
 # self-hosted runner. The nextflow-properties job alone installs Java and the
 # pinned Nextflow, as Lint And Test does, and runs only the runtime properties.
@@ -83,7 +83,7 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 120
         run: >-
-          pytest tests/kernel tests/surface tests/doors tests/driver
+          pytest tests/properties
           -m "not cwl_corpus and not nextflow and not skip_pypi_ci"
           --hypothesis-seed="$HYPOTHESIS_SEED" --junitxml=property-reports/kernel.xml
 
@@ -91,14 +91,8 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 30
         run: >-
-          pytest
-          tests/core/test_backends.py::test_each_cwl_runner_reads_its_command_line_as_the_request_says
-          tests/core/test_backends.py::test_failed_steps_are_read_from_the_runners_log_lines
-          tests/core/test_backends.py::test_toil_reports_the_output_object_it_printed_last_and_no_other
-          tests/core/test_backends.py::test_failed_nextflow_processes_are_read_from_its_log_lines
-          tests/core/test_compute.py::test_the_request_carries_the_compiled_workflow_and_every_path_as_written
-          tests/core/test_compute.py::test_a_run_id_is_the_workflow_name_the_time_and_four_hex_digits_within_the_services_rule
-          tests/contrib/test_rest_api.py::test_wfb_to_wic_keeps_settings_as_sent
+          pytest tests/core/runtime tests/contrib
+          -m "property and not docker and not cwl_corpus and not nextflow and not skip_pypi_ci"
           --hypothesis-seed="$HYPOTHESIS_SEED" --junitxml=property-reports/api-runtime.xml
 
       - name: Upload pytest reports
@@ -150,7 +144,7 @@ jobs:
 
       - name: PyTest Nextflow Runtime Properties
         run: >-
-          pytest tests/doors -m "nextflow and not nextflow_corpus"
+          pytest tests/properties/doors tests/core/doors tests/core/compose -m "nextflow and not nextflow_corpus"
           --hypothesis-seed="$HYPOTHESIS_SEED" --junitxml=property-reports/nextflow-runtime.xml
 
       - name: Upload pytest reports

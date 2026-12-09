@@ -60,14 +60,14 @@ out, the tests add their tools and workflows too
 
 ```bash
 pytest -m fast                      # the quick check: unit and API tests
-pytest tests/core/test_cookbook.py  # the cookbook pairs
+pytest tests/core/wic/test_cookbook.py  # the cookbook pairs
 pytest -m "not serial" -n 8         # the part of the suite that runs in parallel
 pytest -m serial                    # the rest
 ```
 
 The markers are declared in `pyproject.toml`. Tests that run workflows need
 a container engine and pull images; compiling and the API tests do not.
-`tests/core/test_examples.py` compiles every workflow the configuration
+`tests/core/doors/legacy/test_examples.py` compiles every workflow the configuration
 reaches and runs those not left out, so a wide configuration makes it long.
 
 ## Run the checks
@@ -137,10 +137,10 @@ same codes as a `SophiosError`.
 
 Three kinds of test keep the pages honest:
 
-- **Pairs.** `tests/core/test_cookbook.py` reads every pair in
+- **Pairs.** `tests/core/wic/test_cookbook.py` reads every pair in
   `docs/cookbook/` in both forms and requires the same workflow, and checks
   that the blocks in `README.md` match their files.
-- **The corpus.** `tests/core/test_examples.py` compiles every `.wic` that
+- **The corpus.** `tests/core/doors/legacy/test_examples.py` compiles every `.wic` that
   the configuration reaches, which in CI includes `docs/tutorials/`,
   `docs/cookbook/` and the workflow repositories checked out beside
   Sophios. A push runs them all, except those a folder's `config_ci.json`
@@ -150,7 +150,7 @@ Three kinds of test keep the pages honest:
   same table, from `src/sophios/diagnostics.py`.
 
 Property tests, written with Hypothesis, generate well-typed workflows
-(`tests/kernel/gen.py`) and check laws across the code: a workflow written
+(`tests/properties/kernel/gen.py`) and check laws across the code: a workflow written
 as `.wic` and read back means the same; the type checks agree with the
 evaluator; and what each target writes agrees with the evaluator. Every
 example count goes through `tests/core/budgets.py`;

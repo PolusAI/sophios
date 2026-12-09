@@ -1,0 +1,12 @@
+workflow: child_native
+inputs:
+  message: String
+steps:
+  say:
+    run: echo
+    in:
+      message: !* message
+    out:
+      stdout: !& stdout
+outputs:
+  stdout: !* stdout

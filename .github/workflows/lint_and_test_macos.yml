@@ -128,5 +128,5 @@ jobs:
       # would find each defect only in run_workflows, behind a container pull.
       - name: PyTest CWL Corpus Forms
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/core/test_examples.py -k "test_corpus_ and not weekly_corpus" -n auto # --cov --cov-config=.coveragerc_serial
+        run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k "test_corpus_ and not weekly_corpus" -n auto # --cov --cov-config=.coveragerc_serial
         timeout-minutes: 20 # backup timeout for windows

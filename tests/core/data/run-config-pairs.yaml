@@ -2,7 +2,7 @@
 # RunConfig refuses it with, by hand: [] for one every door takes. `remote_only` marks a pair only a door with no
 # working directory to read a relative folder from refuses (a site and the compute service); a local run takes it.
 # `site_refused` is the lines a site adds, after those: it refuses itself what the compute service refuses in its own
-# words, having no service behind it. Read by tests/core/test_run_config.py.
+# words, having no service behind it. Read by tests/core/runtime/test_run_config.py.
 - id: nothing
   folder: null
   relative_to: null

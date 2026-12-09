@@ -220,7 +220,7 @@ jobs:
       # would find each defect only in run_workflows, behind a container pull.
       - name: PyTest CWL Corpus Forms
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/core/test_examples.py -k "test_corpus_ and not weekly_corpus" -n auto # --cov --cov-config=.coveragerc_serial
+        run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k "test_corpus_ and not weekly_corpus" -n auto # --cov --cov-config=.coveragerc_serial
         timeout-minutes: 20 # backup timeout for windows
 
       # Entry-point resolution. The core/contrib import boundary is the Import Boundaries lint step.
@@ -233,15 +233,16 @@ jobs:
         timeout-minutes: 20
         run: >-
           cd sophios/ && pytest
-          tests/core/test_cookbook.py
-          tests/core/test_config.py
-          tests/core/test_run_config.py
-          tests/core/test_basepath.py
-          tests/core/test_quiet.py
-          tests/core/test_graph_features.py
-          tests/core/test_backends.py
-          tests/core/test_compute.py
-          tests/core/test_sites_unit.py
+          tests/core/wic/test_cookbook.py
+          tests/core/wic/test_cookbook_compile.py
+          tests/core/runtime/test_config.py
+          tests/core/runtime/test_run_config.py
+          tests/core/runtime/test_basepath.py
+          tests/core/runtime/test_quiet.py
+          tests/core/runtime/test_graph_features.py
+          tests/core/runtime/test_backends.py
+          tests/core/runtime/test_compute.py
+          tests/core/runtime/test_sites_unit.py
           tests/core/test_release.py
 
       # What each shipped Python script makes. Compile-only: no container, no
@@ -252,19 +253,11 @@ jobs:
 
       - name: PyTest Kernel, Surface, Doors, and Driver
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/kernel tests/surface tests/doors tests/driver -m "not cwl_corpus and not nextflow"
+        run: cd sophios/ && pytest tests/properties tests/core/doors tests/core/compose -m "not cwl_corpus and not nextflow"
 
       - name: PyTest CWL Door Corpus Census
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/doors -m cwl_corpus
-
-      # A plain CWL workflow under --allow_raw_cwl is handed to the runner as
-      # it is. Twelve conformance workflows (tests/core/data/cwl-v1.2) and a
-      # two-step one run in-process with cwltool, about five seconds; the
-      # Windows leg skips those (needs_cwltool) and runs the rest.
-      - name: PyTest Plain CWL
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/core/test_plain_cwl.py
+        run: cd sophios/ && pytest tests/properties/doors tests/core/doors/cwl tests/core/doors/legacy/test_corpus.py -m cwl_corpus
 
       # No runner runs on Windows, so a run there stops at the pre-flight (wic029)
       # and starts nothing; nor does the compute client, which needs a Unix
@@ -272,7 +265,7 @@ jobs:
       # are POSIX (wic062). The tests run on the Windows leg and skip elsewhere.
       - name: PyTest Runs Where No Runner Runs
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/core/test_run_on_windows.py
+        run: cd sophios/ && pytest tests/core/runtime/test_run_on_windows.py
 
       # Contrib surfaces (ICT, Workflow Builder, REST) run in core CI, but as
       # their own step, so a red build is attributable to a zone without
@@ -306,7 +299,7 @@ jobs:
           echo "${RUNNER_TEMP}" >> "${GITHUB_PATH}"
           NXF_ANSI_LOG=false "${RUNNER_TEMP}/nextflow" -version | grep 'version 26.10.5'
 
-      # tests/core/test_sites.py: its rows marked `nextflow`, which need Nextflow in a site's bin: Nextflow on a machine,
+      # tests/core/runtime/test_sites.py: its rows marked `nextflow`, which need Nextflow in a site's bin: Nextflow on a machine,
       # and on Slurm against the tests' fake Slurm, each task a job of its own; the package job runs the rest.
       - name: PyTest Nextflow Runtime
         if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
@@ -315,7 +308,7 @@ jobs:
           NXF_ANSI_LOG: "false"
           NXF_OFFLINE: "true"
           NXF_VER: "26.10.5"
-        run: cd sophios/ && pytest tests/core/test_sites.py tests/doors -m "nextflow and not nextflow_corpus" --durations=25
+        run: cd sophios/ && pytest tests/core/runtime/test_sites.py tests/properties/doors tests/core/doors tests/core/compose -m "nextflow and not nextflow_corpus" --durations=25
 
       # NOTE: The steps below are for repository_dispatch only. For all other steps, please insert above
       # this comment.
