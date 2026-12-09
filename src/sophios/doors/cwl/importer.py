@@ -11,59 +11,9 @@ from schema_salad.fetcher import DefaultFetcher
 from sophios import diagnostics
 from sophios.doors.protocols import file_uri_to_path, sanitize_ident
 from sophios.kernel import abt, statics, types
+from .codec import EdamCodec, decode_cwl
 
-__all__ = ["CwlImporter", "EdamCodec"]
-
-
-class EdamCodec:
-    """Bidirectional mapping between EDAM IRIs and Sophios slash format paths (confined to doors/cwl)."""
-
-    _EDAM_TO_FMT: dict[str, str] = {
-        "https://edamontology.org/format_1930": "bio/fastq",
-        "https://edamontology.org/format_1929": "bio/fasta",
-        "https://edamontology.org/format_2572": "bio/bam",
-        "https://edamontology.org/format_2573": "bio/sam",
-        "https://edamontology.org/format_3462": "bio/cram",
-        "https://edamontology.org/format_3016": "bio/vcf",
-        "https://edamontology.org/format_1476": "chem/pdb",
-        "https://edamontology.org/format_3814": "chem/sdf",
-        "https://edamontology.org/format_3816": "chem/mol2",
-        "https://edamontology.org/format_3591": "image/tiff",
-        "https://edamontology.org/format_3727": "image/tiff/ome",
-        "https://edamontology.org/format_3603": "image/png",
-        "https://edamontology.org/format_3752": "data/csv",
-        "https://edamontology.org/format_3475": "data/tsv",
-        "https://edamontology.org/format_3464": "data/json",
-        "https://edamontology.org/format_2331": "report/html",
-        "https://edamontology.org/format_2330": "text/plain",
-    }
-    _FMT_TO_EDAM: dict[str, str] = {v: k for k, v in _EDAM_TO_FMT.items()}
-    _EDAM_RE = re.compile(r"^(?:https?://edamontology\.org/|edam:)(format_\d+)$")
-
-    @classmethod
-    def to_fmt(cls, raw: Any) -> str | None:
-        """Convert a CWL `format` IRI (or list of IRIs) into a Sophios slash path, or None."""
-        if isinstance(raw, list):
-            raw = raw[0] if len(raw) == 1 else None
-        if not isinstance(raw, str) or not raw:
-            return None
-        if raw in cls._EDAM_TO_FMT:
-            return cls._EDAM_TO_FMT[raw]
-        if (m := cls._EDAM_RE.match(raw)) is not None:
-            full = f"https://edamontology.org/{m.group(1)}"
-            return cls._EDAM_TO_FMT.get(full, f"edam/{m.group(1)}")
-        return None
-
-    @classmethod
-    def to_edam(cls, fmt: str | None) -> str | None:
-        """Convert a Sophios slash format path to an EDAM IRI when mapped, else None."""
-        if not fmt:
-            return None
-        if fmt in cls._FMT_TO_EDAM:
-            return cls._FMT_TO_EDAM[fmt]
-        if fmt.startswith("edam/format_"):
-            return f"https://edamontology.org/{fmt.removeprefix('edam/')}"
-        return None
+__all__ = ["CwlImporter"]
 
 
 class CwlImporter:
@@ -349,6 +299,8 @@ class CwlImporter:
 
     @classmethod
     def _coerce_default(cls, raw: Any, typ: types.Type, base_dir: Path | None = None) -> abt.Val | None:
+        if isinstance(typ, types.AnyT):
+            return decode_cwl(raw, types.ANY)
         if raw is None:
             return abt.InjVal("Null", abt.UNIT_VAL) if (isinstance(typ, types.SumT) and types.is_opt(typ)) else None
         if isinstance(typ, types.SumT) and types.is_opt(typ):
@@ -461,18 +413,16 @@ class CwlImporter:
             opaque = opaque or sub_op
             if not cls._only_allowed_attrs(inp, cls._ALLOWED_INPUT_ATTRS):
                 opaque = True
-            if pname in null_defaults:
+            raw_def = getattr(inp, "default", None)
+            default_val: abt.Val | None = None
+            if pname not in null_defaults and raw_def is not None:
+                default_val = cls._coerce_default(raw_def, kt, base_dir)
+                opaque = opaque or default_val is None
+            if pname in null_defaults or (raw_def is not None and default_val is None):
+                # The document keeps its own default: the port is optional, and null hands the choice back to it.
                 if not (isinstance(kt, types.SumT) and types.is_opt(kt)):
                     kt = types.opt_t(kt)
-                default_val: abt.Val | None = abt.InjVal("Null", abt.UNIT_VAL)
-            else:
-                raw_def = getattr(inp, "default", None)
-                if raw_def is not None:
-                    default_val = cls._coerce_default(raw_def, kt, base_dir)
-                    if default_val is None:
-                        opaque = True
-                else:
-                    default_val = None
+                default_val = abt.InjVal("Null", abt.UNIT_VAL)
             ports.append(abt.PortDecl(pname, kt, default_val))
         return tuple(ports), opaque
 
