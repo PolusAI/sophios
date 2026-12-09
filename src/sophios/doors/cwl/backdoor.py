@@ -21,7 +21,7 @@ from .codec import (
     to_cwl_type,
     wire_test_js,
 )
-from .importer import EdamCodec
+from .codec import EdamCodec
 
 __all__ = ["CWL_MAX_SAFE_INT", "CwlBackdoor", "CwlIntOverflowError", "decode_cwl", "encode_cwl"]
 
@@ -717,15 +717,24 @@ class _CwlLowering:
                     doc = entry
                     break
 
+        def caller_type(spec: Any) -> Any:
+            """The type a caller may give a port: one with a default also takes null, and CWL applies the default."""
+            if not (isinstance(spec, Mapping) and "type" in spec):
+                return spec
+            raw = spec["type"]
+            if "default" not in spec or not cls._is_non_null_raw_cwl(raw):
+                return raw
+            return ["null", *raw] if isinstance(raw, list) else ["null", raw]
+
         def extract(section: Any) -> dict[str, Any]:
             out: dict[str, Any] = {}
             if isinstance(section, Mapping):
                 for k, v in section.items():
-                    out[str(k)] = v["type"] if isinstance(v, Mapping) and "type" in v else v
+                    out[str(k)] = caller_type(v)
             elif isinstance(section, list):
                 for item in section:
                     if isinstance(item, Mapping) and "id" in item and "type" in item:
-                        out[str(item["id"])] = item["type"]
+                        out[str(item["id"])] = caller_type(item)
             return out
 
         return extract(doc.get("inputs")), extract(doc.get("outputs"))

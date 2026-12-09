@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from hypothesis import is_hypothesis_test
 import pytest
 
 # Zone membership is defined by directory: anything under tests/contrib/ is
@@ -32,7 +33,7 @@ def cwl_runner(request: pytest.FixtureRequest) -> Any:
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Mark every test under tests/contrib/ with the `contrib` marker.
+    """Mark every test under tests/contrib/ with the `contrib` marker, and every Hypothesis test with `property`.
 
     This hook is repo-wide by nature: pytest passes it every collected item
     regardless of where the conftest lives, which is why the zone is selected
@@ -51,6 +52,8 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if item.path.resolve().is_relative_to(CONTRIB_DIR):
             item.add_marker(pytest.mark.contrib)
+        if is_hypothesis_test(getattr(item, 'obj', None)):
+            item.add_marker(pytest.mark.property)
         if NO_CWLTOOL and 'needs_cwltool' in item.keywords:
             item.add_marker(pytest.mark.skip(
                 reason='cwltool imports spython, which imports pwd: POSIX only'))

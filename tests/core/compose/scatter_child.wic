@@ -1,0 +1,12 @@
+workflow: scatter_child
+inputs:
+  words: List(String)
+steps:
+  say:
+    run: child_native
+    each:
+      message: !* words
+    out:
+      stdout: !& lines
+outputs:
+  lines: !* lines

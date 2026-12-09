@@ -31,6 +31,24 @@ class CompileResult:
         )
 
 
+def _workflow_of_foreign(task: abt.OpaqueTask) -> abt.Workflow:
+    """A root CWL workflow is one step that calls the document the door loaded, named so no input or output shares its
+    CWL id."""
+    taken = {port.name for port in task.inputs} | {out.name for out in task.outputs}
+    binder = "main"
+    suffix = 0
+    while binder in taken:
+        suffix += 1
+        binder = f"main_{suffix}"
+    call = abt.CallExpr(task, tuple((port.name, abt.Var(port.name)) for port in task.inputs))
+    return abt.Workflow(
+        task.name,
+        task.inputs,
+        (abt.Binding(binder, call, abt.StepMeta(binder)),),
+        tuple((port.name, abt.FieldExpr(abt.Var(binder), port.name)) for port in task.outputs),
+    )
+
+
 def compile_workflow(
     source: Path | abt.Workflow,
     *,
@@ -59,6 +77,13 @@ def compile_workflow(
         if obj is None or any(d.severity is diagnostics.Severity.ERROR for d in stage12_diags):
             return CompileResult(None, None, stage12_diags)
         notes.extend(stage12_diags)
+        if (
+            isinstance(obj, abt.OpaqueTask)
+            and obj.dialect == "cwl"
+            and isinstance(obj.payload, dict)
+            and obj.payload.get("is_workflow") is True
+        ):
+            obj = _workflow_of_foreign(obj)
         if not isinstance(obj, abt.Workflow):
             return CompileResult(
                 None,

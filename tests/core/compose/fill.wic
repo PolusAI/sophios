@@ -1,0 +1,13 @@
+tool: fill
+inputs:
+  output: Dir
+env:
+  OUT_DIR: "{output.basename}"
+stage:
+  - input: output
+    as: "{output.basename}"
+    writable: true
+outputs:
+  output: Dir = glob("{output.basename}")
+script: |
+  printf 'x\n' > "$OUT_DIR/note.txt"

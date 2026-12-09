@@ -1,6 +1,5 @@
 """Sophios command-line entry point driving `sophios.driver`, `sophios.surface`, and `sophios.runtime`."""
 import argparse
-from collections.abc import Iterator
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 import json
@@ -12,7 +11,6 @@ import traceback
 from typing import Any, Final
 
 import graphviz
-import yaml
 
 from . import cli, config, diagnostics, driver
 from .diagnostics import Code, Diagnostic, Severity, SophiosError, explain_code, report
@@ -24,61 +22,12 @@ from .surface import schema as surface_schema, wic
 
 type Json = dict[str, Any]
 
-_REWRITING_FLAGS = (
-    "--cwl_inline_runtag",
-    "--docker_remove_entrypoints",
-)
 ISSUES: Final = "https://github.com/PolusAI/sophios/issues"
 
 
 def _write_schema(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(surface_schema.generate_schema_0_2_0(), indent=2), encoding="utf-8")
-
-
-def _entries(node: yaml.Node | None) -> dict[str, yaml.Node]:
-    if not isinstance(node, yaml.MappingNode):
-        return {}
-    return {key.value: value for key, value in node.value if isinstance(key, yaml.ScalarNode)}
-
-
-def _says(node: yaml.Node | None, *values: str) -> bool:
-    return isinstance(node, yaml.ScalarNode) and node.value in values
-
-
-def _tags(root: yaml.Node) -> Iterator[str]:
-    seen: set[int] = set()
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        if id(node) in seen:
-            continue
-        seen.add(id(node))
-        yield node.tag
-        if isinstance(node, yaml.MappingNode):
-            stack.extend(child for pair in node.value for child in pair)
-        elif isinstance(node, yaml.SequenceNode):
-            stack.extend(node.value)
-
-
-def _is_plain_cwl_workflow(path: Path) -> bool:
-    try:
-        root = yaml.compose(path.read_text(encoding="utf-8"), Loader=yaml.SafeLoader)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        return False
-    if root is None:
-        return False
-    top = _entries(root)
-    if "cwlVersion" not in top or "wic" in top:
-        return False
-    graph = top.get("$graph")
-    packed = isinstance(graph, yaml.SequenceNode) and any(
-        _says(_entries(entry).get("id"), "main", "#main") and _says(_entries(entry).get("class"), "Workflow")
-        for entry in graph.value
-    )
-    if not (_says(top.get("class"), "Workflow") or packed):
-        return False
-    return not any(tag.startswith("!") for tag in _tags(root))
 
 
 def _draw(rootgraph: graphviz.Digraph | None, cwl_path: str, yaml_stem: str, basepath: Path) -> tuple[Diagnostic, ...]:
@@ -125,40 +74,6 @@ def _run(
         sys.exit(130)
     if retval != 0:
         sys.exit(retval)
-
-
-def _pass_through(args: argparse.Namespace, run: RunSettings) -> None:
-    rewriting = [flag for flag in _REWRITING_FLAGS if getattr(args, flag[2:])]
-    if rewriting:
-        cli.parser.error(
-            f"{rewriting[0]} rewrites the CWL Sophios compiles; with --allow_raw_cwl, "
-            f"{args.yaml} is a CWL workflow and is used as it is"
-        )
-    workflow = Path(args.yaml).absolute()
-    job = (str(Path(args.inputs_file).absolute()),) if args.inputs_file else ()
-    if args.graphviz:
-        Path(args.basepath).mkdir(parents=True, exist_ok=True)
-        report(_draw(None, str(workflow), workflow.stem, Path(args.basepath)), args.diagnostics)
-    if _is_local_run(args):
-        extra = setup.inputs_job(args.inputs_file, "--inputs_file")
-        jobs = (extra,) if extra else ()
-        preflight.ready(
-            [workflow],
-            run,
-            jobs,
-            containers=lambda: backends.CwltoolBackend().needs([workflow], jobs).containers,
-            pulling=not args.check,
-        )
-        if args.check:
-            _checked(workflow)
-            return
-        Path(args.basepath).mkdir(parents=True, exist_ok=True)
-        _run(args, run, workflow.stem, documents=(str(workflow), *job))
-    elif args.generate_cwl_workflow:
-        print(f"{args.yaml} is a CWL workflow; with --allow_raw_cwl it is used as it is, and nothing is written")
-    else:
-        print("Please specify either --generate_cwl_workflow (compile), --check or --run_local (run)")
-        sys.exit(1)
 
 
 def _report_crash(error: Exception, stem: str) -> None:
@@ -288,16 +203,6 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
         )
 
     run = cli.run_settings_from_args(args, unknown_args)
-    if args.allow_raw_cwl and _is_plain_cwl_workflow(yaml_file):
-        if args.target == "cwl":
-            _pass_through(args, run)
-            return
-        print(
-            f"--allow_raw_cwl: --target {args.target} does not take a plain CWL workflow as it is, so {args.yaml} "
-            "is compiled as a Sophios document",
-            file=sys.stderr,
-        )
-
     basepath = Path(args.basepath)
     if (prob := preflight.unwritable(basepath, "the compiled workflow", "give --basepath a directory you can write to")) is not None:
         raise SophiosError([prob])

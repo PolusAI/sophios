@@ -21,7 +21,6 @@ class CliCompileSettings:
     """Typed CLI compilation options passed to `driver` and `doors.legacy`."""
 
     legacy_policy: legacy.InferencePolicy
-    allow_raw_cwl: bool = False
     lang_version: str | None = None
 
 
@@ -48,7 +47,7 @@ neutral.add_argument(
     "--yaml",
     type=str,
     default="",
-    help="The workflow to compile: a `.wic` file, or with `--allow_raw_cwl` a plain CWL workflow.",
+    help="The workflow to compile: a `.wic` file, or a `.cwl` or `.nf` document the door can carry.",
 )
 group_gen = neutral.add_mutually_exclusive_group()
 group_gen.add_argument(
@@ -82,12 +81,6 @@ neutral.add_argument(
     type=str,
     default=None,
     help="Optional language version hint (`0.2.0` or `0.0.1`).",
-)
-neutral.add_argument(
-    "--allow_raw_cwl",
-    default=False,
-    action="store_true",
-    help="Under `--target cwl`, execute a plain CWL workflow document as-is without recompilation.",
 )
 neutral.add_argument(
     "--target",
@@ -347,7 +340,6 @@ def settings_from_args(args: argparse.Namespace) -> tuple[CliCompileSettings, Gr
     )
     compile_settings = CliCompileSettings(
         legacy_policy=policy,
-        allow_raw_cwl=bool(args.allow_raw_cwl),
         lang_version=args.lang_version,
     )
     graph_settings: GraphSettings = {
