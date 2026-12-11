@@ -1,4 +1,4 @@
-workflow: inline_literal
+workflow: value_in_place
 steps:
   touch:
     run: touch.cwl

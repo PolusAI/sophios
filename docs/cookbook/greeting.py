@@ -11,7 +11,8 @@ def workflow() -> Workflow:
     touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
     append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str='Hello, Sophios')
     cat = Step('cat', Tool.load(ADAPTERS / 'cat.cwl')).bind(file=append.outputs.file)
-    return Workflow('greeting', steps=[touch, append, cat], outputs=types.Outputs(message=cat.outputs.output))
+    outputs = types.Outputs(greeting=append.outputs.file, message=cat.outputs.output)
+    return Workflow('greeting', steps=[touch, append, cat], outputs=outputs)
 
 
 if __name__ == '__main__':

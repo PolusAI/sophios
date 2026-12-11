@@ -1,0 +1,29 @@
+workflow: greeting_match
+inputs:
+  count: Enum(Words, Lines) = Words
+steps:
+  touch:
+    run: touch.cwl
+    in:
+      filename: greeting.txt
+    out:
+      file: !& empty_file
+  append:
+    run: append.cwl
+    in:
+      file: !* empty_file
+      str: Hello, Sophios
+    out:
+      file: !& greeting_file
+  measure:
+    match:
+      on: !* count
+      cases:
+        Words: {run: word_count.cwl}
+        Lines: {run: line_count.cwl}
+    in:
+      text: !* greeting_file
+    out:
+      counts: !& counts
+outputs:
+  counts: !* counts

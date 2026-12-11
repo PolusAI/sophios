@@ -35,15 +35,6 @@ for yml_dir in (d for dirs in corpus_config()["search_paths_wic"].values() for d
         for key, values in json.loads(cleaned).items():
             config_ci.setdefault(key, []).extend(values)
 
-refused: list[str] = config_ci.get("refused", [])
-yml_paths_tuples = [
-    (name, path)
-    for paths in yml_paths.values()
-    for name, path in paths.items()
-    if name not in refused
-]
-large_workflows: list[str] = config_ci.get("large_workflows", [])
-
 
 def _is_workflow_document(yml_path: Path) -> bool:
     """Return True iff `yml_path` is a `0.2.0` or `0.0.1` workflow (not a `tool:` or empty fragment)."""
@@ -57,9 +48,11 @@ def _is_workflow_document(yml_path: Path) -> bool:
     return bool(raw.get("steps")) or "workflow" in raw or has_impls
 
 
-yml_paths_tuples_not_large = [
-    (s, p) for s, p in yml_paths_tuples if s not in large_workflows and _is_workflow_document(p)
+yml_paths_tuples = [
+    (name, path) for paths in yml_paths.values() for name, path in paths.items() if _is_workflow_document(path)
 ]
+large_workflows: list[str] = config_ci.get("large_workflows", [])
+yml_paths_tuples_not_large = [(s, p) for s, p in yml_paths_tuples if s not in large_workflows]
 
 fragments: list[str] = config_ci.get("fragments", [])
 intensive: list[str] = config_ci.get("intensive", [])

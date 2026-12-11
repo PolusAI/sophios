@@ -20,4 +20,5 @@ steps:
     out:
       output: !& message
 outputs:
+  greeting: !* greeting_file
   message: !* message

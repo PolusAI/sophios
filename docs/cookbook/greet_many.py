@@ -18,7 +18,7 @@ def workflow() -> Workflow:
     )
     touch = Step('touch', touch_tool).each(filename=inp.filenames)
     paired = types.zip('paired', touch.outputs.file, inp.lines)
-    append = Step('append', append_tool).each(row=paired.output).bind(file=lambda row: row._0, str=lambda row: row._1)
+    append = Step('append', append_tool).each(row=paired.output).bind(file=lambda r: r._0, str=lambda r: r._1)
     cat = Step('cat', cat_tool).each(file=append.outputs.file)
     return Workflow(
         'greet_many',

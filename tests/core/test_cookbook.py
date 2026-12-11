@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from sophios import diagnostics, driver
+from sophios import driver
 from sophios.api.python import Tool, Workflow
 from sophios.doors import legacy
 from sophios.kernel import abt
@@ -13,13 +13,6 @@ from .helpers import ADAPTERS, REPO_ROOT, import_python_file
 
 COOKBOOK = REPO_ROOT / "docs" / "cookbook"
 PAIR_STEMS = sorted(path.stem for path in COOKBOOK.glob("*.py"))
-
-
-def _legacy_policy_for(stem: str) -> legacy.InferencePolicy:
-    renamings = legacy.InferencePolicy().renaming_conventions
-    if stem == "naming_renamed":
-        renamings = (*renamings, ("abstract", "summary"))
-    return legacy.InferencePolicy(renaming_conventions=renamings)
 
 
 @pytest.mark.fast
@@ -41,20 +34,6 @@ def test_cookbook_pair_compiles_consistently(stem: str, tmp_path: Path) -> None:
         assert Tool.load(roundtrip_path, search_dirs=(COOKBOOK, ADAPTERS)).to_kernel() == built_tool.to_kernel()
         return
 
-    if stem == "greeting_graph_inferred":
-        res = driver.compile_workflow(
-            wic_path,
-            target="cwl",
-            search_dirs=(COOKBOOK, ADAPTERS),
-            legacy_policy=_legacy_policy_for(stem),
-        )
-        assert not res.ok
-        assert any(d.code is diagnostics.Code.E208 for d in res.diagnostics)
-        with pytest.raises(diagnostics.SophiosError) as caught:
-            module.workflow()
-        assert any(d.code is diagnostics.Code.E208 for d in caught.value.diagnostics)
-        return
-
     py_wf = module.workflow()
     assert isinstance(py_wf, Workflow)
     py_compiled = py_wf.compile(target="cwl")
@@ -65,7 +44,6 @@ def test_cookbook_pair_compiles_consistently(stem: str, tmp_path: Path) -> None:
         wic_path,
         target="cwl",
         search_dirs=(COOKBOOK, ADAPTERS),
-        legacy_policy=_legacy_policy_for(stem),
     )
     assert wic_res.ok and wic_res.workflow is not None
 

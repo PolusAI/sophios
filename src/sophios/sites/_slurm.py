@@ -62,7 +62,7 @@ class Slurm(_Site):
         container_engine: The engine every runner runs containers with: `singularity`, which Apptainer provides.
 
     Raises:
-        SophiosError: `wic062` on Windows itself, as a `Machine`.
+        SophiosError: `E503` on Windows itself, as a `Machine`.
         ValueError: As a `Machine` raises it; a `runs` of letters, digits and `/ . _ - +` only is also one a job's
             `#SBATCH` lines hold.
     """
@@ -182,7 +182,7 @@ class Slurm(_Site):
                 f'answer sacct -n -X -P --name={_q(run_id)} --starttime={_SUBMITTED} -o JobID,State,End']
 
     def _queue(self, run_id: str, said: _Said, now: int) -> Callable[[], Sequence[Job]]:
-        """The run's jobs, from what `_asked` said; asked for, a Slurm that did not answer raises `wic062`."""
+        """The run's jobs, from what `_asked` said; asked for, a Slurm that did not answer raises `E503`."""
         answers = [('squeue', *said.answer()), ('sacct', *said.answer())]
 
         def listed() -> tuple[Job, ...]:

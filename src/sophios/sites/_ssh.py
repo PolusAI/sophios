@@ -48,7 +48,7 @@ def _call(url: str, script: str) -> bytes:
     a profile sets (`set -eo pipefail`) are reset first, so the script runs under bash's own.
 
     Raises:
-        SophiosError: `wic062`: ssh could not be run or failed, the script did not arrive whole, or it failed there.
+        SophiosError: `E503`: ssh could not be run or failed, the script did not arrive whole, or it failed there.
     """
     data = script.encode('utf-8')
     digest = hashlib.sha256(data).hexdigest()

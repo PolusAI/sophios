@@ -1,36 +1,71 @@
 # The CWL you still need
 
-The [tool builder](tool-builder.md) writes CWL for you, but it does not
-change what the CWL means. The runner runs every tool by CWL's rules, and a
-tool that ignores them fails when it runs, not when it is validated. This
-chapter is the short list of rules that decide whether a tool works: where
-outputs are collected from, what a file value is, what a container does and
-does not give you, and what a command line is not. Each section is one rule,
-with the builder call that writes it.
+After this page you will know the few rules of CWL that decide whether a
+tool written in CWL works: where its outputs are collected from, what a file
+value is, what a container gives the program and what it does not, and why
+a command line is not a shell. You will also be able to write such a tool
+from Python.
 
-The [CWL v1.2 CommandLineTool specification](https://www.commonwl.org/v1.2/CommandLineTool.html)
-is the full story; you need it only when a section below sends you there.
+You need this page when a tool needs something a `.wic` tool cannot say,
+such as a CWL expression (`$(...)`), or when you run CWL tools written by
+someone else. A tool you write with `Tool` ([Writing tools in
+Python](tool-builder.md)) does not need it.
+
+## A CWL tool from Python
+
+`sophios.api.python.legacy` holds a builder that writes a CWL
+`CommandLineTool` for you. `Tool.from_clt(...)` turns what it builds into a
+tool a step can run. This script builds a tool that reports how many reads
+of a BAM file fall on each chromosome, and compiles a workflow that runs it
+on `sample.bam`:
+
+```python
+from pathlib import Path
+
+from sophios.api.python import Step, Tool, Workflow
+from sophios.api.python.legacy import CommandLineTool, Input, Inputs, Output, Outputs, cwl
+
+index_stats = (
+    CommandLineTool(
+        'index_stats',
+        Inputs(bam=Input(cwl.file, position=1, format='edam:format_2572', secondary_files='.bai')),
+        Outputs(stats=Output.stdout()),
+    )
+    .base_command('samtools', 'idxstats')
+    .stdout('$(inputs.bam.nameroot).idxstats.txt')
+    .docker('quay.io/biocontainers/samtools:1.21--h50ea8bc_0')
+    .edam()
+)
+stats = Step('index_stats', Tool.from_clt(index_stats)).bind(bam=Path('sample.bam'))
+compiled = Workflow('bam_stats', steps=[stats]).compile()
+```
+
+The builder writes CWL; it does not change what CWL means. The
+[runner](words.md#runner) runs every CWL tool by CWL's rules, and a tool
+that breaks them fails when it runs, not when it is built. Each section
+below is one rule, with the builder call that writes it. The
+[CWL v1.2 CommandLineTool specification](https://www.commonwl.org/v1.2/CommandLineTool.html)
+has the full story; you need it only when a section sends you there.
+
+The code blocks after this one are excerpts: they reuse the imports above.
 
 ## Expressions
 
-A string that holds `$(...)` or `${...}` is evaluated by the runner when the
-tool runs. Three spellings:
+A string that holds `$(...)` or `${...}` is worked out by the runner when
+the tool runs. There are three forms:
 
-- `$(inputs.reads.nameroot)` is a parameter reference. It sees `inputs`,
-  `self` (the value being bound; in `outputEval`, the matched files) and
-  `runtime` (`runtime.cores`, `runtime.ram`, `runtime.outdir`,
-  `runtime.tmpdir`).
+- `$(inputs.reads.nameroot)` reads a value. It sees `inputs`, `self` (the
+  value being placed; in `output_eval`, the matched files) and `runtime`
+  (`runtime.cores`, `runtime.ram`, `runtime.outdir`, `runtime.tmpdir`).
 - `$(self * 1024)` is a JavaScript expression.
 - `${ return self[0].size > 0; }` is the body of a JavaScript function.
 
-JavaScript needs an `InlineJavascriptRequirement`, which the builder adds
-when any field holds `$(` or `${`, and Node.js on the machine that runs the
-tool. To Python and to `validate()` an expression is text; a reference to an
-input that does not exist is found by the runner.
+JavaScript needs Node.js on the machine that runs the tool. The builder
+declares it for you (`InlineJavascriptRequirement`) when any field holds
+`$(` or `${`. To Python, an expression is only text: a reference to an input
+that does not exist is found by the runner, when the tool runs.
 
 ```python
-from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
-
 inputs = Inputs(
     reads=Input(cwl.file, position=2),
     memory_gb=Input(cwl.int, flag='-m', value_from='$(self * 1024)M', default=2),
@@ -45,26 +80,28 @@ sort = (
 )
 ```
 
-In a workflow, Sophios adds the requirement itself for a step's `when` and
-for a record whose `valueFrom` is an expression.
+A tool that uses JavaScript runs only on the CWL
+[target](words.md#target); on the Nextflow target Sophios says so (`E301`)
+before anything runs. A plain reference such as `$(inputs.bam.nameroot)`
+works on both targets ([Nextflow](nextflow.md)).
 
 ## Where outputs come from
 
-When the tool exits, the runner collects each output from the tool's output
-directory, which is also its working directory:
+When the program ends, the runner collects each output from the tool's
+working folder, and only from there:
 
-- `glob` is matched there, and only there. A file the tool writes elsewhere,
-  such as `/tmp/result.csv`, is never collected.
+- `glob` is matched in the working folder. A file the program writes
+  elsewhere, such as `/tmp/result.csv`, is never collected.
 - A `File` output that matches nothing fails the step, and so does one that
-  matches more than one file. `required=False` makes no match a `null`;
-  `cwl.array(cwl.file)` collects every match, in filename order, not in the
-  order the tool wrote them.
-- `load_contents=True` reads the first 64 KiB of each match into `contents`,
-  and `output_eval` turns the matches (`self`) into the value. An `outputEval`
-  that reads `self[0]` fails when nothing matched, so write
+  matches more than one file. `cwl.optional(cwl.file)` makes no match a null
+  value. `cwl.array(cwl.file)` collects every match, in the order of their
+  names, not in the order the program wrote them.
+- `load_contents=True` reads the start of each match (up to 64 KiB) into
+  `contents`, and `output_eval` turns the matches (`self`) into the value.
+  An `output_eval` that reads `self[0]` fails when nothing matched: write
   `if (!self[0]) return null;` first when that can happen.
-- `Output.stdout()` and `Output.stderr()` are the captured streams; name the
-  files with `.stdout(...)` and `.stderr(...)`.
+- `Output.stdout()` and `Output.stderr()` are what the program prints; name
+  their files with `.stdout(...)` and `.stderr(...)`.
 
 ```python
 outputs = Outputs(
@@ -77,123 +114,88 @@ outputs = Outputs(
 report = CommandLineTool('report', Inputs(), outputs).base_command('make_report').stderr('report.log')
 ```
 
-## File objects
+## File values
 
-A `File` value is a mapping, not a path. It has `class: File` and a
-`location`; the runner fills in `path`, `basename`, `nameroot`, `nameext`,
-`dirname`, `size` and `checksum`, which expressions read. In a workflow a
-`File` literal is that mapping, and a relative `location` is read from where
-it was written: the `.wic` file's directory, the inputs file's, or the
-working directory in Python ([Inputs and values](inputs-and-values.md)).
+A `File` value is a small record, not a path. It has `class: File` and a
+`location`. The runner fills in `path`, `basename`, `nameroot`, `nameext`,
+`dirname`, `size` and `checksum`, which expressions read.
 
-- The runner stages each input file read-only, in a directory of its
-  choosing, and the tool's working directory is empty. `.stage(inputs.x)`
-  puts the input in the working directory under its own name, and
-  `writable=True` lets the tool change it there.
-- `secondaryFiles` travel with the file: `.bai` names `sample.bam.bai`, and
-  `^.bai` replaces the extension, `sample.bai`. On an input they are required
-  unless `secondary_file('.bai', required=False)`; without `sample.bam.bai`,
-  a run of the workflow below stops before the tool starts.
-- `format` names the file format with an ontology term, such as
-  `edam:format_2572` for BAM; `.edam()` declares the prefix. A file given to
-  an input that declares a format must carry one too, with the same name, or
-  the runner refuses it. Formats also steer [inference](edge-inference.md):
-  an input with a format accepts only an output whose format matches.
-
-```python
-from pathlib import Path
-
-from sophios.api.python.tool_builder import secondary_file
-from sophios.api.python.workflow import Step, Workflow
-
-index_stats = (
-    CommandLineTool(
-        'index_stats',
-        Inputs(bam=Input(cwl.file, position=1).format('edam:format_2572').secondary_files(secondary_file('.bai'))),
-        Outputs(stats=Output.stdout()),
-    )
-    .base_command('samtools', 'idxstats')
-    .stdout('$(inputs.bam.nameroot).idxstats.txt')
-    .edam()
-)
-stats = Step(index_stats)
-stats.inputs.bam = {'class': 'File', 'location': str(Path('sample.bam').resolve()), 'format': 'edam:format_2572'}
-compiled = Workflow([stats], 'bam_stats').compile()
-```
+- The runner puts each input file, read-only, in a folder of its own
+  choosing, and the tool's working folder starts empty. `.stage(inputs.x)`
+  puts the input in the working folder under its own name, and
+  `writable=True` lets the program change it there.
+- Secondary files travel with the file. `secondary_files='.bai'` names
+  `sample.bam.bai`, and `'^.bai'` replaces the ending: `sample.bai`. On an
+  input they are required: without `sample.bam.bai`, the run of `bam_stats`
+  above stops before the tool starts.
+- `format` names the kind of file with a term from the EDAM ontology, such
+  as `edam:format_2572` for BAM; `.edam()` declares where the term comes
+  from. A file given to an input that declares a format must carry the same
+  format, or the runner refuses it.
 
 A `Directory` value is the same with `class: Directory`; `load_listing`
-decides how much of it the tool sees (`no_listing`, `shallow_listing`,
-`deep_listing`).
+says how much of its content the tool sees (`no_listing`,
+`shallow_listing`, `deep_listing`).
 
 ## Types
 
-A type says what values a port accepts, and it does two jobs. The runner
-checks every value against it before a tool starts, and Sophios uses it to
-reject impossible connections and to decide which output edge inference
-connects. Most ports are one of CWL's plain types; a port that may be empty
-is optional, a port that takes several values is an array, and a port that
-takes one of a fixed set of words is an enum:
+A type says what values an input or output takes. The runner checks every
+value against it before the program starts, and Sophios checks every
+connection against it before anything runs: an output given to an input of
+another type stops the compile with `E203`. Give each output the exact type
+and format of what the program writes.
 
 ```python
-from sophios.api.python.tool_builder import Field, Fields
+from sophios.api.python.legacy import Field, Fields
 
 region = cwl.record(Fields(chrom=Field(cwl.string), start=Field(cwl.int), end=Field(cwl.int)), name='Region')
 inputs = Inputs(
-    mode=Input.enum('fast', 'sensitive', flag='--mode'),
-    regions=Input(cwl.array(region), required=False),
+    mode=Input(cwl.enum('fast', 'sensitive'), flag='--mode'),
+    regions=Input(cwl.optional(cwl.array(region))),
     label=Input('string?', flag='--label'),
 )
 ```
 
-Types decide what a workflow may connect: Sophios rejects an edge between
-types it can prove disjoint and leaves the rest to the runner, and inference
-connects only an output whose type equals the input's or shares a union with
-it. `Any` is connected only to `Any`. Give outputs the exact type and format
-of what the tool writes, and bind an `Any` input explicitly.
-[Types and records](types-and-records.md) has the rules.
-
-In short:
-
-| CWL | Builder | Type string |
+| CWL | Builder | As text |
 |---|---|---|
 | `int`, `string`, `File`, `Directory`, ... | `cwl.int`, `cwl.string`, `cwl.file`, `cwl.directory`, ... | `'int'`, `'File'` |
-| optional | `required=False`, `cwl.optional(t)` | `'int?'` |
-| array | `cwl.array(t)`, `Input.array(t, ...)` | `'File[]'` |
-| enum | `cwl.enum('a', 'b')`, `Input.enum('a', 'b', ...)` | |
-| record | `cwl.record(Fields(...))`, `Input.record(...)` | |
+| may be absent | `cwl.optional(t)` | `'int?'` |
+| a list | `cwl.array(t)` | `'File[]'` |
+| one of fixed words | `cwl.enum('a', 'b')` | |
+| a record | `cwl.record(Fields(...))` | |
 | any value | | `'Any'` |
+
+[Types and records](types-and-records.md) shows how these types look in a
+workflow.
 
 ## Containers
 
-`.docker(image)` writes `dockerPull`. Before a run, Sophios pulls every
-`dockerPull` image afresh, so the image must be in a registry; an image built
-only on your machine fails that pull. For such an image write `dockerImageId`
-alone, `.docker(docker_image_id='my-tool:dev')`: the pull skips it, and the
-runner uses the local image as it is. A tool that ships its image, with
-`dockerLoad` (a file or an http(s) URL) or `dockerImport` with a
-`dockerImageId`, has it loaded into the engine before the run; a `dockerFile`
-is built by cwltool at run time. With `--container_engine podman` the pull is
-done by podman, with `singularity` as a Singularity image.
+`.docker(image)` names the image to pull. Before a run, Sophios pulls every
+image afresh, so the image must be in a registry; an image built only on
+your machine fails that pull. For such an image write
+`.docker(docker_image_id='my-tool:dev')`: Sophios does not pull it, and the
+runner uses the image as it is.
 
-The runner starts the container with the tool's command line as the arguments
-of the image's `ENTRYPOINT`, when the image has one. Give the full command in
-`.base_command(...)` and use images without an entrypoint; a tool that works
-only through an entrypoint cannot run outside its container.
+The runner starts the container with the tool's command line as the
+arguments of the image's `ENTRYPOINT`, when the image has one. Give the
+whole command in `.base_command(...)` and prefer images without an
+entrypoint: a tool that works only through an entrypoint cannot run outside
+its container ([Running workflows](running.md#images-that-rely-on-an-entrypoint)).
 
-`.gpu(...)` writes cwltool's `cwltool:CUDARequirement`, as a hint. As a
-requirement (`as_hint=False`) `validate()` rejects it, since cwltool loads
-its extensions only with `--enable-ext`, which Sophios passes when it runs
-cwltool; other runners skip a hint they do not know.
+`.gpu(...)` asks for a GPU. It is written as a hint, which a runner that
+does not know it skips; cwltool reads it.
 
 ```python
 sort.docker('quay.io/biocontainers/samtools:1.21--h50ea8bc_0')
-report.docker(docker_image_id='make-report:dev').gpu(cuda_version_min='11.7', device_count_min=1)
+report.docker(docker_image_id='make-report:dev').gpu(
+    cuda_version_min='11.7', compute_capability='3.0', device_count_min=1,
+)
 ```
 
 ## Resources, environment, network, time
 
 ```python
-(
+sort = (
     sort.resources(cores=4, ram=16000)
     .env_var('OMP_NUM_THREADS', '$(runtime.cores)')
     .network_access(True)
@@ -201,85 +203,53 @@ report.docker(docker_image_id='make-report:dev').gpu(cuda_version_min='11.7', de
 )
 ```
 
-- `.resources()` writes a `ResourceRequirement`. `ram`, `tmpdir` and `outdir`
-  are in mebibytes; `$(runtime.cores)` and `$(runtime.ram)` read what the
-  runner granted, which may be more than the minimum asked for.
-- The tool does not see your shell's environment. cwltool sets `HOME` and
-  `TMPDIR`, and `PATH` outside a container; anything else goes in
-  `.env_var()`.
-- A builder tool is CWL v1.2, where a tool has no network unless it declares
-  `NetworkAccess`: in a container, cwltool runs it with `--net=none`. Call
-  `.network_access(True)` for a tool that downloads.
-- `.time_limit(seconds)` writes a `ToolTimeLimit`; the runner stops the tool
-  when the time is up, and the step fails.
+- `.resources()` asks for cores and memory. `ram`, `tmpdir` and `outdir`
+  are in mebibytes. `$(runtime.cores)` and `$(runtime.ram)` read what the
+  runner gave, which may be more than asked for.
+- The tool does not see your shell's environment variables. cwltool sets
+  `HOME` and `TMPDIR`; anything else goes in `.env_var()`.
+- A tool the builder writes has no network unless it asks for it: in a
+  container, cwltool runs it with no network. Call `.network_access(True)`
+  for a tool that downloads.
+- `.time_limit(seconds)` stops the program when the time is up, and the
+  step fails.
 
-## Shell features
+## A command line is not a shell
 
-A CWL command line is not a shell: there is no pipe, no redirection, no glob
-expansion, and every argument is quoted. A tool that needs one declares
-`ShellCommandRequirement`, which makes the runner hand the command line to
-`/bin/sh`, and marks the argument it wants unquoted with `shellQuote: false`.
-Without the requirement, `shellQuote: false` is not read and the argument is
-quoted like any other.
+A CWL command line has no pipe, no redirection and no `*` expansion, and
+every word is quoted. A tool that needs a shell asks for one with
+`.shell_command()`, and marks the word it wants left unquoted with
+`shell_quote=False`. Without `.shell_command()`, `shell_quote=False` is
+ignored.
 
 ```python
 first_lines = (
-    CommandLineTool('first_lines',
-                    Inputs(reads=Input(cwl.file)),
-                    Outputs(head=Output.stdout()))
+    CommandLineTool('first_lines', Inputs(reads=Input(cwl.file)), Outputs(head=Output.stdout()))
     .shell_command()
     .argument("bash -o pipefail -c 'gzip -dc \"$(inputs.reads.path)\" | head -n 2'", shell_quote=False)
     .stdout('head.txt')
 )
 ```
 
-The input `reads` has no binding of its own: the expression puts its path
-where the pipeline needs it, and nothing else puts it on the command line.
-The whole pipeline is one unquoted argument, run by `bash` with `pipefail`,
-so that a failure anywhere in it fails the step; `gzip -dc` fails on a file
-that is not gzipped, and without `pipefail` the step would succeed with an
-empty `head.txt`, since the status of a pipeline is otherwise its last
-command's. Given a gzipped file of three lines, `head.txt` holds the first
-two. Exit codes other than `0` fail the step unless `.success_codes(...)`
-lists them.
+The input `reads` has no place of its own on the command line: the
+expression puts its path inside the pipeline. The pipeline runs under `bash`
+with `pipefail`, so a failure anywhere in it fails the step. Without
+`pipefail`, a file that is not gzipped would give an empty `head.txt` and a
+step that succeeded. Any exit code other than `0` fails the step, unless
+`.success_codes(...)` lists it.
 
-## Several sources into one input
+## What can go wrong
 
-A step input fed by several outputs is CWL's `WorkflowStepInput` with a list
-`source`, written as a [record](types-and-records.md): `StepInput` in Python,
-`!cwl {...}` in `.wic`. The tool's side of it is the type: an input that takes
-several files is a `File[]`, and `linkMerge: merge_flattened` concatenates
-arrays into it while `merge_nested`, the default, makes a list with one entry
-per source. `pickValue` chooses among the outputs of conditional steps, which
-give `null` when they do not run.
-
-## What the runner reports
-
-The compiled CWL calls each step by its id, and a port exposed as a workflow
-input or output `<step>~<port>`, so cwltool's messages name each step as you
-wrote it. On a machine without `samtools`, a run of
-the `bam_stats` workflow above ends with:
-
-```text
-ERROR 'samtools' not found: [Errno 2] No such file or directory: 'samtools'
-ERROR [step index_stats] Output is missing expected field ...
-Failure! step 'index_stats' could not run, or its outputs could not be collected. Its own messages are above, under its name.
-```
-
-`output_<workflow>.json` in the base path lists the run's outputs: a workflow
-output you named under your name, and step outputs as `<step>~<port>`.
-[Running workflows](running.md) lists everything a run writes.
-
-## Recap
-
-A tool's outputs are collected from its working directory, and only there.
-A file value is a mapping, staged read-only unless the tool stages it into
-its working directory. A container gives the tool its program and nothing
-from your environment or network unless the tool asks. A command line is not
-a shell unless the tool asks for one. Each of these is one builder call.
+| What you see | What happened | What to do |
+|---|---|---|
+| `ToolBuilderValidationError` from `validate()` or `write_cwl(validate=True)` | the tool is not valid CWL | read the message above it, which names the field |
+| a step fails with `Output is missing expected field` | the program wrote its output outside the working folder, or under another name | write it in the working folder; check `glob` |
+| a step stops before it starts, naming a missing secondary file | an input declares `secondary_files` the file does not have | give the file its index, such as `sample.bam.bai` |
+| the image pull fails before the run | the image exists only on your machine | use `.docker(docker_image_id=...)` |
+| a program cannot download | the tool has no network | add `.network_access(True)` |
+| `error [E301]` with `--target nextflow` | the tool uses a CWL feature Sophios cannot carry to Nextflow, such as JavaScript or a shell | run on the CWL target, or write the tool with `Tool` |
 
 ## Next
 
-You can now write workflows and the tools they run. The next part of these
-pages is about running them: [Running workflows](running.md) covers the
-choices a run gives you.
+You can now write workflows and the tools they run.
+[Running workflows](running.md) covers the choices a run gives you.

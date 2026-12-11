@@ -139,7 +139,7 @@ class _Site:
     #: What the scheduler adds to the launch of each runner, by the runner's name, given the run's folder
     #: and the settings the site read: a machine's.
     _RUNNERS: ClassVar[Mapping[str, Callable[[str, Mapping[str, str]], tuple[str, ...]]]] = ON_A_MACHINE
-    #: The runners that give a step whose tool declares no memory `DEFAULT_MEMORY_GIB` GiB there (`wic066`): Toil.
+    #: The runners that give a step whose tool declares no memory `DEFAULT_MEMORY_GIB` GiB there (`E403`): Toil.
     _DEFAULT_MEMORY: ClassVar[tuple[str, ...]] = (Toil.name,)
 
     def __post_init__(self) -> None:
@@ -344,7 +344,7 @@ class _Site:
         return self._engined(runner).evolve(flags=(*self._RUNNERS[runner.name](run, read), *flags))
 
     def _apart(self, outdir: str | None) -> list[Diagnostic]:
-        """`wic021` when the outputs folder `outdir` is `runs`, inside it or around it: a run that fails empties
+        """`E401` when the outputs folder `outdir` is `runs`, inside it or around it: a run that fails empties
         it, and `runs` holds every run's folder and the image cache, as the compute service refuses a folder among its
         runs."""
         runs = posixpath.normpath(self.runs)
@@ -666,7 +666,7 @@ class Machine(_Site):
             docker-compatible command; Nextflow's pipeline runs them with `docker` or `singularity`.
 
     Raises:
-        SophiosError: `wic062` on Windows itself, as `sophios.compute.Service` is refused there: a site's paths are
+        SophiosError: `E503` on Windows itself, as `sophios.compute.Service` is refused there: a site's paths are
             POSIX paths, so no call of a site is made from it.
         ValueError: A URL of another form, or a `runs` or `bin` that is not an absolute folder of letters, digits and
             `/ . _ - +` only.

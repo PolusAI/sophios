@@ -380,9 +380,10 @@ coordinated by `driver/`. Sibling doors do not import each other, and adding a d
 ```
 
 - **Runner settings (`RunPolicy`):** Artifact-changing settings (`container`, `needs`, `tolerate`, `after`) go through
-  back doors. Runner-behavior settings (`retries`, `max_parallel`, `after_failure: "stop" | "finish"`) are answered
-  totally by each runner (`honoured`, `honoured_broadly`, or `unavailable`); wrapping a field in `require(value)` turns
-  `unavailable` into a Stage 4 `E403` error instead of a `NOTE`.
+  back doors. Runner-behavior settings (`retries`, `max_parallel`, `after_failure: "stop" | "finish_running"`) are
+  answered totally by each runner in one place (`answer_policy`): a setting becomes the runner's flags or, on Nextflow,
+  lines of its `nextflow.config`, or the run is refused with `E403`. Two values of a setting never give a runner the
+  same thing unless it refuses one of them.
 
 ---
 
@@ -395,6 +396,10 @@ coordinated by `driver/`. Sibling doors do not import each other, and adding a d
 - **Three YAML tags (on scalars only):** `!& name` (lexical data binder), `!* name` (bound data reference or
   `!* rec.field`), `!ii value` (optional explicit literal; plain YAML values are literals). On a `File` or `Dir` port,
   a path (`!ii data/note.txt`, or the bare path) is that file or folder, found from the folder of the `.wic` file.
+  A value lives in one place. A folder written in place on an input a tool writes into, such as `outDir: results`,
+  stays `Lit(DirVal(name))` in the kernel, with its name as written (it is not found from the folder of the `.wic`
+  file). Only the CWL run path, where the job is built, also names it in the job, because cwltool and Toil make an
+  output folder only when the job names it; on Nextflow the step makes it in its own work folder.
 - **Loops (`each:`):** `each:` reads like `in:`: the name on the left is one item of the list on the right (`!* list`).
   An item whose name is an input port of what the step runs goes into that port (the same port in `in:` is `E202`);
   any other name is used under `in:` or `when:`. Names side by side walk together (`zip`); an `each:` inside the
@@ -447,6 +452,10 @@ pred_atom    = number | string | "true" | "false" | "null" | "." ident   (* "." 
 
 - **Union labels:** Each arm of `τ₁ | ... | τₙ` takes its top-level constructor name (`Bool`, `Int`, `Float`, `String`,
   `Unit`, `File`, `Dir`, `List`, `Map`, `Opt`, `Enum`, `Record`, `Sum`); duplicate constructor labels raise `E102`.
+  A literal `{L: x}`, with `L` an arm label, is arm `L`. A plain literal is asked of the arms other than `File` and
+  `Dir` first, and of `File` and `Dir` only when none of those takes it; two arms of the same group taking it is
+  `E203`. So against `String | File`, `hello` is a `String` and `{File: hello}` a `File`. Writers write an arm's
+  value plainly only when this rule reads it back as that arm, else as `{L: x}`.
 - **Output captures:** `= stdout`/`= stderr` capture a `File`; `String = text(stdout|stderr|"path")` captures
   `TextOf`; `String = stdout` without `text(...)` is `E203`.
 - **Tool fields (`script:`, `env:`, `stage:`):** `script:` holds raw script text (no `{port}` interpolation or `{{}}`
@@ -468,8 +477,11 @@ pred_atom    = number | string | "true" | "false" | "null" | "." ident   (* "." 
   A document in place is validated and elaborated exactly as a file of its own
   would be, and its names are its own. So one `.wic` text can hold a workflow together with every tool and
   sub-workflow it calls and load with no registry and no files beside it.
-- **Branching (`match:`, `choose:`):** A `match:` case (keyed by an exact `Sum` label) names only what runs
-  (`{ run: tool }`), or is a plain value, or is `null` for nothing. `choose:` is a flat list of guarded arms
+- **Branching (`match:`, `choose:`):** A match is keyed by the cases of the type it matches: an Enum's own members,
+  `Some` and `Null` for an optional value, `File` and `Dir` for a value that is one or the other, and the cases of a
+  declared `Sum`. A string is never a key. In `.wic` a case is written by its label (`Fast`, `Some`, `File`,
+  `circle`); one check, that the key is a label of the matched type, covers every kind (`E205`). A `match:` case
+  names only what runs (`{ run: tool }`), or is a plain value, or is `null` for nothing. `choose:` is a flat list of guarded arms
   `{ when: pred, run: tool }` or `{ when: pred, then: val }` ending with a mandatory `{ else: { run: tool } | val }`
   arm, and `then:`/`else:` may be `null` the same way. `in:`, `each:` and `when:` sit on the step and reach every case:
   a port in `in:` goes to each case that has it, and is refused (`E203`) only when none has it. Under the step's `in:`
@@ -481,6 +493,15 @@ pred_atom    = number | string | "true" | "false" | "null" | "." ident   (* "." 
   `Some(true)`), `OptWord` on `Opt(τ)` and `RepeatWord` on `List(τ)`; inside it the port's own name means the value
   (`{label: --label {label}}`) or the one item (`{tags: --tag {tags}}`). Other types ⇒ `E203`.
 
+- **Writing back:** Whatever workflow Sophios reads (a `.wic` file in either format, a CWL file, a Nextflow process),
+  it writes as a current `.wic` file that reads back to the same workflow, or refuses with `E301` and names the part
+  the current format cannot say. `sophios import` is this path. The law is one round-trip property: for every kernel
+  workflow a reader makes from the repository's fixtures and tutorials, writing it and reading it back gives the same
+  meaning (observable equivalence on the kernel evaluator with generated inputs, or the same interface and
+  alpha-equivalence where evaluation needs real tools). A reader makes the shape the language already says for each
+  meaning, so the writer has no case of its own for any reader. `docs/old-format.md` lists the parts of the old format
+  the current one cannot say.
+
 ```yaml
 tool: fastqc
 container: biocontainers/fastqc:0.12.1
@@ -491,7 +512,7 @@ inputs:
   quiet: Bool = false
 outputs:
   report: File(report/html) = glob("*.html")
-command: fastqc -t {runtime.cores} {quiet: --quiet} {reads}
+command: "fastqc -t {runtime.cores} {quiet: --quiet} {reads}"
 ```
 
 ```yaml
@@ -533,15 +554,21 @@ is `E203`), with eager bidirectional checking (`File`/`Dir` ports take a handle 
 `Enum` symbols, `None` is refused in favor of omitting the port or passing `types.Null`, and `bool()` on a symbolic
 value raises `E206`). `.each(port=list)` runs the step once per item (`each:`): lists named in one call walk together,
 a second `.each` nests inside the first, `drop_nulls=True` skips absent items, and a name that is not a port only
-names the item. `.when(condition)` guards the step. `Step.match("name", value, {Mode.Fast: quick, ...})` is keyed by
-the Enum's own members, or by `Some` and `Null` for an `Opt` (a value of `None` is the case where nothing runs, and
-binding the matched value gives each case what it carries) and
+names the item. `.when(condition)` guards the step. `Step.match("name", value, {Mode.Fast: quick, ...})`: a match is
+keyed by the cases of the type it matches: an Enum's own members, `Some` and `Null` for an optional value, `File` and
+`Dir` for a value that is one or the other, and the cases of a declared `Sum`. A string is never a key (`E205`). A
+value of `None` is the case where nothing runs, and binding the matched value gives each case what it carries;
 `Step.choose("name", (condition, tool), ..., default=tool)` by conditions; `.bind`,
 `.each` and `.when` after either reach every branch that has the port. `flatten`, `zip`, `product`, `group_by`,
-`join`, `box` and `unbox` take the step's name first; `group_by` takes its `key=` and `join` its `on=` as field names,
-as the `.wic` does. A lambda appears only in `.when(...)` and as a value in
-`.bind(...)`, where it receives the loop items by position, and in `port.opt`/`port.repeat`, where it looks inside
-the item; no parameter name is ever read, and every name written to `.wic` comes from a port or from `each`. An
+`join`, `box` and `unbox` take the step's name first. Any value a step takes can be a function of the item: a Python
+function that Sophios calls once, when it builds the step, with a placeholder for the item. What it returns becomes
+part of the `.wic`. One function resolves every value slot (a handle, a constant, a `Path`, or a function of the items
+in scope) in `.bind`, `.each`, `.when`, `group_by(key=...)`, `join(on=...)`, `port.opt` and `port.repeat`: it gets the
+items by position, a wrong count is `E102`, and no parameter name is ever read, so every name written to `.wic` comes
+from a port or from `each`. `.each(row=grid).each(msg=lambda r: r)` writes `each: {row: !* grid, each: {msg: !* row}}`;
+`group_by(..., key=lambda r: r.id)` writes `key: id`, and `join(..., on=lambda a, b: (a.id, b.sample))` writes
+`on: [id, sample]`; a `key=` or `on=` that returns anything but a field of the row is `E203`. A lambda's parameter
+never repeats a name given to `.each` (a convention, not a check). An
 output has one type and one source: `Output(File, stdout)`, `stderr`, `glob("*.bam")`, `path("out/cfg.json")`,
 `text(stdout)`. `Workflow("name", steps=[...])` works out its inputs (the declared inputs its steps read, each handle
 carrying its own declaration, plus each required port a step leaves unbound, under the port's name; two steps leaving
