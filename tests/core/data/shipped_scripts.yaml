@@ -22,7 +22,7 @@ examples/workflows/scatter_pyapi.py:
     steps:
       array_ind: {out: [output_array]}
       pairs: {out: [result]}
-      echo_map: {scatter: pair}
+      echo_map: {scatter: [message1, message2], scatterMethod: dotproduct}
 examples/scripts/helloworld_pyapi.py:
   why: single-step 0.2.0 workflow calling echo.cwl
   call: workflow

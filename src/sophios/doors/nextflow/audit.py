@@ -14,7 +14,6 @@ __all__ = [
     "any_container",
     "audit_workflow",
     "find_service_output_folders",
-    "writable_output_dir_ports",
 ]
 
 OPAQUE_PROC_RE = re.compile(r"(?m)^\s*process\s+([A-Za-z_][A-Za-z0-9_]*)\b")
@@ -184,23 +183,6 @@ def any_container(wf: abt.Workflow) -> bool:
     )
 
 
-def writable_output_dir_ports(task: abt.ExecTask | abt.ScriptTask) -> set[str]:
-    """Return input port names staged writable (`StageInput.writable`) and captured as `DirT` outputs."""
-    writable = {st.port for st in task.stage if isinstance(st, abt.StageInput) and st.writable}
-    returned_dirs: set[str] = set()
-    for out in task.outputs:
-        if isinstance(out.typ, types.DirT):
-            tmpl: abt.Template = ()
-            if isinstance(out.capture, abt.GlobCapture):
-                tmpl = out.capture.pattern
-            elif isinstance(out.capture, abt.PathCapture):
-                tmpl = out.capture.path
-            for part in tmpl:
-                if isinstance(part, abt.PortRef):
-                    returned_dirs.add(part.port)
-    return writable & returned_dirs
-
-
 @dataclass(frozen=True, slots=True)
 class _FieldOrigins:
     fields: Mapping[str, "_Origin"]
@@ -275,7 +257,7 @@ def find_service_output_folders(wf: abt.Workflow) -> frozenset[str]:
                     if isinstance(target, abt.Workflow):
                         walk_wf(target, arg_orig)
                     elif isinstance(target, (abt.ExecTask, abt.ScriptTask)):
-                        for wp in writable_output_dir_ports(target):
+                        for wp in abt.writable_output_dir_ports(target):
                             found.update(_leaf_origins(arg_orig.get(wp, frozenset())))
                     return frozenset()
                 case abt.CaseExpr(s, arms):

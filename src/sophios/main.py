@@ -26,8 +26,6 @@ type Json = dict[str, Any]
 
 _REWRITING_FLAGS = (
     "--cwl_inline_runtag",
-    "--cwl_inline_subworkflows",
-    "--partial_failure_enable",
     "--docker_remove_entrypoints",
 )
 ISSUES: Final = "https://github.com/PolusAI/sophios/issues"
@@ -243,7 +241,6 @@ def main() -> None:
     args, unknown_args = cli.parser.parse_known_args()
     cli.validate_target_args(args)
     cli.validate_container_engine(args)
-    cli.validate_success_code_range(args)
     try:
         _main(args, unknown_args)
     except SophiosError as err:

@@ -232,6 +232,7 @@ def test_step_target_and_predicate_refusals() -> None:
 
 
 @pytest.mark.fast
+@pytest.mark.needs_cwltool
 def test_legacy_clt_and_cross_door_composition(tmp_path: Path) -> None:
     """`legacy.CommandLineTool` + `Tool.from_clt` compose with `.cwl`, `std/*`, and `0.0.1` titled `.wic`."""
     decl_clt = (
@@ -390,6 +391,7 @@ def test_an_explicit_null_argument_survives_the_lift() -> None:
 
 
 @pytest.mark.fast
+@pytest.mark.needs_cwltool
 def test_each_workflow_reads_a_shared_step_on_its_own() -> None:
     """One step gives its port to one workflow, its whole value to another, and both to a third."""
     tool = Tool("t", inputs=T.Inputs(n=T.Int), outputs=T.Outputs(o=T.Output(T.String, T.text(T.stdout))),

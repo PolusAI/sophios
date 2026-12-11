@@ -132,20 +132,6 @@ built from `CATALOG` in `src/sophios/diagnostics.py`.
 the order the inputs that produced them were given. A tool whose output
 order matters writes a manifest and reads it downstream.
 
-**Partial failures and expressions.** Under `--partial_failure_enable` a
-command may be forgiven while an `outputEval` that assumes `self[0]` exists
-still fails. Guard such expressions:
-
-```javascript
-${
-  if (!self[0]) {
-    return null;
-  }
-  const lines = self[0].contents.split("\n");
-  return lines[0].trim() === "True";
-}
-```
-
 **Singularity.** When cwltool or `cwl-docker-extract` reports a stale or
 cached image, `singularity cache clean`.
 

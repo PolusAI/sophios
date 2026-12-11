@@ -1,0 +1,8 @@
+# Writes into the folder `made`, named in place on the port the tool writes into.
+inputs:
+  source: File
+steps:
+  write_into:
+    in:
+      outDir: !ii made
+      source: source

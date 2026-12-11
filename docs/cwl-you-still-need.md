@@ -61,9 +61,8 @@ directory, which is also its working directory:
   order the tool wrote them.
 - `load_contents=True` reads the first 64 KiB of each match into `contents`,
   and `output_eval` turns the matches (`self`) into the value. An `outputEval`
-  that reads `self[0]` fails when nothing matched; under
-  [partial failures](partial-failures.md) that is the common case, so write
-  `if (!self[0]) return null;` first.
+  that reads `self[0]` fails when nothing matched, so write
+  `if (!self[0]) return null;` first when that can happen.
 - `Output.stdout()` and `Output.stderr()` are the captured streams; name the
   files with `.stdout(...)` and `.stderr(...)`.
 

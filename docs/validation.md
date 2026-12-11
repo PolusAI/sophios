@@ -47,8 +47,8 @@ Three kinds of test carry the promises the documentation makes:
   CI includes `docs/tutorials/`, `docs/cookbook/` and the external workflow
   repositories, is compiled. Every push also runs them, except those the
   directory's `config_ci.json` lists as `fragments` (they read an input or
-  edge a parent supplies) or `intensive` (the weekly lane runs those);
-  those named `run_partial_failures` run with `--partial_failure_enable`. `tests/core/test_examples.py` drives it.
+  edge a parent supplies) or `intensive` (the weekly lane runs those).
+  `tests/core/test_examples.py` drives it.
 - **The catalog.** `docs/error_codes.md` is built from `CATALOG` in `src/sophios/diagnostics.py`, and
   `sophios --explain` prints the same catalog entries directly; every `Code` (`E101`–`E504`) carries a
   summary, stage, and explanation tested by the kernel, surface, door, and driver suites.

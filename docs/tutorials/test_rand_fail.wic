@@ -1,17 +1,27 @@
+workflow: test_rand_fail
 steps:
   array_float:
+    run: array_float.cwl
     in:
-      minval: !ii 0.9
-      maxval: !ii 1
-      step: !ii 0.01
-      decimal_places: !ii 2
+      minval: 0.9
+      maxval: 1.0
+      step: 0.01
+      decimal_places: 2
     out:
-    - array: !& arr_float
-  fail.wic:
-    scatter: [with_probability]
-    in:
-      with_probability: !* arr_float
+      array: !& probabilities
+  fail:
+    run: fail
+    on_failure: tolerate
+    each:
+      with_probability: !* probabilities
+    out:
+      failout: !& outcomes
   echo:
-    scatter: [message]
-    in:
-      message: !* out_thing
+    run: echo.cwl
+    each:
+      message: !* outcomes
+      drop_nulls: true
+    out:
+      stdout: !& printed
+outputs:
+  printed: !* printed

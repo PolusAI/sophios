@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import FrozenInstanceError, fields
 import inspect
 from pathlib import Path
+import sys
 from typing import Any, Final
 
 from hypothesis import given, strategies as st
@@ -57,6 +58,8 @@ def _compute(config: RunConfig) -> list[str]:
 
 
 def _site(config: RunConfig) -> list[str]:
+    if sys.platform == "win32":
+        pytest.skip("a site's paths are POSIX, so Sophios makes none on Windows itself")
     try:
         sites.Machine("ssh://pairs", runs="/runs", bin="/bin").check(echo_workflow(), config)
     except ValueError as refused:
@@ -74,6 +77,7 @@ DOORS: Final[dict[str, tuple[bool, Callable[[RunConfig], list[str]]]]] = {
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(sys.platform == "win32", reason="the pairs' folders are POSIX paths")
 @pytest.mark.parametrize("door", list(DOORS))
 @pytest.mark.parametrize(
     "case",

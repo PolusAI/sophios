@@ -105,8 +105,7 @@ def test_anything_else_is_compiled_and_what_a_plain_workflow_cannot_take_stops_i
             sophios(name, *flags, *([] if 'nextflow' in flags else ['--generate_cwl_workflow']))
     assert ('--allow_raw_cwl: --target nextflow does not take a plain CWL workflow as it is, so '
             in capsys.readouterr().err)
-    for flag in ('--cwl_inline_runtag', '--cwl_inline_subworkflows', '--partial_failure_enable',
-                 '--docker_remove_entrypoints'):
+    for flag in ('--cwl_inline_runtag', '--docker_remove_entrypoints'):
         with pytest.raises(SystemExit) as caught:
             sophios('plain.cwl', '--allow_raw_cwl', '--generate_run_script', flag)
         assert caught.value.code == 2 and flag in capsys.readouterr().err

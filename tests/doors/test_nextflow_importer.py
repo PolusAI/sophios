@@ -7,7 +7,7 @@ import platform
 import shutil
 import subprocess
 import tempfile
-from typing import Any
+from typing import Any, Final
 from hypothesis import Phase, given, settings
 import pytest
 
@@ -27,6 +27,9 @@ from sophios.doors.nextflow import (
 from sophios.doors.nextflow._jvm import extract_nf_ast
 from sophios.doors.protocols import Lowered
 from sophios.kernel import abt, dynamics, statics, types
+from sophios.runners import Nextflow, RunPolicy, RunSettings, answer_policy
+from sophios.runtime import backends
+from sophios.runtime._bundle import lower_for_runtime
 from .conformance import POSITIVE_BUILDERS
 from .harness import (
     CWL_ADAPTER,
@@ -339,6 +342,28 @@ def test_verbatim_portable_hybrid_executes_on_cwl_and_nextflow(tmp_path: Path) -
     assert nf_run.returncode == 0, f"STDOUT:\n{nf_run.stdout}\nSTDERR:\n{nf_run.stderr}"
     nf_outputs = json.loads((tmp_path / "nf_out/_sophios_outputs.json").read_text(encoding="utf-8"))
     assert all(Path(nf_outputs[k]["path"]).stat().st_size > 0 for k in ("aligned_bam", "fastqc_html", "fastqc_summary"))
+
+
+_KEPT_AS_NEXTFLOW: Final = ("nextflow_cases/decline_python_calls_bin/main.nf", "third_party/rnaseq_nf/main.nf")
+
+
+@pytest.mark.nextflow
+@pytest.mark.skipif(not _HAS_NF_JVM, reason="Java 17+ and Nextflow 26+ required to import")
+@pytest.mark.parametrize("pipeline", _KEPT_AS_NEXTFLOW)
+def test_a_nextflow_run_writes_the_compiled_pipeline_as_it_is(tmp_path: Path, pipeline: str) -> None:
+    """A run writes every file the back door compiled, unchanged and with `bin/` runnable; its policy lines follow."""
+    source = DOORS_FIXTURES / pipeline
+    pipeline_wf = driver.load(source).kernel
+    assert isinstance(pipeline_wf, abt.Workflow)
+    lowered = lower_for_runtime(pipeline_wf, target="nextflow", root_dir=source.parent)
+    policy = answer_policy(RunPolicy(retries=1), Nextflow.name)
+    written = backends.NextflowBackend().write(lowered, tmp_path, run=RunSettings(Nextflow(), config=policy.config))
+    folder = written.documents[0].parent
+    on_disk = {path.relative_to(folder).as_posix(): path for path in folder.rglob("*") if path.is_file()}
+    compiled = dict(lowered.artifact.files)
+    compiled["nextflow.config"] += "".join(f"{line}\n" for line in policy.config)
+    assert {rel: path.read_text(encoding="utf-8") for rel, path in on_disk.items()} == compiled
+    assert all(os.access(path, os.X_OK) for rel, path in on_disk.items() if rel.startswith("bin/"))
 
 
 @pytest.mark.nextflow
