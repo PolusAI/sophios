@@ -34,11 +34,9 @@ dependencies = [
     # 2.32.2 gives an adapter its pool through get_connection_with_tls_context,
     # which sophios.compute overrides to make every call over a Unix socket.
     "requests>=2.32.2",
-    "cwl-utils>=0.32",
-    # CommandInputParameter attr changed from `type_` to `type` and back to `type_`
-    # between versions 0.30, 0.31, 0.32
-    # See https://github.com/common-workflow-language/cwl-utils/releases/
-    #
+    # 0.36 is the first release whose parser reads cwltool extensions such as
+    # `cwltool:CUDARequirement` in `requirements:`; older ones refuse the document.
+    "cwl-utils>=0.36",
     # No upper bound. 0.43+ will not read a document whose embedded process
     # declares a `cwlVersion` other than the root's, but the fix for that is
     # ours: inlining no longer copies the field into a `run:`, which is what
