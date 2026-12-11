@@ -77,9 +77,13 @@ jobs:
     steps:
     - name: Keep the lane's scratch in the runner's temp directory
       shell: bash {0}
-      # The runner empties RUNNER_TEMP when the job ends, however it ended: pytest's, cwltool's and Toil's scratch
-      # (each Nextflow run's work directory among it) goes with this job, and no other job's is touched.
-      run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      # The runner empties RUNNER_TEMP when the job ends, except for root-owned Docker workdirs; clear any leftover
+      # pytest scratch up front and give each pytest step its own --basetemp so rm_rf warnings never pile up.
+      run: |
+        if [ -d "$RUNNER_TEMP" ] && ls "$RUNNER_TEMP"/pytest-* >/dev/null 2>&1; then
+          rm -rf "$RUNNER_TEMP"/pytest-* 2>/dev/null || docker run --rm -v "$RUNNER_TEMP":/t alpine:3.20 sh -c 'rm -rf /t/pytest-*' || true
+        fi
+        echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
     - name: Checkout sophios
       uses: actions/checkout@v5
@@ -97,18 +101,22 @@ jobs:
         ref: master
         path: biobb_adapters
 
+    # Until the mm-workflows 0.2.0 port merges, a branch with no mm-workflows branch of its own name
+    # takes refactor/test-layout instead of main.
     - name: Checkout mm-workflows
       uses: actions/checkout@v5
       with:
-        repository: ${{ inputs.mm-workflows_owner }}/mm-workflows
-        ref: ${{ inputs.mm-workflows_ref }}
+        repository: ${{ inputs.mm-workflows_ref == 'main' && 'vjaganat90' || inputs.mm-workflows_owner }}/mm-workflows
+        ref: ${{ inputs.mm-workflows_ref == 'main' && 'refactor/test-layout' || inputs.mm-workflows_ref }}
         path: mm-workflows
 
+    # Until PolusAI/image-workflows#29 merges, image-workflows main still calls the Python API
+    # that sophios#630 deletes: a branch with no image-workflows branch of its own name takes #29's.
     - name: Checkout image-workflows
       uses: actions/checkout@v5
       with:
-        repository: ${{ inputs.image-workflows_owner }}/image-workflows
-        ref: ${{ inputs.image-workflows_ref }}
+        repository: ${{ inputs.image-workflows_ref == 'main' && 'vjaganat90' || inputs.image-workflows_owner }}/image-workflows
+        ref: ${{ inputs.image-workflows_ref == 'main' && 'refactor/cutover-purge' || inputs.image-workflows_ref }}
         path: image-workflows
 
     # The run page shows the dispatched sha, which may be master's; the summary
@@ -117,8 +125,8 @@ jobs:
       shell: bash {0}
       env:
         SOPHIOS: ${{ inputs.wic_owner || 'unknown' }}/sophios@${{ inputs.wic_ref || 'unknown' }}
-        MM_WORKFLOWS: ${{ inputs.mm-workflows_owner || 'unknown' }}/mm-workflows@${{ inputs.mm-workflows_ref || 'unknown' }}
-        IMAGE_WORKFLOWS: ${{ inputs.image-workflows_owner || 'unknown' }}/image-workflows@${{ inputs.image-workflows_ref || 'unknown' }}
+        MM_WORKFLOWS: ${{ inputs.mm-workflows_ref == 'main' && 'vjaganat90' || inputs.mm-workflows_owner || 'unknown' }}/mm-workflows@${{ inputs.mm-workflows_ref == 'main' && 'refactor/test-layout' || inputs.mm-workflows_ref || 'unknown' }}
+        IMAGE_WORKFLOWS: ${{ inputs.image-workflows_ref == 'main' && 'vjaganat90' || inputs.image-workflows_owner || 'unknown' }}/image-workflows@${{ inputs.image-workflows_ref == 'main' && 'refactor/cutover-purge' || inputs.image-workflows_ref || 'unknown' }}
       run: |
         sophios_sha=$(git -C sophios rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
         mm_workflows_sha=$(git -C mm-workflows rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
@@ -210,21 +218,21 @@ jobs:
       # One compile and a round of docker pulls per corpus workflow, mostly
       # waiting on the registry: 2.2 min in series, so it gets the same
       # workers as the runs that follow it.
-      run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k test_cwl_docker_extract -n "${PYTEST_WORKERS}" --durations=0
+      run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k test_cwl_docker_extract -n "${PYTEST_WORKERS}" --basetemp="$RUNNER_TEMP/pytest-extract" --durations=0
       # For self-hosted runners, make sure the docker cache is up-to-date.
 
     - name: PyTest Python SDK and Cookbook
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/properties/surface/test_python_sdk.py tests/core/wic/test_cookbook.py
+      run: cd sophios/ && pytest tests/properties/surface/test_python_sdk.py tests/core/wic/test_cookbook.py --basetemp="$RUNNER_TEMP/pytest-sdk"
 
     - name: PyTest Contrib (REST core and WFB, ICT to CLT, WFB payload)
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       # NOTE: Do NOT add coverage to PYPY CI runs https://github.com/tox-dev/tox/issues/2252
-      run: cd sophios/ && pytest tests/contrib --cwl_runner cwltool
+      run: cd sophios/ && pytest tests/contrib --cwl_runner cwltool --basetemp="$RUNNER_TEMP/pytest-contrib"
 
     - name: PyTest Run Workflows
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k test_run_workflows_on_push -n "${PYTEST_WORKERS}" --cwl_runner cwltool --durations=0 # --cov
+      run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k test_run_workflows_on_push -n "${PYTEST_WORKERS}" --cwl_runner cwltool --basetemp="$RUNNER_TEMP/pytest-cwl" --durations=0 # --cov
 
     # The corpus workflows the Nextflow target supports, compiled with it and
     # run under Nextflow with Docker: tests/core/nextflow/test_corpus.py. The
@@ -234,7 +242,7 @@ jobs:
     # installs (install/system_deps_ci.yml).
     - name: PyTest Run Workflows under Nextflow
       if: ${{ !cancelled() && steps.setup.outcome == 'success' && inputs.event_type == 'push' }}
-      run: cd sophios/ && pytest tests/core/doors/nextflow -m nextflow_corpus --durations=0
+      run: cd sophios/ && pytest tests/core/doors/nextflow -m nextflow_corpus --basetemp="$RUNNER_TEMP/pytest-nextflow" --durations=0
 
     # NOTE: The steps below are for repository_dispatch only. For all other steps, please insert above
     # this comment.
@@ -287,3 +295,12 @@ jobs:
         mm_workflows_ref: ${{ inputs.mm-workflows_ref }}
         workflow_success: ${{ env.workflow_success }}
         access_token: ${{ steps.generate_token.outputs.token }}
+
+    - name: Clean Docker-owned pytest scratch
+      if: always()
+      shell: bash {0}
+      continue-on-error: true
+      run: |
+        if [ -d "$RUNNER_TEMP" ] && ls "$RUNNER_TEMP"/pytest-* >/dev/null 2>&1; then
+          rm -rf "$RUNNER_TEMP"/pytest-* 2>/dev/null || docker run --rm -v "$RUNNER_TEMP":/t alpine:3.20 sh -c 'rm -rf /t/pytest-*' || true
+        fi

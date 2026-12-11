@@ -88,11 +88,12 @@ jobs:
         ref: master
         path: biobb_adapters
 
+    # Until the mm-workflows 0.2.0 port merges, default to refactor/test-layout when no ref is given.
     - name: Checkout mm-workflows
       uses: actions/checkout@v5
       with:
-        repository: ${{ inputs.mm-workflows_owner || github.repository_owner }}/mm-workflows
-        ref: ${{ inputs.mm-workflows_ref || 'main' }}
+        repository: ${{ (inputs.mm-workflows_ref == '' || inputs.mm-workflows_ref == 'main') && 'vjaganat90' || (inputs.mm-workflows_owner || github.repository_owner) }}/mm-workflows
+        ref: ${{ (inputs.mm-workflows_ref == '' || inputs.mm-workflows_ref == 'main') && 'refactor/test-layout' || inputs.mm-workflows_ref }}
         path: mm-workflows
 
     - name: Checkout image-workflows
