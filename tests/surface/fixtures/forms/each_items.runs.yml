@@ -1,0 +1,4 @@
+- inputs: {ns: [1, 2], ss: [a, b]}
+  outputs:
+    grid: [['pair(n=1,s=a)', 'pair(n=1,s=b)'], ['pair(n=2,s=a)', 'pair(n=2,s=b)']]
+    pairs: ['pair(n=1,s=a)', 'pair(n=2,s=b)']

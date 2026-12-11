@@ -108,7 +108,7 @@ def test_pred_eval_and_cmd_template_oracles(
         abt.LitWord("{lit}"),
     )
     cmd = f'tool {{{port}}}:{{{port}}} {{{port}: --msg "a }} b"}} "hello world" "" "{{x}}" {{{{lit}}}}'
-    assert syntax.parse_cmd_template(cmd) == (expected_words, ())
+    assert syntax.parse_cmd_template(cmd, {port: types.BOOL}) == (expected_words, ())
 
 
 @pytest.mark.fast
@@ -135,8 +135,11 @@ def test_schema_and_parser_parity_property(
     assert all(_SCHEMA_VALIDATOR.is_valid(d) and wic.parse_wic(syntax.dump_yaml(d))[1] == () for d in (tool, wf_doc))
     bad_steps: tuple[dict[str, object], ...] = (
         {"run": "t", "out": [name]},
-        {"run": "t", "map": "as"},
-        {"run": "t", "map": [1]},
+        {"run": "t", "each": "xs"},
+        {"run": "t", "each": {}},
+        {"run": "t", "each": {"x-y": 1}},
+        {"match": {"on": "m", "cases": {"A": {"run": "t", "in": {}}}}},
+        {"choose": [{"when": "x", "run": "t", "in": {}}, {"else": 1}]},
         {"match": [1]},
         {"choose": [1]},
         {"choose": []},

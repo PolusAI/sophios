@@ -11,6 +11,7 @@ from typing import Any
 
 from sophios import diagnostics
 from sophios.doors.protocols import sanitize_ident
+from sophios.kernel.step_outputs import bind_step_outputs
 from sophios.kernel import abt, statics, types
 from ._jvm import CompanionConfig, ProcessConfig, extract_nf_ast, has_nextflow_jvm, read_companion_config, unit_texts
 from ._opaque_lift import (
@@ -986,6 +987,8 @@ def _lower_process(
     }
     if unnamed_outputs:
         payload["unnamed_outputs"] = unnamed_outputs
+    if mod_path is not None:
+        payload["path"] = f"{mod_path}#{pname}"
     if bundle is not None:
         entry_rel, mod_files, bin_files, _ = bundle
         if bin_files or len(mod_files) > 1 or config.every_process.container:
@@ -1557,7 +1560,9 @@ class _ModuleEnv:
             else:
                 normalized_outputs.append((oname, oexpr))
 
-        wf = abt.Workflow(wf_name, tuple(in_decls), tuple(fixed_bindings), tuple(normalized_outputs))
+        wf = bind_step_outputs(
+            abt.Workflow(wf_name, tuple(in_decls), tuple(fixed_bindings), tuple(normalized_outputs))
+        )
         checked = statics.check_workflow(wf)
         if not checked.ok:
             cannot_lift("the lifted workflow does not type-check")

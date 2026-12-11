@@ -1,0 +1,17 @@
+workflow: by_position
+inputs:
+  rows: 'List(Record(k: Int, v: String))'
+  floor: Int
+steps:
+  p:
+    run: pair
+    each:
+      row: !* rows
+    in:
+      n: !* row.k
+      s: !* row.v
+    when: row.k > floor
+    out:
+      out: !& out
+outputs:
+  out: !* out

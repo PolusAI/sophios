@@ -42,9 +42,9 @@ def _workflow(
     model: str = "models/sam3.pt",
     name: str = "segment",
 ) -> tuple[Workflow, dict[str, typing.Any]]:
-    inp = types.Inputs(out=types.Dir(), model=types.File())
+    inp = types.Inputs(out=types.Dir, model=types.File)
     tool = _writer_tool()
-    step = Step(tool(out=inp.out, model=inp.model), name="write")
+    step = Step("write", tool).bind(out=inp.out, model=inp.model)
     wf = Workflow(
         name,
         inputs=inp,
@@ -226,8 +226,8 @@ def test_an_output_folder_is_a_folder_its_tool_stages_writable_and_returns_by_a_
 ) -> None:
     """Writable staged Directory inputs captured as a Directory output are treated as Nextflow output folders."""
     tool = load_core_tool(_OUT_FOLDER[(kind, glob, writable)])
-    inp = types.Inputs(count_data=types.Dir())
-    step = Step(tool(data=inp.count_data), name="count")
+    inp = types.Inputs(count_data=types.Dir)
+    step = Step("count", tool).bind(data=inp.count_data)
     workflow = Workflow("count", inputs=inp, steps=[step], outputs=types.Outputs(out=step.outputs.out))
     inputs = {"count_data": folder}
     assert compute.build_request(workflow, inputs=inputs)["inputs"] == {
@@ -246,18 +246,18 @@ def test_an_output_folder_is_a_folder_its_tool_stages_writable_and_returns_by_a_
 
 @pytest.mark.fast
 def test_a_nextflow_request_sends_an_input_only_a_steps_when_reads() -> None:
-    """Workflow inputs referenced only by a `Step(..., when=...)` guard are included in Nextflow service params."""
-    word = types.Inputs(word=types.String())
+    """Workflow inputs referenced only by a `.when(...)` guard are included in Nextflow service params."""
+    word = types.Inputs(word=types.String)
     echo = Tool(
         "echo",
         inputs=word,
-        outputs=types.Outputs(out=types.Output(types.File(), glob="out.txt")),
+        outputs=types.Outputs(out=types.Output(types.File, types.glob("out.txt"))),
         command=["echo", word.word],
         stdout="out.txt",
     )
-    inp = types.Inputs(go=types.String(), gated_word=types.String())
-    gated = Step(echo(word=inp.gated_word), name="gated", when=inp.go == "yes")
-    told = Step(echo(word=inp.go), name="told")
+    inp = types.Inputs(go=types.String, gated_word=types.String)
+    gated = Step("gated", echo).bind(word=inp.gated_word).when(inp.go == "yes")
+    told = Step("told", echo).bind(word=inp.go)
     workflow = Workflow(
         "gated",
         inputs=inp,
@@ -497,10 +497,10 @@ def test_a_run_makes_of_the_services_answers_what_its_contract_says(
     assert (refused.messages, str(refused)) == (("one", "two"), "[cmp001] one\n[cmp001] two")
 
     calls = _serving(monkeypatch, {})
-    n = types.Inputs(n=types.Int())
+    n = types.Inputs(n=types.Int)
     count_tool = Tool("count", inputs=n, command=["echo", n.n])
-    inp = types.Inputs(n=types.Int())
-    wf = Workflow("count", inputs=inp, steps=[Step(count_tool(n=inp.n), name="count")])
+    inp = types.Inputs(n=types.Int)
+    wf = Workflow("count", inputs=inp, steps=[Step("count", count_tool).bind(n=inp.n)])
     with pytest.raises(SophiosError) as raised:
         compute.Service("unix:///api.sock").submit(wf, inputs={"n": "not an int"})
     assert [diagnostic.code for diagnostic in raised.value.diagnostics] == [Code.E203]

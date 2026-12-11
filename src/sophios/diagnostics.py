@@ -168,7 +168,7 @@ _CODE_EXPLANATIONS: dict[Code, tuple[str, str]] = {
     Code.E207: ("Unsupported cross-version import direction.", "Import older dialects from newer workflows, not vice versa."),
     Code.E208: ("Ambiguous, duplicate-sink, or notable inferred edge.", "Bind the intended upstream step output explicitly."),
     Code.E301: ("Opaque foreign task cannot be lowered to a different target dialect.", "Compile to the native target or rewrite as a portable 0.2.0 tool."),
-    Code.E302: ("Reserved kernel construct is not lowered on this target.", "Unroll bounded loops or use `map`, `match`, or `choose`."),
+    Code.E302: ("Reserved kernel construct is not lowered on this target.", "Unroll bounded loops or use `each`, `match`, or `choose`."),
     Code.E303: ("Workflow exceeds a target representation or capability boundary.", "Adjust types, integer bounds, or target-specific constructs."),
     Code.E401: ("Local or remote input/output path is missing, unreadable, or unwritable.", "Verify file existence, type, and directory permissions."),
     Code.E402: ("Required runner executable, container engine, or image is unavailable.", "Install/start the runner or container engine and verify image tags."),

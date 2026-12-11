@@ -407,8 +407,8 @@ _WRITE_INTO = DATA / "backends" / "write_into.cwl"
 
 def _write_into(source_path: str = "source.txt") -> tuple[Workflow, dict[str, Any]]:
     tool = Tool.load(_WRITE_INTO)
-    inp = types.Inputs(write_into_outDir=types.Dir(), write_into_source=types.File())
-    step = Step(tool(outDir=inp.write_into_outDir, source=inp.write_into_source), name="write_into")
+    inp = types.Inputs(write_into_outDir=types.Dir, write_into_source=types.File)
+    step = Step("write_into", tool).bind(outDir=inp.write_into_outDir, source=inp.write_into_source)
     wf = Workflow("wf", inputs=inp, steps=[step], outputs=types.Outputs(write_into_outDir=step.outputs.outDir))
     return wf, {"write_into_outDir": "made", "write_into_source": source_path}
 
@@ -564,13 +564,13 @@ def test_a_nextflow_run_is_checked_prepared_and_read_back_by_its_sophios_names(
 
     monkeypatch.setattr(preflight, "engine_problems", engine_problems)
     host_tool = Tool("host_echo", command=["echo", "ok"])
-    host_wf = Workflow("host_wf", steps=[Step(host_tool(), name="echo")])
+    host_wf = Workflow("host_wf", steps=[Step("echo", host_tool)])
     _, host_prep = _prepared((host_wf, {}), root, tmp_path / "host_nf")
     assert asked == []
     backend.check(backend.needs(host_prep.documents, ()), _NEXTFLOW_SETTINGS)
 
     cont_tool = Tool("cont_echo", command=["echo", "ok"], container="docker.io/bash:4.4")
-    cont_wf = Workflow("cont_wf", steps=[Step(cont_tool(), name="echo")])
+    cont_wf = Workflow("cont_wf", steps=[Step("echo", cont_tool)])
     cont_low = lower_for_runtime(cont_wf.to_kernel(), target="nextflow")
     cont_docs = backend.write(cont_low, tmp_path / "cont_nf", run=_NEXTFLOW_SETTINGS).documents
     with pytest.raises(SophiosError) as raised:

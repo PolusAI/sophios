@@ -5,11 +5,8 @@ inputs:
 steps:
   touch:
     run: touch.cwl
-    map:
-      over: !* filenames
-      as: !& fname
-    in:
-      filename: !* fname
+    each:
+      filename: !* filenames
     out:
       file: !& empty_files
   paired:
@@ -19,9 +16,8 @@ steps:
     out: !& file_and_line
   append:
     run: append.cwl
-    map:
-      over: !* file_and_line
-      as: !& row
+    each:
+      row: !* file_and_line
     in:
       file: !* row._0
       str: !* row._1
@@ -29,11 +25,8 @@ steps:
       file: !& greeting_files
   cat:
     run: cat.cwl
-    map:
-      over: !* greeting_files
-      as: !& gfile
-    in:
-      file: !* gfile
+    each:
+      file: !* greeting_files
     out:
       output: !& messages
 outputs:

@@ -19,8 +19,8 @@ from .schema import (
     ChooseElseDict,
     ChooseWhenDict,
     GroupByDict,
+    EachDict,
     JoinDict,
-    MapDict,
     MatchDict,
     NeedsDict,
     ScriptDict,
@@ -42,8 +42,8 @@ __all__ = [
     "ChooseElseDict",
     "ChooseWhenDict",
     "GroupByDict",
+    "EachDict",
     "JoinDict",
-    "MapDict",
     "MatchDict",
     "NeedsDict",
     "ScriptDict",
@@ -72,12 +72,6 @@ __all__ = [
     "write_wic",
 ]
 
-_STEP_BODY_KEYS: tuple[str, ...] = (
-    "run", "match", "choose", "flatten", "zip", "product", "group_by", "join", "box", "unbox",
-)
-# What `StepMeta` holds: only a step of the workflow has one, so an arm cannot carry these.
-_STEP_ONLY_KEYS: tuple[str, ...] = ("title", "labels")
-
 
 def _err(diags: list[diagnostics.Diagnostic], msg: str, fix: str, span: diagnostics.SourceSpan | None) -> None:
     diags.append(syntax.diag_err(diagnostics.Code.E102, msg, fix, span))
@@ -92,19 +86,27 @@ def _check_binder(val: Any, span: diagnostics.SourceSpan, diags: list[diagnostic
         _err(diags, f"Invalid binder {name!r}", "Use a non-reserved identifier.", span)
 
 
-def _check_substep(name: str, body: Any, path: str, diags: list[diagnostics.Diagnostic]) -> None:
-    if not isinstance(body, dict) or not any(k in body for k in _STEP_BODY_KEYS):
+def _check_each(block: Any, path: str, diags: list[diagnostics.Diagnostic]) -> None:
+    """Item names are identifiers; `drop_nulls` takes one list."""
+    if not isinstance(block, dict):
         return
-    for key in _STEP_ONLY_KEYS:
-        if key in body:
-            _err(
-                diags,
-                f"`{key}:` belongs to a step; an arm of `match` or `choose` cannot carry it",
-                f"Move `{key}:` to the step that holds the arm.",
-                syntax.span_of(body, path, key),
-            )
-    schema.validate_doc("step", body, path, diags)
-    _check_step(name, cast(StepDict, body), path, diags)
+    names = [key for key in block if key not in ("drop_nulls", "each")]
+    for name in names:
+        if not isinstance(name, str) or name in syntax.RESERVED_IDENTS:
+            _err(diags, f"Invalid item name {name!r}", "Use a non-reserved identifier.", syntax.span_of(block, path))
+    if block.get("drop_nulls") and len(names) != 1:
+        _err(diags, "`drop_nulls` takes a single list", "Drop the absent items before.", syntax.span_of(block, path))
+    _check_each(block.get("each"), path, diags)
+
+
+def _runs_in(step: StepDict) -> list[Any]:
+    """What the step's `run:`, its `match` cases and its `choose` branches name to run."""
+    bodies: list[Any] = [step]
+    if isinstance(mt := step.get("match"), dict) and isinstance(cases := mt.get("cases"), dict):
+        bodies.extend(cases.values())
+    if isinstance(ch := step.get("choose"), list):
+        bodies.extend(arm.get("else", arm) for arm in ch if isinstance(arm, dict))
+    return [body["run"] for body in bodies if isinstance(body, dict) and "run" in body]
 
 
 def _check_doc(root: Any, path: str, diags: list[diagnostics.Diagnostic]) -> Literal["tool", "workflow"] | None:
@@ -121,49 +123,23 @@ def _check_doc(root: Any, path: str, diags: list[diagnostics.Diagnostic]) -> Lit
         return None
     schema.validate_doc("workflow", root, path, diags)
     if isinstance(steps := root.get("steps"), dict):
-        for sname, sbody in steps.items():
-            if isinstance(sname, str) and isinstance(sbody, dict):
-                _check_step(sname, cast(StepDict, sbody), path, diags)
+        for sbody in steps.values():
+            if isinstance(sbody, dict):
+                _check_step(cast(StepDict, sbody), path, diags)
     return "workflow"
 
 
-def _check_step(name: str, step: StepDict, path: str, diags: list[diagnostics.Diagnostic]) -> None:
-    if isinstance(inline := step.get("run"), dict):
-        _check_doc(inline, path, diags)
-    if (mp := step.get("map")) is not None:
-        for clause in (mp if isinstance(mp, list) else [mp]):
-            if not isinstance(clause, dict) or "as" not in clause:
-                continue
-            raw_as = clause["as"]
-            raw_over = clause.get("over")
-            cspan = syntax.span_of(clause, path)
-            if isinstance(raw_as, list):
-                for idx, item in enumerate(raw_as):
-                    _check_binder(item, syntax.span_of(raw_as, path, idx), diags)
-                if not isinstance(raw_over, list) or len(raw_over) != len(raw_as):
-                    _err(diags, "Lockstep map requires `over` and `as` lists of equal length",
-                         "Match `over` and `as` list lengths.", cspan)
-                if clause.get("drop_nulls") and len(raw_as) > 1:
-                    _err(diags, "`drop_nulls` is only supported on single-list `map`",
-                         "Filter nulls before lockstep mapping.", cspan)
-            else:
-                _check_binder(raw_as, syntax.span_of(clause, path, "as"), diags)
-                if isinstance(raw_over, list):
-                    _err(diags, "Lockstep map requires `as` list matching `over`",
-                         "Provide a list of `!&` binders in `as`.", cspan)
+def _check_step(step: StepDict, path: str, diags: list[diagnostics.Diagnostic]) -> None:
+    for run in _runs_in(step):
+        if isinstance(run, dict):
+            _check_doc(run, path, diags)
+    _check_each(step.get("each"), path, diags)
     outs = step.get("out")
     if isinstance(outs, dict):
         for k, v in outs.items():
             _check_binder(v, syntax.span_of(outs, path, k), diags)
     elif outs is not None:
         _check_binder(outs, syntax.span_of(step, path, "out"), diags)
-    if isinstance(mt := step.get("match"), dict) and isinstance(cases := mt.get("cases"), dict):
-        for lbl, arm in cases.items():
-            if not isinstance(arm, dict):
-                continue
-            if "as" in arm:
-                _check_binder(arm["as"], syntax.span_of(arm, path, "as"), diags)
-            _check_substep(f"{name}_{lbl}", {k: v for k, v in arm.items() if k != "as"}, path, diags)
     if isinstance(ch := step.get("choose"), list):
         if not ch or not isinstance(ch[-1], dict) or "else" not in ch[-1]:
             _err(
@@ -172,22 +148,10 @@ def _check_step(name: str, step: StepDict, path: str, diags: list[diagnostics.Di
                 "Add final `{ else: ... }` arm.",
                 syntax.span_of(step, path, "choose"),
             )
-        for idx, arm in enumerate(ch):
-            if not isinstance(arm, dict):
-                continue
-            if "else" in arm:
-                if idx != len(ch) - 1:
-                    _err(
-                        diags,
-                        "`else` must be the final arm of `choose`",
-                        "Move `else` to the end.",
-                        syntax.span_of(ch, path, idx),
-                    )
-                _check_substep(f"{name}_else", arm["else"], path, diags)
-            elif "when" in arm:
-                rest = {k: v for k, v in arm.items() if k != "when"}
-                body = rest["then"] if set(rest) == {"then"} else rest
-                _check_substep(f"{name}_br{idx}", body, path, diags)
+        for idx, arm in enumerate(ch[:-1]):
+            if isinstance(arm, dict) and "else" in arm:
+                _err(diags, "`else` must be the final arm of `choose`", "Move `else` to the end.",
+                     syntax.span_of(ch, path, idx))
 
 
 def parse_wic(

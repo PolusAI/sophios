@@ -8,7 +8,7 @@ from typing import Any, Final, cast
 import pytest
 import yaml
 
-from sophios.api.python import Step, Tool, Workflow
+from sophios.api.python import Step, Tool, Workflow, types
 from sophios.runners import build
 from sophios.runtime import local
 from sophios.runtime._bundle import inline_cwl_artifact, lower_for_runtime
@@ -54,9 +54,9 @@ def test_quiet_changes_only_what_cwltool_is_told(project: Path, monkeypatch: pyt
     """`--quiet` / `quiet=` adds `--quiet` only to `cwltool` and leaves compiled CWL tools and streams unchanged."""
     commands: list[str] = []
     monkeypatch.setattr(local, "generate_run_script", commands.append)
-    say = Step(Tool.load(project / "tools" / "say.cwl")(), name="say")
-    own = Step(Tool.load(project / "tools" / "own.cwl")(), name="own")
-    inline = Step(Tool.load(project / "local" / "local.cwl")(), name="inline")
+    say = Step("say", Tool.load(project / "tools" / "say.cwl"))
+    own = Step("own", Tool.load(project / "tools" / "own.cwl"))
+    inline = Step("inline", Tool.load(project / "local" / "local.cwl"))
     for quiet in (True, False):
         flags = ["--quiet"] if quiet else []
         for mode, base in (("--generate_cwl_workflow", "compiled"), ("--generate_run_script", "run")):
@@ -74,7 +74,7 @@ def test_quiet_changes_only_what_cwltool_is_told(project: Path, monkeypatch: pyt
                 )
                 is None
             )
-        workflow = Workflow("w", steps=[say, own, inline])
+        workflow = Workflow("w", steps=[say, own, inline], outputs=types.Outputs())
         workflow.run(basepath=f"py_{quiet}", runner=build("cwl", runner, (), quiet=quiet), generate_run_script=True)
         inlined_doc, _ = inline_cwl_artifact(lower_for_runtime(workflow.to_kernel(), target="cwl").artifact)
         assert _read(project / f"py_{quiet}" / "w.cwl") == inlined_doc

@@ -71,6 +71,21 @@ def refused(declarations: tuple[object, ...], who: str) -> tuple[Diagnostic, ...
     )
 
 
+def unwritable(declarations: tuple[object, ...]) -> tuple[Diagnostic, ...]:
+    """Emit `E301` for each real-time declaration step: a current `.wic` file has no word for one."""
+    return tuple(
+        Diagnostic(
+            Severity.ERROR,
+            Code.E301,
+            f"step {decl.step_id!r} declares a real-time analysis, which a current `.wic` file cannot say",
+            fix="Keep this workflow in the old format, or remove the `cwl_subinterpreter` step before converting it.",
+            span=decl.span,
+            locator=Locator(workflow=decl.workflow, step_id=decl.step_id),
+        )
+        for decl in _as_decls(declarations)
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Declaration:
     """Validated real-time analysis declaration."""

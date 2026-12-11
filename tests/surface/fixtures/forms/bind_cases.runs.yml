@@ -1,0 +1,4 @@
+- inputs: {mode: Fast}
+  outputs: {out: 'quick(n=7,s=x)'}
+- inputs: {mode: Accurate}
+  outputs: {out: 'deep(depth=2,n=7,s=x)'}

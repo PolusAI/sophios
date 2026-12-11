@@ -8,9 +8,9 @@ ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 def workflow() -> Workflow:
     """Touch `empty.txt`, echo `Hello`, and print `echo`'s file."""
-    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='empty.txt'), name='touch')
-    echo = Step(Tool.load(ADAPTERS / 'echo.cwl')(message='Hello'), name='echo')
-    cat = Step(Tool.load(ADAPTERS / 'cat.cwl')(file=echo.outputs.stdout), name='cat')
+    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='empty.txt')
+    echo = Step('echo', Tool.load(ADAPTERS / 'echo.cwl')).bind(message='Hello')
+    cat = Step('cat', Tool.load(ADAPTERS / 'cat.cwl')).bind(file=echo.outputs.stdout)
     return Workflow('inference', steps=[touch, echo, cat], outputs=types.Outputs(printed=cat.outputs.output))
 
 

@@ -133,24 +133,22 @@ class CompositeResolver:
         self._dir_index[directory] = (by_name, by_stem)
         return by_name, by_stem
 
+    def _file_name(self, ref: str) -> str:
+        """The file a `0.2.0` reference names: its ending decides, so a native reference gains `.wic`."""
+        suffix = Path(ref).suffix.lower()
+        if suffix in self._importers or suffix == ".wic":
+            return ref
+        return f"{ref}.wic"
+
     def _find_file(self, ref: str) -> Path | None:
         """Direct-directory file lookup for `0.2.0` callers (never recurses into subdirectories)."""
-        raw = Path(ref)
+        raw = Path(self._file_name(ref))
         if raw.is_absolute():
             return raw.resolve() if raw.is_file() else None
-        dirs = self._dirs_for_namespace("global")
-        if raw.suffix:
-            for base in dirs:
-                cand = base / raw
-                if cand.is_file():
-                    return cand.resolve()
-            return None
-        ext_order = (".wic", *self._importers)
-        for base in dirs:
-            for ext in ext_order:
-                cand = base / f"{ref}{ext}"
-                if cand.is_file():
-                    return cand.resolve()
+        for base in self._dirs_for_namespace("global"):
+            cand = base / raw
+            if cand.is_file():
+                return cand.resolve()
         return None
 
     def _find_legacy_file(self, ref: str, namespace: str = "global") -> Path | None:
@@ -200,10 +198,8 @@ class CompositeResolver:
         file_ref, frag = split_nf_ref(ref)
         target_path = self._find_file(file_ref)
         if target_path is None:
-            std_key = file_ref.removeprefix("std/").removesuffix(".wic") if file_ref.startswith("std/") else (
-                file_ref if not Path(file_ref).suffix else ""
-            )
-            if not frag and std_key and (std_src := std.read_std_tool(std_key)) is not None:
+            std_key = self._file_name(file_ref).removeprefix("std/").removesuffix(".wic")
+            if not frag and (std_src := std.read_std_tool(std_key)) is not None:
                 return wic.from_wic(std_src, path=f"std/{std_key}.wic", resolver=self)
             return None, (
                 _err(
@@ -254,17 +250,8 @@ class CompositeResolver:
                     )
                 else:
                     obj, ds = wic.from_wic(text, path=str(target_path), resolver=self._child(target_path.parent))
-            elif (imp := self._importers.get(suffix)) is not None:
-                obj, ds = imp.load(target_path, ref, span)
             else:
-                return None, (
-                    _err(
-                        diagnostics.Code.E103,
-                        f"Unsupported target extension {suffix!r} for {ref!r}",
-                        "Reference a `.wic`, `.cwl`, or `.nf` file.",
-                        span,
-                    ),
-                )
+                obj, ds = self._importers[suffix].load(target_path, ref, span)
             if not _has_errors(ds) and obj is not None:
                 self._cache[cache_key] = (obj, ds)
             return obj, ds

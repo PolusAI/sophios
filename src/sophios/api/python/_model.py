@@ -1,6 +1,7 @@
 """Core 0.2.0 `Tool`, `Step`, and `Workflow` authoring and compilation classes."""
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
+import math
 from pathlib import Path
 import re
 import sys
@@ -27,9 +28,11 @@ from .types import (
     Stage,
     StageText,
     _SymExpr,
+    _TypeSpec,
     _fail,
-    _param_names,
+    case_keys,
     check_python_constant,
+    in_scope,
     render_cmd_arg,
 )
 
@@ -51,6 +54,14 @@ def _has_sym_expr(raw: object) -> bool:
     return False
 
 
+def _written_or_none(raw: object, expected: ktypes.Type) -> Any:
+    """`raw` lowered against `expected`, or None when it does not match."""
+    try:
+        return _arg_to_wic_val(raw, expected)
+    except diagnostics.SophiosError:
+        return None
+
+
 def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
     """Validate and lower a Python call/output value to its canonical `.wic` YAML node."""
     if raw is None:
@@ -59,11 +70,16 @@ def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
             "`None` is not a valid 0.2.0 port binding or output value",
             "Omit the keyword argument to use default/inference, or pass `types.Null` to bind `null`.",
         )
+    if isinstance(raw, Path) and expected is None:
+        _fail(diagnostics.Code.E203, f"Path {str(raw)!r} needs a File or Dir port", "Bind it to a File or Dir port.")
+    if isinstance(raw, Path) and isinstance(expected, (ktypes.FileT, ktypes.DirT)):
+        check_python_constant(raw, expected)
+        return syntax.tagged("!ii", raw.as_posix())
     if isinstance(raw, _SymExpr):
         if raw.pred_source is not None and raw.ref_name is None and raw.enum_label is None:
             _fail(
                 diagnostics.Code.E206,
-                "Predicate expression can only be used in `when=` or `Step.choose`, not as a data value",
+                "Predicate expression can only be used in `.when(...)` or `Step.choose`, not as a data value",
                 "Pass a port handle, step output, or constant value.",
             )
         if raw.enum_label is not None:
@@ -107,14 +123,10 @@ def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
                 out_rec[fn] = _arg_to_wic_val(raw[fn], ft)
             return out_rec
         if isinstance(expected, ktypes.SumT) and syntax.is_union_sum(expected):
-            hits: list[Any] = []
-            for _, arm in expected.items:
-                try:
-                    hits.append(_arg_to_wic_val(raw, arm))
-                except diagnostics.SophiosError:
-                    continue
-            if len(hits) == 1:
-                return hits[0]
+            picked = syntax.union_arm(raw, expected, _written_or_none)
+            if isinstance(picked, diagnostics.Diagnostic):
+                raise diagnostics.SophiosError(picked)
+            return lift.union_yaml(picked[0], picked[1], expected)
         if isinstance(expected, ktypes.SumT) and isinstance(raw, Mapping) and len(raw) == 1:
             tag, payload = next(iter(raw.items()))
             if isinstance(tag, str) and tag in expected.arms:
@@ -135,9 +147,6 @@ def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
         f"Value {raw!r} requires a declared port type context",
         "Bind container literals to a typed `Tool`/`Workflow` port.",
     )
-
-
-import math  # noqa: E402
 
 
 def _read_wic_source(text_or_path: str | Path) -> tuple[str, str, Path]:
@@ -245,7 +254,7 @@ class Tool:
             for oname, spec in outputs._items.items():
                 if not isinstance(spec, Output):
                     raise TypeError(f"Tool output {oname!r} must be an `Output(...)` instance")
-                out_d[oname] = spec.to_wic_decl(oname)
+                out_d[oname] = spec.to_wic_decl()
             data["outputs"] = out_d
 
         if command is not None:
@@ -376,10 +385,6 @@ class Tool:
         run_ref = None if src_path == "<string>" else str(text_or_path)
         return cls._from_task(task.name, task, doc=doc, run_ref=run_ref)
 
-    def __call__(self, **bindings: object) -> "Step":
-        """Bind input ports by keyword and return an immutable `Step`."""
-        return _build_call_step(self, bindings)
-
     def to_kernel(self) -> abt.Task:
         """Return the elaborated Kernel `abt.Task`."""
         return self._compiled
@@ -414,17 +419,17 @@ class _OutputProxy:
         pt = wic.project_output_type(self._rec_t, port)
         if pt is None:
             raise AttributeError(f"Unknown output port {port!r} on step {self._owner.name!r}")
-        return _SymExpr(pt, ref_name=self._owner._port_binder(port))
+        return _SymExpr(pt, ref_name=f"{self._owner._binder()}.{port}")
 
     def __getitem__(self, port: str) -> _SymExpr:
         return self.__getattr__(port)
 
 
-_NAME_IN_PREDICATE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_NAME_IN_PREDICATE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
 def _record_fields(typ: ktypes.Type) -> tuple[str, ...]:
-    """The output ports of a step's result type, under any `List` or `Opt` its `map` and `when` add."""
+    """The output ports of a step's result type, under any `List` or `Opt` its `each` and `when` add."""
     if isinstance(typ, ktypes.ListT):
         return _record_fields(typ.elem)
     if isinstance(typ, ktypes.SumT) and ktypes.is_opt(typ):
@@ -432,24 +437,27 @@ def _record_fields(typ: ktypes.Type) -> tuple[str, ...]:
     return tuple(name for name, _ in typ.items) if isinstance(typ, ktypes.RecordT) else ()
 
 
-def _read_names(node: object) -> frozenset[str]:
-    """Every name a workflow document reads: its `!*` references and the names in its `when:` predicates.
-
-    A document written in place in a step's `run:` has names of its own and is not read into.
-    """
+def _read_refs(node: object) -> frozenset[str]:
+    """Every reference a workflow document reads, with its fields (`name.port`): its `!*` references and those in its
+    `when:` predicates. A document written in place in a step's `run:` has names of its own and is not read into."""
     if isinstance(node, TaggedScalar):
-        return frozenset({str(node.value).split(".", 1)[0]}) if syntax.tag_of(node) == "!*" else frozenset()
+        return frozenset({str(node.value)}) if syntax.tag_of(node) == "!*" else frozenset()
     if isinstance(node, (list, tuple)):
-        return frozenset().union(*(_read_names(item) for item in node))
+        return frozenset().union(*(_read_refs(item) for item in node))
     if not isinstance(node, dict):
         return frozenset()
-    names: set[str] = set()
+    refs: set[str] = set()
     for key, value in node.items():
         if key == "when" and isinstance(value, str):
-            names.update(_NAME_IN_PREDICATE.findall(value))
+            refs.update(_NAME_IN_PREDICATE.findall(value))
         elif not (key == "run" and isinstance(value, dict)):
-            names.update(_read_names(value))
-    return frozenset(names)
+            refs.update(_read_refs(value))
+    return frozenset(refs)
+
+
+def _read_names(node: object) -> frozenset[str]:
+    """Every name a workflow document reads."""
+    return frozenset(ref.split(".", 1)[0] for ref in _read_refs(node))
 
 
 def _register_target(
@@ -465,85 +473,157 @@ def _register_target(
     out[name] = target
 
 
+def _reference(run_ref: str) -> str:
+    """A reference as `run:` writes it: a native `.wic` file without its ending."""
+    return run_ref.removesuffix(".wic")
+
+
 def _run_value(target: _CallTarget) -> str | wic.ToolDict | wic.WorkflowDict:
     """What a step's `run:` holds: the reference of a thing read from a file, else its own text in place."""
     if target._run_ref is not None:
-        return target._run_ref
+        return _reference(target._run_ref)
     if target._doc is not None:
         return target._doc.data
     return target.name
 
 
-def _build_call_step(target: _CallTarget, bindings: Mapping[str, object]) -> "Step":
-    kernel_obj = target.to_kernel()
-    ports_by_name = {p.name: p for p in kernel_obj.inputs}
-    in_d: dict[str, Any] = {}
-    for pname, raw_val in bindings.items():
-        if pname not in ports_by_name:
-            allowed = ", ".join(sorted(ports_by_name)) or "(none)"
-            _fail(
-                diagnostics.Code.E203,
-                f"Unknown input port {pname!r} for {target.name!r}",
-                f"Allowed inputs for {target.name!r}: {allowed}.",
-            )
-        in_d[pname] = _arg_to_wic_val(raw_val, ports_by_name[pname].typ)
+def _ports(target: _CallTarget) -> dict[str, abt.PortDecl]:
+    return {port.name: port for port in target.to_kernel().inputs}
 
-    run_key = target._run_ref or target.name
-    spec: wic.StepDict = {"run": _run_value(target)}
-    if in_d:
-        spec["in"] = in_d
-    return Step._internal(
-        name=target.name,
-        target=target,
-        run_key=run_key,
-        spec=spec,
-        maps=(),
-        custom_type=None,
-        is_value_step=False,
-        nested_targets={},
+
+def _target_type(target: _CallTarget) -> ktypes.Type:
+    """The record of outputs a step that runs `target` gives."""
+    kobj = target.to_kernel()
+    if isinstance(kobj, abt.Workflow):
+        return ktypes.RecordT(statics.check_workflow(kobj).output_types)
+    return ktypes.RecordT({o.name: o.typ for o in kobj.outputs})
+
+
+def _declared_in(raw: object) -> tuple[tuple[str, _TypeSpec], ...]:
+    """The workflow inputs a bound value reads, each with its own declaration."""
+    if isinstance(raw, _SymExpr):
+        return raw.declared
+    if isinstance(raw, (list, tuple)):
+        return tuple(decl for item in raw for decl in _declared_in(item))
+    if isinstance(raw, Mapping):
+        return tuple(decl for item in raw.values() for decl in _declared_in(item))
+    return ()
+
+
+def _arm_value(body: object, expected: ktypes.Type | None) -> tuple[Any, ktypes.Type]:
+    """A plain value a `match` case or `choose` branch gives, with its type."""
+    if isinstance(body, Step):
+        raise TypeError(f"A branch names a `Tool` or `Workflow` to run, not the step {body.name!r}")
+    if isinstance(body, _SymExpr):
+        return _arg_to_wic_val(body, expected), (expected or body.typ)
+    if expected is not None:
+        return _arg_to_wic_val(body, expected), expected
+    val_yaml = _arg_to_wic_val(body, None)
+    if isinstance(body, bool):
+        return val_yaml, ktypes.BOOL
+    if isinstance(body, int):
+        return val_yaml, ktypes.INT
+    if isinstance(body, float):
+        return val_yaml, ktypes.FLOAT
+    return val_yaml, ktypes.STRING
+
+
+def _branches(
+    arms: Sequence[object],
+) -> tuple[list[Any], tuple[bool, ...], tuple[_CallTarget, ...], ktypes.Type]:
+    """Each branch written (`{run: ...}`, a value, or null for `None`), which of them run, what runs, and the type."""
+    bodies: list[Any] = [None] * len(arms)
+    runs: list[_CallTarget] = []
+    arm_t: ktypes.Type | None = None
+    for idx, arm in enumerate(arms):
+        if isinstance(arm, (Tool, Workflow)):
+            bodies[idx] = {"run": _run_value(arm)}
+            runs.append(arm)
+            arm_t = arm_t or _target_type(arm)
+    for idx, arm in enumerate(arms):
+        if arm is not None and not isinstance(arm, (Tool, Workflow)):
+            bodies[idx], val_t = _arm_value(arm, arm_t)
+            arm_t = arm_t or val_t
+    if arm_t is None:
+        _fail(diagnostics.Code.E203, "Every branch is `None`", "Run a tool or give a value in one branch.")
+    if any(arm is None for arm in arms) and not (isinstance(arm_t, ktypes.SumT) and ktypes.is_opt(arm_t)):
+        arm_t = ktypes.opt_t(arm_t)
+    running = tuple(isinstance(arm, (Tool, Workflow)) for arm in arms)
+    return bodies, running, tuple(runs), arm_t
+
+
+def _case_label(key: object, matched_t: ktypes.SumT) -> str:
+    """The case a `Step.match` key names: it must be one of the labels the matched type exposes."""
+    for label, exposed in case_keys(matched_t).items():
+        if key is exposed:
+            return label
+    _fail(
+        diagnostics.Code.E205,
+        f"Match key {key!r} is not a case of {wic.format_type(matched_t)}",
+        "Key the table by the matched type's own cases: `Mode.Fast`, `Some`/`Null`, `File`/`Dir`, `Shape.circle`.",
     )
 
 
-def _arm_to_yaml(
-    body: "Step | _SymExpr | object",
-    expected: ktypes.Type | None,
-    nested: dict[str, abt.Task | abt.Workflow],
-) -> tuple[Any, ktypes.Type, bool]:
-    if isinstance(body, Step):
-        body._collect_targets(nested)
-        return body._to_step_dict(), body._result_type(), body._is_value_step
-    if isinstance(body, _SymExpr):
-        return _arg_to_wic_val(body, expected), (expected or body.typ), True
-    if expected is not None:
-        return _arg_to_wic_val(body, expected), expected, True
-    val_yaml = _arg_to_wic_val(body, None)
-    if isinstance(body, bool):
-        return val_yaml, ktypes.BOOL, True
-    if isinstance(body, int):
-        return val_yaml, ktypes.INT, True
-    if isinstance(body, float):
-        return val_yaml, ktypes.FLOAT, True
-    return val_yaml, ktypes.STRING, True
+def _meta_spec(
+    spec: dict[str, Any],
+    *,
+    title: str | None,
+    tolerate: Sequence[int] | bool | None,
+    after: Sequence["Step"],
+    labels: Sequence[Label],
+) -> wic.StepDict:
+    """`spec` with the options a step is made with: its title, failure policy, order and labels."""
+    if title is not None:
+        spec["title"] = title
+    if tolerate is True:
+        spec["on_failure"] = "tolerate"
+    elif tolerate is not None and tolerate is not False:
+        codes = list(tolerate)
+        if not codes or any(isinstance(c, bool) or not isinstance(c, int) or c < 1 for c in codes):
+            _fail(diagnostics.Code.E102, "`tolerate=` exit codes must be positive integers",
+                  "Pass e.g. `tolerate=[1, 2]`.")
+        spec["on_failure"] = {"tolerate": codes}
+    if after:
+        for dep in after:
+            if not isinstance(dep, Step):
+                raise TypeError("`after=` items must be `Step` instances")
+        spec["after"] = [s.name for s in after]
+    if labels:
+        for lbl in labels:
+            if not isinstance(lbl, Label):
+                raise TypeError("`labels=` items must be `Label` instances")
+        spec["labels"] = [l.name for l in labels]
+    return cast(wic.StepDict, spec)
+
+
+def _check_step_name(name: object) -> str:
+    if not isinstance(name, str):
+        raise TypeError(f"A step's name comes first, as a string, not {type(name).__name__}")
+    if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_IDENTS:
+        _fail(diagnostics.Code.E102, f"Invalid step name {name!r}", "Use a non-reserved identifier.")
+    return name
 
 
 class Step:
-    """Immutable workflow step wrapping a `Tool`/`Workflow` call, `map`, `match`, `choose`, or relational op."""
+    """An immutable workflow step: it runs a `Tool` or `Workflow`, a `match`, a `choose`, or a relational op."""
 
     name: str
     _target: _CallTarget | None
-    _run_key: str | None
+    _runs: tuple[_CallTarget, ...]
+    _run_cases: tuple[str | None, ...]
     _spec: wic.StepDict
-    _maps: tuple[wic.MapDict, ...]
+    _loops: tuple[dict[str, Any], ...]
+    _items: tuple[_SymExpr, ...]
     _custom_type: ktypes.Type | None
-    _is_value_step: bool
-    _nested_targets: dict[str, abt.Task | abt.Workflow]
+    _declared: tuple[tuple[str, _TypeSpec], ...]
 
     __slots__ = (
         "_custom_type",
-        "_is_value_step",
-        "_maps",
-        "_nested_targets",
-        "_run_key",
+        "_declared",
+        "_items",
+        "_loops",
+        "_run_cases",
+        "_runs",
         "_spec",
         "_target",
         "name",
@@ -551,61 +631,31 @@ class Step:
 
     def __init__(
         self,
-        call: "Step",
+        name: str,
+        target: _CallTarget,
         *,
-        name: str | None = None,
         title: str | None = None,
-        when: _SymExpr | None = None,
         tolerate: Sequence[int] | bool | None = None,
         after: Sequence[Self] = (),
         labels: Sequence[Label] = (),
     ) -> None:
-        if not isinstance(call, Step):
-            if isinstance(call, (Tool, Workflow)):
-                raise TypeError(f"Call `{call.name}(...)` to bind ports before wrapping in `Step(...)`")
-            if hasattr(call, "to_cwl_document"):
-                raise TypeError("Convert legacy `CommandLineTool` first via `Tool.from_clt(clt)(...)`")
+        _check_step_name(name)
+        if not isinstance(target, (Tool, Workflow)):
+            if hasattr(target, "to_cwl_document"):
+                raise TypeError("Convert a legacy `CommandLineTool` first: `Step(name, Tool.from_clt(clt))`")
             raise TypeError(
-                f"`Step` requires a called `Tool(...)`/`Workflow(...)` step, not {type(call).__name__} "
-                "(string names and Paths are never valid step targets)"
+                f"A step runs a `Tool` or a `Workflow`, not {type(target).__name__} "
+                "(load a file with `Tool.load(...)` or `Workflow.load(...)`)"
             )
-        chosen_name = name if name is not None else call.name
-        if not syntax.IDENT_RE.match(chosen_name) or chosen_name in syntax.RESERVED_IDENTS:
-            _fail(diagnostics.Code.E102, f"Invalid step name {chosen_name!r}", "Use a non-reserved identifier.")
-        spec: wic.StepDict = dict(call._spec)  # type: ignore[assignment]
-        if title is not None:
-            spec["title"] = title
-        if when is not None:
-            if not isinstance(when, _SymExpr):
-                raise TypeError("`when=` must be a symbolic Bool predicate")
-            spec["when"] = when._bool_src()
-        if tolerate is True:
-            spec["on_failure"] = "tolerate"
-        elif tolerate is not None and tolerate is not False:
-            codes = list(tolerate)
-            if not codes or any(isinstance(c, bool) or not isinstance(c, int) or c < 1 for c in codes):
-                _fail(diagnostics.Code.E102, "`tolerate=` exit codes must be positive integers",
-                      "Pass e.g. `tolerate=[1, 2]`.")
-            spec["on_failure"] = {"tolerate": codes}
-        if after:
-            for dep in after:
-                if not isinstance(dep, Step):
-                    raise TypeError("`after=` items must be `Step` instances")
-            spec["after"] = [s.name for s in after]
-        if labels:
-            for lbl in labels:
-                if not isinstance(lbl, Label):
-                    raise TypeError("`labels=` items must be `Label` instances")
-            spec["labels"] = [l.name for l in labels]
+        spec = _meta_spec({"run": _run_value(target)}, title=title, tolerate=tolerate, after=after, labels=labels)
+        self._set(name=name, _target=target, _runs=(target,), _run_cases=(None,), _spec=spec, _loops=(), _items=(),
+                  _custom_type=None, _declared=())
 
-        object.__setattr__(self, "name", chosen_name)
-        object.__setattr__(self, "_target", call._target)
-        object.__setattr__(self, "_run_key", call._run_key)
-        object.__setattr__(self, "_spec", spec)
-        object.__setattr__(self, "_maps", call._maps)
-        object.__setattr__(self, "_custom_type", call._custom_type)
-        object.__setattr__(self, "_is_value_step", call._is_value_step)
-        object.__setattr__(self, "_nested_targets", dict(call._nested_targets))
+    def _set(self, **fields: Any) -> Self:
+        """Give a step being built its fields; once returned, a step does not change."""
+        for field, value in fields.items():
+            object.__setattr__(self, field, value)
+        return self
 
     def __setattr__(self, attr: str, value: object) -> None:
         raise AttributeError("`Step` instances are immutable")
@@ -613,75 +663,138 @@ class Step:
     @classmethod
     def _internal(
         cls,
-        *,
         name: str,
-        target: _CallTarget | None,
-        run_key: str | None,
         spec: wic.StepDict,
-        maps: tuple[wic.MapDict, ...],
-        custom_type: ktypes.Type | None,
-        is_value_step: bool,
-        nested_targets: dict[str, abt.Task | abt.Workflow],
+        *,
+        custom_type: ktypes.Type,
+        runs: tuple[_CallTarget, ...] = (),
+        run_cases: tuple[str | None, ...] = (),
+        declared: tuple[tuple[str, _TypeSpec], ...] = (),
     ) -> Self:
-        if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_IDENTS:
-            _fail(diagnostics.Code.E102, f"Invalid step name {name!r}", "Use a non-reserved identifier.")
-        inst = object.__new__(cls)
-        object.__setattr__(inst, "name", name)
-        object.__setattr__(inst, "_target", target)
-        object.__setattr__(inst, "_run_key", run_key)
-        object.__setattr__(inst, "_spec", spec)
-        object.__setattr__(inst, "_maps", maps)
-        object.__setattr__(inst, "_custom_type", custom_type)
-        object.__setattr__(inst, "_is_value_step", is_value_step)
-        object.__setattr__(inst, "_nested_targets", nested_targets)
-        return inst
+        """A step that runs no single target: a `match`, a `choose`, or a relational op.
 
-    def _port_binder(self, port: str) -> str:
-        """The name a workflow reads this step's `port` by."""
-        return sanitize_ident(f"_out_{self.name}_{port}")
+        `run_cases` names, for each of `runs`, the `match` case it sits in (`None` in a `choose`).
+        """
+        return object.__new__(cls)._set(
+            name=_check_step_name(name), _target=None, _runs=runs, _run_cases=run_cases, _spec=spec, _loops=(),
+            _items=(), _custom_type=custom_type, _declared=declared,
+        )
 
-    def _whole_binder(self) -> str:
-        """The name a workflow reads this step's whole value by, moved aside when a port already has that name."""
-        taken = {self._port_binder(port) for port in _record_fields(self._result_type())}
-        whole = f"_out_{self.name}"
-        while whole in taken:
-            whole += "_"
-        return whole
+    def _evolve(
+        self,
+        *,
+        spec: wic.StepDict | None = None,
+        loops: tuple[dict[str, Any], ...] | None = None,
+        items: tuple[_SymExpr, ...] = (),
+        declared: tuple[tuple[str, _TypeSpec], ...] = (),
+    ) -> Self:
+        """A copy of this step with a new spec or more loops, items and read inputs."""
+        fields = {slot: getattr(self, slot) for slot in Step.__slots__}
+        fields.update(_spec=self._spec if spec is None else spec, _loops=self._loops if loops is None else loops,
+                      _items=self._items + items, _declared=self._declared + declared)
+        return object.__new__(type(self))._set(**fields)
+
+    def _seen_in_case(self, raw: object, label: str | None) -> object:
+        """What `raw` means in case `label`: what the case carries when `raw` is the matched name, else `raw`."""
+        match = self._spec.get("match")
+        if label is None or match is None or not isinstance(raw, _SymExpr) or raw.ref_name != str(match["on"].value):
+            return raw
+        payload = cast(ktypes.SumT, raw.typ).arms[label]
+        if payload == ktypes.UNIT:
+            return raw
+        return _SymExpr(payload, ref_name=raw.ref_name)
+
+    def _bind_in(self, port: str, raw: object) -> Self:
+        """Bind `port` to `raw` on the step, checked in every branch that has the port as that branch reads it."""
+        written: list[Any] = []
+        for target, label in zip(self._runs, self._run_cases):
+            if port in _ports(target):
+                written.append(_arg_to_wic_val(self._seen_in_case(raw, label), _ports(target)[port].typ))
+        spec = cast(wic.StepDict, dict(self._spec) | {"in": dict(self._spec.get("in", {})) | {port: written[0]}})
+        return self._evolve(spec=spec, declared=_declared_in(raw))
+
+    def bind(self, **values: object) -> Self:
+        """Give ports values; a port bound again takes the last value, and a function gets the loop items."""
+        step = self
+        items = {str(item.ref_name) for item in self._items}
+        for port, raw in values.items():
+            if not any(port in _ports(target) for target in self._runs):
+                allowed = sorted({p for target in self._runs for p in _ports(target)})
+                _fail(
+                    diagnostics.Code.E203,
+                    f"Unknown input port {port!r} for step {self.name!r}",
+                    f"Allowed inputs: {', '.join(allowed) or '(none)'}.",
+                )
+            if port in items:
+                _fail(diagnostics.Code.E202, f"Port {port!r} already gets an item from `.each`",
+                      "Bind the port or give it an item, not both.")
+            step = step._bind_in(port, in_scope(raw, self._items))
+        return step
+
+    def each(self, *, drop_nulls: bool = False, **lists: _SymExpr | Callable[..., _SymExpr]) -> Self:
+        """Run once per item; lists named in one call walk together and a second call nests inside the first.
+
+        A name that is a port gets the item; any other name only names it. A function gets the outer items.
+        """
+        if not lists:
+            _fail(diagnostics.Code.E102, "`.each()` needs at least one list", "Pass e.g. `.each(sample=wf_in.samples)`.")
+        if drop_nulls and len(lists) != 1:
+            _fail(diagnostics.Code.E102, "`drop_nulls=True` takes a single list", "Drop the absent items before.")
+        level: dict[str, Any] = {}
+        items: list[_SymExpr] = []
+        declared: list[tuple[str, _TypeSpec]] = []
+        taken = {str(item.ref_name) for item in self._items}
+        for item_name, raw in lists.items():
+            values = in_scope(raw, self._items)
+            if not syntax.IDENT_RE.match(item_name) or item_name in syntax.RESERVED_PORT_NAMES:
+                _fail(diagnostics.Code.E102, f"Invalid item name {item_name!r}", "Use a non-reserved identifier.")
+            if item_name in taken:
+                _fail(diagnostics.Code.E202, f"Duplicate item name {item_name!r}", "Name each item once.")
+            if item_name in self._spec.get("in", {}):
+                _fail(diagnostics.Code.E202, f"Port {item_name!r} is already bound",
+                      "Bind the port or give it an item, not both.")
+            if not isinstance(values, _SymExpr) or not isinstance(values.typ, ktypes.ListT):
+                got = wic.format_type(values.typ) if isinstance(values, _SymExpr) else type(values).__name__
+                _fail(diagnostics.Code.E203, f"`.each({item_name}=...)` requires a List, got {got}",
+                      "Pass a List handle.")
+            elem = values.typ.elem
+            if drop_nulls:
+                if not (isinstance(elem, ktypes.SumT) and ktypes.is_opt(elem)):
+                    _fail(diagnostics.Code.E203, f"`drop_nulls` requires List(Opt(T)), got {wic.format_type(values.typ)}",
+                          "Use List(Opt(...)).")
+                elem = elem.arms["Some"]
+            level[item_name] = _arg_to_wic_val(values)
+            items.append(_SymExpr(elem, ref_name=item_name))
+            declared.extend(values.declared)
+        if drop_nulls:
+            level["drop_nulls"] = True
+        return self._evolve(loops=(*self._loops, level), items=tuple(items), declared=tuple(declared))
+
+    def when(self, condition: _SymExpr | Callable[..., _SymExpr]) -> Self:
+        """Run only when `condition` holds; a function gets the loop items. A later `.when` replaces it."""
+        holds = in_scope(condition, self._items)
+        if not isinstance(holds, _SymExpr):
+            raise TypeError("`.when(...)` takes a Bool handle, a comparison, or a function of the loop items")
+        spec = cast(wic.StepDict, dict(self._spec) | {"when": holds._bool_src()})
+        return self._evolve(spec=spec, declared=holds.declared)
+
+    def _binder(self) -> str:
+        """The name a workflow reads this step's value by; a port is a field of it (`_out_<step>.<port>`)."""
+        return sanitize_ident(f"_out_{self.name}")
 
     def _out_for(self, read_names: frozenset[str]) -> object | None:
-        """This step's `out:` in a workflow that reads `read_names`: its whole value, the ports read, or nothing.
-
-        A handle is only a name, so the step keeps no record of who read it and each workflow that holds the
-        step works its own `out:` out.
-        """
-        whole = self._whole_binder()
-        binders = {port: self._port_binder(port) for port in _record_fields(self._result_type())}
-        read_ports = {port: binder for port, binder in binders.items() if binder in read_names}
-        if whole in read_names and read_ports:
-            _fail(
-                diagnostics.Code.E102,
-                f"Step {self.name!r} cannot mix `.outputs.<port>` and `.output`",
-                "Use either `.output` or `.outputs.<port>` on a step.",
-            )
-        if whole in read_names:
-            whole_binder: object = syntax.tagged("!&", whole)
-            return whole_binder
-        return {port: syntax.tagged("!&", binder) for port, binder in read_ports.items()} or None
+        """This step's `out:` in a workflow that reads `read_names`: its value under its name, or nothing."""
+        return syntax.tagged("!&", self._binder()) if self._binder() in read_names else None
 
     def _result_type(self) -> ktypes.Type:
         if self._custom_type is not None:
             base: ktypes.Type = self._custom_type
         else:
             assert self._target is not None
-            kobj = self._target.to_kernel()
-            base = (
-                ktypes.RecordT(statics.check_workflow(kobj).output_types)
-                if isinstance(kobj, abt.Workflow)
-                else ktypes.RecordT({o.name: o.typ for o in kobj.outputs})
-            )
+            base = _target_type(self._target)
         if "when" in self._spec or "on_failure" in self._spec:
             base = ktypes.opt_t(base)
-        for _ in self._maps:
+        for _ in self._loops:
             base = ktypes.ListT(base)
         return base
 
@@ -693,239 +806,122 @@ class Step:
     @property
     def output(self) -> _SymExpr:
         """Typed handle for this step's whole output value (relational/box/unbox or scalar `match`/`choose`)."""
-        return _SymExpr(self._result_type(), ref_name=self._whole_binder())
+        return _SymExpr(self._result_type(), ref_name=self._binder())
 
     def _collect_targets(self, out: dict[str, abt.Task | abt.Workflow]) -> None:
-        if self._target is not None and self._run_key is not None:
-            _register_target(out, self._run_key, self._target.to_kernel())
-        if isinstance(self._target, Workflow):
-            # A sub-workflow written in place still names what it loaded, so those references come along.
-            for ref, loaded_target in self._target._loaded.items():
-                _register_target(out, ref, loaded_target)
-        for k, v in self._nested_targets.items():
-            _register_target(out, k, v)
+        for target in self._runs:
+            ref = _reference(target._run_ref) if target._run_ref is not None else target.name
+            _register_target(out, ref, target.to_kernel())
+            if isinstance(target, Workflow):
+                # A sub-workflow written in place still names what it loaded, so those references come along.
+                for ref, loaded_target in target._loaded.items():
+                    _register_target(out, ref, loaded_target)
 
     def _to_step_dict(self) -> wic.StepDict:
-        d: wic.StepDict = dict(self._spec)  # type: ignore[assignment]
-        if self._maps:
-            d["map"] = self._maps[0] if len(self._maps) == 1 else list(self._maps)
+        d: wic.StepDict = cast(wic.StepDict, dict(self._spec))
+        block: dict[str, Any] = {}
+        for level in reversed(self._loops):
+            block = level | ({"each": block} if block else {})
+        if block:
+            d["each"] = block
         return d
-
-    @classmethod
-    def _apply_meta(
-        cls,
-        step: Self,
-        *,
-        title: str | None,
-        after: Sequence[Self],
-        labels: Sequence[Label],
-    ) -> Self:
-        if title is None and not after and not labels:
-            return step
-        return cls(step, name=step.name, title=title, after=after, labels=labels)
-
-    @classmethod
-    def map(
-        cls,
-        over: _SymExpr | Sequence[_SymExpr],
-        body_fn: Callable[..., "Step"],
-        *,
-        name: str | None = None,
-        title: str | None = None,
-        drop_nulls: bool = False,
-        after: Sequence[Self] = (),
-        labels: Sequence[Label] = (),
-    ) -> Self:
-        """Order-preserving parallel map over one `List` or lockstep equal-length `List` handles."""
-        if not isinstance(over, _SymExpr):
-            items = list(over)
-            if not items:
-                _fail(diagnostics.Code.E102, "`Step.map` requires at least one List", "Pass one or more List handles.")
-            if len(items) == 1:
-                return cls.map(items[0], body_fn, name=name, title=title, drop_nulls=drop_nulls, after=after, labels=labels)
-            if drop_nulls:
-                _fail(
-                    diagnostics.Code.E102,
-                    "`drop_nulls` is only supported on single-list `Step.map`",
-                    "Filter nulls before lockstep mapping.",
-                )
-            elem_types: list[ktypes.Type] = []
-            for it in items:
-                if not isinstance(it, _SymExpr) or not isinstance(it.typ, ktypes.ListT):
-                    _fail(diagnostics.Code.E203, "`Step.map` requires List handles", "Pass symbolic `List` handles.")
-                elem_types.append(it.typ.elem)
-            pnames = _param_names(body_fn, len(items))
-            inner = body_fn(*(_SymExpr(et, ref_name=pn) for et, pn in zip(elem_types, pnames)))
-            if not isinstance(inner, Step):
-                raise TypeError("`Step.map` body callable must return a `Step`")
-            mp: wic.MapDict = {
-                "over": [_arg_to_wic_val(it) for it in items],
-                "as": [syntax.tagged("!&", pn) for pn in pnames],
-            }
-            built = cls._internal(
-                name=name or inner.name,
-                target=inner._target,
-                run_key=inner._run_key,
-                spec=dict(inner._spec),  # type: ignore[arg-type]
-                maps=(mp, *inner._maps),
-                custom_type=inner._custom_type,
-                is_value_step=inner._is_value_step,
-                nested_targets=dict(inner._nested_targets),
-            )
-            return cls._apply_meta(built, title=title, after=after, labels=labels)
-
-        if not isinstance(over.typ, ktypes.ListT):
-            _fail(diagnostics.Code.E203,
-                  f"`Step.map` requires List, got {wic.format_type(over.typ)}", "Pass a List handle.")
-        et = over.typ.elem
-        if drop_nulls:
-            if not (isinstance(et, ktypes.SumT) and ktypes.is_opt(et)):
-                _fail(diagnostics.Code.E203,
-                      f"`drop_nulls` requires List(Opt(T)), got {wic.format_type(over.typ)}", "Use List(Opt(...)).")
-            et = et.arms["Some"]
-        pname = _param_names(body_fn, 1)[0]
-        inner = body_fn(_SymExpr(et, ref_name=pname))
-        if not isinstance(inner, Step):
-            raise TypeError("`Step.map` body callable must return a `Step`")
-        mp = {"over": _arg_to_wic_val(over), "as": syntax.tagged("!&", pname)}
-        if drop_nulls:
-            mp["drop_nulls"] = True
-        built = cls._internal(
-            name=name or inner.name,
-            target=inner._target,
-            run_key=inner._run_key,
-            spec=dict(inner._spec),  # type: ignore[arg-type]
-            maps=(mp, *inner._maps),
-            custom_type=inner._custom_type,
-            is_value_step=inner._is_value_step,
-            nested_targets=dict(inner._nested_targets),
-        )
-        return cls._apply_meta(built, title=title, after=after, labels=labels)
 
     @classmethod
     def match(
         cls,
-        scrutinee: _SymExpr,
+        name: str,
+        value: _SymExpr,
+        table: Mapping[object, "_CallTarget | object"],
         *,
-        name: str = "match",
         title: str | None = None,
+        tolerate: Sequence[int] | bool | None = None,
         after: Sequence[Self] = (),
         labels: Sequence[Label] = (),
-        **arm_fns: Callable[[_SymExpr], "Step | _SymExpr | object"] | object,
     ) -> Self:
-        """Exhaustive labeled `Sum` / `Opt` / `Enum` elimination."""
-        if not isinstance(scrutinee, _SymExpr) or not isinstance(scrutinee.typ, ktypes.SumT):
-            got = wic.format_type(scrutinee.typ) if isinstance(scrutinee, _SymExpr) else type(scrutinee).__name__
-            _fail(diagnostics.Code.E203,
-                  f"`Step.match` requires Sum/Opt/Enum, got {got}", "Match on a Sum, Opt, or Enum handle.")
-        cases: dict[str, Any] = {}
-        nested: dict[str, abt.Task | abt.Workflow] = {}
-        arm_t: ktypes.Type | None = None
-        any_val_arm = False
-        for lbl, fn in arm_fns.items():
-            if fn is Null:
-                if arm_t is not None and not (isinstance(arm_t, ktypes.SumT) and ktypes.is_opt(arm_t)):
-                    _fail(diagnostics.Code.E203, "`Null` arm requires an `Opt(...)` result type",
-                          "Match all arms to the same type.")
-                cases[lbl] = None
-                any_val_arm = True
-            elif callable(fn):
-                pname = _param_names(fn, 1)[0]
-                payload_t = scrutinee.typ.arms.get(lbl)
-                if payload_t is None:
-                    _fail(
-                        diagnostics.Code.E205,
-                        f"Unknown match label {lbl!r} for {wic.format_type(scrutinee.typ)}",
-                        f"Use labels: {', '.join(scrutinee.typ.arms)}.",
-                    )
-                res = fn(_SymExpr(payload_t, ref_name=pname))
-                val, rtype, is_val = _arm_to_yaml(res, arm_t, nested)
-                arm_t = arm_t or rtype
-                any_val_arm = any_val_arm or is_val
-                if pname != "_":
-                    tag = syntax.tagged("!&", pname)
-                    cases[lbl] = ({"as": tag} | val) if isinstance(res, Step) else {"as": tag, "then": val}
-                else:
-                    cases[lbl] = val
-            else:
-                val, rtype, is_val = _arm_to_yaml(fn, arm_t, nested)
-                arm_t = arm_t or rtype
-                any_val_arm = any_val_arm or is_val
-                cases[lbl] = val
-        spec: wic.StepDict = {"match": {"on": _arg_to_wic_val(scrutinee), "cases": cases}}
-        built = cls._internal(
-            name=name,
-            target=None,
-            run_key=None,
-            spec=spec,
-            maps=(),
-            custom_type=arm_t or ktypes.UNIT,
-            is_value_step=any_val_arm,
-            nested_targets=nested,
+        """Run what `table` gives for the case `value` is in (`None`: nothing); `.bind`, `.each` and `.when` reach
+        every case. The table is keyed by the matched type's own cases (`Mode.Fast`, `Some`, `File`, `Shape.circle`)."""
+        if not isinstance(value, _SymExpr) or not isinstance(value.typ, ktypes.SumT):
+            got = wic.format_type(value.typ) if isinstance(value, _SymExpr) else type(value).__name__
+            _fail(diagnostics.Code.E203, f"`Step.match` requires an Enum, an Opt, a union or a Sum, got {got}",
+                  "Match on a handle whose type has cases.")
+        if not isinstance(table, Mapping) or not table:
+            raise TypeError("`Step.match` takes a dict from cases to what runs, e.g. {Mode.Fast: quick}")
+        labels_of = [_case_label(member, value.typ) for member in table]
+        bodies, running, runs, arm_t = _branches(list(table.values()))
+        run_cases = tuple(label for label, runs_here in zip(labels_of, running) if runs_here)
+        spec = _meta_spec(
+            {"match": {"on": _arg_to_wic_val(value), "cases": dict(zip(labels_of, bodies))}},
+            title=title, tolerate=tolerate, after=after, labels=labels,
         )
-        return cls._apply_meta(built, title=title, after=after, labels=labels)
+        return cls._internal(
+            name, spec, custom_type=arm_t, runs=runs, run_cases=run_cases, declared=value.declared
+        )
 
     @classmethod
     def choose(
         cls,
-        *branches: tuple[_SymExpr, "Step | _SymExpr | object"],
-        default: "Step | _SymExpr | object",
-        name: str = "choose",
+        name: str,
+        *branches: tuple[_SymExpr, "_CallTarget | object"],
+        default: "_CallTarget | object",
         title: str | None = None,
+        tolerate: Sequence[int] | bool | None = None,
         after: Sequence[Self] = (),
         labels: Sequence[Label] = (),
     ) -> Self:
-        """Ordered predicate branch ending with mandatory `default=`."""
-        nested: dict[str, abt.Task | abt.Workflow] = {}
-        def_val, def_t, is_val = _arm_to_yaml(default, None, nested)
-        choose_arms: list[schema.ChooseArmDict] = []
-        for pred, body in branches:
-            if not isinstance(pred, _SymExpr):
-                raise TypeError("Each `Step.choose` branch must be a `(predicate, body)` pair")
-            bval, _, b_is_val = _arm_to_yaml(body, def_t, nested)
-            is_val = is_val or b_is_val
-            if isinstance(body, Step) and isinstance(bval, dict):
-                choose_arms.append(cast(schema.ChooseArmDict, {"when": pred._bool_src(), **bval}))
+        """Run the first branch whose condition holds, else `default` (`None`: nothing); `.bind` and `.each` reach
+        every branch."""
+        declared: list[tuple[str, _TypeSpec]] = []
+        for branch in branches:
+            if not isinstance(branch, tuple) or len(branch) != 2 or not isinstance(branch[0], _SymExpr):
+                raise TypeError("Each `Step.choose` branch must be a `(condition, tool)` pair")
+            declared.extend(branch[0].declared)
+        bodies, running, runs, arm_t = _branches([body for _, body in branches] + [default])
+        choose_arms: list[Any] = []
+        for (pred, _), body, runs_here in zip(branches, bodies, running):
+            if runs_here:
+                choose_arms.append({"when": pred._bool_src(), "run": body["run"]})
             else:
-                choose_arms.append({"when": pred._bool_src(), "then": bval})
-        choose_arms.append({"else": def_val})
-        spec: wic.StepDict = {"choose": choose_arms}
-        built = cls._internal(
-            name=name,
-            target=None,
-            run_key=None,
-            spec=spec,
-            maps=(),
-            custom_type=def_t,
-            is_value_step=is_val,
-            nested_targets=nested,
-        )
-        return cls._apply_meta(built, title=title, after=after, labels=labels)
+                choose_arms.append({"when": pred._bool_src(), "then": body})
+        choose_arms.append({"else": bodies[-1]})
+        spec = _meta_spec({"choose": choose_arms}, title=title, tolerate=tolerate, after=after, labels=labels)
+        no_case = tuple(None for _ in runs)
+        return cls._internal(name, spec, custom_type=arm_t, runs=runs, run_cases=no_case, declared=tuple(declared))
 
     @classmethod
-    def _make_box(
+    def _value_step(
         cls,
-        value: Any,
-        *,
         name: str,
+        spec: dict[str, Any],
+        custom_type: ktypes.Type,
+        declared: tuple[tuple[str, _TypeSpec], ...],
+        *,
         title: str | None,
         after: Sequence[Self],
         labels: Sequence[Label],
     ) -> Self:
-        spec: wic.StepDict = {"box": _arg_to_wic_val(value, None)}
-        built = cls._internal(
-            name=name, target=None, run_key=None, spec=spec, maps=(),
-            custom_type=ktypes.ANY, is_value_step=True, nested_targets={},
-        )
-        return cls._apply_meta(built, title=title, after=after, labels=labels)
+        full = _meta_spec(spec, title=title, tolerate=None, after=after, labels=labels)
+        return cls._internal(name, full, custom_type=custom_type, declared=declared)
+
+    @classmethod
+    def _make_box(
+        cls,
+        name: str,
+        value: Any,
+        *,
+        title: str | None,
+        after: Sequence[Self],
+        labels: Sequence[Label],
+    ) -> Self:
+        spec = {"box": _arg_to_wic_val(value, None)}
+        return cls._value_step(name, spec, ktypes.ANY, _declared_in(value), title=title, after=after, labels=labels)
 
     @classmethod
     def _make_unbox(
         cls,
+        name: str,
         value: _SymExpr,
         as_t: ktypes.Type,
         *,
-        name: str,
         title: str | None,
         after: Sequence[Self],
         labels: Sequence[Label],
@@ -934,19 +930,15 @@ class Step:
             got = wic.format_type(value.typ) if isinstance(value, _SymExpr) else type(value).__name__
             _fail(diagnostics.Code.E203,
                   f"`unbox` requires an `Any` handle, got {got}", "Pass an `Any` port or `box(...).output`.")
-        spec: wic.StepDict = {"unbox": {"value": _arg_to_wic_val(value), "as": wic.format_type(as_t)}}
-        built = cls._internal(
-            name=name, target=None, run_key=None, spec=spec, maps=(),
-            custom_type=as_t, is_value_step=True, nested_targets={},
-        )
-        return cls._apply_meta(built, title=title, after=after, labels=labels)
+        spec = {"unbox": {"value": _arg_to_wic_val(value), "as": wic.format_type(as_t)}}
+        return cls._value_step(name, spec, as_t, value.declared, title=title, after=after, labels=labels)
 
     @classmethod
     def _make_flatten(
         cls,
+        name: str,
         lists: _SymExpr,
         *,
-        name: str,
         title: str | None,
         after: Sequence[Self],
         labels: Sequence[Label],
@@ -956,20 +948,16 @@ class Step:
         ):
             got = wic.format_type(lists.typ) if isinstance(lists, _SymExpr) else type(lists).__name__
             _fail(diagnostics.Code.E203, f"`flatten` requires List(List(T)), got {got}", "Pass a nested List handle.")
-        spec: wic.StepDict = {"flatten": _arg_to_wic_val(lists)}
-        built = cls._internal(
-            name=name, target=None, run_key=None, spec=spec, maps=(),
-            custom_type=lists.typ.elem, is_value_step=True, nested_targets={},
-        )
-        return cls._apply_meta(built, title=title, after=after, labels=labels)
+        spec = {"flatten": _arg_to_wic_val(lists)}
+        return cls._value_step(name, spec, lists.typ.elem, lists.declared, title=title, after=after, labels=labels)
 
     @classmethod
     def _make_rel_lists(
         cls,
         op: Literal["zip", "product"],
+        name: str,
         lists: Sequence[_SymExpr],
         *,
-        name: str,
         title: str | None,
         after: Sequence[Self],
         labels: Sequence[Label],
@@ -983,102 +971,169 @@ class Step:
                 _fail(diagnostics.Code.E203, f"`{op}` requires List operands, got {got}", "Pass symbolic List handles.")
             elem_ts.append(item.typ.elem)
         rec_t = ktypes.RecordT({f"_{i}": t for i, t in enumerate(elem_ts)})
-        spec: wic.StepDict = {op: [_arg_to_wic_val(it) for it in lists]}  # type: ignore[misc]
-        built = cls._internal(
-            name=name, target=None, run_key=None, spec=spec, maps=(),
-            custom_type=ktypes.ListT(rec_t), is_value_step=True, nested_targets={},
+        spec: dict[str, Any] = {op: [_arg_to_wic_val(it) for it in lists]}
+        return cls._value_step(
+            name, spec, ktypes.ListT(rec_t), _declared_in(list(lists)), title=title, after=after, labels=labels
         )
-        return cls._apply_meta(built, title=title, after=after, labels=labels)
 
     @classmethod
     def _make_group_by(
         cls,
-        rows: _SymExpr,
-        key_fn: Callable[[_SymExpr], _SymExpr],
-        *,
         name: str,
+        rows: _SymExpr,
+        key: Callable[[_SymExpr], _SymExpr],
+        *,
         title: str | None,
         after: Sequence[Self],
         labels: Sequence[Label],
     ) -> Self:
-        if not isinstance(rows, _SymExpr) or not (
-            isinstance(rows.typ, ktypes.ListT) and isinstance(rows.typ.elem, ktypes.RecordT)
-        ):
-            got = wic.format_type(rows.typ) if isinstance(rows, _SymExpr) else type(rows).__name__
-            _fail(diagnostics.Code.E203, f"`group_by` requires List(Record), got {got}", "Pass a List(Record) handle.")
-        if not callable(key_fn):
-            raise TypeError("`group_by` `key=` must be a field selector callable such as `lambda r: r.sample_id`")
-        _param_names(key_fn, 1)
-        rec_t = rows.typ.elem
-        sel = key_fn(_SymExpr(rec_t, ref_name="_row"))
-        if not isinstance(sel, _SymExpr) or sel.projected_field is None or sel.ref_name != f"_row.{sel.projected_field}":
-            _fail(diagnostics.Code.E102, "`group_by` `key=` must project one top-level Record field",
-                  "Write `key=lambda r: r.<field>`.")
-        fld = sel.projected_field
-        kt = rec_t.fields[fld]
-        if kt not in (ktypes.INT, ktypes.STRING):
-            _fail(diagnostics.Code.E203,
-                  f"`group_by` key {fld!r} must be Int or String", "Group on an Int or String field.")
+        rec_t = _record_rows(rows, "group_by")
+        (field,) = _row_fields(key, (rec_t,), "group_by")
+        kt = _key_field(rec_t, field, "group_by")
         out_t = ktypes.ListT(ktypes.RecordT({"key": kt, "items": ktypes.ListT(rec_t)}))
-        spec: wic.StepDict = {"group_by": {"over": _arg_to_wic_val(rows), "key": fld}}
-        built = cls._internal(
-            name=name, target=None, run_key=None, spec=spec, maps=(),
-            custom_type=out_t, is_value_step=True, nested_targets={},
-        )
-        return cls._apply_meta(built, title=title, after=after, labels=labels)
+        spec = {"group_by": {"over": _arg_to_wic_val(rows), "key": field}}
+        return cls._value_step(name, spec, out_t, rows.declared, title=title, after=after, labels=labels)
 
     @classmethod
     def _make_join(
         cls,
+        name: str,
         left: _SymExpr,
         right: _SymExpr,
-        on_fn: Callable[[_SymExpr, _SymExpr], tuple[_SymExpr, _SymExpr]],
+        on: Callable[[_SymExpr, _SymExpr], tuple[_SymExpr, _SymExpr]],
         *,
-        name: str,
         title: str | None,
         after: Sequence[Self],
         labels: Sequence[Label],
     ) -> Self:
-        if (
-            not isinstance(left, _SymExpr)
-            or not isinstance(right, _SymExpr)
-            or not (isinstance(left.typ, ktypes.ListT) and isinstance(left.typ.elem, ktypes.RecordT))
-            or not (isinstance(right.typ, ktypes.ListT) and isinstance(right.typ.elem, ktypes.RecordT))
-        ):
-            _fail(diagnostics.Code.E203, "`join` requires two List(Record) handles", "Pass two List(Record) handles.")
-        if not callable(on_fn):
-            raise TypeError("`join` `on=` must be a 2-argument selector callable such as `lambda l, r: (l.id, r.id)`")
-        _param_names(on_fn, 2)
-        lrec = left.typ.elem
-        rrec = right.typ.elem
-        pair = on_fn(_SymExpr(lrec, ref_name="_l"), _SymExpr(rrec, ref_name="_r"))
-        if (
-            not isinstance(pair, tuple)
-            or len(pair) != 2
-            or not isinstance(pair[0], _SymExpr)
-            or not isinstance(pair[1], _SymExpr)
-            or pair[0].projected_field is None
-            or pair[1].projected_field is None
-            or pair[0].ref_name != f"_l.{pair[0].projected_field}"
-            or pair[1].ref_name != f"_r.{pair[1].projected_field}"
-        ):
-            _fail(diagnostics.Code.E102, "`join` `on=` must return `(l.<field>, r.<field>)`",
-                  "Write `on=lambda l, r: (l.id, r.id)`.")
-        lk = pair[0].projected_field
-        rk = pair[1].projected_field
-        lkt = lrec.fields[lk]
-        rkt = rrec.fields[rk]
-        if lkt not in (ktypes.INT, ktypes.STRING) or lkt != rkt:
-            _fail(diagnostics.Code.E203,
-                  f"`join` keys ({lk!r}, {rk!r}) must match and be Int or String", "Join matching Int/String fields.")
+        lrec = _record_rows(left, "join")
+        rrec = _record_rows(right, "join")
+        lk, rk = _row_fields(on, (lrec, rrec), "join")
+        lkt = _key_field(lrec, lk, "join")
+        if _key_field(rrec, rk, "join") != lkt:
+            _fail(diagnostics.Code.E203, f"`join` keys ({lk!r}, {rk!r}) must have one type", "Join matching fields.")
         out_t = ktypes.ListT(ktypes.RecordT({"key": lkt, "left": lrec, "right": rrec}))
         on_spec: str | list[str] = lk if lk == rk else [lk, rk]
-        spec: wic.StepDict = {"join": {"left": _arg_to_wic_val(left), "right": _arg_to_wic_val(right), "on": on_spec}}
-        built = cls._internal(
-            name=name, target=None, run_key=None, spec=spec, maps=(),
-            custom_type=out_t, is_value_step=True, nested_targets={},
-        )
-        return cls._apply_meta(built, title=title, after=after, labels=labels)
+        spec = {"join": {"left": _arg_to_wic_val(left), "right": _arg_to_wic_val(right), "on": on_spec}}
+        declared = left.declared + right.declared
+        return cls._value_step(name, spec, out_t, declared, title=title, after=after, labels=labels)
+
+
+def _record_rows(rows: _SymExpr, op: str) -> ktypes.RecordT:
+    """The row type of a `List(Record)` handle given to `op`."""
+    if not isinstance(rows, _SymExpr) or not (
+        isinstance(rows.typ, ktypes.ListT) and isinstance(rows.typ.elem, ktypes.RecordT)
+    ):
+        got = wic.format_type(rows.typ) if isinstance(rows, _SymExpr) else type(rows).__name__
+        _fail(diagnostics.Code.E203, f"`{op}` requires List(Record), got {got}", "Pass a List(Record) handle.")
+    return rows.typ.elem
+
+
+def _row_fields(select: object, row_types: Sequence[ktypes.RecordT], op: str) -> tuple[str, ...]:
+    """The field of each row that `select`, a function of the rows, returns (a tuple when there are two rows)."""
+    rows = tuple(_SymExpr(row_t, ref_name=f"_row{idx}") for idx, row_t in enumerate(row_types))
+    selected = in_scope(select, rows)
+    picked = selected if isinstance(selected, tuple) else (selected,)
+    fields: list[str] = []
+    for handle, row in zip(picked, rows):
+        if isinstance(handle, _SymExpr) and handle.ref_name is not None:
+            row_name, _, field = handle.ref_name.partition(".")
+            if row_name == row.ref_name and field in cast(ktypes.RecordT, row.typ).fields:
+                fields.append(field)
+    if len(picked) != len(rows) or len(fields) != len(rows):
+        _fail(diagnostics.Code.E203, f"`{op}` takes a function that returns one field of each row",
+              "Write e.g. `key=lambda r: r.id` or `on=lambda a, b: (a.id, b.sample)`.")
+    return tuple(fields)
+
+
+def _key_field(rec_t: ktypes.RecordT, key: str, op: str) -> ktypes.Type:
+    """The type of the `Int` or `String` field `key` of `rec_t` that `op` keys on."""
+    kt = rec_t.fields.get(key)
+    if kt not in (ktypes.INT, ktypes.STRING):
+        _fail(diagnostics.Code.E203, f"`{op}` key {key!r} must be an Int or String field of {wic.format_type(rec_t)}",
+              "Key on an Int or String field.")
+    return kt
+
+
+def _required_unbound(step: Step) -> dict[str, ktypes.Type]:
+    """The ports with no default and not optional that `step` leaves unbound in some branch."""
+    bound = set(step._spec.get("in", {})) | {str(item.ref_name) for item in step._items}
+    needed: dict[str, ktypes.Type] = {}
+    for target in step._runs:
+        for port in target.to_kernel().inputs:
+            optional = isinstance(port.typ, ktypes.SumT) and ktypes.is_opt(port.typ)
+            if port.name in bound or port.default is not None or optional:
+                continue
+            needed.setdefault(port.name, port.typ)
+    return needed
+
+
+def _name_clash(workflow: str, name: str, what: str) -> NoReturn:
+    _fail(
+        diagnostics.Code.E202,
+        f"Workflow {workflow!r} has two inputs named {name!r} ({what})",
+        "Say which with `inputs=`, or bind the port on one of the steps.",
+    )
+
+
+def _work_out_inputs(
+    workflow: str, steps: Sequence[Step], outputs: Outputs | None
+) -> tuple[Inputs, list[Step]]:
+    """The inputs a workflow reads, and its steps with each unbound required port bound to the input of its name."""
+    declared: dict[str, _TypeSpec] = {}
+    sources: list[tuple[tuple[str, _TypeSpec], ...]] = [step._declared for step in steps]
+    if outputs is not None:
+        sources.append(_declared_in(list(outputs._items.values())))
+    for name, spec in (decl for source in sources for decl in source):
+        if declared.setdefault(name, spec) != spec:
+            _name_clash(workflow, name, "two different declarations")
+    documents: list[Any] = [step._to_step_dict() for step in steps]
+    if outputs is not None:
+        documents.extend(_arg_to_wic_val(value, None) for value in outputs._items.values())
+    read = _read_names(documents)
+    made = frozenset(step._binder() for step in steps)
+    specs = {name: spec for name, spec in declared.items() if name in read and name not in made}
+    unbound_by_step: list[dict[str, ktypes.Type]] = []
+    for step in steps:
+        unbound = _required_unbound(step)
+        for port, port_t in unbound.items():
+            if port in specs:
+                _name_clash(workflow, port, "a port two steps leave unbound, or one a declared input already has")
+            specs[port] = _TypeSpec(port_t)
+        unbound_by_step.append(unbound)
+    inputs = Inputs(**specs)
+    bound_steps: list[Step] = []
+    for step, unbound in zip(steps, unbound_by_step):
+        for port in unbound:
+            step = step._bind_in(port, getattr(inputs, port))
+        bound_steps.append(step)
+    return inputs, bound_steps
+
+
+def _work_out_outputs(workflow: str, steps: Sequence[Step]) -> Outputs:
+    """Every output of a step that no step of the workflow reads, under the output's own name."""
+    read = _read_refs([step._to_step_dict() for step in steps])
+    found: dict[str, _SymExpr] = {}
+    for step in steps:
+        if step._binder() in read:
+            continue
+        read_ports = {ref.split(".")[1] for ref in read if ref.split(".")[0] == step._binder()}
+        ports = _record_fields(step._result_type())
+        unread: dict[str, _SymExpr] = {}
+        if not ports:
+            unread[step.name] = step.output
+        for port in ports:
+            if port not in read_ports:
+                unread[port] = getattr(step.outputs, port)
+        for out_name, handle in unread.items():
+            if out_name in found:
+                _fail(
+                    diagnostics.Code.E202,
+                    f"Workflow {workflow!r} has two outputs named {out_name!r}",
+                    "Say which with `outputs=`.",
+                )
+            found[out_name] = handle
+    return Outputs(**found)
 
 
 class Workflow:
@@ -1116,6 +1171,7 @@ class Workflow:
         outputs: Outputs | None = None,
         tool_registry: Mapping[str, _CallTarget] | None = None,
     ) -> None:
+        """Compose `steps`; without `inputs=` or `outputs=`, the workflow works that side of its interface out."""
         if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_IDENTS:
             _fail(diagnostics.Code.E102, f"Invalid Workflow name {name!r}", "Use a non-reserved identifier.")
         if inputs is not None and not isinstance(inputs, Inputs):
@@ -1129,16 +1185,24 @@ class Workflow:
                 raise TypeError("`tool_registry` values must be `Tool` or `Workflow` instances")
             _register_target(targets, reg_name, reg_target.to_kernel())
 
-        step_map: dict[str, wic.StepDict] = {}
+        names: set[str] = set()
         for s in steps:
             if not isinstance(s, Step):
                 raise TypeError(f"`steps` items must be `Step` instances, got {type(s).__name__}")
-            if s.name in step_map:
+            if s.name in names:
                 _fail(
                     diagnostics.Code.E202,
                     f"Duplicate step name {s.name!r} in workflow {name!r}",
-                    "Wrap repeated calls in `Step(call, name='distinct_name')`.",
+                    "Give each step its own name: `Step('distinct_name', tool)`.",
                 )
+            names.add(s.name)
+        if inputs is None:
+            inputs, steps = _work_out_inputs(name, steps, outputs)
+        if outputs is None:
+            outputs = _work_out_outputs(name, steps)
+
+        step_map: dict[str, wic.StepDict] = {}
+        for s in steps:
             s._collect_targets(targets)
             step_map[s.name] = s._to_step_dict()
 
@@ -1282,10 +1346,6 @@ class Workflow:
         run_ref = None if src_path == "<string>" else str(text_or_path)
         return cls._from_kernel(wf.name, wf, doc=doc, run_ref=run_ref, base_dir=eff_dir, loaded=resolver.resolved)
 
-    def __call__(self, **bindings: object) -> Step:
-        """Invoke this `Workflow` as a subworkflow step with keyword port bindings."""
-        return _build_call_step(self, bindings)
-
     def to_kernel(self) -> abt.Workflow:
         """Return the elaborated Kernel `abt.Workflow`."""
         return self._compiled
@@ -1296,6 +1356,8 @@ class Workflow:
         `convert=True` also converts every piece read from a file and writes it in place, or fails with `E301`;
         a workflow that was only loaded needs it. `scaffold=True` writes an editable stub where it cannot convert.
         """
+        if (convert or scaffold) and self._sidecar:
+            _raise_diags(realtime.unwritable(self._sidecar))
         if scaffold:
             return wic.write_wic(_to_wic_doc(self._compiled, scaffold=True))
         if self._doc is None:
@@ -1597,7 +1659,7 @@ def _with_steps_in_place(doc: Any, loaded: Mapping[str, abt.Task | abt.Workflow]
 
 
 def _in_place(node: Any, loaded: Mapping[str, abt.Task | abt.Workflow]) -> Any:
-    """A copy of a step, an arm or an arm's body in which each loaded target is converted and written in place."""
+    """A copy of a step or a branch in which each loaded target it runs is converted and written in place."""
     if not isinstance(node, dict):
         return node
     out = dict(node)
@@ -1608,9 +1670,8 @@ def _in_place(node: Any, loaded: Mapping[str, abt.Task | abt.Workflow]) -> Any:
         out["run"] = _convert(loaded[run])
     elif isinstance(run, dict):
         out["run"] = _with_steps_in_place(run, loaded)
-    for key in ("then", "else"):
-        if key in node:
-            out[key] = _in_place(node[key], loaded)
+    if "else" in node:
+        out["else"] = _in_place(node["else"], loaded)
     match = node.get("match")
     if isinstance(match, dict) and isinstance(match.get("cases"), dict):
         cases = {label: _in_place(arm, loaded) for label, arm in match["cases"].items()}

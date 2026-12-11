@@ -8,12 +8,9 @@ ADAPTERS = REPO_ROOT / "cwl_adapters"
 
 def workflow() -> Workflow:
     """Build a workflow with a predicate-guarded step."""
-    to_string = Step(Tool.load(ADAPTERS / "toString.cwl")(input=27), name="to_string")
-    echo = Step(
-        Tool.load(ADAPTERS / "echo.cwl")(message=to_string.outputs.output),
-        name="echo",
-        when=to_string.outputs.output != "27",
-    )
+    to_string = Step("to_string", Tool.load(ADAPTERS / "toString.cwl")).bind(input=27)
+    echo = Step("echo", Tool.load(ADAPTERS / "echo.cwl")).bind(message=to_string.outputs.output)
+    echo = echo.when(to_string.outputs.output != "27")
     return Workflow(
         "when_pyapi_py",
         steps=[to_string, echo],

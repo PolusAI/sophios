@@ -8,7 +8,7 @@ ADAPTERS = REPO_ROOT / "cwl_adapters"
 
 def workflow() -> Workflow:
     """Build the smallest useful Sophios workflow."""
-    echo = Step(Tool.load(ADAPTERS / "echo.cwl")(message="hello world"), name="echo")
+    echo = Step("echo", Tool.load(ADAPTERS / "echo.cwl")).bind(message="hello world")
     return Workflow("helloworld_pyapi_py", steps=[echo], outputs=types.Outputs(stdout=echo.outputs.stdout))
 
 

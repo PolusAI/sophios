@@ -4,13 +4,11 @@ inputs:
   autoseg_output: List(Dir)
 steps:
   seg:
-    map:
-      over: !* autoseg_output
-      as: !& o
-    run: ./autoseg.wic
+    each:
+      output: !* autoseg_output
+    run: ./autoseg
     in:
       inp: !* autoseg_input
-      output: !* o
     out:
       output: !& seg_dirs
 outputs:

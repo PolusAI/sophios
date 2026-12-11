@@ -4,12 +4,9 @@ inputs:
   raw: String
 steps:
   bams:
-    map:
-      over: !* tags
-      as: !& t
-    run: ./mk_bam.wic
-    in:
-      tag: !* t
+    each:
+      tag: !* tags
+    run: ./mk_bam
     out:
       bam: !& bam_list
       late_plain: !& plain_list
@@ -17,7 +14,7 @@ steps:
       solo_bai: !& solo_bai_list
       solo: !& solo_list
   er:
-    run: ../service/echo_str.wic
+    run: ../service/echo_str
     in:
       s: !* raw
     out:

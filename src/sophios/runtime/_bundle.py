@@ -22,6 +22,7 @@ from sophios.doors.nextflow import (
 )
 from sophios.doors.protocols import Artifact, Lowered, Refused
 from sophios.kernel import abt, statics, types
+from sophios.surface import syntax
 
 __all__ = [
     "EmptyDirectory",
@@ -224,16 +225,18 @@ def coerce_runtime_val(
                 diagnostics.Code.E203,
                 f"Input {port_name!r} expects one of {list(expected.arms)}, got {raw!r}",
             )
+        if syntax.is_union_sum(expected):
+            picked: tuple[str, abt.Val] | diagnostics.Diagnostic = syntax.union_arm(
+                raw, expected, lambda item, arm: _coerced_or_none(item, arm, port_name=port_name, base_dir=base_dir)
+            )
+            if isinstance(picked, diagnostics.Diagnostic):
+                raise diagnostics.SophiosError(picked)
+            return abt.InjVal(picked[0], picked[1])
         if isinstance(raw, Mapping) and len(raw) == 1:
             tag, payload = next(iter(raw.items()))
             if isinstance(tag, str) and tag in expected.arms:
                 return abt.InjVal(tag, coerce_runtime_val(payload, expected.arms[tag], port_name=port_name, base_dir=base_dir))
-        for arm_lbl, arm_t in expected.items:
-            try:
-                return abt.InjVal(arm_lbl, coerce_runtime_val(raw, arm_t, port_name=port_name, base_dir=base_dir))
-            except diagnostics.SophiosError:
-                continue
-        raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Input {port_name!r} matches no Sum arm")
+        raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Input {port_name!r} expects `{{case: value}}`")
 
     if isinstance(expected, types.AnyT):
         if isinstance(raw, bool):
@@ -255,6 +258,14 @@ def coerce_runtime_val(
                            for k, v in raw.items())),
             )
     raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Unsupported input value for {port_name!r}")
+
+
+def _coerced_or_none(raw: Any, expected: types.Type, *, port_name: str, base_dir: Path | None) -> abt.Val | None:
+    """`raw` converted to `expected`, or None when it does not match."""
+    try:
+        return coerce_runtime_val(raw, expected, port_name=port_name, base_dir=base_dir)
+    except diagnostics.SophiosError:
+        return None
 
 
 def _resolve_val_locs(val: abt.Val, base_dir: Path | None, *, keep_bare_folder: bool = False) -> abt.Val:

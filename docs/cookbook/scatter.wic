@@ -10,9 +10,8 @@ steps:
     out: !& word_pairs
   echo_3:
     run: echo_3.cwl
-    map:
-      over: !* word_pairs
-      as: !& pair
+    each:
+      pair: !* word_pairs
     in:
       message1: !* pair._0
       message2: !* pair._1

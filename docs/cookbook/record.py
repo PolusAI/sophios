@@ -8,12 +8,10 @@ ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 def workflow() -> Workflow:
     """Concatenate the outputs of two steps into one `List(File)` input."""
-    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='empty.txt'), name='touch')
-    echo = Step(Tool.load(ADAPTERS / 'echo.cwl')(message='Hello'), name='echo')
-    concat = Step(
-        Tool.load(Path(__file__).with_name('concat.cwl'))(files=[touch.outputs.file, echo.outputs.stdout]),
-        name='concat',
-    )
+    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='empty.txt')
+    echo = Step('echo', Tool.load(ADAPTERS / 'echo.cwl')).bind(message='Hello')
+    concat = Step('concat', Tool.load(Path(__file__).with_name('concat.cwl')))
+    concat = concat.bind(files=[touch.outputs.file, echo.outputs.stdout])
     return Workflow('record', steps=[touch, echo, concat], outputs=types.Outputs(joined=concat.outputs.joined))
 
 

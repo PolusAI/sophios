@@ -36,18 +36,9 @@ output as it reads a step's:
 :caption: nested.py
 ```
 
-A step whose id ends in `.wic` runs that file, and Sophios finds it the way
-it finds a tool: on a search path, this time `[search_paths_wic]` in
-`sophios.toml`. Add the tutorial's own directory to the `sophios.toml` that
-[Edge inference](edge-inference.md) gave it:
-
-```toml
-[search_paths_wic]
-global = ["."]
-```
-
-Alternatively, `run: make_greeting.wic` on the step names the file by path,
-relative to `nested.wic`, and needs no search path. Python looks nothing up.
+`run: make_greeting` names the file `make_greeting.wic`: a reference that
+does not end in `.cwl` or `.nf` is a `.wic` file, and Sophios looks for it
+beside `nested.wic`, so it needs no search path. Python looks nothing up.
 Now run either form:
 
 ```bash

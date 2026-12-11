@@ -13,6 +13,8 @@ from sophios import diagnostics
 from sophios.kernel import abt, statics, types
 
 RESERVED_IDENTS: frozenset[str] = frozenset(("true", "false", "null", "and", "or", "not"))
+# An `each:` block holds items, a nested `each:` and `drop_nulls`, so no input port may take those two names.
+RESERVED_PORT_NAMES: frozenset[str] = RESERVED_IDENTS | {"each", "drop_nulls"}
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -169,10 +171,8 @@ class _YamlCodec:
                 )
                 return node
             if t == "!ii":
-                if node.style in ('"', "'"):
-                    return str(node.value)
                 try:
-                    decoded = cls._YAML.load(str(node.value))
+                    decoded = cls.ii_literal(node)
                 except YAMLError as exc:
                     diags.append(
                         diag_err(
@@ -196,6 +196,13 @@ class _YamlCodec:
                     return None
                 return decoded
         return node
+
+    @classmethod
+    def ii_literal(cls, node: TaggedScalar) -> Any:
+        """The value an `!ii` tag holds: a quoted scalar is a string, anything else is read as YAML."""
+        if node.style in ('"', "'"):
+            return str(node.value)
+        return cls._YAML.load(str(node.value))
 
     @classmethod
     def parse(cls, text: str, path: str = "<string>") -> tuple[Any, tuple[diagnostics.Diagnostic, ...]]:
@@ -232,6 +239,11 @@ class _YamlCodec:
 def dump_yaml(obj: Any) -> str:
     """Emit a Python mapping/sequence (with optional TaggedScalars) as canonical YAML 1.2."""
     return _YamlCodec.dump(obj)
+
+
+def ii_literal(node: TaggedScalar) -> Any:
+    """The value an `!ii` tag holds, for a document built in memory rather than read from text."""
+    return _YamlCodec.ii_literal(node)
 
 
 def parse_yaml(text: str, path: str = "<string>") -> tuple[Any, tuple[diagnostics.Diagnostic, ...]]:
@@ -292,6 +304,42 @@ def union_label(typ: types.Type) -> str:
 def is_union_sum(t: types.Type) -> bool:
     """Return True iff `t` is a Kernel `SumT` formed by a surface union `tau_1 | ... | tau_k`."""
     return _UnionTypes.is_union_sum(t)
+
+
+def union_arm[V](
+    raw: Any,
+    union: types.SumT,
+    take: Callable[[Any, types.Type], V | None],
+    span: diagnostics.SourceSpan | None = None,
+) -> tuple[str, V] | diagnostics.Diagnostic:
+    """The arm of `union` a literal `raw` is: `{Label: x}` names it; else the arms other than File and Dir are asked
+    first, File and Dir only when none of them takes `raw`; two takers in that group is E203."""
+    if isinstance(raw, Mapping) and len(raw) == 1:
+        label, payload = next(iter(raw.items()))
+        if isinstance(label, str) and label in union.arms:
+            taken = take(payload, union.arms[label])
+            if taken is None:
+                return diag_err(diagnostics.Code.E203, f"{payload!r} is not a {label}", f"Write a {label} value.", span)
+            return label, taken
+    path_labels = [label for label, arm in union.items if isinstance(arm, (types.FileT, types.DirT))]
+    other_labels = [label for label in union.arms if label not in path_labels]
+    for group in (other_labels, path_labels):
+        hits: list[tuple[str, V]] = []
+        for label in group:
+            taken = take(raw, union.arms[label])
+            if taken is not None:
+                hits.append((label, taken))
+        if len(hits) == 1:
+            return hits[0]
+        if hits:
+            spellings = " or ".join(f"`{{{label}: {raw}}}`" for label, _ in hits)
+            return diag_err(
+                diagnostics.Code.E203,
+                f"Ambiguous literal {raw!r} ({', '.join(label for label, _ in hits)})",
+                f"Name the arm: write {spellings}.",
+                span,
+            )
+    return diag_err(diagnostics.Code.E203, f"Literal {raw!r} matches no union arm", "Match a union arm.", span)
 
 
 # ---------------------------------------------------------------------------
@@ -873,9 +921,6 @@ def parse_out_capture(
     return abt.TextOfCapture(tmpl), ()
 
 
-_CLAUSE_AS_RE = re.compile(
-    r"^([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)$"
-)
 _CLAUSE_REF_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?$")
 
 
@@ -883,7 +928,7 @@ def _parse_clause_ref(raw: str) -> abt.PortRef:
     segs = raw.split(".")
     if segs[0] != "runtime" and _CLAUSE_REF_RE.match(raw):
         return abt.PortRef(segs[0], segs[1] if len(segs) == 2 else None)
-    raise _SyntaxFail(f"Invalid command hole {{{raw}: ...}}", "Use `{port: ...}` or `{port as x: ...}`.")
+    raise _SyntaxFail(f"Invalid command hole {{{raw}: ...}}", "Use `{port: ...}`.")
 
 
 def _lookup_clause_type(
@@ -898,9 +943,50 @@ def _lookup_clause_type(
     return None, (diag_err(diagnostics.Code.E203, f"Unknown field {ref.field!r} on {pt}", "Check Record fields.", span),)
 
 
+def _item_ref(ref: abt.PortRef, head: abt.PortRef, binder: str) -> abt.PortRef:
+    """`ref` read inside the clause on `head`: the head's own name means the item, held by `binder`."""
+    if head.field is None and ref.port == head.port:
+        return abt.PortRef(binder, ref.field)
+    if ref == head:
+        return abt.PortRef(binder)
+    return ref
+
+
+def _rebind_word(word: abt.Word, head: abt.PortRef, binder: str) -> abt.Word:
+    match word:
+        case abt.LitWord():
+            return word
+        case abt.HoleWord(ref):
+            return abt.HoleWord(_item_ref(ref, head, binder))
+        case abt.JoinWord(parts):
+            rebound_parts: list[abt.LitWord | abt.HoleWord] = []
+            for part in parts:
+                if isinstance(part, abt.HoleWord):
+                    rebound_parts.append(abt.HoleWord(_item_ref(part.ref, head, binder)))
+                else:
+                    rebound_parts.append(part)
+            return abt.JoinWord(tuple(rebound_parts))
+        case abt.FlagWord(src, words):
+            return abt.FlagWord(_item_ref(src, head, binder), tuple(_rebind_word(w, head, binder) for w in words))
+        case abt.OptWord(src, inner, words):
+            return abt.OptWord(_item_ref(src, head, binder), inner, tuple(_rebind_word(w, head, binder) for w in words))
+        case abt.RepeatWord(src, inner, words):
+            rebound = tuple(_rebind_word(w, head, binder) for w in words)
+            return abt.RepeatWord(_item_ref(src, head, binder), inner, rebound)
+
+
+def _fresh_binder(head: abt.PortRef, suffix: str, ports: Mapping[str, types.Type], used: set[str]) -> str:
+    """A kernel name for the item of the clause on `head`, apart from every port and every other item."""
+    binder = f"{head.port}_{head.field}_{suffix}" if head.field else f"{head.port}_{suffix}"
+    while binder in ports or binder in used:
+        binder += "_"
+    used.add(binder)
+    return binder
+
+
 def _parse_cmd_words(
     text: str,
-    ports: Mapping[str, types.Type] | None,
+    ports: Mapping[str, types.Type],
     used_binders: set[str],
     span: diagnostics.SourceSpan | None,
 ) -> tuple[tuple[abt.Word, ...] | None, tuple[diagnostics.Diagnostic, ...]]:
@@ -913,54 +999,9 @@ def _parse_cmd_words(
         if i >= n:
             break
         if text[i] == "{" and text[i:i + 2] != "{{" and (clause := _find_clause(text, i)) is not None:
-            head, body, i = clause
-            if (m_as := _CLAUSE_AS_RE.match(head)) is not None:
-                src_ref = _parse_clause_ref(m_as.group(1))
-                binder = m_as.group(2)
-                if binder in RESERVED_IDENTS or binder == "runtime":
-                    raise _SyntaxFail(f"Reserved binder {binder!r}", "Choose a non-reserved binder name.")
-                if (ports is not None and binder in ports) or binder in used_binders:
-                    return None, (
-                        diag_err(diagnostics.Code.E202, f"Duplicate binder {binder!r}", f"Rename `{binder}`.", span),
-                    )
-                used_binders.add(binder)
-                if ports is None:
-                    sub, sd = _parse_cmd_words(body, None, used_binders, span)
-                    if sd or sub is None:
-                        return None, sd
-                    words.append(abt.OptWord(src_ref, binder, sub))
-                    continue
-                st, ld = _lookup_clause_type(src_ref, ports, span)
-                if ld or st is None:
-                    return None, ld
-                if isinstance(st, types.SumT) and types.is_opt(st):
-                    sub, sd = _parse_cmd_words(body, dict(ports) | {binder: st.arms["Some"]}, used_binders, span)
-                    if sd or sub is None:
-                        return None, sd
-                    words.append(abt.OptWord(src_ref, binder, sub))
-                    continue
-                if isinstance(st, types.ListT):
-                    sub, sd = _parse_cmd_words(body, dict(ports) | {binder: st.elem}, used_binders, span)
-                    if sd or sub is None:
-                        return None, sd
-                    words.append(abt.RepeatWord(src_ref, binder, sub))
-                    continue
-                return None, (
-                    diag_err(
-                        diagnostics.Code.E203,
-                        f"`{{{head}: ...}}` requires Opt or List, got {st}",
-                        "Use `{port: ...}` for Bool/Opt(Bool) flags.",
-                        span,
-                    ),
-                )
-            src_ref = _parse_clause_ref(head)
-            if ports is None:
-                sub, sd = _parse_cmd_words(body, None, used_binders, span)
-                if sd or sub is None:
-                    return None, sd
-                words.append(abt.FlagWord(src_ref, sub))
-                continue
-            st, ld = _lookup_clause_type(src_ref, ports, span)
+            head_s, body, i = clause
+            head = _parse_clause_ref(head_s)
+            st, ld = _lookup_clause_type(head, ports, span)
             if ld or st is None:
                 return None, ld
             is_opt_bool = isinstance(st, types.SumT) and types.is_opt(st) and isinstance(st.arms["Some"], types.BoolT)
@@ -968,16 +1009,34 @@ def _parse_cmd_words(
                 sub, sd = _parse_cmd_words(body, ports, used_binders, span)
                 if sd or sub is None:
                     return None, sd
-                words.append(abt.FlagWord(src_ref, sub))
+                words.append(abt.FlagWord(head, sub))
                 continue
-            return None, (
-                diag_err(
-                    diagnostics.Code.E203,
-                    f"`{{{head}: ...}}` requires Bool or Opt(Bool), got {st}",
-                    "Use `{port as x: ...}` for Opt or List values.",
-                    span,
-                ),
-            )
+            if isinstance(st, types.SumT) and types.is_opt(st):
+                item_t = st.arms["Some"]
+                suffix = "value"
+            elif isinstance(st, types.ListT):
+                item_t = st.elem
+                suffix = "item"
+            else:
+                return None, (
+                    diag_err(
+                        diagnostics.Code.E203,
+                        f"`{{{head_s}: ...}}` requires Bool, Opt or List, got {st}",
+                        "Use `{port}` for a plain value.",
+                        span,
+                    ),
+                )
+            binder = _fresh_binder(head, suffix, ports, used_binders)
+            sub_ports = dict(ports) | {head.port: item_t} if head.field is None else ports
+            sub, sd = _parse_cmd_words(body, sub_ports, used_binders, span)
+            if sd or sub is None:
+                return None, sd
+            rebound = tuple(_rebind_word(w, head, binder) for w in sub)
+            if suffix == "value":
+                words.append(abt.OptWord(head, binder, rebound))
+            else:
+                words.append(abt.RepeatWord(head, binder, rebound))
+            continue
         parts, i = _scan_atoms(text, i, stop_ws=True)
         as_words = tuple(abt.LitWord(p) if isinstance(p, str) else abt.HoleWord(p) for p in parts)
         words.append(as_words[0] if len(as_words) == 1 else abt.JoinWord(as_words))
@@ -986,10 +1045,10 @@ def _parse_cmd_words(
 
 def parse_cmd_template(
     text: str,
-    ports: Mapping[str, types.Type] | None = None,
+    ports: Mapping[str, types.Type],
     span: diagnostics.SourceSpan | None = None,
 ) -> tuple[tuple[abt.Word, ...] | None, tuple[diagnostics.Diagnostic, ...]]:
-    """Parse a 0.2.0 `cmd_tpl` into Kernel `abt.Word`s (`"..."` is pure literal, `{p: ...}` / `{p as x: ...}` recurse)."""
+    """Parse a 0.2.0 `cmd_tpl` into Kernel `abt.Word`s; inside `{p: ...}` on an Opt or List, `p` is its value."""
     try:
         return _parse_cmd_words(text, ports, set(), span)
     except _SyntaxFail as exc:

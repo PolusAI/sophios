@@ -9,12 +9,9 @@ HERE = Path(__file__).resolve().parent
 
 def workflow() -> Workflow:
     """Write a text, summarize it, and write an abstract from the summary."""
-    echo = Step(
-        Tool.load(ADAPTERS / 'echo.cwl')(message='The quick brown fox jumps over the lazy dog'),
-        name='echo',
-    )
-    summarize = Step(Tool.load(HERE / 'summarize.cwl')(text=echo.outputs.stdout), name='summarize')
-    abstract = Step(Tool.load(HERE / 'abstract.cwl')(input_abstract=summarize.outputs.output_summary), name='abstract')
+    echo = Step('echo', Tool.load(ADAPTERS / 'echo.cwl')).bind(message='The quick brown fox jumps over the lazy dog')
+    summarize = Step('summarize', Tool.load(HERE / 'summarize.cwl')).bind(text=echo.outputs.stdout)
+    abstract = Step('abstract', Tool.load(HERE / 'abstract.cwl')).bind(input_abstract=summarize.outputs.output_summary)
     return Workflow(
         'naming_renamed',
         steps=[echo, summarize, abstract],

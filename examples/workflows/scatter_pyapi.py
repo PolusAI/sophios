@@ -8,21 +8,13 @@ ADAPTERS = REPO_ROOT / "cwl_adapters"
 
 def workflow() -> Workflow:
     """Map one step over the Cartesian product of two array-valued inputs."""
-    array_ind = Step(
-        Tool.load(ADAPTERS / "array_indices.cwl")(
-            input_array=["hello world", "not", "what world?"],
-            input_indices=[0, 2],
-        ),
-        name="array_ind",
-    )
-    selected = types.unbox(array_ind.outputs.output_array, types.List(types.String()), name="selected")
-    pairs = types.product(selected.output, selected.output, name="pairs")
+    array_ind = Step("array_ind", Tool.load(ADAPTERS / "array_indices.cwl"))
+    array_ind = array_ind.bind(input_array=["hello world", "not", "what world?"], input_indices=[0, 2])
+    selected = types.unbox("selected", array_ind.outputs.output_array, types.List(types.String))
+    pairs = types.product("pairs", selected.output, selected.output)
     echo_3 = Tool.load(ADAPTERS / "echo_3.cwl")
-    echo_map = Step.map(
-        pairs.output,
-        lambda pair: Step(echo_3(message1=pair._0, message2=pair._1, message3="scalar"), name="echo_3"),
-        name="echo_map",
-    )
+    echo_map = Step("echo_map", echo_3).each(pair=pairs.output)
+    echo_map = echo_map.bind(message1=lambda words: words._0, message2=lambda words: words._1, message3="scalar")
     return Workflow(
         "scatter_pyapi_py",
         steps=[array_ind, selected, pairs, echo_map],

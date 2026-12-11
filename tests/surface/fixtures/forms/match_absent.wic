@@ -1,0 +1,39 @@
+workflow: maybe_shout
+inputs:
+  mode: Enum(Fast, Accurate)
+  msg: Opt(String)
+steps:
+  loud:
+    match:
+      on: !* mode
+      cases:
+        Fast: {run: shout}
+        Accurate: null
+    in:
+      msg: '!'
+    out:
+      out: !& louder
+  said:
+    match:
+      on: !* msg
+      cases:
+        Some: {run: shout}
+        Null: null
+    in:
+      msg: !* msg
+    out:
+      out: !& said
+  told:
+    match:
+      on: !* mode
+      cases:
+        Fast: {run: tell}
+        Accurate: {run: tell}
+    in:
+      mode: !* mode
+    out:
+      out: !& told
+outputs:
+  louder: !* louder
+  said: !* said
+  told: !* told

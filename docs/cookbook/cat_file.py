@@ -8,8 +8,8 @@ ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 def workflow() -> Workflow:
     """Print the workflow input `data`."""
-    inp = types.Inputs(data=types.File())
-    cat = Step(Tool.load(ADAPTERS / 'cat.cwl')(file=inp.data), name='cat')
+    inp = types.Inputs(data=types.File)
+    cat = Step('cat', Tool.load(ADAPTERS / 'cat.cwl')).bind(file=inp.data)
     return Workflow('cat_file', inputs=inp, steps=[cat], outputs=types.Outputs(contents=cat.outputs.output))
 
 

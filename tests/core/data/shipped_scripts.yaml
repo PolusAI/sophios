@@ -2,21 +2,21 @@
 # states the CWL the workflow it returns compiles to, and `printed` the compute request it prints; `tools` states the
 # tool documents the functions it names build, each but for its doc.
 examples/workflows/when_pyapi.py:
-  why: Step(..., when=...) lowers a typed predicate guard onto the guarded step alone
+  why: .when(...) lowers a typed predicate guard onto the guarded step alone
   call: workflow
   compiled:
     steps:
       to_string: {out: [output]}
       echo: {when: '$((inputs["_w_1"] !== "27"))'}
 examples/workflows/scatter_single_pyapi.py:
-  why: Step.map scatters the mapped body over the unboxed list
+  why: .each(...) scatters the step over the unboxed list
   call: workflow
   compiled:
     steps:
       array_ind: {out: [output_array]}
-      echo_map: {scatter: msg}
+      echo_map: {scatter: message}
 examples/workflows/scatter_pyapi.py:
-  why: types.product + Step.map scatters over the Cartesian product of two lists
+  why: types.product + .each(...) scatters over the Cartesian product of two lists
   call: workflow
   compiled:
     steps:

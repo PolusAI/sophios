@@ -3,7 +3,7 @@ inputs:
   d: Dir
 steps:
   c:
-    run: ./count_dir.wic
+    run: ./count_dir
     in:
       d: !* d
     out:

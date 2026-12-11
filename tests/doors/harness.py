@@ -18,6 +18,7 @@ from sophios.doors.protocols import Backdoor, Lowered, Refused, scan_dir_entries
 from sophios.kernel import abt, dynamics, statics, types
 
 __all__ = [
+    "ArgsExec",
     "CWL_ADAPTER",
     "DOORS_FIXTURES",
     "HAS_CWLTOOL",
@@ -142,6 +143,21 @@ def materialize_val(val: abt.Val, root: Path, counter: list[int] | None = None) 
             return abt.DynVal(materialize_val(payload, root, seq))
         case _:
             return val
+
+
+class ArgsExec:
+    """Executor whose one output is the task name and the arguments it got, so a test can see what each run received."""
+
+    def execute(self, step_id: str, task: abt.Task, args: Mapping[str, abt.Val]) -> dynamics.EvalResult:
+        """Return the task name with its `Int` and `String` arguments and the Enum members it got."""
+        del step_id
+        shown: list[str] = []
+        for name, val in sorted(args.items()):
+            if isinstance(val, (abt.IntVal, abt.StringVal)):
+                shown.append(f"{name}={val.value}")
+            elif isinstance(val, abt.InjVal) and val.payload == abt.UNIT_VAL and val.label != "Null":
+                shown.append(f"{name}={val.label}")
+        return dynamics.Ok(abt.RecordVal(((task.outputs[0].name, abt.StringVal(f"{task.name}({','.join(shown)})")),)))
 
 
 class LocalOracleExec:

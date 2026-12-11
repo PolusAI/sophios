@@ -7,24 +7,17 @@ steps:
     match:
       on: !* opt_xs
       cases:
-        Null:
-          run: ./echo_str.wic
-          in:
-            s: "null"
-        Some:
-          as: !& _xs
-          run: ./echo_str.wic
-          in:
-            s: "some"
+        Null: {val: "null"}
+        Some: {run: ./echo_str}
+    in:
+      s: "some"
     out:
       val: !& tag_txt
   seg:
-    map:
-      over: !* out_dirs
-      as: !& d
-    run: ../nf64/fill_dir.wic
+    each:
+      out_dir: !* out_dirs
+    run: ../nf64/fill_dir
     in:
-      out_dir: !* d
       tag: !* tag_txt
     out:
       filled: !& seg_out

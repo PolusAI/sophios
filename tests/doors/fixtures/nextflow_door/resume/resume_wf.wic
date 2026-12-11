@@ -4,16 +4,13 @@ inputs:
   target_dir: Dir
 steps:
   ms:
-    map:
-      over: !* xs
-      as: !& x
-    run: ../service/echo_str.wic
-    in:
-      s: !* x
+    each:
+      s: !* xs
+    run: ../service/echo_str
     out:
       val: !& items
   g:
-    run: ./gather_into_dir.wic
+    run: ./gather_into_dir
     in:
       items: !* items
       out_dir: !* target_dir

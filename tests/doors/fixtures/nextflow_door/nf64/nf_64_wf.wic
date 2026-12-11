@@ -6,38 +6,41 @@ inputs:
   target_dir: Dir
 steps:
   pr:
-    run: ./nf_64_probe.wic
+    run: ./nf_64_probe
     in:
       big: !* big
       nz: !* nz
     out:
       line: !& line_txt
-  co:
+  flat:
     match:
       on: !* nested
       cases:
-        Null:
-          run: ./echo_int.wic
-          in:
-            n: -1
-        Some:
-          as: !& inner
-          match:
-            on: !* inner
-            cases:
-              Null:
-                run: ./echo_int.wic
-                in:
-                  n: 0
-              Some:
-                as: !& v
-                run: ./echo_int.wic
-                in:
-                  n: !* v
+        Null: null
+        Some: !* nested
+    out: !& flat_n
+  fallback:
+    match:
+      on: !* nested
+      cases:
+        Null: -1
+        Some: 0
+    out: !& fallback_n
+  pick:
+    match:
+      on: !* flat_n
+      cases:
+        Some: !* flat_n
+        Null: !* fallback_n
+    out: !& picked_n
+  co:
+    run: ./echo_int
+    in:
+      n: !* picked_n
     out:
       val: !& branch_txt
   ds:
-    run: ./fill_dir.wic
+    run: ./fill_dir
     in:
       out_dir: !* target_dir
       tag: "ok"

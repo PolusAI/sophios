@@ -9,8 +9,8 @@ ADAPTERS = REPO_ROOT / "cwl_adapters"
 
 def workflow() -> Workflow:
     """Build a workflow with a reusable input and a named output."""
-    inp = types.Inputs(message=types.String())
-    echo = Step(Tool.load(ADAPTERS / "echo.cwl")(message=inp.message), name="echo")
+    inp = types.Inputs(message=types.String)
+    echo = Step("echo", Tool.load(ADAPTERS / "echo.cwl")).bind(message=inp.message)
     return Workflow(
         "reusable_interface_pyapi_py",
         inputs=inp,
