@@ -117,11 +117,13 @@ jobs:
           ref: ${{ inputs.mm-workflows_ref }}
           path: mm-workflows
 
+      # Until PolusAI/image-workflows#29 merges, image-workflows main still calls the Python API
+      # that sophios#630 deletes: a branch with no image-workflows branch of its own name takes #29's.
       - name: Checkout image-workflows
         uses: actions/checkout@v5
         with:
-          repository: ${{ inputs.image-workflows_owner }}/image-workflows
-          ref: ${{ inputs.image-workflows_ref }}
+          repository: ${{ inputs.image-workflows_ref == 'main' && 'vjaganat90' || inputs.image-workflows_owner }}/image-workflows
+          ref: ${{ inputs.image-workflows_ref == 'main' && 'refactor/cutover-purge' || inputs.image-workflows_ref }}
           path: image-workflows
 
       # The run page shows the dispatched sha, which may be master's; the summary
@@ -130,7 +132,7 @@ jobs:
         env:
           SOPHIOS: ${{ inputs.wic_owner || 'unknown' }}/sophios@${{ inputs.wic_ref || 'unknown' }}
           MM_WORKFLOWS: ${{ inputs.mm-workflows_owner || 'unknown' }}/mm-workflows@${{ inputs.mm-workflows_ref || 'unknown' }}
-          IMAGE_WORKFLOWS: ${{ inputs.image-workflows_owner || 'unknown' }}/image-workflows@${{ inputs.image-workflows_ref || 'unknown' }}
+          IMAGE_WORKFLOWS: ${{ inputs.image-workflows_ref == 'main' && 'vjaganat90' || inputs.image-workflows_owner || 'unknown' }}/image-workflows@${{ inputs.image-workflows_ref == 'main' && 'refactor/cutover-purge' || inputs.image-workflows_ref || 'unknown' }}
         run: |
           sophios_sha=$(git -C sophios rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
           mm_workflows_sha=$(git -C mm-workflows rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
