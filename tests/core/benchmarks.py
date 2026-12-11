@@ -17,6 +17,7 @@ from core.test_setup import load_test_registry, workflow_paths
 from sophios import driver
 from sophios.api.python import Step, Tool, Workflow, types
 from sophios.doors import legacy
+from sophios.doors.legacy.parse import parse_legacy_wic
 from sophios.kernel import abt
 from sophios.surface import wic
 
@@ -85,7 +86,7 @@ def _parse_corpus() -> None:
     for path in _CORPUS:
         text = path.read_text(encoding="utf-8")
         if legacy.peek_wic_dialect(text, path=str(path)) == "0.0.1":
-            legacy.parse_legacy_wic(text, path=str(path))
+            parse_legacy_wic(text, path=str(path))
         else:
             wic.parse_wic(text, path=str(path))
 

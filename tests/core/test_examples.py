@@ -126,20 +126,22 @@ def _compile_corpus_workflow(
     yml_path: Path,
     registry: CorpusRegistry,
     args: argparse.Namespace | None = None,
-) -> driver.CompileResult:
+) -> tuple[driver.CompileResult, tuple[object, ...]]:
     parsed_args = args or cli.get_args(str(yml_path))
+    sidecar: list[object] = []
     result = driver.compile_workflow(
         yml_path,
         target="cwl",
         search_dirs=registry.search_dirs,
         namespace_dirs=registry.namespace_dirs,
         legacy_policy=_policy_for(parsed_args, registry),
+        sidecar=sidecar,
     )
     if not result.ok:
         if _is_includer_fragment(result.diagnostics):
             pytest.skip(f"{yml_path_str} consumes unbound inputs/edges from an includer")
         raise diagnostics.SophiosError(result.diagnostics)
-    return result
+    return result, tuple(sidecar)
 
 
 def _tolerate_all_steps(wf: abt.Workflow, codes: frozenset[int]) -> abt.Workflow:
@@ -167,7 +169,7 @@ def run_workflows(
 ) -> None:
     """Compile, stage, and locally execute one corpus workflow under `cwl_runner`."""
     Path(basepath).mkdir(parents=True, exist_ok=True)
-    result = _compile_corpus_workflow(yml_path_str, yml_path, registry, args=args)
+    result, _sidecar = _compile_corpus_workflow(yml_path_str, yml_path, registry, args=args)
     assert result.workflow is not None
     run = cli.run_settings_from_args(argparse.Namespace(**vars(args) | {"cwl_runner": cwl_runner}), [])
     backend = backends.backend(run.runner)
@@ -183,7 +185,6 @@ def run_workflows(
         target="cwl",
         inline_cwl=bool(args.cwl_inline_subworkflows or args.cwl_inline_runtag),
         root_dir=root,
-        declarations=result.declarations,
     )
     prepared = backend.prepare(
         lowered,
@@ -330,11 +331,11 @@ def test_corpus_compiles_clean_in_every_form(
     corpus_registry: CorpusRegistry,
 ) -> None:
     """Every corpus workflow compiles without Sophios residue in nested, flat, and embedded CWL forms."""
-    result = _compile_corpus_workflow(yml_path_str, yml_path, corpus_registry)
+    result, sidecar = _compile_corpus_workflow(yml_path_str, yml_path, corpus_registry)
     assert result.artifact is not None
     _check_residue(result.artifact)
     for analysis in realtime.compile_analyses(
-        result.declarations,
+        sidecar,
         search_dirs=corpus_registry.search_dirs,
         namespace_dirs=corpus_registry.namespace_dirs,
         legacy_policy=corpus_registry.legacy_policy,
@@ -389,7 +390,7 @@ def test_corpus_validates_in_cwltool_in_every_form(
     corpus_registry: CorpusRegistry,
 ) -> None:
     """`cwltool --validate` accepts nested, flat, embedded, and flat_embedded CWL outputs and preserves v1.0 defaults."""
-    result = _compile_corpus_workflow(yml_path_str, yml_path, corpus_registry)
+    result, _sidecar = _compile_corpus_workflow(yml_path_str, yml_path, corpus_registry)
     assert result.workflow is not None
     wf = result.workflow
     nested_root = write_cwl_bundle(lower_for_runtime(wf, target="cwl"), tmp_path / "nested")

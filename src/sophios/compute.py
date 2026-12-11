@@ -171,7 +171,7 @@ def build_request(
     if target not in ('cwl', 'nextflow'):
         raise ValueError(f'unknown target {target!r}; the targets are cwl, nextflow')
     abt_wf = workflow if isinstance(workflow, abt.Workflow) else workflow.to_kernel()
-    declarations = tuple(getattr(workflow, '_declarations', ()) or ())
+    declarations = tuple(getattr(workflow, '_sidecar', ()) or ())
 
     if target == 'nextflow':
         ports = {p.name: p for p in abt_wf.inputs}
@@ -197,7 +197,6 @@ def build_request(
             target='cwl',
             inputs=inputs,
             resolve_relative=False,
-            declarations=declarations,
         )
         inlined_doc, _ = inline_cwl_artifact(lowered.artifact)
         compiled = inlined_doc

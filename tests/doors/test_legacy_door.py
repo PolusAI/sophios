@@ -1,4 +1,5 @@
 """PR 3A-2 proof gates: quarantined 0.0.1 legacy door, one-way conformance, 46-case infer suite, and corpus."""
+import asyncio
 from collections.abc import Mapping
 from pathlib import Path
 import shutil
@@ -8,9 +9,12 @@ import pytest
 from ruamel.yaml import YAML
 
 from sophios import diagnostics, driver
+from sophios.api.python import Workflow
+from sophios.runners import Toil
 from sophios.doors import legacy
+from sophios.doors.legacy.infer import LegacyGraph
 from sophios.doors.legacy.parse import InlineLiteral, LegacyStep, LegacyStepOverride
-from sophios.doors.legacy.wire import _apply_step_overrides
+from sophios.doors.legacy.wire import OverrideLayer, _apply_step_overrides
 from sophios.kernel import abt, dynamics, statics
 from .harness import (
     CWL_ADAPTER,
@@ -78,7 +82,7 @@ _OV_LAYER = st.lists(
 )
 
 
-def _legacy_layer(layer: list[tuple[tuple[int | None, str], dict[str, int]]]) -> legacy.OverrideLayer:
+def _legacy_layer(layer: list[tuple[tuple[int | None, str], dict[str, int]]]) -> OverrideLayer:
     span = diagnostics.SourceSpan("<test>", 1, 1)
     return tuple(
         LegacyStepOverride(
@@ -183,7 +187,7 @@ def _infer_policy(raw_pol: Mapping[str, Any]) -> legacy.InferencePolicy:
 
 
 def _assert_infer_case(
-    graph: legacy.LegacyGraph, diags: tuple[diagnostics.Diagnostic, ...], spec: Mapping[str, Any], label: str
+    graph: LegacyGraph, diags: tuple[diagnostics.Diagnostic, ...], spec: Mapping[str, Any], label: str
 ) -> None:
     if "inserted" in spec:
         assert sum(1 for s in graph.steps if s.synthesized) == spec["inserted"], label
@@ -315,6 +319,22 @@ def test_legacy_corpus_gate(tmp_path: Path) -> None:
         assert res.ok and res.root_path is not None and res.artifact is not None, (wf.name, res.diagnostics)
         assert_no_proprietary_keys(res.artifact.files)
         validate_cwl(res.root_path)
+
+
+@pytest.mark.fast
+def test_a_sidecar_stays_on_the_legacy_load_and_a_non_cwltool_run_refuses_it(tmp_path: Path) -> None:
+    """A `cwl_subinterpreter` step loads onto the legacy load result and a non-cwltool run is E404."""
+    path = _write(
+        tmp_path / "watch.wic",
+        "steps:\n  - id: cwl_subinterpreter\n    in: {cachedir: !ii /tmp/cache}\n",
+    )
+    loaded = driver.load(path)
+    assert isinstance(loaded.kernel, abt.Workflow)
+    assert len(loaded.declarations) == 1
+    assert getattr(loaded.declarations[0], "step_id") == "cwl_subinterpreter"
+    with pytest.raises(diagnostics.SophiosError) as raised:
+        asyncio.run(Workflow.load(path).run_async(runner=Toil()))
+    assert [d.code for d in raised.value.diagnostics] == [diagnostics.Code.E404]
 
 
 def _write(path: Path, text: str) -> Path:
@@ -496,8 +516,9 @@ def test_v02_no_recursive_shadow_and_legacy_diagnostics(tmp_path: Path) -> None:
     )
     rt_res = driver.compile_workflow(rt_root, search_dirs=[tmp_path, _LEG_FIX / "unix_tools"])
     assert rt_res.ok and rt_res.workflow is not None, rt_res.diagnostics
-    assert len(rt_res.declarations) == 2
-    assert {d.workflow for d in rt_res.declarations} == {"rt_root", "rt_child"}
+    loaded = driver.load(rt_root, search_dirs=[tmp_path, _LEG_FIX / "unix_tools"])
+    assert len(loaded.declarations) == 2
+    assert {getattr(d, "workflow") for d in loaded.declarations} == {"rt_root", "rt_child"}
 
     err_cases = (
         ("wic011.wic", "steps:\n  - id: cat\n    in: {file: ~undeclared}\n", diagnostics.Code.E201),

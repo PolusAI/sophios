@@ -1,7 +1,6 @@
 # Sophios Kernel Specification (`lang_version: 0.2.0`)
 
-> Normative specification of what a Sophios `0.2.0` workflow means and what every door must satisfy. For informal
-> background, architecture notes, and the rough `0.8.0` rollout plan, see [`motivation.md`](motivation.md).
+> Normative specification of what a Sophios `0.2.0` workflow means and what every door must satisfy.
 
 ## Motivation
 

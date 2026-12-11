@@ -13,7 +13,7 @@ from sophios import config as sophios_config, diagnostics, driver
 from sophios.contrib import converter
 from sophios.doors import legacy
 from sophios.kernel import abt
-from sophios.runtime._bundle import inline_cwl_artifact, lower_for_runtime, runner_job_inputs
+from sophios.runtime._bundle import _authored_step, inline_cwl_artifact, lower_for_runtime, runner_job_inputs
 
 type Json = dict[str, Any]
 
@@ -84,16 +84,15 @@ def _authored_step_renames(workflow: abt.Workflow) -> dict[str, str]:
     """Map emitted CWL step tags (`s1_touch`, `s2_append`) back to authored WFB step names (`touch`, `append@2`)."""
     counts: dict[str, int] = {}
     for b in workflow.bindings:
-        origin = b.meta.origin
-        if isinstance(origin, legacy.LegacyOrigin) and not origin.synthesized:
-            counts[origin.authored_name] = counts.get(origin.authored_name, 0) + 1
+        authored = _authored_step(b.meta.origin)
+        if authored is not None:
+            counts[authored[0]] = counts.get(authored[0], 0) + 1
     renames: dict[str, str] = {}
     for b in workflow.bindings:
-        origin = b.meta.origin
-        if isinstance(origin, legacy.LegacyOrigin) and not origin.synthesized:
-            base = origin.authored_name
-            display = f"{base}@{origin.index}" if counts[base] > 1 else base
-            renames[b.meta.step_id] = display
+        authored = _authored_step(b.meta.origin)
+        if authored is not None:
+            base, index = authored
+            renames[b.meta.step_id] = f"{base}@{index}" if counts[base] > 1 else base
     return renames
 
 

@@ -18,20 +18,13 @@ import yaml
 
 import sophios
 from sophios.api.python import Step, Tool, Workflow, types
-from sophios.api.python.legacy import (
-    CommandLineTool,
-    Input as LegacyInput,
-    Inputs as LegacyInputs,
-    Output as LegacyOutput,
-    Outputs as LegacyOutputs,
-    cwl,
-)
 from sophios.main import main
 from sophios.runtime import preflight
 from sophios.runtime._bundle import lower_for_runtime, write_cwl_bundle
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
 ADAPTERS: Final = REPO_ROOT / "cwl_adapters"
+CORE_TOOLS: Final = Path(__file__).resolve().parent / "data" / "tools"
 HELLOWORLD: Final = REPO_ROOT / "docs" / "tutorials" / "helloworld.wic"
 EACH_RUNNER: Final = pytest.mark.parametrize("runner", ["cwltool", "toil-cwl-runner"])
 
@@ -82,6 +75,11 @@ def run_cli(monkeypatch: pytest.MonkeyPatch, *argv: str | Path) -> int | str | N
     except SystemExit as exit_:
         return exit_.code
     return None
+
+
+def load_core_tool(name: str) -> Tool:
+    """Load `tests/core/data/tools/<name>.cwl`."""
+    return Tool.load(CORE_TOOLS / f"{name}.cwl")
 
 
 def adapter_step(tool: str, name: str | None = None, **values: Any) -> Step:
@@ -245,22 +243,7 @@ def autoseg(
     gpu: bool = True,
 ) -> tuple[Workflow, dict[str, Any]]:
     """Build the segmentation workflow shape (container, writable output dir, staged `./models`, optional GPU/scatter)."""
-    in_ports = LegacyInputs(
-        input=LegacyInput(cwl.directory, flag="--inpDir", position=1),
-        output=LegacyInput(cwl.directory, flag="--outDir", position=2),
-        model=LegacyInput(cwl.directory),
-    )
-    out_ports = LegacyOutputs(output=LegacyOutput(cwl.directory, glob="$(inputs.output.basename)"))
-    clt = (
-        CommandLineTool("ichnaea_segmentation", in_ports, out_ports)
-        .docker("vjaganat90/ichnaea-segmentation-plugin:devn")
-        .stage(in_ports.output, writable=True)
-        .stage(in_ports.model, entryname="models")
-        .resources(cores=4, ram=64000)
-    )
-    if gpu:
-        clt = clt.gpu(cuda_version_min="12.6", compute_capability="3.0", device_count_min=1)
-    tool = Tool.from_clt(clt)
+    tool = load_core_tool("autoseg" if gpu else "autoseg_host")
 
     del on_workflow
     if isinstance(folder, list):

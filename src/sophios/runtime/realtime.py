@@ -18,6 +18,7 @@ import yaml
 
 from sophios.doors import legacy
 from sophios.doors.legacy.parse import InlineLiteral
+from sophios.doors.legacy.wire import RealtimeDecl
 from sophios.doors.protocols import sanitize_ident
 from sophios.driver import CompositeResolver
 from sophios.kernel import abt
@@ -50,7 +51,11 @@ _JOB_KEY: Final = re.compile(r"[0-9a-f]{32}")
 _RUN: Final = re.compile(r"run-(\d+)")
 
 
-def refused(declarations: tuple[legacy.RealtimeDecl, ...], who: str) -> tuple[Diagnostic, ...]:
+def _as_decls(declarations: tuple[object, ...]) -> tuple[RealtimeDecl, ...]:
+    return tuple(d for d in declarations if isinstance(d, RealtimeDecl))
+
+
+def refused(declarations: tuple[object, ...], who: str) -> tuple[Diagnostic, ...]:
     """Emit `E404` for each real-time declaration step when invoked under an execution path (`who`) that forbids it."""
     return tuple(
         Diagnostic(
@@ -62,7 +67,7 @@ def refused(declarations: tuple[legacy.RealtimeDecl, ...], who: str) -> tuple[Di
             span=decl.span,
             locator=Locator(workflow=decl.workflow, step_id=decl.step_id),
         )
-        for decl in declarations
+        for decl in _as_decls(declarations)
     )
 
 
@@ -79,11 +84,11 @@ class Declaration:
     span: SourceSpan | None = None
 
 
-def read(declarations: tuple[legacy.RealtimeDecl, ...]) -> tuple[Declaration, ...]:
+def read(declarations: tuple[object, ...]) -> tuple[Declaration, ...]:
     """Validate `declarations`, raising `SophiosError` (`E403`) on malformed parameters."""
     errors: list[Diagnostic] = []
     parsed: list[Declaration] = []
-    for decl in declarations:
+    for decl in _as_decls(declarations):
         one = _parse_decl(decl, errors)
         if one is not None:
             parsed.append(one)
@@ -92,7 +97,7 @@ def read(declarations: tuple[legacy.RealtimeDecl, ...]) -> tuple[Declaration, ..
     return tuple(parsed)
 
 
-def _parse_decl(decl: legacy.RealtimeDecl, errors: list[Diagnostic]) -> Declaration | None:
+def _parse_decl(decl: RealtimeDecl, errors: list[Diagnostic]) -> Declaration | None:
     before = len(errors)
 
     def problem(port: str, message: str) -> None:
@@ -178,7 +183,7 @@ class Analysis:
 
 def for_run(
     run: RunSettings,
-    declarations: tuple[legacy.RealtimeDecl, ...],
+    declarations: tuple[object, ...],
     *,
     search_dirs: Sequence[Path] = (),
     namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
@@ -267,7 +272,7 @@ def _hoist_analysis_literals(wf: abt.Workflow) -> abt.Workflow:
 
 
 def compile_analyses(
-    declarations: tuple[legacy.RealtimeDecl, ...],
+    declarations: tuple[object, ...],
     *,
     search_dirs: Sequence[Path] = (),
     namespace_dirs: Mapping[str, Sequence[Path]] | None = None,

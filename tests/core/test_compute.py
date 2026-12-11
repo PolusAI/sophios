@@ -21,14 +21,6 @@ import requests
 
 from sophios import compute, settings
 from sophios.api.python import Step, Tool, Workflow, types
-from sophios.api.python.legacy import (
-    CommandLineTool,
-    Input as LegacyInput,
-    Inputs as LegacyInputs,
-    Output as LegacyOutput,
-    Outputs as LegacyOutputs,
-    cwl,
-)
 from sophios.compute import RunConfig, SlurmSettings
 from sophios.diagnostics import Code, SophiosError
 from sophios.doors.nextflow import NextflowBackdoor, ServiceBundle
@@ -36,19 +28,13 @@ from sophios.runtime.status import RunState, RunStatus
 
 from .budgets import budget
 from .cases import cases, match
-from .helpers import ADAPTERS, REPO_ROOT, autoseg, live_workflow_wic, python_process
+from .helpers import ADAPTERS, REPO_ROOT, autoseg, live_workflow_wic, load_core_tool, python_process
 
 DOCS = REPO_ROOT / "docs"
 
 
 def _writer_tool() -> Tool:
-    in_ports = LegacyInputs(
-        out=LegacyInput(cwl.directory, position=1),
-        model=LegacyInput(cwl.file, position=2),
-    )
-    out_ports = LegacyOutputs(out=LegacyOutput(cwl.directory, glob="$(inputs.out.basename)"))
-    clt = CommandLineTool("writer", in_ports, out_ports).base_command("touch").stage(in_ports.out, writable=True)
-    return Tool.from_clt(clt)
+    return load_core_tool("writer")
 
 
 def _workflow(
@@ -208,6 +194,18 @@ def test_a_nextflow_request_is_the_service_form_with_every_path_as_written_and_e
     assert Draft202012Validator(compute.SCHEMA).is_valid(request)
 
 
+_OUT_FOLDER = {
+    ("File", "report.txt", False): "out_report",
+    ("File", "report.txt", True): "out_report_w",
+    ("File", "$(inputs.data.basename)/report.txt", False): "out_report_js",
+    ("File", "$(inputs.data.basename)/report.txt", True): "out_report_js_w",
+    ("Directory", "$(inputs.data.basename)", False): "out_dir",
+    ("Directory", "$(inputs.data.basename)", True): "out_dir_w",
+    ("Directory", "$(inputs.data.basename)/sub", False): "out_sub",
+    ("Directory", "$(inputs.data.basename)/sub", True): "out_sub_w",
+}
+
+
 @pytest.mark.fast
 @pytest.mark.parametrize("writable", [True, False])
 @pytest.mark.parametrize("folder", ["plate1", "/projects/lab/plate1"])
@@ -227,10 +225,7 @@ def test_an_output_folder_is_a_folder_its_tool_stages_writable_and_returns_by_a_
     writable: bool,
 ) -> None:
     """Writable staged Directory inputs captured as a Directory output are treated as Nextflow output folders."""
-    in_ports = LegacyInputs(data=LegacyInput(cwl.directory, position=1))
-    out_ports = LegacyOutputs(out=LegacyOutput(getattr(cwl, kind.lower()), glob=glob))
-    clt = CommandLineTool("count", in_ports, out_ports).base_command("ls").stage(in_ports.data, writable=writable)
-    tool = Tool.from_clt(clt)
+    tool = load_core_tool(_OUT_FOLDER[(kind, glob, writable)])
     inp = types.Inputs(count_data=types.Dir())
     step = Step(tool(data=inp.count_data), name="count")
     workflow = Workflow("count", inputs=inp, steps=[step], outputs=types.Outputs(out=step.outputs.out))
@@ -252,16 +247,14 @@ def test_an_output_folder_is_a_folder_its_tool_stages_writable_and_returns_by_a_
 @pytest.mark.fast
 def test_a_nextflow_request_sends_an_input_only_a_steps_when_reads() -> None:
     """Workflow inputs referenced only by a `Step(..., when=...)` guard are included in Nextflow service params."""
-    clt = (
-        CommandLineTool(
-            "echo",
-            LegacyInputs(word=LegacyInput(cwl.string, position=1)),
-            LegacyOutputs(out=LegacyOutput(cwl.file, glob="out.txt")),
-        )
-        .base_command("echo")
-        .stdout("out.txt")
+    word = types.Inputs(word=types.String())
+    echo = Tool(
+        "echo",
+        inputs=word,
+        outputs=types.Outputs(out=types.Output(types.File(), glob="out.txt")),
+        command=["echo", word.word],
+        stdout="out.txt",
     )
-    echo = Tool.from_clt(clt)
     inp = types.Inputs(go=types.String(), gated_word=types.String())
     gated = Step(echo(word=inp.gated_word), name="gated", when=inp.go == "yes")
     told = Step(echo(word=inp.go), name="told")
@@ -504,13 +497,8 @@ def test_a_run_makes_of_the_services_answers_what_its_contract_says(
     assert (refused.messages, str(refused)) == (("one", "two"), "[cmp001] one\n[cmp001] two")
 
     calls = _serving(monkeypatch, {})
-    count_tool = Tool.from_clt(
-        CommandLineTool(
-            "count",
-            LegacyInputs(n=LegacyInput(cwl.int, position=1)),
-            LegacyOutputs(),
-        ).base_command("echo")
-    )
+    n = types.Inputs(n=types.Int())
+    count_tool = Tool("count", inputs=n, command=["echo", n.n])
     inp = types.Inputs(n=types.Int())
     wf = Workflow("count", inputs=inp, steps=[Step(count_tool(n=inp.n), name="count")])
     with pytest.raises(SophiosError) as raised:

@@ -22,7 +22,6 @@ class CompileResult:
     artifact: Artifact | None
     diagnostics: tuple[diagnostics.Diagnostic, ...]
     root_path: Path | None = None
-    declarations: tuple[legacy.RealtimeDecl, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -42,10 +41,10 @@ def compile_workflow(
     exclude_dir: Path | None = None,
     out_dir: Path | None = None,
     pack: bool = False,
+    sidecar: list[object] | None = None,
 ) -> CompileResult:
     """Compile a `.wic` workflow path or elaborated `abt.Workflow` to `target` with strict stage barriers."""
     notes: list[diagnostics.Diagnostic] = []
-    decls: tuple[legacy.RealtimeDecl, ...] = ()
     if isinstance(source, Path):
         resolver = CompositeResolver(
             base_dir=source.parent,
@@ -55,9 +54,10 @@ def compile_workflow(
             exclude_dir=exclude_dir,
         )
         obj, stage12_diags = resolver.resolve(source.name)
-        decls = resolver.declarations
+        if sidecar is not None:
+            sidecar.extend(resolver.declarations)
         if obj is None or any(d.severity is diagnostics.Severity.ERROR for d in stage12_diags):
-            return CompileResult(None, None, stage12_diags, declarations=decls)
+            return CompileResult(None, None, stage12_diags)
         notes.extend(stage12_diags)
         if not isinstance(obj, abt.Workflow):
             return CompileResult(
@@ -105,7 +105,7 @@ def compile_workflow(
     report = backdoor.compile(wf)
     match report:
         case Refused(diags):
-            return CompileResult(wf, None, (*notes, *diags), declarations=decls)
+            return CompileResult(wf, None, (*notes, *diags))
         case Lowered(artifact, door_notes):
             written = write_artifact(artifact, out_dir, pack=pack) if out_dir is not None else None
-            return CompileResult(wf, artifact, (*notes, *door_notes), written, declarations=decls)
+            return CompileResult(wf, artifact, (*notes, *door_notes), written)

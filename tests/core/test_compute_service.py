@@ -1,7 +1,7 @@
 """`sophios.compute` against the slurm driver (vjaganat90/compute, vasu_revamp; Node 26+) under fake Slurm and Toil.
 A local-only lane: `SOPHIOS_SLURM_DRIVER=<checkout>/packages/slurm-driver pytest <file>`;
 with `SOPHIOS_NEXTFLOW_ENV=<a conda env holding nextflow>` it runs Nextflow runs too."""
-from .helpers import import_python_file
+from .helpers import import_python_file, load_core_tool
 import getpass
 import json
 import os
@@ -24,14 +24,6 @@ from referencing.jsonschema import DRAFT202012
 
 from sophios import compute, runners, settings
 from sophios.api.python import Step, Tool, Workflow, types
-from sophios.api.python.legacy import (
-    CommandLineTool,
-    Input as LegacyInput,
-    Inputs as LegacyInputs,
-    Output as LegacyOutput,
-    Outputs as LegacyOutputs,
-    cwl,
-)
 from sophios.compute import RunConfig
 from sophios.runtime.status import RunState, RunStatus
 from sophios.sites._runners import nextflow_on_slurm
@@ -181,9 +173,7 @@ def _nextflow_cluster(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Clus
 
 
 def _reader() -> Tool:
-    clt = CommandLineTool('reader', LegacyInputs(file=LegacyInput(
-        cwl.file, position=1)), LegacyOutputs()).base_command('cat')
-    return Tool.from_clt(clt)
+    return load_core_tool('reader')
 
 
 def _workflow(cluster: Cluster, location: str | None = None, name: str = 'svc') -> tuple[Workflow, dict[str, Any]]:
@@ -575,24 +565,7 @@ def test_the_ichnaea_examples_run_on_the_service(cluster: Cluster, script: str, 
 
 def _segments(root: str, scatter: bool, container: bool) -> tuple[Workflow, dict[str, Any]]:
     """Build segmentation workflow shape for CWL/Nextflow service cluster verification."""
-    in_ports = LegacyInputs(
-        input=LegacyInput(cwl.directory, position=1),
-        output=LegacyInput(cwl.directory, position=3),
-        model=LegacyInput(cwl.directory),
-    )
-    out_ports = LegacyOutputs(output=LegacyOutput(cwl.directory, glob='$(inputs.output.basename)'))
-    clt = (
-        CommandLineTool('segment', in_ports, out_ports)
-        .base_command('cp', '-RL')
-        .argument('models', position=2)
-        .stage(in_ports.output, writable=True)
-        .stage(in_ports.model, entryname='models')
-    )
-    if container:
-        clt = clt.gpu(cuda_version_min='12.6', compute_capability='3.0', device_count_min=1).docker(
-            'debian:bookworm-slim'
-        )
-    tool = Tool.from_clt(clt)
+    tool = load_core_tool('segment_gpu' if container else 'segment')
     if scatter:
         inp = types.Inputs(
             autoseg_input=types.Dir(),
@@ -700,31 +673,9 @@ def test_outputs_of_one_file_name_and_a_folder_staged_writable_agree_on_nextflow
     Toil's basename of a copy named `_2` is the name before the copy. A tool that stages a folder writable and returns
     something else reads the folder it is given, the user's files in it, on both: it is no output folder, which a
     tool returns."""
-    say = Tool.from_clt(
-        CommandLineTool(
-            'say',
-            LegacyInputs(word=LegacyInput(cwl.string, position=1)),
-            LegacyOutputs(out=LegacyOutput(cwl.file, glob='out.txt')),
-        )
-        .base_command('echo')
-        .stdout('out.txt')
-    )
-    c_in = LegacyInputs(data=LegacyInput(cwl.directory, position=1))
-    count_tool = Tool.from_clt(
-        CommandLineTool('count', c_in, LegacyOutputs(n=LegacyOutput(cwl.file, glob='n.txt')))
-        .base_command('sh', '-c', 'ls "$0" | wc -l | tr -d " " > n.txt')
-        .stage(c_in.data, writable=True)
-    )
-    keep_tool = Tool.from_clt(
-        CommandLineTool(
-            'keep',
-            LegacyInputs(),
-            LegacyOutputs(
-                kept=LegacyOutput(cwl.directory, glob='kept'),
-                held=LegacyOutput(cwl.file, glob='kept/out.txt'),
-            ),
-        ).base_command('sh', '-c', 'mkdir kept && echo kept > kept/out.txt')
-    )
+    say = load_core_tool('say')
+    count_tool = load_core_tool('count_files')
+    keep_tool = load_core_tool('keep')
     inp = types.Inputs(count_data=types.Dir())
     first = Step(say(word='first'), name='first')
     second = Step(say(word='second'), name='second')

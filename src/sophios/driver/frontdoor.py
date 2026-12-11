@@ -8,6 +8,9 @@ import yaml
 from sophios import diagnostics, std
 from sophios.doors import legacy
 from sophios.doors.cwl import CwlImporter
+from sophios.doors.legacy.infer import ConverterSpec
+from sophios.doors.legacy.parse import extract_cwl_doc_port_formats, read_cwl_port_formats
+from sophios.doors.legacy.wire import OverrideLayer, RealtimeDecl, ResolvedTarget, kernel_port_metas
 from sophios.doors.nextflow import NextflowImporter, split_nf_ref
 from sophios.doors.protocols import Importer, LoadedTarget, sanitize_ident
 from sophios.kernel import abt
@@ -39,10 +42,10 @@ class CompositeResolver:
         _in_progress: set[tuple[Path, str]] | None = None,
         _cache: dict[tuple[Path, str], tuple[abt.Task | abt.Workflow,
                                              tuple[diagnostics.Diagnostic, ...]]] | None = None,
-        _legacy_cache: dict[tuple[Path, str | None], tuple[legacy.ResolvedTarget, tuple[diagnostics.Diagnostic, ...]]]
+        _legacy_cache: dict[tuple[Path, str | None], tuple[ResolvedTarget, tuple[diagnostics.Diagnostic, ...]]]
         | None = None,
         _dir_index: dict[Path, tuple[dict[str, Path], dict[str, Path]]] | None = None,
-        _declarations: list[legacy.RealtimeDecl] | None = None,
+        _declarations: list[RealtimeDecl] | None = None,
     ) -> None:
         self._base_dir = (base_dir or Path.cwd()).resolve()
         self._search_dirs = tuple(d.resolve() for d in search_dirs)
@@ -62,15 +65,15 @@ class CompositeResolver:
             _cache if _cache is not None else {}
         )
         self._legacy_cache: dict[
-            tuple[Path, str | None], tuple[legacy.ResolvedTarget, tuple[diagnostics.Diagnostic, ...]]
+            tuple[Path, str | None], tuple[ResolvedTarget, tuple[diagnostics.Diagnostic, ...]]
         ] = _legacy_cache if _legacy_cache is not None else {}
         self._dir_index: dict[Path, tuple[dict[str, Path], dict[str, Path]]] = (
             _dir_index if _dir_index is not None else {}
         )
-        self._declarations: list[legacy.RealtimeDecl] = _declarations if _declarations is not None else []
+        self._declarations: list[RealtimeDecl] = _declarations if _declarations is not None else []
 
     @property
-    def declarations(self) -> tuple[legacy.RealtimeDecl, ...]:
+    def declarations(self) -> tuple[RealtimeDecl, ...]:
         """Real-time `cwl_subinterpreter` declarations collected from any resolved 0.0.1 workflow."""
         return tuple(self._declarations)
 
@@ -275,8 +278,8 @@ class CompositeResolver:
         *,
         namespace: str = "global",
         implementation: str | None = None,
-        step_overrides: tuple[legacy.OverrideLayer, ...] = (),
-    ) -> tuple[legacy.ResolvedTarget | None, tuple[diagnostics.Diagnostic, ...]]:
+        step_overrides: tuple[OverrideLayer, ...] = (),
+    ) -> tuple[ResolvedTarget | None, tuple[diagnostics.Diagnostic, ...]]:
         """Resolve a target referenced from a quarantined 0.0.1 workflow."""
         target_path = self._find_legacy_file(ref, namespace=namespace)
         if target_path is None:
@@ -311,7 +314,7 @@ class CompositeResolver:
                 dialect = legacy.peek_wic_dialect(text, path=str(target_path))
                 if dialect == "0.2.0":
                     dummy = abt.Workflow(sanitize_ident(target_path.stem), (), (), ())
-                    return legacy.ResolvedTarget(sanitize_ident(target_path.stem), ref, dummy, is_v02=True), ()
+                    return ResolvedTarget(sanitize_ident(target_path.stem), ref, dummy, is_v02=True), ()
                 if dialect == "0.1.0":
                     return None, (
                         _err(
@@ -332,7 +335,7 @@ class CompositeResolver:
                 )
                 if lres.workflow is None or _has_errors(lres.diagnostics):
                     return None, lres.diagnostics
-                resolved = legacy.ResolvedTarget(
+                resolved = ResolvedTarget(
                     name=sanitize_ident(target_path.stem),
                     ref=ref,
                     kernel=lres.workflow,
@@ -354,8 +357,8 @@ class CompositeResolver:
                 in_fmts: dict[str, tuple[str, ...]] = {}
                 out_fmts: dict[str, tuple[str, ...]] = {}
                 if suffix == ".cwl":
-                    in_fmts, out_fmts = legacy.read_cwl_port_formats(target_path)
-                resolved = legacy.ResolvedTarget(
+                    in_fmts, out_fmts = read_cwl_port_formats(target_path)
+                resolved = ResolvedTarget(
                     name=sanitize_ident(target_path.stem),
                     ref=ref,
                     kernel=obj,
@@ -382,7 +385,7 @@ class CompositeResolver:
         raw_cwl: Mapping[str, Any],
         name: str,
         span: diagnostics.SourceSpan,
-    ) -> tuple[legacy.ResolvedTarget | None, tuple[diagnostics.Diagnostic, ...]]:
+    ) -> tuple[ResolvedTarget | None, tuple[diagnostics.Diagnostic, ...]]:
         """Resolve an inline CWL `run:` mapping against `self._base_dir`."""
         cwl_imp = CwlImporter()
         clean_name = sanitize_ident(name)
@@ -390,8 +393,8 @@ class CompositeResolver:
         obj, ds = cwl_imp.load_string(raw_yaml, clean_name, base_dir=self._base_dir, span=span)
         if obj is None or _has_errors(ds):
             return None, ds
-        in_fmts, out_fmts = legacy.extract_cwl_doc_port_formats(raw_cwl)
-        resolved = legacy.ResolvedTarget(
+        in_fmts, out_fmts = extract_cwl_doc_port_formats(raw_cwl)
+        resolved = ResolvedTarget(
             name=clean_name,
             ref=name,
             kernel=obj,
@@ -420,7 +423,7 @@ class CompositeResolver:
             return lres.workflow, lres.diagnostics
         return wic.from_wic(text, resolver=self, path=virtual_path)
 
-    def list_converters(self, span: diagnostics.SourceSpan) -> tuple[legacy.ConverterSpec, ...]:
+    def list_converters(self, span: diagnostics.SourceSpan) -> tuple[ConverterSpec, ...]:
         """Discover `insert_steps_automatically_*` tools/workflows across search directories in sorted name order."""
         found: dict[str, Path] = {}
         for base in self._dirs_for_namespace("global"):
@@ -429,7 +432,7 @@ class CompositeResolver:
                 if stem.startswith("insert_steps_automatically_"):
                     found.setdefault(stem, fpath)
 
-        specs: list[legacy.ConverterSpec] = []
+        specs: list[ConverterSpec] = []
         for stem in sorted(found):
             fpath = found[stem]
             if (fpath, "") in self._in_progress:
@@ -437,8 +440,8 @@ class CompositeResolver:
             res, ds = self.resolve_legacy_target(str(fpath), span)
             if res is None or res.is_v02 or _has_errors(ds):
                 continue
-            in_metas, out_metas = legacy.kernel_port_metas(res)
-            specs.append(legacy.ConverterSpec(stem, str(fpath), res.kernel, in_metas, out_metas))
+            in_metas, out_metas = kernel_port_metas(res)
+            specs.append(ConverterSpec(stem, str(fpath), res.kernel, in_metas, out_metas))
         return tuple(specs)
 
 

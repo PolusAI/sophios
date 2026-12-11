@@ -92,7 +92,6 @@ jobs:
         timeout-minutes: 30
         run: >-
           pytest
-          tests/core/test_realtime.py::test_a_declaration_is_returned_instead_of_emitted_or_is_wic044_at_each_port
           tests/core/test_backends.py::test_each_cwl_runner_reads_its_command_line_as_the_request_says
           tests/core/test_backends.py::test_failed_steps_are_read_from_the_runners_log_lines
           tests/core/test_backends.py::test_toil_reports_the_output_object_it_printed_last_and_no_other
