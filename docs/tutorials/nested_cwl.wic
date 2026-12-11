@@ -1,0 +1,12 @@
+workflow: nested_cwl
+inputs:
+  text: File
+steps:
+  count:
+    run: ../../tests/core/data/cwl-v1.2/tests/count-lines8-wf.cwl
+    in:
+      file1: !* text
+    out:
+      count_output: !& lines
+outputs:
+  lines: !* lines

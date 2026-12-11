@@ -571,6 +571,9 @@ class _Site:
             *(f'mkdir -p {_q(f"{run}/{parent}")}' for parent in sorted({str(PurePosixPath(path).parent)
                                                                         for path in files} - {'.'})),
             *(f'printf %s {_q(text)} > {_q(f"{run}/{path}")}' for path, text in files.items()),
+            *(f'chmod +x {_q(f"{run}/{path}")}' for path in files
+              if len(PurePosixPath(path).parts) >= 3 and PurePosixPath(path).parts[0].startswith('nextflow_')
+              and PurePosixPath(path).parts[1] == 'bin'),
             *([self._unfinished(), _USED, f'u=$(used {_q(self.runs)} {outdir} {_q(run)})',
                f'if [ -n "$u" ]; then ln -s none {_q(f"{run}/leader")}; printf %s {_q(why)} > {_q(f"{run}/reason")}; '
                'printf "used\\n%s\\n" "$u"; exit 0; fi'] if named else []),

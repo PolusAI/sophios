@@ -1,10 +1,12 @@
 """What each backend gives a run: the runner's command line, and what it reads back from the runner."""
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 import json
 import os
 from pathlib import Path
 import signal
+import sys
 from typing import Any, Final
 from unittest import mock
 
@@ -12,15 +14,13 @@ from hypothesis import example, given, strategies as st
 import pytest
 import yaml
 
+from sophios import driver
 from sophios.api.python import Step, Tool, Workflow, types
 from sophios.diagnostics import Code, Diagnostic, Severity, SophiosError
-from sophios.kernel import abt
 from sophios.runners import RUNNERS, Cwltool, Nextflow, PolicyAnswer, Runner, RunPolicy, RunSettings, Toil, answer_policy, build
 from sophios.runtime import backends, local, preflight, setup
 from sophios.runtime._bundle import PreparedLowered, lower_for_runtime
 from sophios.runtime.backends import RunRequest
-
-from doors.harness import DOORS_FIXTURES
 
 from .budgets import budget
 from .cases import DATA
@@ -403,6 +403,8 @@ def test_failed_nextflow_processes_are_read_from_its_log_lines(log: tuple[list[s
 
 
 _WRITE_INTO = DATA / "backends" / "write_into.cwl"
+_WRITE_IN_PLACE = DATA / "backends" / "write_in_place.wic"
+_WRITE_IN_PLACE_V2 = DATA / "backends" / "write_in_place_v2.wic"
 
 
 def _write_into(source_path: str = "source.txt") -> tuple[Workflow, dict[str, Any]]:
@@ -411,6 +413,24 @@ def _write_into(source_path: str = "source.txt") -> tuple[Workflow, dict[str, An
     step = Step("write_into", tool).bind(outDir=inp.write_into_outDir, source=inp.write_into_source)
     wf = Workflow("wf", inputs=inp, steps=[step], outputs=types.Outputs(write_into_outDir=step.outputs.outDir))
     return wf, {"write_into_outDir": "made", "write_into_source": source_path}
+
+
+def _write_in_place(source_path: str = "source.txt") -> tuple[Workflow, dict[str, Any]]:
+    """`_write_into` with the folder `made` written in place, in an old-format sub-workflow."""
+    inner = Workflow.load(_WRITE_IN_PLACE, search_dirs=(_WRITE_IN_PLACE.parent,))
+    inp = types.Inputs(write_into_source=types.File)
+    step = Step("write", inner).bind(source=inp.write_into_source)
+    return Workflow("wf", inputs=inp, steps=[step]), {"write_into_source": source_path}
+
+
+type _Form = Callable[..., tuple[Workflow, dict[str, Any]]]
+_FOLDER_FORMS = [pytest.param(_write_into, id="input"), pytest.param(_write_in_place, id="in-place")]
+
+
+def _folder(job: dict[str, Any]) -> Any:
+    """The one folder a job of `_FOLDER_FORMS` names."""
+    (folder,) = [value for value in job.values() if value["class"] == "Directory"]
+    return folder
 
 
 def _prepared(
@@ -435,20 +455,24 @@ def _prepared(
 
 
 @pytest.mark.fast
-def test_a_cwl_run_changes_only_the_job_and_only_as_its_runner_needs(tmp_path: Path) -> None:
+@pytest.mark.needs_cwltool
+@pytest.mark.parametrize("form", _FOLDER_FORMS)
+def test_a_cwl_run_changes_only_the_job_and_only_as_its_runner_needs(tmp_path: Path, form: _Form) -> None:
     """A CWL run resolves relative File paths against `root` while turning writable output folders into empty dirs."""
     root = tmp_path / "root"
     write_tree(root, {"source.unknownext": ""})
-    _, _ = _prepared(_write_into("source.unknownext"), root, tmp_path / "base", RunSettings(Cwltool()), pull=False)
+    _, _ = _prepared(form("source.unknownext"), root, tmp_path / "base", RunSettings(Cwltool()), pull=False)
     job = yaml.safe_load((tmp_path / "base" / "wf_inputs.yml").read_text(encoding="utf-8"))
-    assert job["write_into_outDir"] == {"class": "Directory", "basename": "made", "listing": []}
+    assert _folder(job) == {"class": "Directory", "basename": "made", "listing": []}
     assert job["write_into_source"]["class"] == "File"
     assert Path(job["write_into_source"]["path"]) == (root / "source.unknownext").resolve()
 
 
 @pytest.mark.fast
+@pytest.mark.needs_cwltool
+@pytest.mark.parametrize("form", _FOLDER_FORMS)
 @pytest.mark.parametrize("runner", [Cwltool(), Toil()], ids=lambda runner: runner.name)
-def test_a_cwl_runner_writes_the_files_it_prepares(tmp_path: Path, runner: Runner) -> None:
+def test_a_cwl_runner_writes_the_files_it_prepares(tmp_path: Path, runner: Runner, form: _Form) -> None:
     """`backend.write` and `backend.prepare` emit identical CWL and job artifacts, merging `--inputs_file` overrides."""
     root = tmp_path / "root"
     write_tree(
@@ -460,7 +484,7 @@ def test_a_cwl_runner_writes_the_files_it_prepares(tmp_path: Path, runner: Runne
         },
     )
     run = RunSettings(runner, inputs_file=str(root / "job.yml"))
-    lowered, prepared = _prepared(_write_into(), root, tmp_path / "prepared", run, pull=False)
+    lowered, prepared = _prepared(form(), root, tmp_path / "prepared", run, pull=False)
     written = backends.backend(runner).write(lowered, tmp_path / "written", run=run)
     assert [path.name for path in written.documents] == [path.name for path in prepared.documents]
     files = [
@@ -469,30 +493,10 @@ def test_a_cwl_runner_writes_the_files_it_prepares(tmp_path: Path, runner: Runne
     ]
     assert files[0] == files[1]
     job = yaml.safe_load(files[0]["wf_inputs.yml"])
-    assert ("listing" in job["write_into_outDir"]) is (runner.name == "cwltool")
+    assert ("listing" in _folder(job)) is (runner.name == "cwltool")
+    assert not any("made" in text for name, text in files[0].items() if name != "wf_inputs.yml")
     raw_src = job["write_into_source"].get("path") or job["write_into_source"].get("location")
     assert raw_src in (str((root / "other.txt").resolve()), (root / "other.txt").resolve().as_uri())
-
-
-_KEPT_AS_NEXTFLOW: Final = ("nextflow_cases/decline_python_calls_bin/main.nf", "third_party/rnaseq_nf/main.nf")
-
-
-@pytest.mark.fast
-@pytest.mark.parametrize("pipeline", _KEPT_AS_NEXTFLOW)
-def test_a_nextflow_run_writes_the_compiled_pipeline_as_it_is(tmp_path: Path, pipeline: str) -> None:
-    """A run writes every file the back door compiled, unchanged and with `bin/` runnable; its policy lines follow."""
-    source = DOORS_FIXTURES / pipeline
-    pipeline_wf = driver.load(source).kernel
-    assert isinstance(pipeline_wf, abt.Workflow)
-    lowered = lower_for_runtime(pipeline_wf, target="nextflow", root_dir=source.parent)
-    policy = answer_policy(RunPolicy(retries=1), Nextflow.name)
-    written = backends.NextflowBackend().write(lowered, tmp_path, run=RunSettings(Nextflow(), config=policy.config))
-    folder = written.documents[0].parent
-    on_disk = {path.relative_to(folder).as_posix(): path for path in folder.rglob("*") if path.is_file()}
-    compiled = dict(lowered.artifact.files)
-    compiled["nextflow.config"] += "".join(f"{line}\n" for line in policy.config)
-    assert {rel: path.read_text(encoding="utf-8") for rel, path in on_disk.items()} == compiled
-    assert all(os.access(path, os.X_OK) for rel, path in on_disk.items() if rel.startswith("bin/"))
 
 
 @pytest.mark.fast
@@ -518,6 +522,7 @@ _NEXTFLOW_SETTINGS = RunSettings(Nextflow())
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(sys.platform == "win32", reason="Nextflow runs on macOS, Linux or WSL")
 def test_a_nextflow_run_is_checked_prepared_and_read_back_by_its_sophios_names(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

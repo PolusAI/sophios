@@ -510,3 +510,31 @@ def test_nextflow_corpus_runs_through_new_driver(rel_wic: str, tmp_path: Path) -
     )
     assert proc.returncode == 0, f"STDOUT:\n{proc.stdout[-4000:]}\nSTDERR:\n{proc.stderr[-4000:]}"
     assert (out_dir / "_sophios_outputs.json").is_file()
+
+
+_BACKENDS = Path(__file__).resolve().parents[1] / "core" / "data" / "backends"
+
+
+@pytest.mark.nextflow
+@pytest.mark.skipif(not _HAS_NEXTFLOW, reason="nextflow CLI required")
+@pytest.mark.parametrize("wic", ["write_in_place.wic", "write_in_place_v2.wic"])
+def test_a_compiled_nextflow_script_runs_a_folder_written_in_place(wic: str, tmp_path: Path) -> None:
+    """Nextflow runs the compiled script with its params file and the workflow's own input, nothing more."""
+    (tmp_path / "source.txt").write_text("", encoding="utf-8")
+    pkg_dir = tmp_path / "pkg"
+    res = driver.compile_workflow(_BACKENDS / wic, target="nextflow", search_dirs=[_BACKENDS], out_dir=pkg_dir)
+    assert res.ok and res.root_path is not None, res.diagnostics
+    params_path = pkg_dir / "nextflow_params.json"
+    params = json.loads(params_path.read_text(encoding="utf-8"))
+    params["source"] = {"class": "File", "path": str(tmp_path / "source.txt"), "basename": "source.txt"}
+    params_path.write_text(json.dumps(params), encoding="utf-8")
+    proc = subprocess.run(
+        ["nextflow", "run", str(res.root_path), "-params-file", str(params_path),
+         "-output-dir", str(tmp_path / "out"), "-w", str(tmp_path / "work")],
+        cwd=pkg_dir,
+        env=os.environ | {"NXF_ANSI_LOG": "false", "NXF_OFFLINE": "true"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout[-2000:]

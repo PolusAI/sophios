@@ -10,6 +10,7 @@ from .elaborate import (
     coerce_expr,
     elaborate_tool,
     elaborate_workflow,
+    file_input,
     project_output_type,
     static_error_to_diagnostic,
 )
@@ -62,6 +63,7 @@ __all__ = [
     "coerce_expr",
     "elaborate_tool",
     "elaborate_workflow",
+    "file_input",
     "format_type",
     "from_wic",
     "parse_wic",

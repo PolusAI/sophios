@@ -1,9 +1,13 @@
 """Stage-3 capability, 53-bit integer domain, and opaque CWL packing audit."""
 from collections.abc import Mapping
-import shutil
-import subprocess
-import sys
+import contextlib
+import io
+import json
+from pathlib import Path
 from typing import Any
+from cwltool.context import LoadingContext
+from cwltool.load_tool import default_loader
+from cwltool.pack import pack
 from ruamel.yaml import YAML
 
 from sophios import diagnostics
@@ -89,12 +93,12 @@ def audit_cwl_workflow(
         if not _opaque_needs_pack(payload):
             return
         raw_path = payload.get("path")
-        if sys.platform == "win32" or not isinstance(raw_path, str) or not shutil.which("cwltool"):
+        if not isinstance(raw_path, str):
             out.append(
                 cwl_diag(
                     diagnostics.Code.E303,
-                    f"Opaque('cwl') {task.name!r} uses relative $include/$import/run references and requires cwltool --pack",
-                    "Install `cwltool` on PATH (POSIX) or pre-pack the CWL file.",
+                    f"Opaque('cwl') {task.name!r} has relative $include/$import/run references and no file to pack",
+                    "Import the CWL tool from its file, or pre-pack it.",
                     origin,
                 )
             )
@@ -102,20 +106,18 @@ def audit_cwl_workflow(
         if raw_path in packed:
             return
         try:
-            packed[raw_path] = subprocess.run(
-                ["cwltool", "--pack", raw_path],
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout
-        except subprocess.CalledProcessError as exc:
+            # The packer reads a bare path as a URL (`D:` is a scheme) and narrates each step it reads on stderr.
+            with contextlib.redirect_stderr(io.StringIO()):
+                context = LoadingContext({"loader": default_loader(), "skip_schemas": True, "do_update": False})
+                packed[raw_path] = json.dumps(pack(context, Path(raw_path).resolve().as_uri()), indent=2)
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 — packer failures become E303
             out.append(
                 cwl_diag(
                     diagnostics.Code.E303,
-                    f"Failed to pack Opaque('cwl') {task.name!r} with `cwltool --pack`",
+                    f"Failed to pack Opaque('cwl') {task.name!r}",
                     "Check relative $include/$import/run paths in the CWL file.",
                     origin,
-                    upstream=(exc.stderr or exc.stdout or str(exc)).strip(),
+                    upstream=str(exc),
                 )
             )
 

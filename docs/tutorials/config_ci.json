@@ -12,11 +12,8 @@
     // so none of them runs alone ("Missing required input parameter").
     "fragments": [
         "append_twice",
-        "fail"
-    ],
-    // Run only with --partial_failure_enable, never on their own.
-    "run_partial_failures": [
-        "test_rand_fail"
+        "fail",
+        "nested_cwl"
     ],
     // Run Workflows skips these on every push; Run Workflows Weekly runs every one of them.
     "intensive": [

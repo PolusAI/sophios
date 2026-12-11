@@ -157,11 +157,12 @@ def _st_ill_typed_pred(draw: st.DrawFn) -> tuple[dict[str, types.Type], abt.Pred
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize("field", ["gpu_runtime", "gpu_capability"])
-def test_needs_rejects_a_blank_scheduler_string(field: str) -> None:
+def test_needs_rejects_a_blank_scheduler_string() -> None:
     """A blank GPU scheduler string is not a `Needs` value."""
     with pytest.raises(ValueError):
-        abt.Needs(**{field: " \t"})
+        abt.Needs(gpu_runtime=" \t")
+    with pytest.raises(ValueError):
+        abt.Needs(gpu_capability=" \t")
 
 
 @pytest.mark.fast

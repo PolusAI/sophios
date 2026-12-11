@@ -43,8 +43,7 @@ re-reading source files or coupling to sibling targets.
 4. **Driver (`sophios.driver`)**: `CompositeResolver` resolves local paths,
    `std/` built-in tools (`sophios.std`), and configured search paths across
    all dialects with cycle detection (`E105`). `compile_workflow` runs
-   frontdoor resolution, `RunPolicy` capability checks and partial-failure
-   rewriting, target lowering (`cwl` or `nextflow`), and artifact emission.
+   frontdoor resolution, `RunPolicy` capability checks, target lowering (`cwl` or `nextflow`), and artifact emission.
    `draw_workflow` projects a checked `abt.Workflow` directly to Graphviz DOT
    from Kernel lexical bindings without phantom subworkflow boxes.
 5. **Python SDK (`sophios.api.python`)**: `Workflow`, `Step`, `Tool`, and

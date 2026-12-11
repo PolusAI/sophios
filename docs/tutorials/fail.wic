@@ -1,9 +1,12 @@
-# This is not a stand alone workflow (part of test_rand_fail)
+tool: fail
 inputs:
-  with_probability: float
-steps:
- fail:
-    in:
-      with_probability: with_probability
-    out:
-    - failout: !& out_thing
+  with_probability: Float = 0.01
+outputs:
+  failout: String = text(stdout)
+env:
+  P: "{with_probability}"
+script:
+  interp: bash
+  body: |
+    awk -v p="$P" -v r="$RANDOM" 'BEGIN { if (r / 32768 < p) exit 1 }'
+    echo "not fail"
