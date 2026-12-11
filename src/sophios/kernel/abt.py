@@ -601,6 +601,28 @@ class ScriptTask:
     labels: frozenset[str] = frozenset()
 
 
+def writable_output_dir_ports(task: "Task | Workflow") -> set[str]:
+    """Return input port names staged writable (`StageInput.writable`) and captured as `DirT` outputs.
+
+    These are the folders a tool writes into; a folder written in place on one keeps its name as written.
+    """
+    if not isinstance(task, (ExecTask, ScriptTask)):
+        return set()
+    writable = {st.port for st in task.stage if isinstance(st, StageInput) and st.writable}
+    returned_dirs: set[str] = set()
+    for out in task.outputs:
+        if isinstance(out.typ, DirT):
+            tmpl: Template = ()
+            if isinstance(out.capture, GlobCapture):
+                tmpl = out.capture.pattern
+            elif isinstance(out.capture, PathCapture):
+                tmpl = out.capture.path
+            for part in tmpl:
+                if isinstance(part, PortRef):
+                    returned_dirs.add(part.port)
+    return writable & returned_dirs
+
+
 @dataclass(frozen=True, slots=True)
 class OpaqueTask:
     """Foreign-dialect task kept verbatim with typed port boundary."""

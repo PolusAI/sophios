@@ -2,6 +2,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from sophios import driver
 from sophios.driver.frontdoor import CompositeResolver
 from sophios.kernel import abt, dynamics, types
 from .harness import dir_val, file_val
@@ -321,10 +322,23 @@ def build_abt_constructors_wf(tmp_dir: Path) -> tuple[abt.Workflow, dict[str, ab
     return wf, inputs
 
 
+_FORMS = Path(__file__).resolve().parents[1] / "surface" / "fixtures" / "forms"
+
+
+def build_loops_wf(_tmp_dir: Path) -> tuple[abt.Workflow, dict[str, abt.Val]]:
+    """A tool in nested loops and in lockstep loops, and the outputs each loop's items give."""
+    wf = driver.load(_FORMS / "each_items.wic", search_dirs=(_FORMS,)).kernel
+    assert isinstance(wf, abt.Workflow)
+    ns = abt.ListVal((abt.IntVal(1), abt.IntVal(2)))
+    ss = abt.ListVal((abt.StringVal("a"), abt.StringVal("b")))
+    return wf, {"ns": ns, "ss": ss}
+
+
 POSITIVE_BUILDERS: tuple[tuple[str, Callable[[Path], tuple[abt.Workflow, dict[str, abt.Val]]]], ...] = (
     ("std_and_staging", build_std_and_staging_wf),
     ("words_and_numerics", lambda p: build_words_and_numerics_wf(p, (1 << 50) + 3)),
     ("abt_constructors", build_abt_constructors_wf),
+    ("loops", build_loops_wf),
 )
 
 

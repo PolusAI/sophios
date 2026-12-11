@@ -759,7 +759,8 @@ class _WorkflowBuilder:
     ) -> tuple[abt.Expr, types.Type, diagnostics.SourceSpan] | None:
         """Resolve one scalar `LegacyValue`; when `as_edge=True`, step links append to `explicit_edges`."""
         if isinstance(lval, InlineLiteral):
-            return _literal_to_expr(lval.value, expected_t, self.base_dir, lval.span, self.diags), expected_t, lval.span
+            base_dir = None if pmeta.name in abt.writable_output_dir_ports(node.target) else self.base_dir
+            return _literal_to_expr(lval.value, expected_t, base_dir, lval.span, self.diags), expected_t, lval.span
         if isinstance(lval, InputRef):
             kname = self._lookup_wf_input(lval.name, lval.span)
             if kname is None:

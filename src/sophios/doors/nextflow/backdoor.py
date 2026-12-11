@@ -15,7 +15,6 @@ from .audit import (
     any_container,
     audit_workflow,
     find_service_output_folders,
-    writable_output_dir_ports,
 )
 from .codec import (
     GROOVY_RUNTIME_HELPERS,
@@ -44,7 +43,6 @@ __all__ = [
     "encode_nextflow",
     "find_service_output_folders",
     "groovy_single_quote",
-    "writable_output_dir_ports",
 ]
 
 NEXTFLOW_SCRIPT = "workflow.nf"
@@ -929,7 +927,7 @@ class _NfEmitter:
                 f"    {nxt} = {acc}.join({ach}).map {{ _cid, _m, _v -> [_cid, _m + [{_g_str(aname)}: _v]] }}"
             )
             acc = nxt
-        wports_lit = _g_lit(sorted(writable_output_dir_ports(target)))
+        wports_lit = _g_lit(sorted(abt.writable_output_dir_ports(target)))
         packed = self._fresh("tpk")
         lines.append(
             f"    {packed} = {acc}.map {{ _cid, _m -> "

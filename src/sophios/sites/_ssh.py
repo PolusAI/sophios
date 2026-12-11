@@ -44,14 +44,16 @@ def _call(url: str, script: str) -> bytes:
 
     The script goes on ssh's input, and the command runs it only when its sha256 is the one sent: a login profile
     that reads its input would eat part of the script and run the rest. What the profile prints comes before the hash,
-    which the command prints once the script has arrived whole, so it is never read as the script's.
+    which the command prints once the script has arrived whole, so it is never read as the script's. The shell options
+    a profile sets (`set -eo pipefail`) are reset first, so the script runs under bash's own.
 
     Raises:
         SophiosError: `wic062`: ssh could not be run or failed, the script did not arrive whole, or it failed there.
     """
     data = script.encode('utf-8')
     digest = hashlib.sha256(data).hexdigest()
-    guard = ('s=$(cat; echo .); s=${s%.}; h=$(printf %s "$s" | { sha256sum 2> /dev/null || shasum -a 256; }); '
+    guard = ('set +e +u +o pipefail; '
+             's=$(cat; echo .); s=${s%.}; h=$(printf %s "$s" | { sha256sum 2> /dev/null || shasum -a 256; }); '
              f'[ "${{h%% *}}" = {digest} ] || {{ echo "the script Sophios sent did not arrive whole: a login '
              f'profile there reads its input" >&2; exit 1; }}; echo {digest}; eval "$s"')
     try:

@@ -115,7 +115,7 @@ workflow's output object.
 `sophios --help` groups the options by target. An option of another target,
 set away from its default, is an error: `--target nextflow` cannot be combined
 with a CWL-only option such as `--generate_cwl_workflow`, `--inputs_file`,
-`--cachedir`, `--quiet`, `--graphviz` or `--partial_failure_enable`.
+`--cachedir`, `--quiet` or `--graphviz`.
 `--run_local`, `--generate_run_script`, `--check`, `--passthrough_flags`,
 `--outdir` and `--container_engine` act under both targets: `--outdir` is the
 folder Nextflow publishes into, and `--container_engine` is `docker` or

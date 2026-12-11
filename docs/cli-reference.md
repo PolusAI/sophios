@@ -55,8 +55,7 @@ are, the outputs folder is `config=RunConfig(folder)`, and the rest is `inputs_f
 `target='nextflow'`; so is a runner the target does not have. Each runner takes `container_engine='docker'` unless
 told otherwise, as the command line does. `Workflow.compile()`
 takes `target=`, `lang_version=`, `tool_registry=`, `inference=` and `policy=`, and nothing else.
-The partial-failure flags map onto `RunPolicy(partial_failure=, success_codes=)`
-([Partial failures](partial-failures.md#in-python)), and the inference flags onto `Inference(enabled=, strict=, naming_conventions=, insert_steps=)`, and the
+The inference flags map onto `Inference(enabled=, strict=, naming_conventions=, insert_steps=)`, and the
 configuration file's `renaming_conventions` and `inference_rules` onto its `renamings=` and `format_rules=`, where Python starts from the three renamings Sophios ships and has no format rules unless passed, as it reads no configuration file;
 `Workflow.run()`, `start()` and `run_async()` take the same `inference=` and `policy=`, and `target='nextflow'` to run the
 [Nextflow](nextflow.md#running-on-the-nextflow-target) pipeline instead, where an option only a CWL run reads is refused.

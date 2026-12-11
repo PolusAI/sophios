@@ -350,8 +350,8 @@ def test_a_request_is_refused_or_sent_as_the_vendored_schema_says(tmp_path: Path
     workflow = {"class": "Workflow", "cwlVersion": "v1.2"}
     path: typing.Any = Path("/x")
     for config, said in (
-        (RunConfig(path), "RunConfig(...): PosixPath('/x') is not the outputs folder: "),
-        (RunConfig("r").relative_to(path), "relative_to(...): PosixPath('/x') is not an absolute directory on the cluster"),
+        (RunConfig(path), f"RunConfig(...): {path!r} is not the outputs folder: "),
+        (RunConfig("r").relative_to(path), f"relative_to(...): {path!r} is not an absolute directory on the cluster"),
     ):
         with pytest.raises(compute.RequestRefused) as refused:
             compute.request_for("r1", workflow, {}, config)

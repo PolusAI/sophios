@@ -12,9 +12,10 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import sys
 import time
 import tomllib
-from typing import Any
+from typing import Any, Final
 
 from hypothesis import example, given, strategies as st
 import pytest
@@ -35,6 +36,7 @@ from . import fake_slurm
 from .budgets import budget
 from .helpers import load_core_tool
 
+_WINDOWS: Final = "a site's paths are POSIX, so Sophios makes none on Windows itself"
 #: Spaces, both quotes, a command substitution and a newline: a name a shell reads as many words, or runs.
 _HOSTILE = 'a b\'c"d$(touch PWNED)e\nf'
 #: The same without the newline, a control character that an outputs folder may not hold.
@@ -292,6 +294,7 @@ def test_a_run_on_slurm_reads_as_its_folder_and_its_own_jobs_say(
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(sys.platform == 'win32', reason=_WINDOWS)
 @budget(20)
 @given(st.lists(st.text(st.characters(exclude_categories=['Cs'], exclude_characters='\x00')), max_size=4))
 def test_every_value_a_script_carries_reaches_bash_as_it_was(
@@ -305,6 +308,7 @@ def test_every_value_a_script_carries_reaches_bash_as_it_was(
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(sys.platform == 'win32', reason=_WINDOWS)
 @pytest.mark.parametrize(
     ('profile', 'code', 'token'),
     [
@@ -328,6 +332,17 @@ def test_a_script_runs_there_only_as_it_was_sent(
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(sys.platform == 'win32', reason=_WINDOWS)
+def test_a_strict_login_profile_does_not_reach_the_script(tmp_path: Path) -> None:
+    """A profile's `set -eo pipefail` is reset, so a failing command is answered and the script goes on."""
+    (tmp_path / '.bash_profile').write_text('set -eo pipefail\n', encoding='utf-8')
+    with _local(tmp_path):
+        reply = _ssh._Said(_ssh._call('ssh://localhost', '\n'.join([_ssh._ANSWER, 'answer false', 'echo on'])))
+    assert reply.answer() == (1, '') and reply.line() == 'on'
+
+
+@pytest.mark.fast
+@pytest.mark.skipif(sys.platform == 'win32', reason=_WINDOWS)
 @pytest.mark.parametrize(
     ('url', 'ssh'),
     [
@@ -468,6 +483,7 @@ _REFUSED: list[tuple[type[sites.Machine | sites.Slurm], dict[str, Any], dict[str
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(sys.platform == 'win32', reason=_WINDOWS)
 @pytest.mark.parametrize(('kind', 'settings', 'options', 'token'), _REFUSED)
 def test_no_setting_is_taken_that_a_site_cannot_read(
     kind: type[sites.Machine | sites.Slurm],
@@ -485,6 +501,7 @@ def test_no_setting_is_taken_that_a_site_cannot_read(
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(sys.platform == 'win32', reason=_WINDOWS)
 @pytest.mark.parametrize(
     ('runner', 'engine', 'passed', 'parsed'),
     [
@@ -538,6 +555,7 @@ _PLACEMENT = st.fixed_dictionaries(
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(sys.platform == 'win32', reason=_WINDOWS)
 @budget(25)
 @given(
     st.integers(1, 1000),
@@ -855,6 +873,7 @@ _EDGES: list[tuple[SlurmSettings, tuple[str, str, str], str, str, tuple[int, int
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(sys.platform == 'win32', reason=_WINDOWS)
 @pytest.mark.parametrize(('slurm', 'variables', 'rows', 'runner', 'needs', 'expected'), _EDGES)
 def test_a_run_is_placed_from_what_slurm_and_your_profile_say_as_they_say_it(
     monkeypatch: pytest.MonkeyPatch,
@@ -936,6 +955,7 @@ def test_a_step_declares_memory_exactly_when_cwltools_lookup_which_toil_asks_fin
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(sys.platform == 'win32', reason=_WINDOWS)
 @pytest.mark.parametrize('clean', [None, 'always', 'onError', 'onSuccess', 'never'])
 @pytest.mark.parametrize('code', [0, 1, 143])
 def test_the_leader_records_its_exit_last_once_its_scratch_is_gone_and_a_run_that_did_not_succeed_left_nothing(
@@ -957,6 +977,7 @@ def test_the_leader_records_its_exit_last_once_its_scratch_is_gone_and_a_run_tha
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(sys.platform == 'win32', reason=_WINDOWS)
 def test_run_log_is_only_added_to_whoever_writes_it(tmp_path: Path) -> None:
     """`run.log` appends login-profile output, runner output, and EXIT trap output while ignoring `SIGHUP`."""
     run, runner = tmp_path / 'run', tmp_path / Toil.name
@@ -1020,6 +1041,7 @@ def test_a_site_runs_cwltool_no_older_than_sophios_requires_and_has_a_runner_for
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(sys.platform == 'win32', reason=_WINDOWS)
 def test_slurm_is_asked_for_the_runs_own_jobs_and_no_one_elses(tmp_path: Path, slurm: Path) -> None:
     """`Slurm` scopes `squeue`, `sacct`, and `scancel` to this run's comment/name and decides nothing on outage."""
     a, c, d = (tmp_path / f'site-20261109T000000-0000000{name}' for name in 'acd')

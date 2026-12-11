@@ -14,7 +14,6 @@ from .backdoor import (
     encode_nextflow,
     find_service_output_folders,
     groovy_single_quote,
-    writable_output_dir_ports,
 )
 from .importer import NextflowImporter, has_nextflow_jvm, split_nf_ref
 
@@ -36,5 +35,4 @@ __all__ = [
     "groovy_single_quote",
     "has_nextflow_jvm",
     "split_nf_ref",
-    "writable_output_dir_ports",
 ]

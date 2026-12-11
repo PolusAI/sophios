@@ -14,7 +14,6 @@ from sophios import cli, diagnostics, driver, runners
 from sophios.api.python import Workflow
 from sophios.doors import legacy
 from sophios.doors.protocols import Artifact
-from sophios.kernel import abt
 from sophios.runners import RunSettings
 from sophios.runtime import backends, local, realtime, setup
 from sophios.runtime._bundle import inline_cwl_artifact, lower_for_runtime, write_cwl_bundle
@@ -64,15 +63,9 @@ yml_paths_tuples_not_large = [
 
 fragments: list[str] = config_ci.get("fragments", [])
 intensive: list[str] = config_ci.get("intensive", [])
-run_partial_failures: list[str] = config_ci.get("run_partial_failures", [])
 
 yml_paths_tuples_weekly = [(s, p) for s, p in yml_paths_tuples if s in intensive]
-yml_paths_tuples_on_push = [
-    (s, p)
-    for s, p in yml_paths_tuples
-    if s not in fragments and s not in intensive and s not in run_partial_failures
-]
-yml_paths_partial_failure = [(s, p) for s, p in yml_paths_tuples if s in run_partial_failures]
+yml_paths_tuples_on_push = [(s, p) for s, p in yml_paths_tuples if s not in fragments and s not in intensive]
 
 PYTHON_WORKFLOWS: Final = [pytest.param(path, id=path.name) for path in python_workflow_paths()]
 
@@ -81,13 +74,9 @@ CHECKED: Final = [
     *(pytest.param(s, p, id=f"weekly_corpus-{s}") for s, p in yml_paths_tuples if s in large_workflows),
 ]
 
-INLINE_FORMS: Final = [
-    pytest.param("flat", ["--cwl_inline_subworkflows"], id="flat"),
-    pytest.param("embedded", ["--cwl_inline_runtag"], id="embedded"),
-    pytest.param("flat_embedded", ["--cwl_inline_subworkflows", "--cwl_inline_runtag"], id="flat_embedded"),
-]
+INLINE_FORMS: Final = [pytest.param("embedded", ["--cwl_inline_runtag"], id="embedded")]
 
-WEEKLY_INLINE_FORMS: Final = [form for form in INLINE_FORMS if form.id == "flat_embedded"]
+WEEKLY_INLINE_FORMS: Final = INLINE_FORMS
 
 INLINE_CASES: Final = [
     pytest.param(name, path, *form.values, id=f"{name}-{form.id}")
@@ -144,19 +133,6 @@ def _compile_corpus_workflow(
     return result, tuple(sidecar)
 
 
-def _tolerate_all_steps(wf: abt.Workflow, codes: frozenset[int]) -> abt.Workflow:
-    new_bindings: list[abt.Binding] = []
-    for b in wf.bindings:
-        expr = b.expr
-        if isinstance(expr, abt.CallExpr):
-            if isinstance(expr.target, abt.Workflow):
-                expr = abt.CallExpr(_tolerate_all_steps(expr.target, codes), expr.args)
-            else:
-                expr = abt.TolerateExpr(codes, expr)
-        new_bindings.append(abt.Binding(b.var, expr, b.meta))
-    return replace(wf, bindings=tuple(new_bindings))
-
-
 def run_workflows(
     yml_path_str: str,
     yml_path: Path,
@@ -174,16 +150,10 @@ def run_workflows(
     run = cli.run_settings_from_args(argparse.Namespace(**vars(args) | {"cwl_runner": cwl_runner}), [])
     backend = backends.backend(run.runner)
     root = Path(args.yaml).parent.resolve()
-    wf = result.workflow
-    if args.partial_failure_enable:
-        low, high = args.partial_failure_success_codes_range
-        tolerate = frozenset(set(args.partial_failure_success_codes) | set(range(low, high)))
-        if tolerate:
-            wf = _tolerate_all_steps(wf, tolerate)
     lowered = lower_for_runtime(
-        wf,
+        result.workflow,
         target="cwl",
-        inline_cwl=bool(args.cwl_inline_subworkflows or args.cwl_inline_runtag),
+        inline_cwl=bool(args.cwl_inline_runtag),
         root_dir=root,
     )
     prepared = backend.prepare(
@@ -200,7 +170,7 @@ def run_workflows(
 @pytest.mark.cwl_corpus
 @pytest.mark.skip_pypi_ci
 @pytest.mark.slow
-@pytest.mark.parametrize("yml_path_str, yml_path", yml_paths_tuples_on_push + yml_paths_partial_failure)
+@pytest.mark.parametrize("yml_path_str, yml_path", yml_paths_tuples_on_push)
 def test_run_workflows_on_push(
     yml_path_str: str,
     yml_path: Path,
@@ -208,8 +178,7 @@ def test_run_workflows_on_push(
     corpus_registry: CorpusRegistry,
 ) -> None:
     """Execute every non-fragment, non-intensive corpus workflow locally."""
-    flags = ["--partial_failure_enable"] if yml_path_str in run_partial_failures else []
-    run_workflows(yml_path_str, yml_path, cwl_runner, cli.get_args(str(yml_path), flags), corpus_registry)
+    run_workflows(yml_path_str, yml_path, cwl_runner, cli.get_args(str(yml_path)), corpus_registry)
 
 
 @pytest.mark.cwl_corpus

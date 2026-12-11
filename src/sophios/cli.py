@@ -115,12 +115,6 @@ neutral.add_argument(
     help="Treat ambiguous inferred edges (`E208`) as hard errors rather than notes.",
 )
 neutral.add_argument(
-    "--validate_plugins",
-    default=False,
-    action="store_true",
-    help="Validate discovered CWL tools before compilation.",
-)
-neutral.add_argument(
     "--diagnostics",
     choices=["text", "json"],
     default="text",
@@ -226,29 +220,6 @@ cwl.add_argument(
     action="store_true",
     help="Rebuild pulled container images locally with `ENTRYPOINT []` before running.",
 )
-cwl.add_argument(
-    "--partial_failure_enable",
-    default=False,
-    action="store_true",
-    help="Legacy partial-failure flag (prefer per-step `on_failure: tolerate` in 0.2.0).",
-)
-cwl.add_argument(
-    "--partial_failure_success_codes",
-    nargs="*",
-    type=int,
-    default=[0, 1],
-    required=False,
-    help="Exit codes treated as tolerated under `--partial_failure_enable`.",
-)
-cwl.add_argument(
-    "--partial_failure_success_codes_range",
-    nargs=2,
-    type=int,
-    default=[0, 1],
-    required=False,
-    metavar=("LOW", "HIGH"),
-    help="Range `[LOW, HIGH)` of exit codes treated as tolerated.",
-)
 group_run._group_actions.append(
     cwl.add_argument(
         "--generate_cwl_workflow",
@@ -263,12 +234,6 @@ cwl.add_argument(
     default=False,
     action="store_true",
     help="Pass `--quiet` to `cwltool` during `--run_local` or `--generate_run_script`.",
-)
-cwl.add_argument(
-    "--cwl_inline_subworkflows",
-    default=False,
-    action="store_true",
-    help="Inline subworkflow steps into the generated CWL document.",
 )
 cwl.add_argument(
     "--cachedir",
@@ -364,19 +329,11 @@ def validate_container_engine(args: argparse.Namespace) -> None:
         )
 
 
-def validate_success_code_range(args: argparse.Namespace) -> None:
-    """Reject `--partial_failure_success_codes_range LOW HIGH` when `LOW > HIGH`."""
-    low, high = args.partial_failure_success_codes_range
-    if low > high:
-        parser.error(f"--partial_failure_success_codes_range {low} {high}: the lower bound is above the upper")
-
-
 def get_args(yaml_path: str = "", suppliedargs: list[str] | None = None) -> argparse.Namespace:
     """Build and validate an `argparse.Namespace` for programmatic tests."""
     args = parser.parse_args(["--yaml", yaml_path] + (suppliedargs or []))
     validate_target_args(args)
     validate_container_engine(args)
-    validate_success_code_range(args)
     return args
 
 

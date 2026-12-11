@@ -1,19 +1,23 @@
 """PR 3A-1 proof gates: CWL Hypothesis codec/totality properties, one-way soundness, and corpus census."""
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
+from typing import Final
 from hypothesis import given, strategies as st
 import pytest
 import yaml
 
 from core.budgets import budget
-from kernel.gen import GeneratedWorkflow, st_mixed_members, st_type, st_typed_workflow, st_val
+from core.helpers import REPO_ROOT
+from kernel.gen import GeneratedWorkflow, st_mixed_members, st_type, st_typed_workflow, st_val, st_variant
 from sophios import diagnostics, driver, std
 from sophios.doors.cwl import CWL_MAX_SAFE_INT, CwlBackdoor, CwlImporter, CwlIntOverflowError, decode_cwl, encode_cwl
 from sophios.doors.nextflow import NextflowBackdoor
 from sophios.doors.protocols import Lowered, Refused
 from sophios.kernel import abt, dynamics, types
+from sophios.runtime._bundle import coerce_runtime_val
 from sophios.api.python import Step, Tool, Workflow
 from sophios.api.python.types import Inputs, Outputs, String
 from .conformance import FAILURE_BUILDERS, POSITIVE_BUILDERS
@@ -41,7 +45,7 @@ _CWL_FIX = DOORS_FIXTURES / "cwl"
 @given(data=st.data())
 def test_cwl_codec_roundtrip_and_injectivity(data: st.DataObject) -> None:
     """Generated Kernel types either fail check_type with E303 or round-trip injectively on CWL; a Dyn value
-    whose members differ at any depth is written as plain JSON."""
+    whose members differ at any depth is written as plain JSON; a File job input keeps its companions."""
     typ = data.draw(st_type(max_depth=2))
     v1 = data.draw(st_val(typ))
     v2 = data.draw(st_val(typ))
@@ -49,6 +53,12 @@ def test_cwl_codec_roundtrip_and_injectivity(data: st.DataObject) -> None:
         assert_codec_laws(CWL_ADAPTER, typ, v1, v2, Path(raw_tmp))
     mixed_wire = encode_cwl(abt.DynVal(data.draw(st_mixed_members())), types.ANY)
     assert json.loads(json.dumps(mixed_wire)) == mixed_wire
+    file_t = data.draw(st_variant(types.FileT()))
+    file_v = data.draw(st_val(file_t))
+    assert isinstance(file_t, types.FileT) and isinstance(file_v, abt.FileVal)
+    unhashed = replace(file_v, sha256="", companions=tuple((s, replace(c, sha256="")) for s, c in file_v.companions))
+    for job_value in (encode_cwl(file_v, file_t), file_v.loc):
+        assert coerce_runtime_val(job_value, file_t, port_name="f") == unhashed
 
 
 @pytest.mark.fast
@@ -186,8 +196,6 @@ def test_cwl_importer_allowlist_and_bindings(tmp_path: Path) -> None:
 
 def test_cwl_opaque_include_packing_and_errors(tmp_path: Path) -> None:
     """Opaque CommandLineTool with $include packs cleanly (and broken $include yields Stage 3 E303)."""
-    if not HAS_CWLTOOL:
-        return
     (tmp_path / "lib.js").write_text("function greet(x) { return 'hi:' + x; }\n", encoding="utf-8")
     tool = tmp_path / "with_inc.cwl"
     tool.write_text(
@@ -205,8 +213,9 @@ def test_cwl_opaque_include_packing_and_errors(tmp_path: Path) -> None:
     wf = Workflow("inc_wf", inputs=wf_in, steps=[s], outputs=Outputs(out=s.outputs.out))
     res = driver.compile_workflow(wf.to_kernel(), target="cwl", out_dir=tmp_path / "out")
     assert res.ok and res.root_path is not None, res.diagnostics
-    rc, out, logs = run_cwltool(res.root_path, {"x": "world"}, tmp_path / "run")
-    assert rc == 0 and out is not None and out["out"] == "hi:world", logs
+    if HAS_CWLTOOL:
+        rc, out, logs = run_cwltool(res.root_path, {"x": "world"}, tmp_path / "run")
+        assert rc == 0 and out is not None and out["out"] == "hi:world", logs
 
     (tmp_path / "lib.js").unlink()
     res_bad = driver.compile_workflow(wf.to_kernel(), target="cwl", out_dir=tmp_path / "out_bad")
@@ -232,11 +241,8 @@ def test_cwl_mixed_targets_and_step_default_folding(tmp_path: Path) -> None:
     validate_cwl(res_py.root_path)
 
     res_sub = driver.compile_workflow(_CWL_FIX / "v1/call_sub.wic", target="cwl", out_dir=tmp_path / "out_sub")
-    if HAS_CWLTOOL:
-        assert res_sub.ok and res_sub.root_path is not None
-        validate_cwl(res_sub.root_path)
-    else:
-        assert not res_sub.ok and any(d.code is diagnostics.Code.E303 for d in res_sub.diagnostics)
+    assert res_sub.ok and res_sub.root_path is not None
+    validate_cwl(res_sub.root_path)
 
     res_def = driver.compile_workflow(_CWL_FIX / "defaults/call_def.wic", target="cwl", out_dir=tmp_path / "out_def")
     assert res_def.ok and res_def.artifact is not None and res_def.root_path is not None
@@ -256,6 +262,33 @@ def test_cwl_opaque_narrow_numeric_bridge(tmp_path: Path) -> None:
     if HAS_CWLTOOL:
         rc, out, logs = run_cwltool(res.root_path, {"n": 4}, tmp_path / "run")
         assert rc == 0 and out is not None and out["score"] == pytest.approx(6.0), logs
+
+
+_LOOPS: Final = ("tests/surface/fixtures/forms/each_items.wic", "tests/core/scattering_scaling.wic")
+
+
+def _loops_over_tools(wf: abt.Workflow) -> int:
+    """How many bindings call a tool inside one or more loops."""
+    count = 0
+    for binding in wf.bindings:
+        body = binding.expr
+        while isinstance(body, abt.MapExpr):
+            body = body.body
+        count += isinstance(binding.expr, abt.MapExpr) and isinstance(body, abt.CallExpr)
+    return count
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("source", _LOOPS)
+def test_a_loop_runs_only_the_tool_it_calls_per_item(source: str) -> None:
+    """Per item, the CWL runs only the tools its loops call: one scattered tool step per loop, none for an output."""
+    path = REPO_ROOT / source
+    res = driver.compile_workflow(path, target="cwl", search_dirs=(path.parent, REPO_ROOT / "cwl_adapters"))
+    assert res.ok and res.artifact is not None and res.workflow is not None, res.diagnostics
+    files = res.artifact.files
+    scattered = [step for step in yaml.safe_load(files[res.artifact.root_file])["steps"].values() if "scatter" in step]
+    runs = [yaml.safe_load(files.get(step["run"]) or files[f"_tools/{step['run']}"])["class"] for step in scattered]
+    assert runs == ["CommandLineTool"] * _loops_over_tools(res.workflow)
 
 
 @pytest.mark.skipif(not HAS_CWLTOOL, reason="cwltool unavailable on this platform")
@@ -492,3 +525,25 @@ def test_gpu_scheduler_strings_lower_on_cwl_and_note_on_nextflow(
     notes = [d for d in nf.notes if d.severity is diagnostics.Severity.NOTE]
     assert [d.code for d in notes] == ([diagnostics.Code.E303] if noted else [])
     assert f"accelerator {hint['cudaDeviceCountMin']}" in nf.artifact.files["workflow.nf"]
+
+
+@pytest.mark.fast
+def test_cwl_v10_tool_keeps_network_access() -> None:
+    """A v1.0 tool had network with no NetworkAccess, as cwltool's upgrade keeps it; a v1.2 tool does not."""
+    old = Tool.load("network/fetch_v10.cwl", base_dir=_CWL_FIX).to_kernel()
+    new = Tool.load("legacy/synth/mk_file.cwl", base_dir=DOORS_FIXTURES).to_kernel()
+    assert isinstance(old, abt.ExecTask) and old.needs.network is True
+    assert isinstance(new, abt.ExecTask) and new.needs.network is None
+
+
+@pytest.mark.fast
+def test_cwl_edam_format_compiles_to_the_iri_the_tool_declared(tmp_path: Path) -> None:
+    """An output format declared under the https EDAM namespace is written back as that same IRI."""
+    mk_file = Tool.load("legacy/synth/mk_file.cwl", base_dir=DOORS_FIXTURES)
+    wf_in = Inputs(name=String)
+    step = Step("mk", mk_file).bind(name=wf_in.name)
+    wf = Workflow("edam_wf", inputs=wf_in, steps=[step], outputs=Outputs(file=step.outputs.file))
+    res = driver.compile_workflow(wf.to_kernel(), target="cwl", out_dir=tmp_path / "out")
+    assert res.ok and res.artifact is not None, res.diagnostics
+    tool = yaml.safe_load(res.artifact.files["_tools/mk_file.cwl"])
+    assert tool["outputs"]["file"]["format"] == "https://edamontology.org/format_2330"

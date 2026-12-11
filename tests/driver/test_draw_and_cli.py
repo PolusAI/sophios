@@ -153,6 +153,7 @@ def test_draw_workflow_never_emits_duplicate_step_boxes(
 
 
 @pytest.mark.fast
+@pytest.mark.needs_cwltool
 def test_cli_graphviz_writes_artifacts_and_emits_e402_note_without_dot(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -266,7 +267,7 @@ def test_sophios_import_lifts_cwl_nextflow_and_legacy_wic(
     target_wic = out_dest / "legacy_titled.wic" if expect_kind is wic.WorkflowWicDoc else out_dest
     doc, diags = wic.parse_wic(target_wic.read_text(encoding="utf-8"), path=str(target_wic))
     assert not diags and isinstance(doc, expect_kind)
-    if expect_kind is wic.WorkflowWicDoc:
+    if isinstance(doc, wic.WorkflowWicDoc):
         assert doc.data["workflow"] == "legacy_titled"
         res = driver.compile_workflow(target_wic, target="cwl", search_dirs=(out_dest,))
         assert res.ok, res.diagnostics

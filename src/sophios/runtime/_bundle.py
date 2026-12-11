@@ -1,7 +1,7 @@
 """ABT-native runtime lowering, job-input encoding, CWL inlining, and resource inspection."""
 from collections.abc import Callable, Collection, Mapping
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -12,7 +12,7 @@ import yaml
 
 from sophios import diagnostics
 from sophios.doors.cwl import CwlBackdoor, encode_cwl
-from sophios.doors.cwl.codec import dump_cwl
+from sophios.doors.cwl.codec import dump_cwl, read_cwl_file
 from sophios.doors.nextflow import (
     NF_ENGINE_CONFIG,
     NextflowBackdoor,
@@ -22,7 +22,8 @@ from sophios.doors.nextflow import (
 )
 from sophios.doors.protocols import Artifact, Lowered, Refused
 from sophios.kernel import abt, statics, types
-from sophios.surface import syntax
+from sophios.surface import syntax, wic
+from ._job_folders import name_folders_in_job
 
 __all__ = [
     "EmptyDirectory",
@@ -118,18 +119,11 @@ def coerce_runtime_val(
     if isinstance(expected, types.FileT):
         if isinstance(raw, (str, Path)):
             loc = _resolve_loc(str(raw), base_dir)
-            return abt.FileVal(loc=loc, basename=Path(loc).name, fmt=expected.fmt, enc=expected.enc)
+            return wic.file_input(abt.FileVal(loc, Path(loc).name), expected)
         if isinstance(raw, Mapping) and raw.get("class") == "File":
-            raw_loc = raw.get("path") or raw.get("location")
-            if isinstance(raw_loc, str):
-                loc = _resolve_loc(raw_loc, base_dir)
-                bname = raw.get("basename")
-                return abt.FileVal(
-                    loc=loc,
-                    basename=str(bname) if isinstance(bname, str) else Path(loc).name,
-                    fmt=expected.fmt,
-                    enc=expected.enc,
-                )
+            given = read_cwl_file(raw)
+            if given.loc:
+                return wic.file_input(_resolve_file_locs(given, base_dir), expected)
         raise diagnostics.SophiosError.error(
             diagnostics.Code.E203,
             f"Input {port_name!r} expects a File path or CWL File mapping, got {type(raw).__name__}",
@@ -260,6 +254,12 @@ def coerce_runtime_val(
     raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Unsupported input value for {port_name!r}")
 
 
+def _resolve_file_locs(given: abt.FileVal, base_dir: Path | None) -> abt.FileVal:
+    """`given` with its location and its companions' read from `base_dir`."""
+    companions = tuple((suffix, _resolve_file_locs(cf, base_dir)) for suffix, cf in given.companions)
+    return replace(given, loc=_resolve_loc(given.loc, base_dir), companions=companions)
+
+
 def _coerced_or_none(raw: Any, expected: types.Type, *, port_name: str, base_dir: Path | None) -> abt.Val | None:
     """`raw` converted to `expected`, or None when it does not match."""
     try:
@@ -272,9 +272,8 @@ def _resolve_val_locs(val: abt.Val, base_dir: Path | None, *, keep_bare_folder: 
     if base_dir is None:
         return val
     match val:
-        case abt.FileVal(loc, bn, size, fmt, enc, comps):
-            new_comps = tuple((sfx, _resolve_val_locs(cf, base_dir)) for sfx, cf in comps)
-            return abt.FileVal(_resolve_loc(loc, base_dir), bn, size, fmt, enc, new_comps)  # type: ignore[arg-type]
+        case abt.FileVal():
+            return _resolve_file_locs(val, base_dir)
         case abt.DirVal(loc, entries, fmt):
             return abt.DirVal(_resolve_loc(loc, base_dir, keep_bare_folder=keep_bare_folder), entries, fmt)
         case abt.ListVal(items):
@@ -432,6 +431,26 @@ def _prepare_embedded_cwl_process(process: dict[str, Any]) -> dict[str, Any]:
     return node
 
 
+def _unpacked(doc: dict[str, Any]) -> dict[str, Any]:
+    """A packed document (`$graph`) as its `#main` process, each `run: "#id"` in it carrying that graph entry."""
+    if "$graph" not in doc:
+        return doc
+    graph = {entry["id"]: entry for entry in doc["$graph"]}
+
+    def carried(node: Any) -> Any:
+        if isinstance(node, list):
+            return [carried(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        out = {key: carried(value) for key, value in node.items()}
+        if isinstance(node.get("run"), str) and node["run"] in graph:
+            out["run"] = carried(graph[node["run"]])
+        return out
+
+    main: dict[str, Any] = carried(graph["#main"])
+    return main | {field: doc[field] for field in _CWL_DOCUMENT_FIELDS if field in doc}
+
+
 def inline_cwl_artifact(artifact: Artifact) -> tuple[dict[str, Any], Artifact]:
     """Inline all step `run:` file references in `artifact` into one self-contained CWL v1.2 document."""
     parsed_files: dict[str, dict[str, Any]] = {}
@@ -441,14 +460,18 @@ def inline_cwl_artifact(artifact: Artifact) -> tuple[dict[str, Any], Artifact]:
             parsed_files[PurePosixPath(rel).as_posix()] = loaded
 
     def _embed_step(sdoc: dict[str, Any], parent_doc: dict[str, Any], cur_parent: PurePosixPath) -> None:
+        """`sdoc` running its process in place: a file it names, or a process already written in it, inlined in turn."""
         run_ref = sdoc.get("run")
-        if not isinstance(run_ref, str):
+        if isinstance(run_ref, dict):
+            process = _inline_doc(run_ref, cur_parent)
+        elif isinstance(run_ref, str):
+            norm_rel = (cur_parent / run_ref).as_posix()
+            if norm_rel not in parsed_files:
+                return
+            process = _inline_doc(_unpacked(parsed_files[norm_rel]), PurePosixPath(norm_rel).parent)
+        else:
             return
-        cand_rel = (cur_parent / run_ref).as_posix() if str(cur_parent) != "." else run_ref
-        norm_rel = PurePosixPath(cand_rel).as_posix()
-        if norm_rel not in parsed_files:
-            return
-        child = _prepare_embedded_cwl_process(_inline_doc(parsed_files[norm_rel], norm_rel))
+        child = _prepare_embedded_cwl_process(process)
         merged_ns = dict(parent_doc.get("$namespaces") or {}) | dict(child.get("$namespaces") or {})
         merged_schemas = list(
             dict.fromkeys(list(parent_doc.get("$schemas") or []) + list(child.get("$schemas") or []))
@@ -461,9 +484,8 @@ def inline_cwl_artifact(artifact: Artifact) -> tuple[dict[str, Any], Artifact]:
             child.pop(doc_field, None)
         sdoc["run"] = child
 
-    def _inline_doc(doc: dict[str, Any], cur_rel: str) -> dict[str, Any]:
+    def _inline_doc(doc: dict[str, Any], cur_parent: PurePosixPath) -> dict[str, Any]:
         node = copy.deepcopy(doc)
-        cur_parent = PurePosixPath(cur_rel).parent
         steps = node.get("steps")
         if isinstance(steps, dict):
             for sdoc in steps.values():
@@ -476,7 +498,7 @@ def inline_cwl_artifact(artifact: Artifact) -> tuple[dict[str, Any], Artifact]:
         return node
 
     root_key = PurePosixPath(artifact.root_file).as_posix()
-    inlined = _inline_doc(parsed_files[root_key], root_key)
+    inlined = _inline_doc(parsed_files[root_key], PurePosixPath(root_key).parent)
     single = Artifact("cwl", artifact.root_file, {artifact.root_file: dump_cwl(inlined)})
     return inlined, single
 
@@ -502,8 +524,10 @@ def lower_for_runtime(
 
         raise diagnostics.SophiosError([wic.static_error_to_diagnostic(e) for e in checked.errors])
 
-    ports_by_name = {p.name: p for p in workflow.inputs}
     given = dict(inputs or {})
+    if target == "cwl":
+        workflow, given = name_folders_in_job(workflow, given)
+    ports_by_name = {p.name: p for p in workflow.inputs}
     unknown = sorted(set(given) - set(ports_by_name))
     if unknown:
         raise diagnostics.SophiosError.error(

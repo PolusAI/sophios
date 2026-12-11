@@ -19,23 +19,23 @@ class EdamCodec:
     """Bidirectional mapping between EDAM IRIs and Sophios slash format paths (confined to doors/cwl)."""
 
     _EDAM_TO_FMT: dict[str, str] = {
-        "http://edamontology.org/format_1930": "bio/fastq",
-        "http://edamontology.org/format_1929": "bio/fasta",
-        "http://edamontology.org/format_2572": "bio/bam",
-        "http://edamontology.org/format_2573": "bio/sam",
-        "http://edamontology.org/format_3462": "bio/cram",
-        "http://edamontology.org/format_3016": "bio/vcf",
-        "http://edamontology.org/format_1476": "chem/pdb",
-        "http://edamontology.org/format_3814": "chem/sdf",
-        "http://edamontology.org/format_3816": "chem/mol2",
-        "http://edamontology.org/format_3591": "image/tiff",
-        "http://edamontology.org/format_3727": "image/tiff/ome",
-        "http://edamontology.org/format_3603": "image/png",
-        "http://edamontology.org/format_3752": "data/csv",
-        "http://edamontology.org/format_3475": "data/tsv",
-        "http://edamontology.org/format_3464": "data/json",
-        "http://edamontology.org/format_2331": "report/html",
-        "http://edamontology.org/format_2330": "text/plain",
+        "https://edamontology.org/format_1930": "bio/fastq",
+        "https://edamontology.org/format_1929": "bio/fasta",
+        "https://edamontology.org/format_2572": "bio/bam",
+        "https://edamontology.org/format_2573": "bio/sam",
+        "https://edamontology.org/format_3462": "bio/cram",
+        "https://edamontology.org/format_3016": "bio/vcf",
+        "https://edamontology.org/format_1476": "chem/pdb",
+        "https://edamontology.org/format_3814": "chem/sdf",
+        "https://edamontology.org/format_3816": "chem/mol2",
+        "https://edamontology.org/format_3591": "image/tiff",
+        "https://edamontology.org/format_3727": "image/tiff/ome",
+        "https://edamontology.org/format_3603": "image/png",
+        "https://edamontology.org/format_3752": "data/csv",
+        "https://edamontology.org/format_3475": "data/tsv",
+        "https://edamontology.org/format_3464": "data/json",
+        "https://edamontology.org/format_2331": "report/html",
+        "https://edamontology.org/format_2330": "text/plain",
     }
     _FMT_TO_EDAM: dict[str, str] = {v: k for k, v in _EDAM_TO_FMT.items()}
     _EDAM_RE = re.compile(r"^(?:https?://edamontology\.org/|edam:)(format_\d+)$")
@@ -50,7 +50,7 @@ class EdamCodec:
         if raw in cls._EDAM_TO_FMT:
             return cls._EDAM_TO_FMT[raw]
         if (m := cls._EDAM_RE.match(raw)) is not None:
-            full = f"http://edamontology.org/{m.group(1)}"
+            full = f"https://edamontology.org/{m.group(1)}"
             return cls._EDAM_TO_FMT.get(full, f"edam/{m.group(1)}")
         return None
 
@@ -62,7 +62,7 @@ class EdamCodec:
         if fmt in cls._FMT_TO_EDAM:
             return cls._FMT_TO_EDAM[fmt]
         if fmt.startswith("edam/format_"):
-            return f"http://edamontology.org/{fmt.removeprefix('edam/')}"
+            return f"https://edamontology.org/{fmt.removeprefix('edam/')}"
         return None
 
 
@@ -634,6 +634,9 @@ class CwlImporter:
                 pass
             else:
                 opaque = True
+        # v1.0 had no NetworkAccess and allowed network; cwltool's upgrade to v1.1 turns it on the same way.
+        if network is None and getattr(doc, "cwlVersion", None) == "v1.0":
+            network = True
 
         if active_res is not None:
             for min_attr, max_attr, scale, target_kind in (

@@ -125,6 +125,18 @@ def _located(loc: str, span: diagnostics.SourceSpan | None) -> str:
     return (folder / loc).resolve().as_posix()
 
 
+def file_input(given: abt.FileVal, port: types.FileT) -> abt.FileVal:
+    """The File input `given` for a port of type `port`: its companions are those given, else the port's suffixes
+    beside it; its format the one given, else the port's."""
+    companions: tuple[tuple[str, abt.FileVal], ...] = given.companions
+    if not companions:
+        companions = tuple(
+            (suffix, abt.FileVal(f"{given.loc}{suffix}", f"{given.basename}{suffix}")) for suffix in sorted(port.companions)
+        )
+    fmt = given.fmt if given.fmt is not None else port.fmt
+    return abt.FileVal(given.loc, given.basename, "", fmt, port.enc, companions)
+
+
 def _checked_or_none(val: Any, expected: types.Type, span: diagnostics.SourceSpan | None) -> abt.Val | None:
     """`val` checked against `expected`, or None when it does not match."""
     probe: list[diagnostics.Diagnostic] = []
@@ -140,9 +152,7 @@ def _check_val(
 ) -> abt.Val | None:
     if isinstance(expected, types.FileT) and isinstance(val, str):
         loc = _located(val, span)
-        basename = Path(loc).name
-        comps = tuple((s, abt.FileVal(f"{loc}{s}", f"{basename}{s}")) for s in sorted(expected.companions))
-        return abt.FileVal(loc, basename, "", expected.fmt, expected.enc, comps)
+        return file_input(abt.FileVal(loc, Path(loc).name), expected)
     if isinstance(expected, types.DirT) and isinstance(val, str):
         return abt.DirVal(_located(val, span), (), expected.fmt)
     if isinstance(expected, types.AnyT):
@@ -493,6 +503,13 @@ def _contains_ref_tag(raw: Any) -> bool:
     return False
 
 
+def _as_written(raw: Any) -> Any:
+    """`raw` without its `!ii` tag, if it has one."""
+    if isinstance(raw, TaggedScalar) and syntax.tag_of(raw) == "!ii":
+        return syntax.ii_literal(raw)
+    return raw
+
+
 def _elab_val(
     raw: Any,
     expected: types.Type | None,
@@ -500,8 +517,7 @@ def _elab_val(
     env: Mapping[str, types.Type],
     diags: list[diagnostics.Diagnostic],
 ) -> tuple[abt.Expr | None, types.Type | None]:
-    if isinstance(raw, TaggedScalar) and syntax.tag_of(raw) == "!ii":
-        raw = syntax.ii_literal(raw)
+    raw = _as_written(raw)
     if isinstance(raw, TaggedScalar) and syntax.tag_of(raw) == "!*":
         expr, act = _resolve_ref(raw, span, env, diags)
         if expr is None or act is None or expected is None:
@@ -633,10 +649,15 @@ def _call(
     """Call `target` with the step's `in:`, an item into the port of its name, else the port's default."""
     start = len(diags)
     bargs: list[tuple[str, abt.Expr]] = []
+    writes_into = abt.writable_output_dir_ports(target)
     for p in target.inputs:
         if p.name in in_map and p.name in items:
             _err(diags, diagnostics.Code.E202, f"Port {p.name!r} gets an item and an `in:` value",
                  f"Rename the item or drop `in: {p.name}`.", syntax.span_of(in_map, path, p.name))
+        elif p.name in writes_into and isinstance(p.typ, types.DirT) and isinstance(
+            folder := _as_written(in_map.get(p.name)), str
+        ):
+            bargs.append((p.name, abt.Lit(abt.DirVal(folder, (), p.typ.fmt), p.typ)))
         elif p.name in in_map:
             ae, _ = _elab_val(in_map[p.name], p.typ, syntax.span_of(in_map, path, p.name), env, diags)
             if ae is not None:
