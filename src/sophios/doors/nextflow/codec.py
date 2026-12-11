@@ -61,6 +61,11 @@ def check_nf_type(typ: types.Type, origin: object | None = None) -> tuple[diagno
     return ()
 
 
+def _written_as_label(st: types.SumT) -> bool:
+    """Service mode writes a sum whose arms are all Unit as its label alone; an Opt is written as null or its payload."""
+    return types.is_enum(st) and not types.is_opt(st)
+
+
 def check_nf_service_type(typ: types.Type, origin: object | None = None) -> tuple[diagnostics.Diagnostic, ...]:
     """Verify representation injectivity for `compile_service` flat parameter encoding."""
     match typ:
@@ -89,7 +94,7 @@ def check_nf_service_type(typ: types.Type, origin: object | None = None) -> tupl
         case types.SumT(items) as st:
             if types.is_opt(st):
                 inner = st.arms["Some"]
-                if isinstance(inner, types.SumT) and not types.is_enum(inner):
+                if isinstance(inner, types.SumT) and not _written_as_label(inner):
                     return (
                         nf_diag(
                             diagnostics.Code.E303,
@@ -197,7 +202,7 @@ def encode_nextflow(val: abt.Val, typ: types.Type, *, service: bool = False) -> 
         case (abt.InjVal(lbl, payload), types.SumT() as st):
             if service and types.is_opt(st):
                 return None if lbl == "Null" else encode_nextflow(payload, st.arms["Some"], service=True)
-            if service and types.is_enum(st):
+            if service and _written_as_label(st):
                 return lbl
             return {"__tag__": lbl, "__val__": encode_nextflow(payload, st.arms[lbl], service=service)}
         case (abt.DynVal(payload), types.AnyT()):
@@ -293,7 +298,7 @@ def decode_nextflow(raw: Any, typ: types.Type) -> abt.Val:
                 if raw is None:
                     return abt.InjVal("Null", abt.UNIT_VAL)
                 return abt.InjVal("Some", decode_nextflow(raw, st.arms["Some"]))
-            if types.is_enum(st) and isinstance(raw, str) and raw in st.arms:
+            if _written_as_label(st) and isinstance(raw, str) and raw in st.arms:
                 return abt.InjVal(raw, abt.UNIT_VAL)
             raise ValueError(f"Expected tagged Sum value for {typ}, got {raw!r}")
         case types.AnyT():
