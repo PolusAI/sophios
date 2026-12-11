@@ -1,20 +1,35 @@
 # The compute service
 
-How do I run a workflow on the cluster? `sophios.compute` compiles a workflow
-built with the Python API and sends it to the cluster's compute service, the
-slurm driver of PolusAI/compute, which runs it on Slurm, as CWL with Toil or,
-with `target='nextflow'`, as a Nextflow pipeline with Nextflow
-([On Nextflow](#on-nextflow)): the leader, Toil or Nextflow, as one Slurm
-job, and each step as a Slurm job of its own.
+After this page you will be able to send a workflow to your cluster's
+compute service from Python, follow the run, and find its results.
 
-`sophios.compute` is a core feature of Sophios, but it is **not part of the
-Python API**: nothing under `sophios.api.python` exports or documents it, and
-its interface follows the service's contract rather than the API's. The
-`RunConfig` it takes is the API's own, the one a local run takes
-([Choose where the results go](running.md#choose-where-the-results-go)) and a
-[site](sites.md) takes, which reads it as the service does. This page
-covers Sophios's side; how the service checks a request, runs it and is
-deployed is in the service's own README.
+The **compute service** is a program that runs on a host of the cluster and
+runs workflows on Slurm for its users: the slurm driver of PolusAI/compute.
+`sophios.compute` compiles a workflow built in Python and sends it there.
+The service runs it as CWL with Toil, or, with `target='nextflow'`, as a
+Nextflow pipeline ([On Nextflow](#on-nextflow)). The runner, Toil or
+Nextflow, runs as one Slurm job for the whole run, and each step as a Slurm
+job of its own.
+
+A short example, explained in the sections below:
+
+```python
+from sophios.compute import RunConfig, Service, SlurmSettings
+
+service = Service('ssh://login.cluster.example.org')
+config = RunConfig('results').relative_to('/shared/lab').slurm_settings(SlurmSettings(time='2:00:00'))
+run = service.submit(workflow, config)
+status = run.wait()
+print(status.state, run.outputs())
+```
+
+`sophios.compute` is not part of the Python API (`sophios.api.python`): it
+follows the service's own rules. The `RunConfig` it takes is the one a local
+run takes ([Choose where the results go](running.md#choose-where-the-results-go))
+and a [site](sites.md) takes. This page covers Sophios's side; how the
+service checks a request, runs it and is set up is in the service's own
+README. To run on a cluster with no compute service, over ssh, use a
+[site](sites.md) instead.
 
 ## Reaching the service
 
@@ -69,7 +84,7 @@ host:
 ## Running a workflow
 
 ```python
-from sophios.api.python.workflow import RunState
+from sophios.runtime.status import RunState
 from sophios.compute import RunConfig, SlurmSettings
 
 config = (RunConfig('results')                # the outputs folder: every output lands in it
@@ -144,8 +159,7 @@ fields: `relative_to` is its `basepath`, the outputs folder its
 
 `submit` and `build_request` take the workflow and a `RunConfig`, or none;
 besides, `target=` says what the service runs, `'cwl'` (the default) or
-`'nextflow'`, as `Workflow.run` takes it, and `tool_registry=` and
-`inference=` say how the workflow compiles, as `Workflow.compile` takes them.
+`'nextflow'`, as `Workflow.run` takes it.
 
 ## Where the outputs go
 
@@ -170,15 +184,15 @@ file's own name alone, so `results/p1/out.tsv` lands as `out.tsv`, and two
 files of one name land as `out.tsv` and `out.tsv_2`, the first copied under
 its own; a file two outputs return is copied once, and a file inside a
 folder the run also returns is at its place in that folder's copy, never
-copied on its own. A Nextflow pipeline copies them alike, once every output
-has completed ([On Nextflow](#on-nextflow)). A completed run's `outputs()`
+copied on its own. A Nextflow pipeline copies them once every output has
+completed ([On Nextflow](#on-nextflow)). A completed run's `outputs()`
 names where each output is.
 
 An **output folder** is a `Directory` input that a tool writes into and
 returns, such as the folder a segmentation tool fills; the service finds
 them itself, whatever they are called and however deep in the workflow.
 
-- **Given just a name**, such as `step.inputs.output = 'masks'`, it is made
+- **Given just a name**, such as `.bind(output=Path('masks'))`, it is made
   empty in the run, never anywhere `relative_to` points, and copied into the
   outputs folder under that name. The name is one folder name: `seg/p1`
   would land as `p1`, and is refused.
@@ -187,7 +201,7 @@ them itself, whatever they are called and however deep in the workflow.
   the same in every run. It needs `cwlVersion` v1.1 or later; Sophios
   compiles to v1.2. A tool that cannot write it in place without changing
   what else the run reads is refused, naming the step and the folder, why,
-  and what to change: the instances of a scattered step sharing one folder,
+  and what to change: the runs of a step that loops sharing one folder,
   another step that also takes the folder, a tool that also stages another
   input writable, or a step or workflow output that reads the folder
   through `linkMerge`, `pickValue`, `valueFrom`, several sources or a step
@@ -198,9 +212,9 @@ them itself, whatever they are called and however deep in the workflow.
 - **A run written in place returns its output folders alone**, and plain
   values (strings, numbers, booleans); any other file or folder it returned
   would land in an outputs folder, apart from the rest, so it is refused.
-  A tool writes such files inside its output folder instead. A Sophios
-  workflow returns every step's outputs unless it declares its own, so
-  declare them: `workflow.outputs.masks = segment.outputs.output`. Such a
+  A tool writes such files inside its output folder instead. A Python
+  workflow that names no outputs returns every step output no step reads,
+  so name them: `outputs=types.Outputs(masks=segment.outputs.output)`. Such a
   run names no outputs folder, `RunConfig()` with no folder, and so no
   `relative_to`: its paths are absolute.
 
@@ -276,7 +290,7 @@ it deletes the runs that ended long enough ago.
 ## On Nextflow
 
 `service.submit(workflow, config, target='nextflow')` runs the workflow as
-the pipeline Sophios's [Nextflow target](nextflow.md) lowers it to, with
+the pipeline Sophios's [Nextflow target](nextflow.md) writes for it, with
 Nextflow, as `workflow.run(target='nextflow')` does locally; everything else,
 the `RunConfig`, the `Run` and every call on it, is as on CWL. The service
 needs contract 3.1.0 or later; one of 3.0.0 refuses the submission in one
@@ -286,8 +300,8 @@ line, before anything is sent. What differs:
   writes for Singularity, as a local run with
   `Nextflow(container_engine="singularity")` or a compile under
   `--container_engine singularity` writes it, without what only a local run
-  reads ([On a compute service](nextflow.md#on-a-compute-service)). A workflow
-  the Nextflow target cannot run raises `NotLowered`, a `ValueError`, as
+  reads ([On a site or the compute service](nextflow.md#on-a-site-or-the-compute-service)). A workflow
+  the Nextflow target cannot run raises `SophiosError`, with its code, as
   `compile(target='nextflow')` and a local run do, and so does an input
   given as a URL, which the target does not take.
 - **Containers** run under Singularity (Apptainer) on the cluster, each
@@ -305,10 +319,10 @@ line, before anything is sent. What differs:
   for a run you attach to; a CWL run's also carry what Toil adds, `size`,
   `checksum`, `nameroot`, `nameext` and a `Directory`'s `listing`, and keep
   as a renamed copy's `basename` the name it had before. Declare the
-  outputs, `workflow.outputs.masks = segment.outputs.output`, each under a
+  outputs, `outputs=types.Outputs(masks=segment.outputs.output)`, each under a
   name Nextflow keeps: one it would change, such as a step's
   `segment~output`, which every undeclared output is, or `Masks`, is refused
-  with [`wic061`](error_codes.md).
+  with [`E303`](error_codes.md).
 - **An output folder**, which Sophios finds as the service does on CWL,
   given a name is sent as the empty folder the service makes in the run,
   which the pipeline fills and publishes under that name, in the outputs
@@ -320,7 +334,7 @@ line, before anything is sent. What differs:
 - **The log**, `logs()`, is what Nextflow printed, its error report among it
   when the run failed; **the steps** are the Slurm jobs of Nextflow's tasks,
   each named after its process: the step `autoseg` of the workflow `autoseg`
-  is `_autoseg:autoseg`, and so is each of its scattered instances.
+  is `_autoseg:autoseg`, and so is each of its runs when it loops.
 
 ## Following a run
 
@@ -361,7 +375,7 @@ has its `reason`, such as the step that failed and its exit code.
 
 `build_request(workflow, config)` returns the request `submit` sends, with
 the same arguments: the workflow compiled into one document,
-every process inline, its inputs, and what `config` sets. With
+with every tool inside it, its inputs, and what `config` sets. With
 `target='nextflow'` it also names its `engine`, `nextflow`, and the document
 is the pipeline's one file, `{'files': {'main.nf': ...}}`, and its inputs the
 pipeline's parameters. Its shape is
@@ -369,7 +383,7 @@ pipeline's parameters. Its shape is
 the service also serves at `GET /run-request.schema.json`. Sophios checks
 every request against it before sending, and the service again on arrival.
 
-## When something goes wrong
+## What can go wrong
 
 A workflow that does not compile raises a `SophiosError`, with Sophios's own
 [error codes](error_codes.md), as a local run does, and nothing is sent.
@@ -408,3 +422,9 @@ A run that fails raises nothing, as a local one started with `start()`
 does: `wait()` returns its status, `FAILED`, whose `reason` says why, and
 `run.logs()` holds the leader's log of the whole run, which is empty when
 Slurm never started the leader: the `reason` then says why.
+
+## Next
+
+[Sites](sites.md) runs a workflow on a cluster over ssh, without a service.
+[Following a run](#following-a-run) above, and
+[Running workflows](running.md), cover the rest of a run.

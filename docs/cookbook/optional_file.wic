@@ -1,0 +1,16 @@
+workflow: optional_file
+inputs:
+  text: Opt(File)
+steps:
+  count:
+    match:
+      on: !* text
+      cases:
+        Some: {run: word_count.cwl}
+        Null: null
+    in:
+      text: !* text
+    out:
+      counts: !& counts
+outputs:
+  counts: !* counts

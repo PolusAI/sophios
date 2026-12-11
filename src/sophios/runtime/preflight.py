@@ -104,7 +104,7 @@ def pull(found: Needs, run: RunSettings) -> None:
     """Make every image the run uses available: pulled, and for docker and podman also loaded or imported.
 
     Raises:
-        SophiosError: `wic037` for the first pull, load or import that failed.
+        SophiosError: `E402` for the first pull, load or import that failed.
     """
     if not found.containers:
         return
@@ -166,7 +166,7 @@ def _load_archive(engine: str, source: str) -> None:
 
 
 def run_engine(cmd: list[str], doing: str, engine: str) -> None:
-    """Run container-engine `cmd`, which `doing` describes; report missing binary or non-zero exit as `wic037`."""
+    """Run container-engine `cmd`, which `doing` describes; report missing binary or non-zero exit as `E402`."""
     try:
         proc = sub.run(cmd, check=False, stderr=sub.PIPE, text=True, errors='replace')
     except FileNotFoundError as error:
@@ -222,7 +222,7 @@ def ready(documents: Sequence[Path], run: RunSettings, jobs: Sequence[Job] = (),
 
 
 def unwritable(directory: Path, holds: str, remedy: str) -> Diagnostic | None:
-    """A `wic021` error when this user cannot create `directory` or write into it, else None.
+    """A `E401` error when this user cannot create `directory` or write into it, else None.
 
     The nearest part of the path that exists decides: a directory that does not
     exist yet is fine when it can be created.
@@ -314,7 +314,7 @@ def _program_problems(found: Needs, run: RunSettings) -> list[Diagnostic]:
 
 
 def nextflow_problems(run: RunSettings) -> list[Diagnostic]:
-    """A `wic029` when a run cannot start `nextflow`: it is not here, or `nextflow -version` fails, as it does
+    """A `E402` when a run cannot start `nextflow`: it is not here, or `nextflow -version` fails, as it does
     without a Java it can run, or Sophios cannot run it on this platform. The first line it printed is quoted.
 
     As `_program_problems` finds a CWL runner: `run.sh` calls the `nextflow` on PATH, and a run Sophios conducts

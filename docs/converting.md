@@ -1,181 +1,149 @@
 # Converting between `.wic` and Python
 
-You have written every workflow in this guide twice, once in each form.
-Sophios can do that work for you. In this chapter you will write the Python
-greeting out as a `.wic` file, read `greeting.wic` back into Python objects,
-and learn what survives the trip. You will want this to hand a Python
-workflow to a colleague who works in files, to bring a shared `.wic`
-workflow into a Python program, or to use a command-line feature that has no
-Python spelling, such as `--cwl_inline_subworkflows`.
+After this page you will be able to write a Python workflow out as a `.wic`
+file, read a `.wic` file into Python, and turn a CWL tool or a Nextflow
+process into a `.wic` tool you can read and change.
 
-`Workflow.write_wic()` writes a `.wic` bundle, and `Workflow.from_wic()`
-reads a `.wic` file into `Workflow` and `Step` objects. This is the one
-chapter where both forms only compile, since compiling is what converting
-is checked against.
+You will want this to hand a Python workflow to a colleague who works in
+files, to bring a shared `.wic` workflow into a Python program, or to see
+what a tool written by someone else does, in the words these pages use.
 
-## Python to `.wic`: `write_wic()`
+## Python to `.wic`
 
-```python
-from greeting import workflow
-
-workflow().write_wic('bundle')
-```
-
-`write_wic(path)` takes a `.wic` file path or a directory; with no argument
-it writes `<name>.wic` in the working directory. For `greeting.py` it writes
-a bundle into one directory:
-
-```text
-bundle/
-  greeting.wic     the root workflow
-  touch.cwl        one <stem>.cwl per distinct tool
-  append.cwl
-  cat.cwl
-```
-
-```yaml
-# bundle/greeting.wic
-steps:
-- id: touch
-  in:
-    filename: !ii greeting.txt
-  out:
-  - file: !& fileappend
-  run: touch.cwl
-- id: append
-  in:
-    file: !* fileappend
-    str: !ii Hello, Sophios
-  out:
-  - file: !& filecat
-  run: append.cwl
-- id: cat
-  in:
-    file: !* filecat
-  run: cat.cwl
-```
-
-This is `greeting.wic` with two differences. Each step names its tool by
-path, `run: touch.cwl`, the file beside it, so the bundle compiles with no
-search path at all. And a connection made in Python has no name, so each
-`!&` name is made from the input it feeds and that input's step: `fileappend`
-feeds `append`'s `file`. Compile or run it as any `.wic` file:
-
-```bash
-sophios --yaml bundle/greeting.wic --run_local
-```
-
-What `write_wic` writes:
-
-- Steps in the sequence form, each with `id:` and `run: <stem>.cwl`, the tool
-  written beside the document. Literals are `!ii`, edges are `!&` and `!*`,
-  workflow inputs are bare names under `inputs:`, records are `!cwl {...}`,
-  and `scatter`, `scatterMethod` and `when` as written.
-- Named outputs under `outputs:`, each `outputSource: <step>/<port>` with the
-  step's authored name.
-- One `<child>.wic` per nested workflow, called by name, as a `.wic`
-  subworkflow is. Put the bundle's directory on `search_paths_wic` to compile
-  a bundle that nests, since a nested `.wic` is found on the search paths.
-- An input left to inference stays unbound, so the compiler infers it when
-  the bundle is compiled.
-- A value bound on an input of the workflow you write, `flow.inputs.x = 4`,
-  is not written: the input stays open, and the value is in the job
-  `compile()` returns, so a run of the bundle takes it from an inputs file.
-- A real-time analysis declaration is written as `run: cwl_subinterpreter`,
-  with no tool file beside it: that name alone makes a step a declaration.
-
-Only a tool's own document is written; files it refers to by relative path,
-such as an `$import`, are not copied. A `<stem>.cwl` already in the directory
-is left alone when it is the same tool, and is an error when it is a different
-one. Nothing is compiled: `write_wic` does not write CWL, and the bundle is
-the source.
-
-## `.wic` to Python: `from_wic()`
+Run this beside `greeting.py` from [Your first workflow](first-workflow.md):
 
 ```python
 from pathlib import Path
 
-from sophios import config, plugins
-from sophios.api.python.workflow import Workflow
+from greeting import workflow
 
-tools = plugins.get_tools_cwl(config.load_config(Path('greeting.wic')))
-flow = Workflow.from_wic('greeting.wic', tool_registry=tools)
-
-(touch, append, cat) = flow.steps
-print(append.inputs.str.value)      # Hello, Sophios
-compiled = flow.compile()
+Path('greeting_out.wic').write_text(workflow().write_wic(), encoding='utf-8')
 ```
 
-`from_wic(path, tool_registry=..., workflow_paths=...)` reads the file the
-way `sophios --yaml` reads it, and nothing else. A step's tool comes from
-`tool_registry` by stem, or from what its `run:` names; a nested
-`<child>.wic` comes from `workflow_paths`, shaped `{namespace: {stem: path}}`
-like `plugins.get_yml_paths(config.load_config(Path('greeting.wic')))`.
-It reads no configuration of its own; the bundle `write_wic` writes needs no registry, since every step
-names its tool by path.
+`write_wic()` gives the workflow as `.wic` text. For `greeting.py` the file
+reads:
 
-The file is compiled first, and a file that does not compile raises the same
-errors the command line prints. Then each step becomes a `Step` holding its
-tool, or a nested `Workflow`:
+```yaml
+workflow: greeting
+steps:
+  touch:
+    run: /home/you/sophios/cwl_adapters/touch.cwl
+    in:
+      filename: greeting.txt
+    out:
+      file: !& _out_touch_file
+  append:
+    run: /home/you/sophios/cwl_adapters/append.cwl
+    in:
+      file: !* _out_touch_file
+      str: Hello, Sophios
+    out:
+      file: !& _out_append_file
+  cat:
+    run: /home/you/sophios/cwl_adapters/cat.cwl
+    in:
+      file: !* _out_append_file
+    out:
+      output: !& _out_cat_output
+outputs:
+  greeting: !* _out_append_file
+  message: !* _out_cat_output
+```
 
-- `!ii` becomes a literal, `!*` the producing step's output object, a bare
-  name a workflow input, and `!cwl {...}` a `StepInput`;
-- an input the file leaves to inference stays unbound, and `compile()` infers
-  it;
-- every object carries the `.wic` line it was read from, which is where a
-  later error about it is reported.
+It is `greeting.wic` with two differences:
 
-The objects compile to the CWL the file compiles to, and `write_wic()` of
-them writes a bundle that compiles to the same.
+- Each step names its tool by the path it was loaded from, so the file needs
+  no search path.
+- A connection made in Python has no name, so each `!&` name is made from
+  the step and its output: `_out_touch_file` is `touch`'s `file`.
 
-### What has no Python spelling
+A tool built in Python is written in full under `run:`. Inputs and outputs
+that the workflow worked out for itself are written out, so a `.wic` file
+always lists them. Run the file as any `.wic` file:
 
-Some `.wic` constructs have no twin in the Python API. `from_wic()` refuses
-them with `api006`, all at once, each with the line it is on and what to
-write instead:
+```bash
+sophios --yaml greeting_out.wic --run_local
+```
 
-- a step id used twice in one document (a Python workflow names each step
-  once): give one step its own `id:` and `run: <tool>.cwl`;
-- a `!*` reading an edge defined in another document, or on a later step;
-- a top-level key other than `inputs:`, `outputs:` and `steps:`, and a port
-  field other than `type` (and an output's `outputSource`), such as `format`;
-- a port name that is not a Python identifier, such as `ref-t`;
-- step keys Sophios passes through (`label:`, `hints:`, ...), `scatter:`
-  without `scatterMethod:`, and `scatter:` or `when:` on a `.wic` call;
-- `run:` naming a `.wic`, and `!cwl` text that is not a declared input;
-- one `.wic` called from two places whose `wic: steps:` entries give it
-  different bodies (a nested Python workflow is named after its file): copy
-  the file for one of the calls;
-- `wic:` plugin namespaces, `implementations`, `inference` rules and
-  `lang_version` pins (pass `compile(lang_version=...)` instead).
+## `.wic` to Python
 
-`wic: graphviz` and `wic: inlineable` change nothing a Python workflow
-compiles or runs; they are dropped with a `UserWarning` naming the file.
+```python
+from pathlib import Path
 
-## Round trips
+from sophios.api.python import Workflow
 
-`write_wic` then `from_wic` gives back a workflow that compiles to the same
-CWL; so does `from_wic` then `write_wic`. Names are kept: step names, port
-names, edge names you wrote. Positions are not, since a Python object has no
-file of its own until it is written.
+greeting = Workflow.from_wic('greeting.wic', search_dirs=[Path('../../cwl_adapters')])
+compiled = greeting.compile()
+```
 
-One asymmetry is worth knowing. For a Python workflow that names outputs,
-`compile()` returns only those outputs, while the command line, and
-`Workflow.run()`, also expose every step output. A bundle written from such
-a workflow and compiled on the command line therefore has more outputs than
-`compile()` returned; the named ones are the same.
+`Workflow.from_wic()` reads a current `.wic` workflow, from a path or from
+its text, and finds the tools its steps name beside the file and in
+`search_dirs`. The result runs, draws and compiles like a workflow built in
+Python, and a `Step` can run it. A file with a mistake raises one
+`SophiosError`, which holds the same messages the command line prints.
+`Tool.from_wic()` reads a `.wic` tool the same way.
 
-## Recap
+`Workflow.load()` and `Tool.load()` read any file Sophios reads: a `.wic`
+file in either format, a CWL file, or a Nextflow file.
 
-`write_wic()` turns a Python workflow into a `.wic` file and the tool files
-it names, ready to compile with no search path. `from_wic()` reads a `.wic`
-file into Python objects that compile to the same CWL. Names survive both
-ways; the few `.wic` constructs with no Python spelling are refused with
-`api006`, each with the line it is on and what to write instead.
+## Bring in a CWL tool or a Nextflow process
+
+`sophios import` turns a CWL file, a Nextflow process or an old `.wic` file
+into a current `.wic` file. Here is `word_count.cwl` from
+[Steps and tools](steps-and-tools.md):
+
+```bash
+sophios import word_count.cwl -o word_count.wic
+```
+
+```yaml
+tool: word_count
+container: debian:bookworm-slim
+inputs:
+  text: File
+outputs:
+  counts: File = glob("counts.txt")
+stdout: counts.txt
+command: wc -w {text}
+```
+
+Without `-o`, the file is printed instead. A Nextflow process is named by
+its file and the process's name, `sophios import align.nf#ALIGN`. In
+Python, `write_wic(convert=True)` does the same for each tool or workflow a
+`Workflow` loaded from a file.
+
+Whatever workflow Sophios reads (a `.wic` file in either format, a CWL
+file, a Nextflow process), it writes as a current `.wic` file that reads
+back to the same workflow, or refuses with `E301` and names the part the
+current format cannot say. Sophios's own
+tests check this on every old `.wic` file, CWL file and Nextflow file in its
+tests and tutorials.
+
+### When a tool cannot be written as `.wic`
+
+Some tools say things the `.wic` language has no words for. A CWL tool that
+builds its command with JavaScript expressions, such as `append.cwl` in the
+repository, is one:
+
+```text
+error [E301] Opaque 'cwl' task 'append' cannot be lifted losslessly to 0.2.0 `.wic` Fix: Pass `--scaffold` (or `scaffold=True`) to emit an editable 0.2.0 tool stub.
+```
+
+Such a tool still runs: a workflow can name it under `run:` as it is, on the
+CWL target ([Words used in these pages](words.md#target)). To have a `.wic`
+tool you can change, add `--scaffold` (in Python, `write_wic(scaffold=True)`):
+Sophios writes the tool with its inputs and outputs and a `script:` to fill
+in yourself.
+
+## What can go wrong
+
+| What you see | What you did | How to fix it |
+|---|---|---|
+| `error [E301]` naming a tool | imported a tool `.wic` has no words for | keep using the tool as it is, or add `--scaffold` and fill in the script |
+| `[E301]` from `write_wic()` | wrote a workflow that only loaded a file | write it with `write_wic(convert=True)` |
 
 ## Next
 
-You can now write workflows in either form, and grow them. The next part
-of the guide is about the tools themselves: in [Writing tools in
-Python](tool-builder.md) you will write the word counter from
-[Steps and tools](steps-and-tools.md) without writing any CWL by hand.
+The next part of the guide is about tools. In
+[Writing tools in Python](tool-builder.md) you will write the word counter
+from [Steps and tools](steps-and-tools.md) without writing any CWL.

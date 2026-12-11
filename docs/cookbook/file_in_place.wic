@@ -1,0 +1,10 @@
+workflow: file_in_place
+steps:
+  count:
+    run: word_count.cwl
+    in:
+      text: !ii hello.txt
+    out:
+      counts: !& counts
+outputs:
+  counts: !* counts

@@ -1,17 +1,12 @@
 // NOTE: This file should be in one of the directories listed in 'search_paths_wic'
 // (Lines starting with // are stripped before JSON parsing.)
 {
-    // These read a workflow input, which a run must be given, or are tool documents.
+    // These read a workflow input, which a run must be given.
     "fragments": [
         "cat_file",
         "greeting_if",
         "greeting_input",
-        "tally_words",
         "when",
         "workflow_input"
-    ],
-    // Stops with ambiguity error on purpose: docs/edge-inference.md shows why.
-    "refused": [
-        "greeting_graph_inferred"
     ]
 }

@@ -1,30 +1,36 @@
 # Sites
 
-> **Your data must already be on the site.** Sophios sends the workflow there, never your data, and the results stay
-> there beside your data. Give the project folder there as `relative_to`, and write input paths relative to it
-> (`data/plate1`, not `/Users/me/...`): the same line then reads `./data/plate1` here and
-> `/data/project/data/plate1` there. **Your runners are yours:** `bin` names the folder that holds them on the site.
-> **Your container images must be in a registry the site can pull from.**
+After this page you will be able to run a workflow on another computer you
+can `ssh` to, as yourself: a workstation, a cloud machine, or a Slurm
+cluster. You start the run from your own computer, follow it from any
+computer, and find its results beside your data there.
 
-How do I run a workflow on another computer, as myself? A **site** is a
-computer you can `ssh` to. `sophios.sites` compiles the workflow here, as
-`workflow.start()` does, copies the run's files (never your data) into a
-folder of the run there, and starts the runner from the `bin` folder you
-name: as one Slurm job on a cluster, or as a process of its own on a
-machine, which outlives ssh and Python. Nothing of Sophios is installed
-there, and no service runs: the run's folder is its record, and Sophios on
-any computer follows the run from it.
+A **site** is such a computer. Sophios writes the workflow here, as
+`workflow.start()` does, copies the files of the run (never your data) into
+a folder of the run there, and starts the runner there: as a process of its
+own on a machine, which goes on after ssh and Python have ended, or as one
+Slurm job on a cluster. Nothing of Sophios is installed there, and no
+service runs: the run's folder is its record, and Sophios on any computer
+follows the run from it.
 
-`sophios.sites` is a core feature of Sophios, but it is **not part of the
-Python API**: nothing under `sophios.api.python` exports or documents it.
-It is experimental. It has two kinds of site: `Machine`, a computer of
-your own, macOS or Linux, such as a workstation or a cloud instance; and
-`Slurm`, a cluster's login node, whose compute nodes share its folders. A
-login node is never a `Machine`: a run there would run on the login node.
-The `RunConfig` both take is the one a local run
-([Choose where the results go](running.md#choose-where-the-results-go)) and
-the [compute service](compute.md) take, and a site reads it as the compute
-service does.
+Before you start, three things must be true:
+
+- **Your data is already on the site.** Sophios sends the workflow, never
+  your data, and the results stay there beside your data. Give the project
+  folder there as `relative_to`, and write input paths relative to it
+  (`data/plate1`, not `/Users/me/...`).
+- **Your runners are there.** `bin` names the folder on the site that holds
+  `toil-cwl-runner`, `cwltool` or `nextflow`.
+- **Your container images are in a registry** the site can pull from.
+
+Sites are in `sophios.sites`, which is experimental and not part of the
+Python API (`sophios.api.python`). There are two kinds: `Machine`, a
+computer of your own running macOS or Linux; and `Slurm`, a cluster's login
+node, whose compute nodes share its folders. A login node is never a
+`Machine`: a run there would run on the login node. Both take the same
+`RunConfig` as a local run
+([Choose where the results go](running.md#choose-where-the-results-go))
+and the [compute service](compute.md).
 
 ## A machine
 
@@ -101,11 +107,11 @@ neither used nor refused:
 | `SlurmSettings` | What it sets | When it is not given | Runners |
 |---|---|---|---|
 | `partition=` | The partition of the leader, the Slurm job that runs the runner as long as the run lasts | Your `SBATCH_PARTITION` there, else the cluster's default partition | Toil, Nextflow; cwltool, unless a step asks for a GPU |
-| `time=` | The leader's time limit, the whole run's | Your `SBATCH_TIMELIMIT` there, else the longest its partition allows; with no limit, `check` refuses, `wic067`: give one | Toil, Nextflow, cwltool |
+| `time=` | The leader's time limit, the whole run's | Your `SBATCH_TIMELIMIT` there, else the longest its partition allows; with no limit, `check` refuses, `E403`: give one | Toil, Nextflow, cwltool |
 | `memory=` | The leader's memory | None asked for; under cwltool, the most memory a step states (`ramMin`, else `ramMax`) | Toil, Nextflow, cwltool |
 | `steps_partition=` | Where each step's job goes, Toil's or a Nextflow task's | The run's partition | Toil, Nextflow |
 | `steps_time=` | How long each step's job may run | The shorter of the run's time and the shortest limit of the partitions the steps go to | Toil, Nextflow |
-| `gpu_partition=` | Where a step that asks for a GPU goes | The one partition with GPUs, which `sinfo -a` lists; with none or several, `check` refuses, `wic067`: name one | Toil, Nextflow; cwltool, whose one job goes there |
+| `gpu_partition=` | Where a step that asks for a GPU goes | The one partition with GPUs, which `sinfo -a` lists; with none or several, `check` refuses, `E403`: name one | Toil, Nextflow; cwltool, whose one job goes there |
 
 The account is yours: your `SBATCH_ACCOUNT` there, written into the
 leader's `#SBATCH` lines and each step job's options (Toil's
@@ -118,12 +124,12 @@ variables of those options, which would beat the lines; the others stay
 yours. A partition or a time that Slurm or your `SBATCH_` settings give
 reaches the same lines, so it is held to the forms the setting takes, and
 a run needs a time limit, as on the compute service: `check` refuses
-either, `wic067`, naming the setting to give. Every partition a job of the
-run goes to must be one `sinfo -a` lists, `wic067` otherwise; a time is
+either, `E403`, naming the setting to give. Every partition a job of the
+run goes to must be one `sinfo -a` lists, `E403` otherwise; a time is
 not checked against its partition's limit: Slurm keeps such a job waiting,
 and `status()` stops the run, naming the setting ([Following a
 run](#following-a-run)), or, on a cluster that enforces partition limits
-at submission, `sbatch` refuses it and `submit` raises `wic062`, quoting
+at submission, `sbatch` refuses it and `submit` raises `E503`, quoting
 Slurm, as [Checking and submitting](#checking-and-submitting) says.
 
 **Under cwltool, the run is one job.** cwltool runs every step inside the
@@ -192,7 +198,7 @@ Each value is one Groovy string, which nothing it holds ends. A task asks
 for the cores (`-c`) and the memory (`--mem`) its tool states, as Nextflow
 writes them; one that states no memory asks for 4 GiB (`--mem 4096M`), so
 your profile's `SBATCH_MEM_PER_CPU` and the cluster's default memory do not
-decide it, and `check` notes it, `wic066`. The block sets nothing of
+decide it, and `check` notes it, `E403`. The block sets nothing of
 Singularity's, and a flag of `Nextflow(...)` that would set one of its
 settings, such as `-process.queue`, is refused
 ([Runner flags](#runner-flags)).
@@ -239,9 +245,9 @@ Each call runs a script there with `bash` as a login shell, so your login
 profile applies: what a computer provides through an environment module,
 load it there. A profile may print what it likes. One that reads its input
 would eat part of the script, so Sophios sends the script's sha256 with it
-and runs it only when it arrives whole; otherwise it refuses with `wic062`.
+and runs it only when it arrives whole; otherwise it refuses with `E503`.
 Sophios runs on macOS, Linux or WSL: on Windows itself, making a site
-raises `wic062`.
+raises `E503`.
 
 ## Checking and submitting
 
@@ -252,11 +258,10 @@ these options, as `Workflow.run` takes them:
 |---|---|
 | `target=` | `'cwl'`, the default, or `'nextflow'` |
 | `runner=` | The runner as a value, `Toil(...)`, `Cwltool(...)` or `Nextflow(...)`: its flags ([Runners](#runners)). None for the site's default, Toil for `'cwl'` and Nextflow for `'nextflow'` |
-| `tool_registry=`, `inference=` | How the workflow compiles, as `Workflow.compile` takes them |
 
-`check(workflow, config)` compiles the workflow here and lowers it to its
-target, so a workflow the target cannot run is refused with its `nf-s` code
-before anything reaches the site. One call there then checks every File
+`check(workflow, config)` compiles the workflow here for its target, so a
+workflow the target cannot run is refused, with its code, before anything
+reaches the site. One call there then checks every File
 and Directory the run reads, the runner in `bin` and its version, the
 container engine when a step runs in a container (`docker info`, or
 `singularity --version`), that `runs` can be written, and the outputs
@@ -266,11 +271,11 @@ is read from it) and `sinfo -a` (the partitions, their limits and which
 have GPUs), reads your `SBATCH_ACCOUNT`, `SBATCH_PARTITION` and
 `SBATCH_TIMELIMIT`, and refuses `SBATCH_CLUSTERS` and `SLURM_CLUSTERS`,
 which send jobs to another cluster, where no runner follows its step jobs,
-each `wic067`. It returns every problem at once, with every note the
-compile made, and under Toil, or on Slurm under Nextflow, a note, `wic066`,
+each `E403`. It returns every problem at once, with every note the
+compile made, and under Toil, or on Slurm under Nextflow, a note, `E403`,
 at each step whose tool declares no memory; it writes nothing, here or
 there. A workflow that declares a
-[real-time analysis](realtime-analysis.md#where-it-runs) is refused, `api008`.
+[real-time analysis](realtime-analysis.md#where-it-runs) is refused, `E404`.
 
 `submit(workflow, config)` makes every check of `check`, raises its errors
 as a `SophiosError` with nothing written, and otherwise prints the lines
@@ -292,7 +297,7 @@ same folder. A run has one leader all the same: the first job to start
 claims the run, `--dependency=singleton` runs one job of that name at a
 time, and a later one finds the claim and exits having changed nothing.
 When Slurm refuses that `sbatch` too, the run is claimed `none`, so no job
-of it ever runs it: `submit` raises `wic062`, quoting Slurm and saying the
+of it ever runs it: `submit` raises `E503`, quoting Slurm and saying the
 run did not start, its `status()` reads `FAILED` with Slurm's refusal as
 its `reason`, and its outputs folder is free for the same `RunConfig`
 again. Only when Sophios cannot tell, as when that second call fails too,
@@ -348,13 +353,13 @@ own name, as on the compute service
 
 An **output folder** is a `Directory` input that a tool writes into and
 returns, such as the folder a segmentation tool fills. **Given just a
-name**, such as `step.inputs.output = 'masks'`, it is made empty in the
+name**, such as `.bind(output=Path('masks'))`, it is made empty in the
 run, never anywhere `relative_to` points, and copied into the outputs
 folder under that name. The name is one folder name: `seg/p1` would land
-as `p1`, and is refused, `wic016`. **Given an absolute path** it is
-refused, `wic016`, on either target: a site never writes one in place, so
-give it a name. **Given in a list**, as a scattered step takes its output
-folders, each is refused, `wic016`, as a local run makes none of them.
+as `p1`, and is refused, `E401`. **Given an absolute path** it is
+refused, `E401`, on either target: a site never writes one in place, so
+give it a name. **Given in a list**, as a step that loops takes its output
+folders, each is refused, `E401`, as a local run makes none of them.
 
 ### A folder you name
 
@@ -364,24 +369,24 @@ as the run starts:
 | The folder is | What happens |
 |---|---|
 | missing, in a folder that exists | made as the run starts, one level |
-| missing, and so is the folder it would be in | refused, `wic021` |
+| missing, and so is the folder it would be in | refused, `E401` |
 | empty, and used by no run there that has not ended | taken as it is |
-| used by a run there that has not ended: that folder, one inside it, or one around it | refused, `wic021`, naming that run |
-| not empty, or a file | refused, `wic021`: a run writing there would replace same-named files and merge into same-named folders |
-| a link | refused, `wic021`: a site reads every path by name, and follows no link; name the folder itself |
-| inside a folder the run reads | refused, `wic021`: put it beside it |
-| `runs`, inside it, or around it | refused, `wic021`: `runs` holds every run's folder and the image cache, which a failed run's cleanup would empty |
+| used by a run there that has not ended: that folder, one inside it, or one around it | refused, `E401`, naming that run |
+| not empty, or a file | refused, `E401`: a run writing there would replace same-named files and merge into same-named folders |
+| a link | refused, `E401`: a site reads every path by name, and follows no link; name the folder itself |
+| inside a folder the run reads | refused, `E401`: put it beside it |
+| `runs`, inside it, or around it | refused, `E401`: `runs` holds every run's folder and the image cache, which a failed run's cleanup would empty |
 
 So a folder made beforehand works, and so does the same `RunConfig` again
 after a run that failed there, which left it empty, or whose job Slurm
 refused; after a run that succeeded, the folder holds its outputs: name a
 new one. A folder that was
 free at `check` and holds something when the run starts stops the start,
-`wic062`, before anything is written there. A run that starts takes the
+`E503`, before anything is written there. A run that starts takes the
 folder: it writes its record, then looks for a run under the same `runs`
 that has not ended and uses the folder, one inside it or one around it,
 and finding one it does not start. So of two submits into one folder at
-the same moment, at least one is refused, `wic021`, naming the other, and
+the same moment, at least one is refused, `E401`, naming the other, and
 its run ends `FAILED`, claimed by no job, its `reason` saying why. Runs
 under another `runs`, on this computer or another, do not see each other:
 two of them that start into one empty folder are both taken, and one that
@@ -428,11 +433,11 @@ Singularity they are kept in `<runs>/.images`, and Singularity's and
 Apptainer's own cache is `<runs>/.images/cache` unless your profile names
 one. A Nextflow pipeline is written for the site's engine, `docker` or
 `singularity`; on a site with another engine each step with a container is
-refused, `wic065`, by name. A Toil step whose tool declares no memory gets
+refused, `E404`, by name. A Toil step whose tool declares no memory gets
 4 GiB there (`--defaultMemory 4Gi`), and Toil refuses to start it on a
 machine with less, and on Slurm asks for 4 GiB for its job; on Slurm a
 Nextflow task whose tool declares none asks for 4 GiB too
-(`process.memory`). `check` notes each such step, `wic066`. The tool's own
+(`process.memory`). `check` notes each such step, `E403`. The tool's own
 `ramMin` wins.
 
 ### Runner flags
@@ -441,7 +446,7 @@ Nextflow task whose tool declares none asks for 4 GiB too
 are passed on to the program in order, after the site's own:
 
 ```python
-from sophios.api.python.workflow import Cwltool, Nextflow, Toil
+from sophios.runners import Cwltool, Nextflow, Toil
 
 config = RunConfig('run8').relative_to('/data/project')
 run = ec2.submit(workflow, config, runner=Toil('--maxJobs', '8', '--clean', 'onSuccess', '--retryCount', '2'))
@@ -494,7 +499,7 @@ is `workflow.start()`, and the `Run` it returns has the local `RunHandle`'s
 | `wait(timeout=None)` | Blocks until the run ends, and returns its `RunStatus`; after `timeout` seconds it raises `TimeoutError`, and the run goes on | The same, reading every 5 s for a minute, then every minute, and printing what `run.log` gained and each change; Ctrl-C prints how to follow the run again, and the run goes on |
 | `outputs()` | The workflow's output object once the run has completed; `None` until then | The same, with paths there |
 | `logs()` | Everything the runner has printed so far | `run.log` so far: the job's and the runner's two streams |
-| `cancel()` | Stops the run: `True` once it is `CANCELLED`, by this call or before; `False` when it had ended `COMPLETED` or `FAILED`; its `reason` is `cancelled: the runner was stopped` | The same, its `reason` `cancelled`: a run whose job has not started never will, and a running one is stopped, its process group with TERM on a machine, every job named after it with `scancel` on Slurm, where a `scancel` Slurm refuses raises `wic062` having changed nothing; it waits up to two minutes for the end |
+| `cancel()` | Stops the run: `True` once it is `CANCELLED`, by this call or before; `False` when it had ended `COMPLETED` or `FAILED`; its `reason` is `cancelled: the runner was stopped` | The same, its `reason` `cancelled`: a run whose job has not started never will, and a running one is stopped, its process group with TERM on a machine, every job named after it with `scancel` on Slurm, where a `scancel` Slurm refuses raises `E503` having changed nothing; it waits up to two minutes for the end |
 | `collect(timeout=None)`, `workflow.run()` | `wait()`, then the run's `RunResult` | Local only |
 | `id`, `machine.attach(id)` | None | On a site only: the run's id, which `attach` follows from any computer, given the same kind of site, URL and `runs`; `repr(run)` is that line |
 
@@ -502,13 +507,13 @@ The states are those of a local run. A run is `QUEUED` until its job has
 claimed it, a moment after the submit on a machine; one that no job has
 claimed ten minutes after the submit, and of which Slurm lists no job that
 may still claim it, ended `FAILED`, and its `reason` says why. When ssh or
-the site does not answer, a method raises `wic062` and decides nothing.
+the site does not answer, a method raises `E503` and decides nothing.
 
 On Slurm, `status()` reads the run's folder first, and asks Slurm only
 while the folder has not said how the run ended: `squeue` for the run's
 jobs, the leader by its name and each step job, Toil's or a Nextflow
 task's, by the run's comment, and `sacct` for a leader that has left the
-queue. When either fails, `status()` raises `wic062` and writes and
+queue. When either fails, `status()` raises `E503` and writes and
 cancels nothing.
 
 - **`QUEUED`** while the leader waits in Slurm's queue, its `reason`
@@ -598,14 +603,12 @@ service but for these:
 - **An output folder given a name with a final `/`**, `'masks/'`, is
   refused on a site, as a local run refuses it; the service takes it as
   `'masks'`.
-- **Output folders given as a list**, as a scattered step takes them, are
-  refused on a site, `wic016`, each element: neither a site nor a local run
+- **Output folders given as a list**, as a step that loops takes them, are
+  refused on a site, `E401`, each element: neither a site nor a local run
   makes them. The service makes each.
-- **Output names under Nextflow:** the service refuses, `wic061`, an output
+- **Output names under Nextflow:** the service refuses, `E303`, an output
   Nextflow would rename and an output the workflow does not declare. A site
-  runs the pipeline a local run runs: it takes them, and an output whose copy
-  took another name (`out.txt_2`) keeps the tool's own name as its
-  `basename`, where the service reports the copy's.
+  runs the pipeline a local run runs, and takes them.
 - **`SlurmSettings` are not used** on a machine, which has no Slurm job,
   nor, on Slurm, `steps_partition=` and `steps_time=` under cwltool, whose
   run is one job.
@@ -639,7 +642,7 @@ service but for these:
   GPU. On both a run whose time would be no limit, a partition's with
   none, is refused, asking for a time. A site also holds a partition or a
   time that Slurm or your `SBATCH_` settings give to the forms the setting
-  takes, and refuses another, `wic067`; the service takes the cluster's as
+  takes, and refuses another, `E403`; the service takes the cluster's as
   Slurm writes it.
 - **Which partitions there are:** a site reads `sinfo -a`, which lists
   hidden partitions too, so a `partition=` naming one is taken there; the
@@ -648,7 +651,7 @@ service but for these:
   service under CWL, and under Nextflow goes to the steps' partition,
   unless its driver names a GPU partition; a site sends it to the one
   partition with GPUs under either target, and refuses the run when the
-  cluster has none or several, `wic067`. A `gpu_partition=` the cluster
+  cluster has none or several, `E403`. A `gpu_partition=` the cluster
   does not have is refused by the service even when no step asks for a
   GPU; a site checks it only when one does.
 - **The leader's size under Toil and Nextflow:** the service's leader asks
@@ -702,47 +705,42 @@ service but for these:
 - **A cancelled run's `reason`** is `cancelled` on a site, `cancelled by
   request` on the service.
 
-And two ways it differs from a local run of the same workflow. A cancelled
+And one way it differs from a local run of the same workflow. A cancelled
 run's `reason` is `cancelled`, a local run's `cancelled: the runner was
-stopped`. And a `StepInput(default=...)` File or Directory is made absolute against the
-working directory here when the workflow is built
-([Choose where the results go](running.md#choose-where-the-results-go)), so
-on a site it names a path of this computer, which the runner there does not
-find. Bind such a value on a workflow input instead, which is read from
-`relative_to`.
+stopped`.
 
-## When something goes wrong
+## What can go wrong
 
 A workflow that does not compile raises a `SophiosError`, with Sophios's
 own [error codes](error_codes.md), as a local run does. A problem of the
 site is a code of kind `machine`, which `sophios --explain` explains:
 
-- `wic062`: the site cannot be reached or used: ssh failed, the login
+- `E503`: the site cannot be reached or used: ssh failed, the login
   profile there read the script, a call there failed, the site is neither
   macOS nor Linux, an outputs folder filled between `check` and the
   start, or Slurm refused the run's job. Run `ssh` to the host in a
   terminal and fix what it says; the message quotes what ssh, the site or
   Slurm said.
-- `wic063`: `bin` holds no runner you can run, or an older one than a site
+- `E402`: `bin` holds no runner you can run, or an older one than a site
   runs. Install the runner there, or name the folder that holds it.
-- `wic064`: `attach` was given an id that names no run under `runs`, or
+- `E503`: `attach` was given an id that names no run under `runs`, or
   one that the other kind of site submitted: the message names the kind to
   attach with.
-- `wic065`: a Nextflow step with a container, on a site whose engine is
+- `E404`: a Nextflow step with a container, on a site whose engine is
   neither Docker nor Singularity.
-- `wic066`, a note: a Toil step, or on Slurm a Nextflow task, whose tool
+- `E403`, a note: a Toil step, or on Slurm a Nextflow task, whose tool
   declares no memory, which gets 4 GiB there.
-- `wic067`: Slurm cannot run the run: one of its commands is missing or
+- `E403`: Slurm cannot run the run: one of its commands is missing or
   does not answer (`sacct` too), your login profile there sends jobs to
   another cluster or sets an `SBATCH_ACCOUNT` the run cannot take, a
   partition a job of the run goes to is not there, a step asks for a GPU
   and no one partition has GPUs, the run would have no time limit, a
   partition or a time Slurm or your `SBATCH_` settings give is in a form
   the setting would not take.
-- `wic015`, `wic016`, `wic021`: the container engine, an input or an output
+- `E402`, `E401`, `E401`: the container engine, an input or an output
   folder of the workflow, or a folder Sophios writes, as for a local run,
   each message naming the site.
-- `api008`: a workflow that declares a real-time analysis.
+- `E404`: a workflow that declares a real-time analysis.
 
 A run that fails raises nothing, as a local one started with `start()`
 does: `wait()` returns its status, `FAILED`, whose `reason` and `steps`
@@ -754,3 +752,9 @@ say why, and `run.logs()` holds the rest.
 - It resumes nothing: a run that failed is submitted again from the start.
 - It deletes no run's folder, and finds no runner: `bin` names them.
 - It runs no [real-time analysis](realtime-analysis.md#where-it-runs), and no Windows computer is a site.
+
+## Next
+
+[The compute service](compute.md) runs a workflow on a cluster through its
+service instead. [Running workflows](running.md) covers the choices a local
+run gives you, and [Nextflow](nextflow.md) the Nextflow target.

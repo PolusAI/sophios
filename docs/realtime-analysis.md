@@ -1,40 +1,42 @@
 # Real-time analysis
 
-Some steps run for hours: a simulation, a long training run, a large
-alignment. You would rather see how they are going while they run than find
-out at the end. This page shows you how to run an analysis on a step's
-results while the step is still writing them, so that you can plot the
-progress of a simulation before it ends, or catch a run that has gone wrong
-early enough to stop it.
+After this page you will be able to run an analysis on the files a step
+writes while the step is still running: plot the progress of a long
+simulation before it ends, or catch a run that has gone wrong early enough
+to stop it.
 
-A real-time analysis is an ordinary tool or `.wic` workflow that Sophios
-runs on your machine beside the workflow, each time the files it watches
-change, when the step writing them finishes, and once more when the workflow
-ends.
+A **real-time analysis** is an ordinary tool or workflow that Sophios runs
+on your machine, beside the workflow: each time the files it watches change,
+when the step writing them finishes, and once more when the workflow ends.
 
 ## Where it runs
 
-A real-time analysis runs only for the CWL target run by cwltool on this
-machine: `sophios --run_local` with cwltool, the default runner, or
-`Workflow.run()` and `Workflow.start()` with `Cwltool()`, the default
-`runner=`. Any other runner, Toil (`--cwl_runner toil-cwl-runner`,
-`runner=Toil()`) or Nextflow (`--target nextflow`, `target='nextflow'`),
-runs the workflow without it, says so in one line on stderr, and does not
-read the declaration, so it reports nothing about one it does not run. With
-cwltool, `--generate_run_script` reads and compiles the declaration as
-`--run_local` does, but `run.sh` runs the workflow without it, and says so.
-`Workflow.run_async()` and a
-[site](sites.md) refuse a workflow that declares one, `api008` at each
-declaration, and the [compute service](compute.md) refuses it with the same
-line (`cmp001`), before anything is written or run; from a coroutine, `await asyncio.to_thread(flow.run)` runs it with its
-analyses. The [REST server](contrib.md) returns the workflow without it, and
-prints a line naming the declaration.
+A real-time analysis runs only in one case: the CWL
+[target](words.md#target), run by cwltool, on this machine. That is
+`sophios --run_local` with the default [runner](words.md#runner), or
+`Workflow.run()` and `Workflow.start()` with the default runner.
 
-## Declaring one
+- Toil (`--cwl_runner toil-cwl-runner`, `runner=Toil()`) and Nextflow
+  (`--target nextflow`, `target='nextflow'`) run the workflow without the
+  analysis, and say so in one line.
+- `--generate_run_script` writes a `run.sh` that runs the workflow without
+  the analysis, and says so.
+- `Workflow.run_async()` and a [site](sites.md) refuse a workflow that
+  declares one, with `E404`; the [compute service](compute.md) refuses it
+  too. From asyncio code, `await asyncio.to_thread(flow.run)` runs it with
+  its analysis.
 
-An analysis is declared as a step that runs `cwl_subinterpreter`. No tool
-file of that name is needed: the step declares what runs beside the
-workflow, and is not a step of it.
+A real-time analysis is declared in a `.wic` file of the old format, the one
+[Moving from the old format](old-format.md) describes. Keep a workflow that
+declares one in that format: the current format has no word for it, so
+`sophios import` refuses such a file with `E301` rather than drop the
+analysis.
+
+## An example
+
+This workflow writes a greeting into `greeting.txt` and declares an analysis
+that runs `cat` on that file as the workflow writes it. The Python script
+loads the same file:
 
 ```{literalinclude} cookbook/watched.wic
 :language: yaml
@@ -46,131 +48,88 @@ workflow, and is not a step of it.
 :caption: watched.py
 ```
 
-Here `cat` runs on `greeting.txt` as the workflow writes it.
+Run either from the folder that holds them:
 
 ```bash
 sophios --yaml watched.wic --run_local
 python watched.py
 ```
 
-Both succeed. Before the run each prints what it will watch, and at the end
-how it went:
+Before the run, Sophios says what it will watch. At the end it says how the
+analysis went:
 
 ```text
 Real-time analysis watches the runner's cache, so cwltool caches in cachedir/
-...
 real-time analysis watched (cat): runs when files matching 'greeting.txt' change, at most 3 times and at least 60 s apart; outputs and logs in /home/you/sophios-tutorial/cachedir/realtime/watched
-real-time analysis watched (cat): greeting.txt was written by 2 jobs of this run (997d7959d5e5e5bf3f7f51ca27efb8f4, d7a874efaae3885f9c54733988315e08); using the newest
-real-time analysis watched (cat): run 1 (the workflow finished) finished in 2 s
+real-time analysis watched (cat): greeting.txt was written by 2 jobs of this run (...); using the newest
+real-time analysis watched (cat): run 1 (the job that wrote greeting.txt finished) finished in 2 s
 real-time analysis watched (cat): 1 runs, 1 succeeded
-Success! Runner outputs are under /home/you/sophios-tutorial/autogenerated/outdir_cwltool_watched_2026_10_18_22.24.20/
+Success! Runner outputs are under /home/you/sophios-tutorial/autogenerated/outdir_cwltool_watched_<date and time>/
 ```
 
-The workflow is too quick for a run in the middle: both steps finished
-within the 60-second interval, so the analysis ran once, when the workflow
-ended, on the final file. A long step would trigger it every `interval`
-seconds while the file keeps changing.
+This workflow is too quick for a run in the middle: both steps finish within
+the 60 seconds between runs, so the analysis runs once, when the step that
+wrote `greeting.txt` finishes. A long step would trigger it every 60 seconds
+while the file keeps changing.
 
-The declaration's inputs, every one a literal:
+## What it means
+
+The declaration is a step that runs `cwl_subinterpreter`. No tool of that
+name exists: the step is not a step of the workflow, it says what runs
+beside it. Its inputs, each one a value written in place:
 
 | Input | Meaning |
 |---|---|
-| `file_pattern` | a glob, matched against the names of the files the workflow's steps write: `'*prod.trr'` |
-| `cwl_tool` | the analysis: a tool on the search paths, by stem, or a `.wic` workflow, with its extension |
-| `max_times` | the most times the analysis runs, the final run included |
-| `interval` | the fewest seconds between two runs triggered by a change; 60 when not given |
-| `config` | for a tool, the step's own keys, such as `in:`; for a `.wic`, its `wic: steps:` entries. Every `in:` value is a literal, and a file is named by its basename |
+| `file_pattern` | which files to watch: a pattern matched against the names of the files the workflow's steps write, such as `'*prod.trr'` |
+| `cwl_tool` | the analysis: a CWL tool by its name without the ending, such as `cat`, or a `.wic` workflow by its file name |
+| `max_times` | the most times the analysis runs, the last run included |
+| `interval` | the fewest seconds between two runs started by a change; 60 when not given |
+| `config` | the values the analysis gets: for a tool, its `in:`; every value written in place, and a file named by its file name alone |
 
-`cwl_tool` names the analysis by registry stem, and a `.wic` analysis is
-found on `[search_paths_wic]` like a subworkflow. The command line reads both
-from the nearest `sophios.toml`. `Workflow.run()` reads no configuration, so
-from Python a tool analysis is one of the workflow's own tools, or one in
-the `tool_registry=` given to `run()`, as `watched.py` does with
-`plugins.get_tools_cwl(config.load_config(Path(__file__)))`; a `.wic`
-analysis is given as `run(workflow_paths=...)`, shaped
-`{namespace: {stem: path}}` like `Workflow.from_wic(workflow_paths=...)`. An
-analysis the run cannot find is `wic044` at the declaration.
+The command line finds the analysis in the folders `sophios.toml` lists
+([Configuration](configuration.md)). Python is given the folders, as
+`watched.py` gives `search_dirs=`.
 
-## What happens at compile time
+**Before the run.** Sophios checks the declaration and prepares the
+analysis as a small workflow of its own, in `realtime/<name>/` in
+`autogenerated/`, where `<name>` is the name of the workflow that declares
+it. `--check` and `--generate_cwl_workflow` check it too, so a mistake shows
+before the run that needs it.
 
-The compiler takes the declaration out of the workflow and carries it
-unread: the compiled CWL does not contain it, inference never wires it, and
-`write_wic()` writes it back as a declaration (`run: cwl_subinterpreter`).
-When cwltool is the runner, Sophios then reads it and compiles the analysis
-once, as a one-step workflow, to `realtime/<name>/` in the base path, where
-`<name>` is the declaring workflow's name, and lists it in
-`<workflow>.realtime.json` beside it. This happens for `--run_local`,
-`--check` (into a folder it removes), `--generate_cwl_workflow` and
-`--generate_run_script` alike, and for none of them with another runner
-(`--cwl_runner toil-cwl-runner`), so
-a declaration is checked before the run that uses it. The analysis is laid
-out as a workflow is in the [tree](compiling-to-cwl.md#the-tree): on the
-command line, `realtime/watched/cat_only.cwl`, its job file and
-`cat_only~cat.cwl` for its step; from `Workflow.run()`, `cat_only.cwl` is one
-document with the tool inside it.
+**During the run.**
 
-```json
-[
-  {
-    "name": "watched",
-    "analysis": "cat",
-    "file_pattern": "greeting.txt",
-    "max_times": 3,
-    "interval": 60,
-    "cwl": "realtime/watched/cat_only.cwl",
-    "inputs": "realtime/watched/cat_only_inputs.yml",
-    "root_dir": "/home/you/sophios-tutorial",
-    "declared_at": "watched.wic:8:3"
-  }
-]
-```
-
-A declaration with an input that is not a literal or has the wrong shape, or
-whose analysis does not compile, is `wic044` at the declaration, before
-anything runs; the message carries the analysis's own diagnostics. Two
-declarations in one workflow are named `<workflow>` and
-`<workflow>_2`.
-
-## What happens at run time
-
-Sophios runs one watcher per declaration:
-
-- The run caches its jobs (`--cachedir`, in `cachedir/` unless you named
-  one), so that each step runs in a directory of its own under it. The
-  watcher polls the job directories of this run every two seconds; jobs from
-  earlier runs and cache hits never trigger it. Polling is deliberate:
-  file-change notifications miss changes on network filesystems and
-  container mounts, which is where long jobs write.
-- The analysis runs when a watched file changed and `interval` seconds have
-  passed since the last run started; at once when the step holding a watched
-  file finishes; and once more when the workflow ends, if anything changed
-  since the last run and that step did not fail. Changes during a run make
-  one follow-up run. `max_times` caps the total.
+- The run keeps a cache (`cachedir/`, unless you name one with
+  `--cachedir`), so that each step writes in a folder of its own. Sophios
+  looks at the folders of this run every two seconds. It looks rather than
+  waits for a notice, because notices are lost on network drives and inside
+  containers, which is where long steps write.
+- The analysis runs when a watched file has changed and `interval` seconds
+  have passed since its last run began; at once when the step writing a
+  watched file finishes; and once more when the workflow ends, if anything
+  changed since its last run. `max_times` caps the total.
 - Each file the analysis reads is the newest file of that name written by a
-  step of this run; else the newest one an earlier run left in the cache;
-  else the file of that path beside the root workflow. When it is in none of
-  them, that run is skipped with one line naming the file. A name written by
-  several jobs is reported, and the newest is used; the `.wic` run above
-  printed `greeting.txt was written by 2 jobs of this run (...); using the
-  newest`, since `touch` and `append` both wrote it.
-- The analysis's images are pulled with the workflow's, and it runs with the
-  same container engine, in a subprocess of its own.
-- Each run's outputs and log are in `cachedir/realtime/<name>/run-NNN/` and
-  `run-NNN.log`, numbered on from an earlier run of the workflow in the same
-  cache (the Python run above, made second, reported `run 2`), and one line
-  per run reports how it went. A failed analysis never changes the
-  workflow's outcome.
+  step of this run. When two steps wrote it, Sophios says so and takes the
+  newest, as the example shows.
+- The analysis's container images are fetched with the workflow's, and it
+  runs with the same container engine.
+- Each run's inputs and log are in `cachedir/realtime/<name>/`
+  (`run-001.yml`, `run-001.log`, and on), and its outputs in the cache
+  folder beside them. To plot as results arrive, point a plotting program
+  at that folder.
 
-To plot as results arrive, point a plotter at the cache directory; each run's
-outputs are files like any other.
+A failed analysis never changes how the workflow ends.
 
-## Recap
+## What can go wrong
 
-Declare a real-time analysis as a step that runs `cwl_subinterpreter`, with
-the files to watch and the tool or workflow to run on them. The compiler
-carries it out of the workflow unread; a cwltool run on this machine
-compiles it on its own and runs it beside the workflow each time the watched
-files change, when the step writing them finishes, and once at the end.
-Every other runner and door runs or refuses the workflow as
-[Where it runs](#where-it-runs) says. A failed analysis never changes how
-the workflow ends.
+| What you see | What happened | What to do |
+|---|---|---|
+| `E403` at the declaration | an input of the declaration is wrong, or the analysis cannot be found or does not compile; the message carries the reason | fix the input it names; check the analysis's name and the folders in `sophios.toml` |
+| `E404` from `run_async()` or a site | they never run an analysis | use `run()`, or `asyncio.to_thread(flow.run)` |
+| a line saying the analysis is not run | the runner is Toil or Nextflow | run with cwltool on this machine |
+| a run of the analysis skipped, naming a file | no step has written that file yet | nothing: the next change triggers it again |
+
+## Next
+
+[Running workflows](running.md) covers the choices a run gives you.
+[Moving from the old format](old-format.md) describes the format the
+declaration is written in.

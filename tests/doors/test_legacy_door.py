@@ -254,16 +254,13 @@ def test_legacy_inference_benchmark_suite(tmp_path: Path) -> None:
 
 
 def test_cookbook_001_compile_and_validate(tmp_path: Path) -> None:
-    """Every cookbook workflow `.wic` compiles to standard CWL v1.2; standalone tool and ambiguous-infer fail cleanly."""
+    """Every cookbook workflow `.wic` compiles to standard CWL v1.2; a standalone tool fails cleanly."""
     cookbook_dir = _REPO_ROOT / "docs/cookbook"
-    standalone_tools = {"tally_words.wic"}
     search_dirs = [_REPO_ROOT / "cwl_adapters", cookbook_dir]
     compiled = 0
     for wf in sorted(cookbook_dir.glob("*.wic")):
         res = driver.compile_workflow(wf, search_dirs=search_dirs, out_dir=tmp_path / wf.stem)
-        if wf.name == "greeting_graph_inferred.wic":
-            assert not res.ok and any(d.code is diagnostics.Code.E208 for d in res.diagnostics)
-        elif wf.name in standalone_tools:
+        if not isinstance(driver.load(wf, search_dirs=search_dirs).kernel, abt.Workflow):
             assert not res.ok and any(d.code is diagnostics.Code.E102 for d in res.diagnostics)
         else:
             assert res.ok and res.root_path is not None and res.artifact is not None, (wf.name, res.diagnostics)

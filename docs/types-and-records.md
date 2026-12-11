@@ -1,48 +1,47 @@
 # Types and records
 
-Every input and output has a type, and Sophios uses types to catch a
-mistaken connection before anything runs. In this chapter you will see what
-Sophios checks, and what it leaves to the runner. Then you will meet the
-**step-input record**, which you used for a condition in the last chapter,
-and use it to feed one input from two steps at once.
+After this page you will be able to read the type of any input or output,
+fix a value or a connection whose type does not fit, feed one input from
+several steps, and group or join lists of records.
 
-## Types
+## Every value has a type
 
-A port's type is whatever its tool declares in CWL: a single kind of value
-(`boolean`, `int`, `float`, `string`, `File`, `Directory` and a few more),
-an array of one (`File[]`), a choice between several (`File?` is "a file or
-nothing"), an enum, a record, or `Any`. Sophios has no types of its own; it
-reads CWL's.
+Every [input](words.md#input) and [output](words.md#output) has a type, and
+Sophios checks each value and each connection against it before anything
+runs. These are the types, written as `.wic` writes them; in Python each is
+in `sophios.api.python.types`, under the same name:
 
-When a value meets a port, Sophios asks one question: can this value ever be
-of the port's type?
+| Type | A value of it is |
+|---|---|
+| `Bool`, `Int`, `Float`, `String` | `true`, `7`, `0.5`, `Hello` |
+| `File`, `Dir` | a file, a folder |
+| `List(File)` | a list of files, all of one type |
+| `Opt(File)` | a file, or nothing |
+| `Record(id: String, reads: File)` | a record: named fields, each of its own type |
+| `Enum(Fast, Careful)` | one of a fixed set of names |
+| `File \| Dir` | a file or a folder |
+| `Sum(circle: Float, square: Float)` | one of several named cases, each carrying a value |
+| `Map(Int)` | names, each with a value of one type |
+| `Any` | anything; see below |
 
-- A **value you write** must have the port's type, with the three conversions
-  [Inputs and values](inputs-and-values.md) describes. Anything else is
-  `wic020`, in both forms.
-- A **connection**, or a workflow input, is rejected only when Sophios can
-  prove the two types never meet: two different kinds of value, an array
-  against a single value, or choices with nothing in common. That is
-  `wic023` in `.wic` and `api003` in Python, raised at the line that made
-  the connection. When it cannot tell, because one side is `Any`, a record,
-  an enum or a named type, it leaves the question to the runner, which
-  checks the compiled workflow when it loads it.
-- **Edge inference** is stricter than either, because it chooses rather than
-  checks: an output is a candidate only when its type matches the input's
-  ([Edge inference](edge-inference.md)).
+A CWL tool keeps the types it declares: `File[]` is `List(File)`, `File?` is
+`Opt(File)`, and `string` is `String`.
 
-So a `string` output connected to a `File` input is caught when you compile,
-and an `Any` output connected to a `File` input is not caught by Sophios or
-by cwltool's check of the compiled workflow; it fails only when the step
-runs, if the value is not a file. Give tool outputs their exact type, and connect an
-`Any` input by hand. A workflow input takes the type you declare under
-`inputs:` in `.wic`, or the type of the first port it feeds in Python. A
-workflow output takes the type of the output it names.
+A type must match exactly. Sophios converts a value only where nothing is
+lost: a value into an optional input of its type, and a name into an Enum
+that declares it ([Inputs and values](inputs-and-values.md#the-type-of-a-value)).
+Anything else is `E203`, at the line of the `.wic` file, or of the Python
+script, that made it.
 
-## Feed one input from two steps
+`Any` takes anything, but a value goes into `Any` or comes out of it only
+where the workflow says so: with a `box` step to put a value in, and an
+`unbox` step, which names the type, to take it out. So a value never loses
+its type by accident.
+
+## Feed one input from several steps
 
 Some tools take several files at once: a tool that joins files, merges
-tables or compares samples. Its input is an array, `File[]`, and the files
+tables or compares samples. Its input is a list, `List(File)`, and the files
 come from several steps. Here two steps each make a file, and a third joins
 them with `cat`:
 
@@ -56,11 +55,10 @@ them with `cat`:
 :caption: record.py
 ```
 
-The joining tool, `concat`, is written inline, under `run:` in `.wic` and as
-a mapping given to `Step.from_cwl_document()` in Python; its one input,
-`files`, takes a `File[]`. The input's value is the record: in `.wic`, `!cwl`
-on a mapping; in Python, a `StepInput`. Its `source` lists the two outputs,
-and `linkMerge: merge_flattened` joins them into one list. Run either form:
+The joining tool, `concat.cwl`, sits beside the workflow. Its one input,
+`files`, is a `List(File)`, and its value is a list of the two outputs:
+`[!* empty, !* hello]` in `.wic`, `[touch.outputs.file, echo.outputs.stdout]`
+in Python. Run either form:
 
 ```bash
 sophios --yaml record.wic --run_local
@@ -70,57 +68,72 @@ sophios --yaml record.wic --run_local
 python record.py
 ```
 
-Both succeed, and `joined.txt` in the output directory reads `Hello`: the
-empty file followed by the line `echo` wrote. One file is empty on purpose,
-so that the result shows plainly what came from where; with
-`merge_flattened` the two files arrive as one list, in the order `source`
-names them, and `cat` writes them out in that order.
+`joined.txt` in the output folder reads `Hello`: the empty file, then the
+line `echo` wrote, in the order the list names them.
 
-## What a record can say
+## Records
 
-A record is CWL's step input written out in full. Its fields are CWL's, in
-CWL's spelling in `.wic` and in Python's spelling in `StepInput`:
+A record holds named fields. A step picks a field with a dot: `!* sample.id`
+in `.wic`; in Python, a function of the item, `lambda s: s.id`
+([Loops, conditions and matches](scatter-and-conditions.md#pick-the-fields-of-an-item)).
 
-| CWL field | `StepInput` | Meaning |
+Three steps make lists of records from lists:
+
+| Step | Makes | Each record has |
 |---|---|---|
-| `source` | `source` | one output or workflow input, or a list of them |
-| `linkMerge` | `link_merge` | how several sources combine: `merge_nested`, one list entry per source (the default), or `merge_flattened`, arrays joined into one |
-| `pickValue` | `pick_value` | which sources to keep when some are `null`: `first_non_null`, `the_only_non_null` or `all_non_null` |
-| `valueFrom` | `value_from` | an expression over the value, `self`, whose result is used instead |
-| `default` | `default` | the value when the source gives none |
-| `loadContents` | `load_contents` | read the first 64 KiB of a file into its `contents` |
-| `loadListing` | `load_listing` | how deep a directory is listed |
-| `label` | `label` | a title |
+| `zip` | one record per position, from lists of the same length | `_0`, `_1`, ... |
+| `product` | one record per combination of the lists' items | `_0`, `_1`, ... |
+| `group_by` | one record per value of a field, in the order first seen | `key`, and `items`, the records with that value |
+| `join` | one record per pair of a left and a right record whose fields are equal | `key`, `left` and `right` |
 
-You need a record for five things: several sources into one input, as
-above; a value for a `when:` under a name the tool does not take, as in
-[Scatter and conditions](scatter-and-conditions.md); a `default`; a
-transformation on the way in, such as
-`minval: !cwl {source: count, valueFrom: '$(self + 1)'}`; and choosing among
-the outputs of conditional steps with `pickValue`. For a single value or a
-single connection, the plain spellings you already know are clearer.
+### Group and join records
 
-A few rules keep records honest. A `source` holds connections only: a `!ii`
-or a `!cwl` inside it, or a string in a `StepInput`'s `source`, is
-`wic038` or `api001`. A record may bind a name the tool does not declare,
-which is how a `when:` reads an extra value; that input's type is `Any`. A
-record whose sources are merged, picked or transformed is not checked
-against the input's type, since the transformation decides it. A key that is
-not one of the fields above is `wic038`, and so is a record with no
-`source`, `default` or `valueFrom`. [§3.5 of the `.wic`
-reference](wic-reference.md#35-step-input-records-cwl-on-a-mapping) has the
-rest.
+Here `rows` is a list of records, one per sequencing run, each with the id
+of its sample and its reads; `meta` is a list of records, one per sample,
+with a note. `by_sample` groups the runs by sample, and `with_meta` pairs
+each run with the note of its sample (an excerpt):
 
-## Recap
+```yaml
+  by_sample:
+    group_by:
+      over: !* rows
+      key: id
+    out: !& runs_per_sample
+  with_meta:
+    join:
+      left: !* rows
+      right: !* meta
+      on: [id, sample]
+    out: !& runs_with_notes
+```
 
-Sophios rejects a value whose type is wrong and a connection whose types can
-never meet, and leaves to the runner the cases it cannot decide. A
-step-input record, `!cwl {...}` in `.wic` or `StepInput(...)` in Python,
-says more than one value can: several sources and how to merge them, a
-default, a transformation, or a pick among conditional outputs.
+```python
+wf_in = types.Inputs(
+    rows=types.List(types.Record(id=types.String, reads=types.File)),
+    meta=types.List(types.Record(sample=types.String, note=types.String)),
+)
+by_sample = types.group_by('by_sample', wf_in.rows, key=lambda r: r.id)
+with_meta = types.join('with_meta', wf_in.rows, wf_in.meta, on=lambda a, b: (a.id, b.sample))
+```
+
+`key=` is a function of one row, and returns the field to group by:
+`lambda r: r.id` is written `key: id`. `on=` is a function of a left row
+and a right row, and returns the field of each to compare:
+`lambda a, b: (a.id, b.sample)` is written `on: [id, sample]`. When both
+fields have the same name, `.wic` may write it once: `on: id`. The field
+must be an `Int` or a `String`.
+
+## What can go wrong
+
+| What you see | What you did | How to fix it |
+|---|---|---|
+| `E203` at a value | wrote a value of another type, such as `7` for a `String` | write a value of the input's type, such as `'7'` |
+| `E203` at a `!*` | connected an output of one type to an input of another | connect an output of the right type, or add a step that turns one into the other |
+| `E203`, `group_by` takes a function that returns one field of each row | gave `key=` a function that returns something else, such as the row itself or a string | return a field of the row: `lambda r: r.id` |
+| `E504` when the run reaches an `unbox` step | took a value out of `Any` as a type it does not have | name the type the value has |
 
 ## Next
 
-Your pipeline has grown. In [Subworkflows](subworkflows.md) you will take
-the part that makes the greeting and use it as a single step of a larger
+Your workflow has grown. In [Subworkflows](subworkflows.md) you will take
+the part that makes the greeting and use it as one step of a larger
 workflow.
