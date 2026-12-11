@@ -1,0 +1,2 @@
+- inputs: {notes: [hi, null], ns: [1, 2]}
+  outputs: {lines: ['pair(n=1,s=hi)', null]}

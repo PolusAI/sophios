@@ -46,13 +46,13 @@ def _wf_step(
 ) -> _WfInputs:
     built = load_core_tool(which)
     if source is not None:
-        port_t = types.File() if kind == 'File' else types.Dir()
+        port_t = types.File if kind == 'File' else types.Dir
         wf_in = types.Inputs(**{f'{name}_source': port_t})
-        step = Step(built(source=getattr(wf_in, f'{name}_source')), name=name)
+        step = Step(name, built).bind(source=getattr(wf_in, f'{name}_source'))
         inputs: dict[str, Any] = {f'{name}_source': source}
     else:
         wf_in = types.Inputs()
-        step = Step(built(), name=name)
+        step = Step(name, built)
         inputs = {}
     return Workflow('site', inputs=wf_in, steps=[step], outputs=types.Outputs(out=step.outputs.out)), inputs
 
@@ -63,9 +63,9 @@ def _shell_at(script: str, outdir: Path) -> _WfInputs:
         'step',
         command=['sh', '-c', script, str(outdir)],
         stdout='out.txt',
-        outputs=types.Outputs(out=types.Output(types.File(), glob='out.txt')),
+        outputs=types.Outputs(out=types.Output(types.File, types.glob('out.txt'))),
     )
-    step = Step(tool(), name='step')
+    step = Step('step', tool)
     return Workflow('site', steps=[step], outputs=types.Outputs(out=step.outputs.out)), {}
 
 
@@ -79,9 +79,9 @@ def _fill_tool() -> Tool:
 def _filled(folder: str = 'masks') -> _WfInputs:
     copy_t = load_core_tool('copy')
     fill_t = _fill_tool()
-    wf_in = types.Inputs(copy_source=types.File(), fill_output=types.Dir())
-    s_copy = Step(copy_t(source=wf_in.copy_source), name='copy')
-    s_fill = Step(fill_t(output=wf_in.fill_output), name='fill')
+    wf_in = types.Inputs(copy_source=types.File, fill_output=types.Dir)
+    s_copy = Step('copy', copy_t).bind(source=wf_in.copy_source)
+    s_fill = Step('fill', fill_t).bind(output=wf_in.fill_output)
     wf = Workflow(
         'site',
         inputs=wf_in,
@@ -93,12 +93,8 @@ def _filled(folder: str = 'masks') -> _WfInputs:
 
 def _scattered(folders: list[str]) -> _WfInputs:
     fill_t = _fill_tool()
-    wf_in = types.Inputs(fill_output=types.List(types.Dir()))
-    mapped = Step.map(
-        wf_in.fill_output,
-        lambda item: Step(fill_t(output=item), name='fill'),
-        name='fill_map',
-    )
+    wf_in = types.Inputs(fill_output=types.List(types.Dir))
+    mapped = Step('fill_map', fill_t).each(output=wf_in.fill_output)
     wf = Workflow('site', inputs=wf_in, steps=[mapped], outputs=types.Outputs(masks=mapped.outputs.output))
     return wf, {'fill_output': folders}
 

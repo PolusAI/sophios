@@ -1,0 +1,3 @@
+# The tools the cases of this suite name: its own, and the synthetic ones the legacy door suite shares.
+[search_paths_cwl]
+global = [".", "../../../../doors/fixtures/legacy/synth"]

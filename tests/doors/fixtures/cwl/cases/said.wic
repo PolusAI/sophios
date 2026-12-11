@@ -1,0 +1,23 @@
+workflow: said
+inputs:
+  mode: Enum(Fast, Full, Off)
+steps:
+  said:
+    match:
+      on: !* mode
+      cases:
+        Fast:
+          run:
+            tool: say_fast
+            outputs: {txt: String = text(stdout)}
+            script: printf fast
+        Full:
+          run:
+            tool: say_full
+            outputs: {txt: String = text(stdout)}
+            script: printf full
+        Off: null
+    out:
+      txt: !& said
+outputs:
+  said: !* said

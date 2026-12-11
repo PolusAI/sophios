@@ -13,25 +13,13 @@ def workflow() -> Workflow:
     cat_tool = Tool.load(ADAPTERS / 'cat.cwl')
 
     inp = types.Inputs(
-        filenames=types.List(types.String(), default=['alice.txt', 'bob.txt', 'carol.txt']),
-        lines=types.List(types.String(), default=['Hello, Alice', 'Hello, Bob', 'Hello, Carol']),
+        filenames=types.List(types.String, default=['alice.txt', 'bob.txt', 'carol.txt']),
+        lines=types.List(types.String, default=['Hello, Alice', 'Hello, Bob', 'Hello, Carol']),
     )
-    touch = Step.map(
-        inp.filenames,
-        lambda fname: Step(touch_tool(filename=fname), name='touch_one'),
-        name='touch',
-    )
-    paired = types.zip(touch.outputs.file, inp.lines, name='paired')
-    append = Step.map(
-        paired.output,
-        lambda row: Step(append_tool(file=row._0, str=row._1), name='append_one'),
-        name='append',
-    )
-    cat = Step.map(
-        append.outputs.file,
-        lambda gfile: Step(cat_tool(file=gfile), name='cat_one'),
-        name='cat',
-    )
+    touch = Step('touch', touch_tool).each(filename=inp.filenames)
+    paired = types.zip('paired', touch.outputs.file, inp.lines)
+    append = Step('append', append_tool).each(row=paired.output).bind(file=lambda row: row._0, str=lambda row: row._1)
+    cat = Step('cat', cat_tool).each(file=append.outputs.file)
     return Workflow(
         'greet_many',
         inputs=inp,

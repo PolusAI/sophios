@@ -199,11 +199,14 @@ def _search_paths_from_config(project_config: Json) -> tuple[list[Path], dict[st
 def _run_import_command(argv: list[str]) -> None:
     args = cli.import_parser.parse_args(argv)
     src_ref = args.source
-    file_part, _, _ = src_ref.partition("#")
+    file_part, hash_mark, fragment = src_ref.partition("#")
     src_path = Path(file_part)
     project_config = config.load_config(src_path if src_path.exists() else None)
     search_dirs, namespace_dirs = _search_paths_from_config(project_config)
-    base_dir = src_path.resolve().parent if src_path.exists() else Path.cwd()
+    base_dir = Path.cwd()
+    if src_path.exists():
+        base_dir = src_path.resolve().parent
+        src_ref = f"{src_path.name}{hash_mark}{fragment}"
 
     try:
         loaded = driver.load(
@@ -212,6 +215,8 @@ def _run_import_command(argv: list[str]) -> None:
             search_dirs=search_dirs,
             namespace_dirs=namespace_dirs,
         )
+        if unwritable := realtime.unwritable(loaded.declarations):
+            raise SophiosError(unwritable)
         doc, ds = wic.to_wic_doc(loaded.kernel, scaffold=bool(args.scaffold))
         if ds or doc is None:
             raise SophiosError(ds)

@@ -50,15 +50,15 @@ def _build_deep_nesting(depth: int) -> Workflow:
     inp = types.Inputs(msg=types.String(default="hello"))
     echo = Tool(
         "echo_leaf",
-        inputs=types.Inputs(text=types.String()),
-        outputs=types.Outputs(out=types.Output(types.String(), stdout=True, text=True)),
+        inputs=types.Inputs(text=types.String),
+        outputs=types.Outputs(out=types.Output(types.String, types.text(types.stdout))),
         command=["echo", "{text}"],
     )
-    leaf = Step(echo(text=inp.msg), name="leaf")
+    leaf = Step("leaf", echo).bind(text=inp.msg)
     curr = Workflow("level_0", inputs=inp, steps=[leaf], outputs=types.Outputs(out=leaf.outputs.out))
     for level in range(1, depth + 1):
         outer_in = types.Inputs(msg=types.String(default="hello"))
-        call = Step(curr(msg=outer_in.msg), name=f"call_{level}")
+        call = Step(f"call_{level}", curr).bind(msg=outer_in.msg)
         curr = Workflow(f"level_{level}", inputs=outer_in, steps=[call], outputs=types.Outputs(out=call.outputs.out))
     return curr
 

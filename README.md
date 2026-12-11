@@ -83,9 +83,9 @@ ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 def workflow() -> Workflow:
     """The same three steps as greeting.wic."""
-    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='greeting.txt'), name='touch')
-    append = Step(Tool.load(ADAPTERS / 'append.cwl')(file=touch.outputs.file, str='Hello, Sophios'), name='append')
-    cat = Step(Tool.load(ADAPTERS / 'cat.cwl')(file=append.outputs.file), name='cat')
+    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
+    append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str='Hello, Sophios')
+    cat = Step('cat', Tool.load(ADAPTERS / 'cat.cwl')).bind(file=append.outputs.file)
     return Workflow('greeting', steps=[touch, append, cat], outputs=types.Outputs(message=cat.outputs.output))
 
 
@@ -93,7 +93,7 @@ if __name__ == '__main__':
     workflow().run()
 ```
 
-`!&` names a step's output and `!*` feeds it into a later step's input or a workflow output. In Python, typed call bindings and `Step.outputs` handles do each, and `ADAPTERS` is the repository's directory of example tools, which the `.wic` finds through the repository's `sophios.toml`. From `docs/cookbook/`, run either form:
+`!&` names a step's output and `!*` feeds it into a later step's input or a workflow output. In Python, `.bind(...)` and `step.outputs` handles do each, and `ADAPTERS` is the repository's directory of example tools, which the `.wic` finds through the repository's `sophios.toml`. From `docs/cookbook/`, run either form:
 
 ```bash
 sophios --yaml greeting.wic --run_local
@@ -115,11 +115,11 @@ from sophios.api.python import Step, Tool, Workflow, types
 
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
-wc_inputs = types.Inputs(text=types.File())
+wc_inputs = types.Inputs(text=types.File)
 word_count = Tool(
     'word_count',
     inputs=wc_inputs,
-    outputs=types.Outputs(counts=types.Output(types.File(), stdout=True)),
+    outputs=types.Outputs(counts=types.Output(types.File, types.stdout)),
     container='debian:bookworm-slim',
     command=['wc', '-w', wc_inputs.text],
     stdout='counts.txt',
@@ -128,9 +128,9 @@ word_count = Tool(
 
 def workflow() -> Workflow:
     """Create a file, write a line into it, and count its words."""
-    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='greeting.txt'), name='touch')
-    append = Step(Tool.load(ADAPTERS / 'append.cwl')(file=touch.outputs.file, str='Hello, Sophios'), name='append')
-    count = Step(word_count(text=append.outputs.file), name='word_count')
+    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
+    append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str='Hello, Sophios')
+    count = Step('word_count', word_count).bind(text=append.outputs.file)
     return Workflow('count_words', steps=[touch, append, count], outputs=types.Outputs(counts=count.outputs.counts))
 
 

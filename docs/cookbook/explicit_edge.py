@@ -8,8 +8,8 @@ ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 def workflow() -> Workflow:
     """Touch a file, then append a line to that file."""
-    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='hello.txt'), name='touch')
-    append = Step(Tool.load(ADAPTERS / 'append.cwl')(file=touch.outputs.file, str='Hello'), name='append')
+    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='hello.txt')
+    append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str='Hello')
     return Workflow('explicit_edge', steps=[touch, append], outputs=types.Outputs(written=append.outputs.file))
 
 

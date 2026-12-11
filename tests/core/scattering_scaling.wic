@@ -7,27 +7,17 @@ steps:
     in:
       maxval: !* maxval
     out:
-      array: !& raw_arr
-  ints:
-    unbox: List(Int)
-    in: !* raw_arr
-    out: !& arr_int
+      array: !& arr_int
   to_string:
-    map:
-      over: !* arr_int
-      as: !& item
+    each:
+      input: !* arr_int
     run: toString.cwl
-    in:
-      input: !* item
     out:
       output: !& arr_string
   echo:
-    map:
-      over: !* arr_string
-      as: !& msg
+    each:
+      message: !* arr_string
     run: echo.cwl
-    in:
-      message: !* msg
     out:
       stdout: !& files
 outputs:

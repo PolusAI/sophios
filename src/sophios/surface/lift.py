@@ -7,10 +7,9 @@ from ruamel.yaml.comments import TaggedScalar
 from sophios import diagnostics
 from sophios.kernel import abt, statics, types
 from . import schema, syntax
-from .elaborate import elaborate_workflow
+from .elaborate import check_yaml_literal, elaborate_workflow
 from .schema import (
     ChooseArmDict,
-    MapDict,
     NeedsDict,
     StageDict,
     StepDict,
@@ -72,12 +71,24 @@ def val_to_yaml(val: abt.Val, typ: types.Type | None = None) -> Any:
                 if types.is_enum(typ):
                     return lbl
                 if syntax.is_union_sum(typ):
-                    return val_to_yaml(payload, typ.arms.get(lbl))
+                    return union_yaml(lbl, val_to_yaml(payload, typ.arms[lbl]), typ)
             if payload == abt.UNIT_VAL:
                 return lbl
             return {lbl: val_to_yaml(payload)}
         case abt.DynVal(inner):
             return val_to_yaml(inner)
+
+
+def union_yaml(label: str, bare: Any, union: types.SumT) -> Any:
+    """Arm `label`'s value `bare`, written bare when the reader takes it back as `label`, else as `{label: bare}`."""
+    lit, _ = check_yaml_literal(bare, union)
+    if isinstance(lit, abt.Lit) and isinstance(lit.value, abt.InjVal) and lit.value.label == label:
+        return bare
+    return {label: bare}
+
+
+class _CannotWrite(Exception):
+    """An expression with no 0.2.0 `.wic` form; the lift reports it as an error on its step or tool."""
 
 
 def _fmt_port_ref(ref: abt.PortRef) -> str:
@@ -95,14 +106,45 @@ def format_template(tmpl: abt.Template) -> str:
     return "".join(out)
 
 
-def _fmt_word(word: abt.Word) -> str:
+# The clauses a word sits in, outermost first: each clause's kernel binder and the head it is written under.
+type _Clauses = tuple[tuple[str, abt.PortRef], ...]
+
+
+def _read_back(written: abt.PortRef, clauses: _Clauses) -> abt.PortRef:
+    """What the reader takes `written` to mean: inside a clause, its head's own name is the item."""
+    for binder, head in reversed(clauses):
+        if head.field is None and written.port == head.port:
+            return abt.PortRef(binder, written.field)
+        if head.field is not None and written == head:
+            return abt.PortRef(binder)
+    return written
+
+
+def _written_ref(ref: abt.PortRef, clauses: _Clauses) -> abt.PortRef:
+    """`ref` written under the heads of the clauses around it; a name a nearer clause hides cannot be written."""
+    written = ref
+    for binder, head in clauses:
+        if ref.port != binder:
+            continue
+        if head.field is None:
+            written = abt.PortRef(head.port, ref.field)
+        elif ref.field is None:
+            written = head
+        else:
+            raise _CannotWrite(ref)
+    if _read_back(written, clauses) != ref:
+        raise _CannotWrite(ref)
+    return written
+
+
+def _fmt_word(word: abt.Word, clauses: _Clauses) -> str:
     match word:
         case abt.LitWord(text):
             if "{" in text or "}" in text:
                 return syntax.format_quoted(text)
             return syntax.format_cmd_lit(text)
         case abt.HoleWord(ref):
-            return _fmt_port_ref(ref)
+            return _fmt_port_ref(_written_ref(ref, clauses))
         case abt.JoinWord(parts):
             chunks: list[str] = []
             for part in parts:
@@ -111,22 +153,24 @@ def _fmt_word(word: abt.Word) -> str:
                         chunks.append(syntax.format_quoted(part.text))
                     else:
                         chunks.append(part.text.replace("{", "{{").replace("}", "}}"))
-                elif isinstance(part, abt.HoleWord):
-                    chunks.append(_fmt_port_ref(part.ref))
                 else:
-                    chunks.append(_fmt_word(part))
+                    chunks.append(_fmt_port_ref(_written_ref(part.ref, clauses)))
             return "".join(chunks)
         case abt.FlagWord(src, words):
-            ref_s = f"{src.port}.{src.field}" if src.field else src.port
-            return f"{{{ref_s}: {format_words(words)}}}"
+            head = _written_ref(src, clauses)
+            return f"{_fmt_port_ref(head)[:-1]}: {_fmt_words(words, clauses)}}}"
         case abt.OptWord(src, binder, words) | abt.RepeatWord(src, binder, words):
-            ref_s = f"{src.port}.{src.field}" if src.field else src.port
-            return f"{{{ref_s} as {binder}: {format_words(words)}}}"
+            head = _written_ref(src, clauses)
+            return f"{_fmt_port_ref(head)[:-1]}: {_fmt_words(words, (*clauses, (binder, head)))}}}"
+
+
+def _fmt_words(words: Sequence[abt.Word], clauses: _Clauses) -> str:
+    return " ".join(_fmt_word(w, clauses) for w in words)
 
 
 def format_words(words: Sequence[abt.Word]) -> str:
-    """Render a sequence of Kernel `abt.Word`s into a canonical 0.2.0 `cmd_tpl` string."""
-    return " ".join(_fmt_word(w) for w in words)
+    """Render Kernel `abt.Word`s as a 0.2.0 `cmd_tpl` string; raises `_CannotWrite` for a hidden name."""
+    return _fmt_words(words, ())
 
 
 def _fmt_pred_lit(val: abt.Val) -> str:
@@ -145,31 +189,41 @@ def _fmt_pred_lit(val: abt.Val) -> str:
             return syntax.format_quoted(str(val))
 
 
-def format_pred(pred: abt.Pred) -> str:
-    """Render a Kernel `abt.Pred` into canonical 0.2.0 predicate syntax."""
+def _fmt_pred(pred: abt.Pred, names: "_Names") -> str:
+    """`pred` with each variable under its written name; a variable written as a plain value cannot be."""
     match pred:
         case abt.PLit(val):
             return _fmt_pred_lit(val)
         case abt.PVar(name):
-            return name
+            written = names.get(name, name)
+            if isinstance(written, _Inline):
+                raise _CannotWrite(pred)
+            return written
+        case abt.PField(abt.PVar(name), field) if isinstance(names.get(f"{name}.{field}"), str):
+            return cast(str, names[f"{name}.{field}"])
         case abt.PField(target, field):
-            return f"{format_pred(target)}.{field}"
+            return f"{_fmt_pred(target, names)}.{field}"
         case abt.PIndex(target, index):
-            return f"{format_pred(target)}[{format_pred(index)}]"
+            return f"{_fmt_pred(target, names)}[{_fmt_pred(index, names)}]"
         case abt.PIsTag(target, label):
             if label == "Null":
-                return f"({format_pred(target)} == null)"
-            return f"({format_pred(target)} == .{label})"
+                return f"({_fmt_pred(target, names)} == null)"
+            return f"({_fmt_pred(target, names)} == .{label})"
         case abt.PNot(abt.PIsTag(target, "Null")):
-            return f"({format_pred(target)} != null)"
+            return f"({_fmt_pred(target, names)} != null)"
         case abt.PNot(inner):
-            return f"(not {format_pred(inner)})"
+            return f"(not {_fmt_pred(inner, names)})"
         case abt.PAnd(left, right):
-            return f"({format_pred(left)} and {format_pred(right)})"
+            return f"({_fmt_pred(left, names)} and {_fmt_pred(right, names)})"
         case abt.POr(left, right):
-            return f"({format_pred(left)} or {format_pred(right)})"
+            return f"({_fmt_pred(left, names)} or {_fmt_pred(right, names)})"
         case abt.PCmp(op, left, right):
-            return f"({format_pred(left)} {op} {format_pred(right)})"
+            return f"({_fmt_pred(left, names)} {op} {_fmt_pred(right, names)})"
+
+
+def format_pred(pred: abt.Pred) -> str:
+    """Render a Kernel `abt.Pred` into canonical 0.2.0 predicate syntax."""
+    return _fmt_pred(pred, {})
 
 
 def format_port_decl(port: abt.PortDecl) -> str:
@@ -336,6 +390,20 @@ def _lift_task(
     if task.stage:
         data["stage"] = _format_stages(task.stage)
     if isinstance(task, abt.ExecTask):
+        if isinstance(task.cmd, abt.Entrypoint):
+            argv = task.cmd.args
+        else:
+            argv = (task.cmd.program, *task.cmd.args)
+        try:
+            words = format_words(argv)
+        except _CannotWrite:
+            return None, (
+                syntax.diag_err(
+                    diagnostics.Code.E301,
+                    f"Tool {task.name!r} reads a port inside a clause that names the port itself",
+                    "Read the item, not the port, inside `{port: ...}`.",
+                ),
+            )
         if task.stdin is not None:
             data["stdin"] = f"{task.stdin.port}.{task.stdin.field}" if task.stdin.field else task.stdin.port
         if task.stdout is not None:
@@ -343,19 +411,15 @@ def _lift_task(
         if task.stderr is not None:
             data["stderr"] = format_template(task.stderr)
         if isinstance(task.cmd, abt.Entrypoint):
-            data["entrypoint"] = format_words(task.cmd.args)
+            data["entrypoint"] = words
         else:
-            data["command"] = format_words((task.cmd.program, *task.cmd.args))
+            data["command"] = words
     else:
         if task.interp == ("bash", "-euo", "pipefail"):
             data["script"] = task.body
         else:
             data["script"] = {"interp": list(task.interp), "body": task.body}
     return ToolWicDoc(data), ()
-
-
-class _CannotWrite(Exception):
-    """An expression with no 0.2.0 `.wic` form; the lift reports it as an error on its step."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,13 +486,231 @@ def _extract_projected_port(expr: abt.Expr, step_var: str) -> str | None:
 
 
 def _is_drop_nulls_over(expr: abt.Expr) -> abt.Expr | None:
+    """The list under the reader's `drop_nulls: true` form, else `None`."""
     if not isinstance(expr, abt.FlattenExpr) or not isinstance(expr.expr, abt.MapExpr):
         return None
     mp = expr.expr
     if not isinstance(mp.body, abt.CaseExpr) or mp.body.scrutinee != abt.Var(mp.binder):
         return None
-    labels = {a.label for a in mp.body.arms}
-    return mp.over if labels == {"Some", "Null"} else None
+    bodies = {arm.label: (arm.binder, arm.body) for arm in mp.body.arms}
+    some = bodies.get("Some")
+    null = bodies.get("Null")
+    if set(bodies) != {"Some", "Null"} or some is None or null is None:
+        return None
+    keeps_item = isinstance(some[1], abt.ListExpr) and some[1].items == (abt.Var(some[0]),)
+    drops_null = isinstance(null[1], abt.ListExpr) and null[1].items == ()
+    return mp.over if keeps_item and drops_null else None
+
+
+@dataclass(frozen=True, slots=True)
+class _Level:
+    """One `each:` level: the kernel keys of its items (`binder` or `zip._i`), their lists, and `drop_nulls`."""
+
+    keys: tuple[str, ...]
+    overs: tuple[abt.Expr, ...]
+    drop_nulls: bool
+
+
+def _peel_loops(expr: abt.Expr) -> tuple[list[_Level], abt.Expr]:
+    levels: list[_Level] = []
+    cur = expr
+    while isinstance(cur, abt.MapExpr):
+        if (dn_src := _is_drop_nulls_over(cur.over)) is not None:
+            levels.append(_Level((cur.binder,), (dn_src,), True))
+        elif isinstance(cur.over, abt.ZipExpr) and len(cur.over.lists) > 1:
+            keys = tuple(f"{cur.binder}._{i}" for i in range(len(cur.over.lists)))
+            levels.append(_Level(keys, cur.over.lists, False))
+        else:
+            levels.append(_Level((cur.binder,), (cur.over,), False))
+        cur = cur.body
+    return levels, cur
+
+
+def _yaml_key(value: Any) -> Any:
+    """A comparable form of a written value: a tag is kept apart from a plain string, `True` apart from `1`."""
+    if isinstance(value, TaggedScalar):
+        return ("tag", syntax.tag_of(value), str(value.value))
+    if isinstance(value, dict):
+        return ("map", tuple((k, _yaml_key(v)) for k, v in value.items()))
+    if isinstance(value, list):
+        return ("list", tuple(_yaml_key(v) for v in value))
+    return (type(value).__name__, value)
+
+
+def _is_default_fill(port: abt.PortDecl, arg: abt.Expr) -> bool:
+    """`arg` is what the reader gives an unbound port: its default, or null on an `Opt`."""
+    if port.default is not None:
+        return arg == abt.Lit(port.default, port.typ)
+    if isinstance(port.typ, types.SumT) and types.is_opt(port.typ):
+        return arg == abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL), port.typ)
+    return False
+
+
+@dataclass(frozen=True, slots=True)
+class _Arm:
+    """A branch as written: what it runs, its call arguments and how its names are written; else its value."""
+
+    call: abt.CallExpr | None
+    names: _Names
+    value: abt.Expr | None
+
+
+def _arm_of(body: abt.Expr, names: _Names) -> _Arm:
+    match body:
+        case abt.CallExpr():
+            return _Arm(body, names, None)
+        case abt.InjExpr("Some", abt.CallExpr() as call, as_t) if types.is_opt(as_t):
+            return _Arm(call, names, None)
+        case abt.InjExpr("Null", _, as_t) if types.is_opt(as_t):
+            return _Arm(None, names, None)
+        case _ if isinstance(body, _PLAIN_VALUES):
+            return _Arm(None, names, body)
+        case _:
+            raise _CannotWrite(body)
+
+
+def _merged_in(arms: Sequence[_Arm], items: Mapping[str, str]) -> dict[str, Any]:
+    """The one `in:` every branch that runs a tool reads; branches that bind a shared port differently cannot share it."""
+    bound: dict[str, Any] = {}
+    unbound: set[str] = set()
+    for arm in arms:
+        if arm.call is None:
+            continue
+        args = dict(arm.call.args)
+        for port in arm.call.target.inputs:
+            arg = args[port.name]
+            if port.name in items.values() or _is_default_fill(port, arg):
+                unbound.add(port.name)
+                continue
+            written = _expr_to_val_ref(arg, arm.names)
+            if port.name in bound and _yaml_key(bound[port.name]) != _yaml_key(written):
+                raise _CannotWrite(arm.call)
+            bound[port.name] = written
+    if unbound & set(bound):
+        raise _CannotWrite(arms[0].call)
+    return bound
+
+
+def _calls_in(body: abt.Expr) -> list[abt.CallExpr]:
+    match body:
+        case abt.CallExpr():
+            return [body]
+        case abt.CaseExpr(_, arms):
+            return [call for arm in arms for call in _calls_in(arm.body)]
+        case abt.ChooseExpr(branches, default):
+            return [call for br in branches for call in _calls_in(br.body)] + _calls_in(default)
+        case abt.InjExpr(_, payload, _) | abt.GuardExpr(_, payload) | abt.TolerateExpr(_, payload):
+            return _calls_in(payload)
+        case _:
+            return []
+
+
+def _feeds(call: abt.CallExpr, port: str, item_name: str, names: _Names) -> bool:
+    """The call gives `port` exactly the item, as the reader does for an item of the port's name."""
+    arg = dict(call.args).get(port)
+    if arg is None:
+        return True
+    try:
+        written = _expr_to_val_ref(arg, names)
+    except _CannotWrite:
+        return False
+    return bool(_yaml_key(written) == _yaml_key(syntax.tagged("!*", item_name)))
+
+
+def _item_names(levels: Sequence[_Level], body: abt.Expr, var_aliases: _Names) -> dict[str, str]:
+    """A written name for each item: the port every call gives it to, else a name nothing else in the step uses."""
+    keys = [key for level in levels for key in level.keys]
+    binders = {key.split(".")[0] for key in keys}
+    calls = _calls_in(body)
+    ports = sorted({p.name for call in calls for p in call.target.inputs})
+    taken = set(syntax.RESERVED_PORT_NAMES)
+    for var in abt.free_vars_expr(body) - binders:
+        written = var_aliases.get(var, var)
+        if isinstance(written, str):
+            taken.add(written.split(".")[0])
+    probe = {key: f"_item{idx}_" for idx, key in enumerate(keys)}
+    probe_names: dict[str, str | _Inline] = {**var_aliases, **probe}
+    names: dict[str, str] = {}
+    for key in keys:
+        fed = [p for p in ports if all(_feeds(call, p, probe[key], probe_names) for call in calls)]
+        fed = [p for p in fed if p not in taken and p not in names.values()]
+        if fed:
+            names[key] = fed[0]
+            continue
+        name = key.replace(".", "")
+        while name in taken or name in ports or name in names.values():
+            name += "_"
+        names[key] = name
+    return names
+
+
+def _write_each(levels: Sequence[_Level], items: Mapping[str, str], names: _Names) -> dict[str, Any]:
+    """The nested `each:` block, outermost level first."""
+    block: dict[str, Any] = {}
+    for level in reversed(levels):
+        outer: dict[str, Any] = {items[key]: _expr_to_val_ref(
+            over, names) for key, over in zip(level.keys, level.overs)}
+        if level.drop_nulls:
+            outer["drop_nulls"] = True
+        if block:
+            outer["each"] = block
+        block = outer
+    return block
+
+
+def _run_of(
+    call: abt.CallExpr,
+    foreign: dict[str, abt.Task | abt.Workflow],
+    diags: list[diagnostics.Diagnostic],
+    *,
+    scaffold: bool,
+) -> Any:
+    """A callee written in place, or the path of a foreign file kept in `foreign`."""
+    target = call.target
+    if isinstance(target, abt.OpaqueTask) and isinstance(target.payload, Mapping) and "path" in target.payload and not scaffold:
+        foreign_path = str(target.payload["path"])
+        foreign[foreign_path] = target
+        return foreign_path
+    callee: WorkflowWicDoc | ToolWicDoc | None
+    if isinstance(target, abt.Workflow):
+        callee, callee_diags = _lift_workflow(target, foreign, scaffold=scaffold)
+    else:
+        callee, callee_diags = _lift_task(target, scaffold=scaffold)
+    diags.extend(callee_diags)
+    return callee.data if callee is not None else target.name
+
+
+def _arm_written(
+    arm: _Arm, foreign: dict[str, abt.Task | abt.Workflow], diags: list[diagnostics.Diagnostic], *, scaffold: bool
+) -> Any:
+    if arm.call is not None:
+        return {"run": _run_of(arm.call, foreign, diags, scaffold=scaffold)}
+    if arm.value is None:
+        return None
+    return _expr_to_val_ref(arm.value, arm.names)
+
+
+def _match_arms(scrut: abt.Expr, arms: Sequence[abt.CaseArm], names: _Names) -> tuple[Any, list[_Arm]]:
+    """`on:` and each case; inside a case that binds a value the matched name means that value, so nothing else
+    may use it there."""
+    on = _expr_to_val_ref(scrut, names)
+    if not isinstance(on, TaggedScalar):
+        raise _CannotWrite(scrut)
+    matched = str(on.value)
+    written_arms: list[_Arm] = []
+    for arm in arms:
+        free = abt.free_vars_expr(arm.body) - {arm.binder}
+        if "." in matched and arm.binder in abt.free_vars_expr(arm.body):
+            raise _CannotWrite(arm.body)
+        for var in free:
+            written = names.get(var, var)
+            if arm.binder != "_" and isinstance(written, str) and written.split(".")[0] == matched:
+                raise _CannotWrite(arm.body)
+        arm_names: dict[str, str | _Inline] = dict(names)
+        if arm.binder != "_":
+            arm_names[arm.binder] = matched
+        written_arms.append(_arm_of(arm.body, arm_names))
+    return on, written_arms
 
 
 def _lift_step_expr(
@@ -446,119 +728,68 @@ def _lift_step_expr(
     if isinstance(cur, abt.AfterExpr):
         step["after"] = [var_to_step.get(d, d) for d in cur.deps]
         cur = cur.body
-
-    maps: list[MapDict] = []
-    local_aliases = dict(var_aliases)
-    while isinstance(cur, abt.MapExpr):
-        if (dn_src := _is_drop_nulls_over(cur.over)) is not None:
-            maps.append({"over": _expr_to_val_ref(dn_src, local_aliases),
-                        "as": syntax.tagged("!&", cur.binder), "drop_nulls": True})
-        elif isinstance(cur.over, abt.ZipExpr) and len(cur.over.lists) > 1:
-            binders = [f"{cur.binder}_{i}" for i in range(len(cur.over.lists))]
-            for i, bname in enumerate(binders):
-                local_aliases[f"{cur.binder}._{i}"] = bname
-            maps.append({
-                "over": [_expr_to_val_ref(le, local_aliases) for le in cur.over.lists],
-                "as": [syntax.tagged("!&", b) for b in binders],
-            })
-        else:
-            maps.append({"over": _expr_to_val_ref(cur.over, local_aliases), "as": syntax.tagged("!&", cur.binder)})
-        cur = cur.body
-    if maps:
-        step["map"] = maps[0] if len(maps) == 1 else maps
+    levels, cur = _peel_loops(cur)
+    items = _item_names(levels, cur, var_aliases)
+    names: dict[str, str | _Inline] = {**var_aliases, **items}
+    if levels:
+        step["each"] = _write_each(levels, items, names)
 
     if isinstance(cur, abt.CaseExpr) and isinstance(cur.scrutinee, abt.GuardExpr):
-        step["when"] = format_pred(cur.scrutinee.pred)
+        step["when"] = _fmt_pred(cur.scrutinee.pred, names)
         some_arm = next((a for a in cur.arms if a.label == "Some"), None)
         if some_arm is not None:
             cur = some_arm.body
     if isinstance(cur, abt.GuardExpr):
-        step["when"] = format_pred(cur.pred)
+        step["when"] = _fmt_pred(cur.pred, names)
         cur = cur.body
     if isinstance(cur, abt.TolerateExpr):
         step["on_failure"] = "tolerate" if cur.codes == frozenset({1}) else {"tolerate": sorted(cur.codes)}
         cur = cur.body
 
+    runs: list[_Arm] = []
     match cur:
-        case abt.CallExpr(target, args):
-            callee: WorkflowWicDoc | ToolWicDoc | None = None
-            if isinstance(target, abt.OpaqueTask) and isinstance(target.payload, Mapping) and "path" in target.payload and not scaffold:
-                foreign_path = str(target.payload["path"])
-                step["run"] = foreign_path
-                foreign[foreign_path] = target
-            elif isinstance(target, abt.Workflow):
-                callee, callee_diags = _lift_workflow(target, foreign, scaffold=scaffold)
-                diags.extend(callee_diags)
-            else:
-                callee, callee_diags = _lift_task(target, scaffold=scaffold)
-                diags.extend(callee_diags)
-            if callee is not None:
-                step["run"] = callee.data
-            in_d = {pname: _expr_to_val_ref(aexpr, local_aliases) for pname, aexpr in args}
-            if in_d:
-                step["in"] = in_d
+        case abt.CallExpr():
+            runs = [_Arm(cur, names, None)]
+            step["run"] = _run_of(cur, foreign, diags, scaffold=scaffold)
         case abt.CaseExpr(scrut, arms):
-            cases: dict[str, Any] = {}
-            for arm in arms:
-                arm_val = _lift_arm_body(arm.body, local_aliases, var_to_step, foreign, diags, scaffold=scaffold)
-                if arm.binder != "_":
-                    tag = syntax.tagged("!&", arm.binder)
-                    cases[arm.label] = ({"as": tag} | arm_val) if isinstance(arm_val, dict) and any(
-                        k in arm_val for k in ("run", "match", "choose", "flatten", "zip", "product", "group_by", "join", "box", "unbox")
-                    ) else {"as": tag, "then": arm_val}
-                else:
-                    cases[arm.label] = arm_val
-            step["match"] = {"on": _expr_to_val_ref(scrut, local_aliases), "cases": cases}
+            on, runs = _match_arms(scrut, arms, names)
+            cases = {arm.label: _arm_written(run, foreign, diags, scaffold=scaffold) for arm, run in zip(arms, runs)}
+            step["match"] = {"on": on, "cases": cases}
         case abt.ChooseExpr(branches, default):
+            runs = [_arm_of(br.body, names) for br in branches] + [_arm_of(default, names)]
             choose_arms: list[ChooseArmDict] = []
-            for br in branches:
-                bval = _lift_arm_body(br.body, local_aliases, var_to_step, foreign, diags, scaffold=scaffold)
-                if isinstance(bval, dict) and any(
-                    k in bval for k in ("run", "match", "choose", "flatten", "zip", "product", "group_by", "join", "box", "unbox")
-                ):
-                    choose_arms.append(cast(ChooseArmDict, {"when": format_pred(br.pred), **bval}))
+            for br, run in zip(branches, runs):
+                written = _arm_written(run, foreign, diags, scaffold=scaffold)
+                if run.call is not None:
+                    choose_arms.append({"when": _fmt_pred(br.pred, names), "run": written["run"]})
                 else:
-                    choose_arms.append({"when": format_pred(br.pred), "then": bval})
-            choose_arms.append({"else": _lift_arm_body(default, local_aliases,
-                               var_to_step, foreign, diags, scaffold=scaffold)})
+                    choose_arms.append({"when": _fmt_pred(br.pred, names), "then": written})
+            choose_arms.append({"else": _arm_written(runs[-1], foreign, diags, scaffold=scaffold)})
             step["choose"] = choose_arms
         case abt.FlattenExpr(inner):
-            step["flatten"] = _expr_to_val_ref(inner, local_aliases)
+            step["flatten"] = _expr_to_val_ref(inner, names)
         case abt.ZipExpr(lists):
-            step["zip"] = [_expr_to_val_ref(le, local_aliases) for le in lists]
+            step["zip"] = [_expr_to_val_ref(le, names) for le in lists]
         case abt.ProductExpr(lists):
-            step["product"] = [_expr_to_val_ref(le, local_aliases) for le in lists]
+            step["product"] = [_expr_to_val_ref(le, names) for le in lists]
         case abt.GroupByExpr(inner, key):
-            step["group_by"] = {"over": _expr_to_val_ref(inner, local_aliases), "key": key}
+            step["group_by"] = {"over": _expr_to_val_ref(inner, names), "key": key}
         case abt.JoinExpr(left, right, lk, rk):
             on_val: str | list[str] = lk if lk == rk else [lk, rk]
             step["join"] = {
-                "left": _expr_to_val_ref(left, local_aliases),
-                "right": _expr_to_val_ref(right, local_aliases),
+                "left": _expr_to_val_ref(left, names),
+                "right": _expr_to_val_ref(right, names),
                 "on": on_val,
             }
         case abt.BoxExpr(inner):
-            step["box"] = _expr_to_val_ref(inner, local_aliases)
+            step["box"] = _expr_to_val_ref(inner, names)
         case abt.UnboxExpr(inner, to_type):
-            step["unbox"] = {"value": _expr_to_val_ref(inner, local_aliases), "as": _format_type_local(to_type)}
+            step["unbox"] = {"value": _expr_to_val_ref(inner, names), "as": _format_type_local(to_type)}
         case _:
             raise _CannotWrite(cur)
+    if in_d := _merged_in(runs, items):
+        step["in"] = in_d
     return step
-
-
-def _lift_arm_body(
-    body: abt.Expr,
-    var_aliases: _Names,
-    var_to_step: Mapping[str, str],
-    foreign: dict[str, abt.Task | abt.Workflow],
-    diags: list[diagnostics.Diagnostic],
-    *,
-    scaffold: bool,
-) -> Any:
-    """Write an arm: a plain value as it is, anything else as a step."""
-    if isinstance(body, _PLAIN_VALUES):
-        return _expr_to_val_ref(body, var_aliases)
-    return _lift_step_expr(body, var_aliases, var_to_step, foreign, diags, scaffold=scaffold)
 
 
 def _no_wic_form(step_id: str) -> diagnostics.Diagnostic:
@@ -631,7 +862,7 @@ def _lift_workflow(
             sdict["labels"] = sorted(b.meta.labels)
 
         proj = projected_of.get(b.var, {})
-        for out_name, out_expr in wf.outputs:
+        for _, out_expr in wf.outputs:
             if (port := _extract_projected_port(out_expr, b.var)) is not None and port not in proj:
                 bname = f"{sname}_{port}"
                 proj[port] = bname

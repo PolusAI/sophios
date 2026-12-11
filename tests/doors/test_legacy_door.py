@@ -479,9 +479,7 @@ def test_legacy_file_literals_union_affinity_and_defaults(tmp_path: Path) -> Non
     in_map = {p.name: p for p in ures.workflow.inputs}
     assert in_map["tags"].default == abt.ListVal((abt.StringVal("a"), abt.StringVal("b")))
     assert in_map["note"].default == abt.InjVal("Some", abt.StringVal("hi"))
-    s1_call = ures.workflow.bindings[0].expr
-    s2_call = ures.workflow.bindings[1].expr
-    assert isinstance(s1_call, abt.CallExpr) and isinstance(s2_call, abt.CallExpr)
+    s1_call, s2_call = [b.expr for b in ures.workflow.bindings if isinstance(b.expr, abt.CallExpr)]
     s1_lit = dict(s1_call.args)["v"]
     s2_lit = dict(s2_call.args)["v"]
     assert isinstance(s1_lit, abt.Lit) and isinstance(s1_lit.value, abt.InjVal)
@@ -575,9 +573,10 @@ def test_legacy_enum_validation_plain_step_overrides_and_list_ports(tmp_path: Pa
     ares = driver.compile_workflow(ambig_ov, search_dirs=[tmp_path])
     assert ares.ok and ares.workflow is not None, ares.diagnostics
     assert any(d.severity is diagnostics.Severity.NOTE for d in ares.diagnostics)
-    for b in ares.workflow.bindings:
-        assert isinstance(b.expr, abt.CallExpr)
-        lit = dict(b.expr.args)["mode"]
+    calls = [b.expr for b in ares.workflow.bindings if isinstance(b.expr, abt.CallExpr)]
+    assert len(calls) == 2
+    for call in calls:
+        lit = dict(call.args)["mode"]
         assert isinstance(lit, abt.Lit) and lit.value == abt.InjVal("p", abt.UNIT_VAL)
 
     list_ports = _write(

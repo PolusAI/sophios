@@ -1,0 +1,6 @@
+tool: shout
+inputs:
+  msg: String
+outputs:
+  out: String = text(stdout)
+command: echo {msg}

@@ -942,6 +942,9 @@ class _CwlLowering:
                             f"return {{result: {json.dumps(lbl)}}};", after_deps, cur_refs,
                         )
                     pref = lower_expr(payload, step_hint, cur_env, cur_refs, after_deps)
+                    if types.is_opt(as_type):
+                        # `Some` changes the type the ports were read under, so the payload is packed first.
+                        return _BindingRef(as_type, source=self._materialize(pref, f"{step_hint}_some", steps))
                     return _BindingRef(as_type, source=pref.source, step_ports=pref.step_ports)
                 case abt.RecordExpr(f_exprs):
                     if not f_exprs:

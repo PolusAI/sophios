@@ -135,7 +135,7 @@ def test_the_cli_and_python_write_a_run_to_the_same_places(
         else:
             monkeypatch.chdir(project / "python")
             noop = Tool.load(project / "noop.cwl")
-            wf = Workflow("w", steps=[Step(noop(), name="noop")])
+            wf = Workflow("w", steps=[Step("noop", noop)])
             wf.run(
                 basepath=str(base),
                 runner=runners.build("cwl", runner, (), provenance=not no_provenance),

@@ -9,8 +9,8 @@ ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 def workflow() -> Workflow:
     """Run `echo.cwl` twice as the steps `hello` and `goodbye`."""
     echo = Tool.load(ADAPTERS / 'echo.cwl')
-    hello = Step(echo(message='Hello'), name='hello')
-    goodbye = Step(echo(message='Goodbye'), name='goodbye')
+    hello = Step('hello', echo).bind(message='Hello')
+    goodbye = Step('goodbye', echo).bind(message='Goodbye')
     return Workflow(
         'renamed_step',
         steps=[hello, goodbye],

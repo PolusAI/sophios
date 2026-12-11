@@ -1,0 +1,25 @@
+workflow: grid
+inputs:
+  ns: List(Int)
+  ss: List(String)
+steps:
+  across:
+    run: pair
+    each:
+      n: !* ns
+      each:
+        s: !* ss
+    out:
+      out: !& grid
+  along:
+    run: pair
+    each:
+      n: !* ns
+      text: !* ss
+    in:
+      s: !* text
+    out:
+      out: !& pairs
+outputs:
+  grid: !* grid
+  pairs: !* pairs

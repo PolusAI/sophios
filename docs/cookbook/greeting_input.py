@@ -8,10 +8,10 @@ ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 def workflow() -> Workflow:
     """Write the workflow input ``message`` into greeting.txt, and read it back."""
-    inp = types.Inputs(message=types.String())
-    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='greeting.txt'), name='touch')
-    append = Step(Tool.load(ADAPTERS / 'append.cwl')(file=touch.outputs.file, str=inp.message), name='append')
-    cat = Step(Tool.load(ADAPTERS / 'cat.cwl')(file=append.outputs.file), name='cat')
+    inp = types.Inputs(message=types.String)
+    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
+    append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str=inp.message)
+    cat = Step('cat', Tool.load(ADAPTERS / 'cat.cwl')).bind(file=append.outputs.file)
     return Workflow(
         'greeting_input',
         inputs=inp,

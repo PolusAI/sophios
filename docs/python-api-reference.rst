@@ -4,7 +4,7 @@ Python API reference
 What are the exact signatures of the Python API? Three modules make it up:
 
 - ``sophios.api.python`` exports ``Workflow``, ``Step``, and ``Tool``;
-- ``sophios.api.python.types`` exports 0.2.0 port types, ``Inputs``/``Outputs``, ``Output``, ``Needs``, ``Stage``/``StageText``, ``Runtime``, ``Label``/``Labels``, ``Enum``/``symbol``, ``Null``, ``box``/``unbox``, and relational combinators (``flatten``, ``zip``, ``product``, ``group_by``, ``join``);
+- ``sophios.api.python.types`` exports 0.2.0 port types, ``Inputs``/``Outputs``, ``Output`` and its sources (``stdout``, ``stderr``, ``glob``, ``path``, ``text``), ``Needs``, ``Stage``/``StageText``, ``Runtime``, ``Label``/``Labels``, ``Enum``/``symbol``, ``Null``, ``box``/``unbox``, and relational combinators (``flatten``, ``zip``, ``product``, ``group_by``, ``join``);
 - ``sophios.api.python.legacy`` holds the quarantined CWL v1.2 ``CommandLineTool`` builder, bridged into 0.2.0 workflows via ``Tool.from_clt(clt)``.
 
 .. code-block:: python

@@ -39,11 +39,11 @@ class _InferredOrigin:
 
 
 def _echo_task(name: str) -> abt.Task:
-    t_in = types.Inputs(msg=types.String())
+    t_in = types.Inputs(msg=types.String)
     return Tool(
         name,
         inputs=t_in,
-        outputs=types.Outputs(out=types.Output(types.String(), stdout=True, text=True)),
+        outputs=types.Outputs(out=types.Output(types.String, types.text(types.stdout))),
         command=["echo", t_in.msg],
     ).to_kernel()
 
@@ -162,7 +162,7 @@ def test_cli_graphviz_writes_artifacts_and_emits_e402_note_without_dot(
     wf_path = tmp_path / "hello.wic"
     search_config(tmp_path, [ADAPTERS])
     inp = types.Inputs(msg=types.String(default="hi"))
-    echo = Step(Tool.load(ADAPTERS / "echo.cwl")(message=inp.msg), name="echo")
+    echo = Step("echo", Tool.load(ADAPTERS / "echo.cwl")).bind(message=inp.msg)
     wf = Workflow("hello", inputs=inp, steps=[echo], outputs=types.Outputs(out=echo.outputs.stdout))
     wf_path.write_text(wf.write_wic(), encoding="utf-8")
 
@@ -231,7 +231,7 @@ def test_sophios_import_roundtrips_emitted_cwl_tools(
     assert not pdiags and isinstance(parsed, wic.ToolWicDoc)
     reloaded = Tool.load(out_wic)
     wf_in = types.Inputs(msg=types.String(default="hello"))
-    check_wf = Workflow("check", inputs=wf_in, steps=[Step(reloaded(msg=wf_in.msg), name="s1")])
+    check_wf = Workflow("check", inputs=wf_in, steps=[Step("s1", reloaded).bind(msg=wf_in.msg)])
     assert check_wf.compile(target="cwl").ok
 
 
@@ -256,11 +256,12 @@ def test_sophios_import_lifts_cwl_nextflow_and_legacy_wic(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`sophios import` lifts `.cwl`, `.nf#PROC`, and `0.0.1` `.wic` sources into valid `0.2.0` `.wic`."""
+    """`sophios import` lifts `.cwl`, `.nf#PROC`, and `0.0.1` `.wic` sources, named with a folder in front."""
     if frag == "#UPPER" and not has_nextflow_jvm():
         pytest.skip("Java 17+ and Nextflow 26+ required")
     out_dest = tmp_path / "out" if expect_kind is wic.WorkflowWicDoc else tmp_path / "lifted.wic"
-    rc = run_cli(monkeypatch, "import", f"{source_path}{frag}", "-o", out_dest)
+    monkeypatch.chdir(source_path.parents[1])
+    rc = run_cli(monkeypatch, "import", f"{source_path.parent.name}/{source_path.name}{frag}", "-o", out_dest)
     assert rc in (0, None)
     target_wic = out_dest / "legacy_titled.wic" if expect_kind is wic.WorkflowWicDoc else out_dest
     doc, diags = wic.parse_wic(target_wic.read_text(encoding="utf-8"), path=str(target_wic))
@@ -292,6 +293,26 @@ def test_sophios_import_refuses_opaque_cwl_with_e301_unless_scaffold_requested(
     doc, diags = wic.parse_wic(text, path=str(scaffold_path))
     assert not diags and isinstance(doc, wic.ToolWicDoc)
     assert "script:" in text
+
+
+@pytest.mark.fast
+def test_a_real_time_analysis_is_refused_rather_than_dropped_when_written_as_wic(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`sophios import` and `write_wic(convert=True)` refuse an old file's real-time analysis with `E301`."""
+    watched = Path(__file__).resolve().parents[2] / "docs" / "cookbook" / "watched.wic"
+    capsys.readouterr()
+    rc = run_cli(monkeypatch, "import", watched, "-o", tmp_path / "watched.wic", "--diagnostics", "json")
+    assert rc == 1
+    refused_cli = [(e["code"], e["locator"]["step_id"]) for e in printed(capsys.readouterr().err)]
+    assert refused_cli == [(diagnostics.Code.E301.name, "cwl_subinterpreter")]
+    assert not (tmp_path / "watched.wic").exists()
+    with pytest.raises(diagnostics.SophiosError) as refused:
+        Workflow.load(watched, search_dirs=[ADAPTERS]).write_wic(convert=True)
+    refused_api = [(d.code, d.locator.step_id if d.locator else None) for d in refused.value.diagnostics]
+    assert refused_api == [(diagnostics.Code.E301, "cwl_subinterpreter")]
 
 
 @pytest.mark.fast

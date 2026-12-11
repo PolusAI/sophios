@@ -1,7 +1,7 @@
 workflow: nested
 steps:
   make_greeting:
-    run: make_greeting.wic
+    run: make_greeting
     out:
       greeting: !& made
   cat:

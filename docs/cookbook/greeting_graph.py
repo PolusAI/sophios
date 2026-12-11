@@ -9,14 +9,12 @@ HERE = Path(__file__).resolve().parent
 
 def workflow() -> Workflow:
     """Shout the greeting and count its words, side by side, then put both in one report."""
-    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='greeting.txt'), name='touch')
-    append = Step(Tool.load(ADAPTERS / 'append.cwl')(file=touch.outputs.file, str='Hello, Sophios'), name='append')
-    shout = Step(Tool.load(HERE / 'shout.cwl')(text=append.outputs.file), name='shout')
-    word_count = Step(Tool.load(HERE / 'word_count.cwl')(text=append.outputs.file), name='word_count')
-    combine = Step(
-        Tool.load(HERE / 'combine.cwl')(text=shout.outputs.shouted, counts=word_count.outputs.counts),
-        name='combine',
-    )
+    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
+    append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str='Hello, Sophios')
+    shout = Step('shout', Tool.load(HERE / 'shout.cwl')).bind(text=append.outputs.file)
+    word_count = Step('word_count', Tool.load(HERE / 'word_count.cwl')).bind(text=append.outputs.file)
+    combine = Step('combine', Tool.load(HERE / 'combine.cwl'))
+    combine = combine.bind(text=shout.outputs.shouted, counts=word_count.outputs.counts)
     return Workflow(
         'greeting_graph',
         steps=[touch, append, shout, word_count, combine],

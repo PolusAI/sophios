@@ -49,17 +49,12 @@ def workflow(workflow_name: str = "autoseg_workflow") -> Workflow:
     autoseg_clt.write_cwl(Path(__file__).with_name('built-ichnaea-autosegmentation.cwl'), validate=True)
     autoseg_tool = Tool.from_clt(autoseg_clt)
     wf_in = types.Inputs(
-        autoseg_input=types.Dir(),
-        autoseg_output=types.Dir(),
-        autoseg_model=types.Dir(),
+        autoseg_input=types.Dir,
+        autoseg_output=types.Dir,
+        autoseg_model=types.Dir,
     )
-    autoseg = Step(
-        autoseg_tool(
-            input=wf_in.autoseg_input,
-            output=wf_in.autoseg_output,
-            model=wf_in.autoseg_model,
-        ),
-        name="autoseg",
+    autoseg = Step("autoseg", autoseg_tool).bind(
+        input=wf_in.autoseg_input, output=wf_in.autoseg_output, model=wf_in.autoseg_model
     )
     return Workflow(
         workflow_name,

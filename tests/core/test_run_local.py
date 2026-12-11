@@ -314,7 +314,7 @@ preflight.runner_program = lambda _name: {program!r}
 from sophios.api.python import Step, Tool, Workflow
 from sophios.runners import Toil
 echo = Tool.load(Path({echo!r}))
-Workflow('wf', steps=[Step(echo(message='hello'), name='echo')]).start(runner=Toil())
+Workflow('wf', steps=[Step('echo', echo).bind(message='hello')]).start(runner=Toil())
 while not Path({record!r}).exists():
     time.sleep(0.02)
 """

@@ -1,0 +1,6 @@
+tool: tell
+inputs:
+  mode: Enum(Fast, Accurate)
+outputs:
+  out: String = text(stdout)
+command: echo {mode}

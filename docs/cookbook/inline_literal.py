@@ -8,7 +8,7 @@ ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 def workflow() -> Workflow:
     """Touch a file whose name is given in the workflow."""
-    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename='empty.txt'), name='touch')
+    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='empty.txt')
     return Workflow('inline_literal', steps=[touch], outputs=types.Outputs(created=touch.outputs.file))
 
 

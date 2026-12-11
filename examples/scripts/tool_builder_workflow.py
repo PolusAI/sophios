@@ -73,8 +73,8 @@ def build_workflow(message: str = "hello from tool_builder") -> Workflow:
     """Create a workflow that chains two generated CLTs entirely in memory."""
     emit_tool = Tool.from_clt(build_emit_text_tool())
     read_tool = Tool.from_clt(build_read_text_tool())
-    emit_step = Step(emit_tool(message=message), name="emit_text")
-    read_step = Step(read_tool(text_file=emit_step.outputs.text_file), name="read_text")
+    emit_step = Step("emit_text", emit_tool).bind(message=message)
+    read_step = Step("read_text", read_tool).bind(text_file=emit_step.outputs.text_file)
     return Workflow(
         "tool_builder_workflow_demo",
         steps=[emit_step, read_step],

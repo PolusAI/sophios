@@ -1,0 +1,4 @@
+- inputs: {mode: Fast, msg: hi}
+  outputs: {louder: 'shout(msg=!)', said: 'shout(msg=hi)', told: 'tell(mode=Fast)'}
+- inputs: {mode: Accurate, msg: null}
+  outputs: {louder: null, said: null, told: 'tell(mode=Accurate)'}

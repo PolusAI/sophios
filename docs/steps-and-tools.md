@@ -157,9 +157,9 @@ Sophios. Here is a word counter in it, saved as `tally_words.wic`:
 :caption: tally_words.wic
 ```
 
-A step names it as it names any tool: by path (`run: tally_words.wic`), or by
-name once its folder is on the search paths, where it is found beside the
-`.cwl` tools. A `.wic` file with `command:` or `script:` is a tool and one with
+A step names it as it names any tool: by path without the ending
+(`run: tally_words` is the file `tally_words.wic`), or by name once its folder
+is on the search paths. A `.wic` file with `command:` or `script:` is a tool and one with
 `steps:` is a workflow; [the `.wic` reference](wic-reference.md#24-a-tool-document)
 gives the grammar, and the two forms of this tool, `tool_document.wic` and
 `tool_document.py`, run it in the greeting. A tool document needs `lang_version`

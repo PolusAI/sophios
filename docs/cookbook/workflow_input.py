@@ -8,8 +8,8 @@ ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 def workflow() -> Workflow:
     """Touch a file whose name is the workflow input ``filename``."""
-    inp = types.Inputs(filename=types.String())
-    touch = Step(Tool.load(ADAPTERS / 'touch.cwl')(filename=inp.filename), name='touch')
+    inp = types.Inputs(filename=types.String)
+    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename=inp.filename)
     return Workflow('workflow_input', inputs=inp, steps=[touch], outputs=types.Outputs(created=touch.outputs.file))
 
 

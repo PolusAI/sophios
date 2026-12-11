@@ -68,12 +68,12 @@ def _step(
     """Build a 1-step workflow around `tests/core/data/tools/<which>.cwl`."""
     built = load_core_tool(which)
     if source is not None:
-        port_t = types.File() if kind == 'File' else types.Dir()
+        port_t = types.File if kind == 'File' else types.Dir
         wf_in = types.Inputs(**{f'{name}_source': port_t})
-        step = Step(built(source=getattr(wf_in, f'{name}_source')), name=name)
+        step = Step(name, built).bind(source=getattr(wf_in, f'{name}_source'))
     else:
         wf_in = types.Inputs()
-        step = Step(built(), name=name)
+        step = Step(name, built)
     return Workflow('site', inputs=wf_in, steps=[step], outputs=types.Outputs(out=step.outputs.out))
 
 
@@ -894,12 +894,9 @@ def test_a_runs_one_job_asks_for_the_most_any_step_states(
     needs: tuple[int, int, int],
 ) -> None:
     """`workflow_resource_summary` aggregates peak cores (>=1), memory MiB, and GPUs across steps."""
-    wf_in = types.Inputs(**{f's{at}_source': types.File() for at in range(len(tools))})
+    wf_in = types.Inputs(**{f's{at}_source': types.File for at in range(len(tools))})
     steps = [
-        Step(
-            load_core_tool(name)(source=getattr(wf_in, f's{at}_source')),
-            name=f's{at}',
-        )
+        Step(f's{at}', load_core_tool(name)).bind(source=getattr(wf_in, f's{at}_source'))
         for at, name in enumerate(tools)
     ]
     workflow = Workflow('site', inputs=wf_in, steps=steps, outputs=types.Outputs(out=steps[-1].outputs.out))

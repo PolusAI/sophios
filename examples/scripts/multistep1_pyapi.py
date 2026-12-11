@@ -8,11 +8,11 @@ ADAPTERS = REPO_ROOT / "cwl_adapters"
 
 def workflow() -> Workflow:
     """Create a file, append Hello and World!, and read it back."""
-    touch = Step(Tool.load(ADAPTERS / "touch.cwl")(filename="empty.txt"), name="touch")
+    touch = Step("touch", Tool.load(ADAPTERS / "touch.cwl")).bind(filename="empty.txt")
     append_tool = Tool.load(ADAPTERS / "append.cwl")
-    hello = Step(append_tool(file=touch.outputs.file, str="Hello"), name="append_hello")
-    world = Step(append_tool(file=hello.outputs.file, str="World!"), name="append_world")
-    cat = Step(Tool.load(ADAPTERS / "cat.cwl")(file=world.outputs.file), name="cat")
+    hello = Step("append_hello", append_tool).bind(file=touch.outputs.file, str="Hello")
+    world = Step("append_world", append_tool).bind(file=hello.outputs.file, str="World!")
+    cat = Step("cat", Tool.load(ADAPTERS / "cat.cwl")).bind(file=world.outputs.file)
     return Workflow(
         "multistep1_pyapi_py",
         steps=[touch, hello, world, cat],

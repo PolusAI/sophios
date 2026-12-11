@@ -10,6 +10,7 @@ from typing import Any, Protocol
 
 from sophios import diagnostics
 from sophios.doors.protocols import sanitize_ident
+from sophios.kernel.step_outputs import bind_step_outputs
 from sophios.kernel import abt, statics, types
 
 from .infer import (
@@ -175,6 +176,14 @@ def _step_port_type(port: PortMeta, step: StepNode, is_output: bool) -> types.Ty
     for _ in range(rank):
         cur = types.ListT(cur)
     return cur
+
+
+def _step_id(step: StepNode) -> str:
+    return sanitize_ident(f"s{step.index}_{step.step_id}")
+
+
+def _step_var(step: StepNode) -> str:
+    return f"_step_{_step_id(step)}"
 
 
 def _project_step_port(step_var: str, port_name: str, step: StepNode) -> abt.Expr:
@@ -765,7 +774,7 @@ class _WorkflowBuilder:
                     return None
                 src_step = next(s for s in self.step_nodes if s.index == src_idx)
                 return (
-                    _project_step_port(f"__step_{src_idx}", src_port, src_step),
+                    _project_step_port(_step_var(src_step), src_port, src_step),
                     _step_port_type(src_meta, src_step, True),
                     lval.span,
                 )
@@ -783,7 +792,7 @@ class _WorkflowBuilder:
                 )
                 return None
             return (
-                _project_step_port(f"__step_{src_step.index}", out_meta.name, src_step),
+                _project_step_port(_step_var(src_step), out_meta.name, src_step),
                 _step_port_type(out_meta, src_step, True),
                 lval.span,
             )
@@ -1057,13 +1066,13 @@ class _WorkflowBuilder:
 
     def _emit_kernel(self, graph: LegacyGraph, lifted_sink_to_kname: Mapping[tuple[int, str], str]) -> abt.Workflow | None:
         step_by_idx = {s.index: s for s in graph.steps}
-        step_var_by_idx = {s.index: f"__step_{s.index}" for s in graph.steps}
         edge_by_sink = {(e.dst_index, e.dst_port): e for e in (*graph.explicit_edges, *graph.inferred_edges)}
         bindings: list[abt.Binding] = []
 
         for step in graph.steps:
             call_args: dict[str, abt.Expr] = {}
             scatter_lists: list[tuple[str, abt.Expr]] = []
+            unbox_bindings: list[abt.Binding] = []
             for port in step.inputs:
                 key = (step.index, port.name)
                 expected_t = _step_port_type(port, step, False)
@@ -1074,7 +1083,7 @@ class _WorkflowBuilder:
                     edge = edge_by_sink[key]
                     src_step = step_by_idx[edge.src_index]
                     src_meta = next(o for o in src_step.outputs if o.name == edge.src_port)
-                    arg_expr = _project_step_port(step_var_by_idx[edge.src_index], edge.src_port, src_step)
+                    arg_expr = _project_step_port(_step_var(src_step), edge.src_port, src_step)
                     arg_type = _step_port_type(src_meta, src_step, True)
                     arg_span = edge.span or arg_span
                 elif key in self.explicit_exprs:
@@ -1094,6 +1103,7 @@ class _WorkflowBuilder:
                     continue
 
                 coerced = _coerce(arg_expr, arg_type, expected_t, arg_span, self.diags)
+                coerced = _unbox_step(coerced, f"{_step_id(step)}_{port.name}", unbox_bindings)
                 if port.name in step.scatter:
                     scatter_lists.append((port.name, coerced))
                 else:
@@ -1108,29 +1118,29 @@ class _WorkflowBuilder:
                 if (e := edge_by_sink.get((step.index, p.name))) is not None and e.inferred
             )
             origin = _StepSite(step.step_id, step.index, inferred_ports, step.synthesized, step.span)
-            meta = abt.StepMeta(
-                sanitize_ident(f"s{step.index}_{step.step_id}"),
-                origin=origin,
-                title=step.title,
-            )
-            bindings.append(abt.Binding(step_var_by_idx[step.index], step_expr, meta))
+            meta = abt.StepMeta(_step_id(step), origin=origin, title=step.title)
+            flattens = 0
+            if step.scatter_method == "flat_crossproduct" and len(scatter_lists) > 1:
+                flattens = len(scatter_lists) - 1
+            bindings.extend(unbox_bindings)
+            bindings.extend(_flattened(_step_var(step), step_expr, meta, flattens))
 
         out_fields: list[tuple[str, abt.Expr]] = []
         for out_name, src_idx, src_port, pmeta in graph.promoted_outputs:
             src_step = step_by_idx[src_idx]
             src_meta = next(o for o in src_step.outputs if o.name == src_port)
-            raw_expr = _project_step_port(step_var_by_idx[src_idx], src_port, src_step)
+            raw_expr = _project_step_port(_step_var(src_step), src_port, src_step)
             out_fields.append((out_name, _coerce(raw_expr, _step_port_type(
                 src_meta, src_step, True), pmeta.typ, graph.span, self.diags)))
         if _has_errors(self.diags):
             return None
-        return abt.Workflow(
+        return bind_step_outputs(abt.Workflow(
             self.wf_name,
             tuple(self.wf_input_decls.values()),
             tuple(bindings),
             tuple(out_fields),
             title=self.active.meta.title,
-        )
+        ))
 
     @staticmethod
     def _wrap_scatter(step: StepNode, call_args: Mapping[str, abt.Expr], scatter_lists: list[tuple[str, abt.Expr]]) -> abt.Expr:
@@ -1141,7 +1151,7 @@ class _WorkflowBuilder:
             item_var = f"__sc_{step.index}"
             body = abt.CallExpr(step.target, tuple((dict(call_args) | {sc_port: abt.Var(item_var)}).items()))
             return abt.MapExpr(item_var, body, sc_expr)
-        if step.scatter_method == "nested_crossproduct":
+        if step.scatter_method in ("nested_crossproduct", "flat_crossproduct"):
             vars_list = [f"__sc_{step.index}_{i}" for i in range(len(scatter_lists))]
             body_args = dict(call_args) | {sp: abt.Var(v) for (sp, _), v in zip(scatter_lists, vars_list)}
             cur: abt.Expr = abt.CallExpr(step.target, tuple(body_args.items()))
@@ -1149,12 +1159,34 @@ class _WorkflowBuilder:
                 cur = abt.MapExpr(v, cur, sc_expr)
             return cur
         tup_var = f"__sc_{step.index}"
-        list_exprs = tuple(sc_expr for _, sc_expr in scatter_lists)
-        combined: abt.Expr = abt.ProductExpr(
-            list_exprs) if step.scatter_method == "flat_crossproduct" else abt.ZipExpr(list_exprs)
+        combined = abt.ZipExpr(tuple(sc_expr for _, sc_expr in scatter_lists))
         body_args = dict(call_args) | {sp: abt.FieldExpr(abt.Var(tup_var), f"_{i}")
                                        for i, (sp, _) in enumerate(scatter_lists)}
         return abt.MapExpr(tup_var, abt.CallExpr(step.target, tuple(body_args.items())), combined)
+
+
+def _unbox_step(expr: abt.Expr, name: str, bindings: list[abt.Binding]) -> abt.Expr:
+    """An unbox is a step of its own, as in 0.2.0, and so is the box it opens; `bindings` gets them."""
+    if not isinstance(expr, abt.UnboxExpr):
+        return expr
+    value = expr.expr
+    if isinstance(value, abt.BoxExpr):
+        bindings.append(abt.Binding(f"{name}_box", value, abt.StepMeta(f"{name}_box")))
+        value = abt.Var(f"{name}_box")
+    bindings.append(abt.Binding(f"{name}_unbox", abt.UnboxExpr(value, expr.to_type), abt.StepMeta(f"{name}_unbox")))
+    return abt.Var(f"{name}_unbox")
+
+
+def _flattened(step_var: str, loop: abt.Expr, meta: abt.StepMeta, flattens: int) -> list[abt.Binding]:
+    """Bind a loop in a loop, then flatten it `flattens` times; the loop keeps the step's site, the last its name."""
+    if flattens == 0:
+        return [abt.Binding(step_var, loop, meta)]
+    bindings = [abt.Binding(f"{meta.step_id}_loop", loop, replace(meta, step_id=f"{meta.step_id}_loop"))]
+    for depth in range(1, flattens):
+        flat_id = f"{meta.step_id}_flat{depth}"
+        bindings.append(abt.Binding(flat_id, abt.FlattenExpr(abt.Var(bindings[-1].var)), abt.StepMeta(flat_id)))
+    bindings.append(abt.Binding(step_var, abt.FlattenExpr(abt.Var(bindings[-1].var)), abt.StepMeta(meta.step_id)))
+    return bindings
 
 
 def build_legacy_workflow(

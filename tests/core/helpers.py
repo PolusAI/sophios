@@ -85,7 +85,7 @@ def load_core_tool(name: str) -> Tool:
 def adapter_step(tool: str, name: str | None = None, **values: Any) -> Step:
     """Create a 0.2.0 `Step` wrapping shipped `cwl_adapters/<tool>.cwl` with `values` bound on its inputs."""
     loaded = Tool.load(ADAPTERS / f"{tool}.cwl")
-    return Step(loaded(**values), name=name or tool)
+    return Step(name or tool, loaded).bind(**values)
 
 
 def echo_workflow(name: str = "wf") -> Workflow:
@@ -248,16 +248,12 @@ def autoseg(
     del on_workflow
     if isinstance(folder, list):
         inp = types.Inputs(
-            input=types.Dir(),
-            output=types.List(types.Dir()),
-            model=types.Dir(),
+            input=types.Dir,
+            output=types.List(types.Dir),
+            model=types.Dir,
         )
         job: dict[str, Any] = {"input": plate, "output": folder, "model": models}
-        mapped = Step.map(
-            inp.output,
-            lambda item: Step(tool(input=inp.input, output=item, model=inp.model), name="autoseg"),
-            name="autoseg_map",
-        )
+        mapped = Step("autoseg_map", tool).bind(input=inp.input, model=inp.model).each(output=inp.output)
         wf = Workflow(
             "autoseg",
             inputs=inp,
@@ -266,12 +262,12 @@ def autoseg(
         )
     else:
         inp = types.Inputs(
-            input=types.Dir(),
-            output=types.Dir(),
-            model=types.Dir(),
+            input=types.Dir,
+            output=types.Dir,
+            model=types.Dir,
         )
         job = {"input": plate, "output": folder, "model": models}
-        step = Step(tool(input=inp.input, output=inp.output, model=inp.model), name="autoseg")
+        step = Step("autoseg", tool).bind(input=inp.input, output=inp.output, model=inp.model)
         wf = Workflow(
             "autoseg",
             inputs=inp,

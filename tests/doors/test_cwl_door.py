@@ -200,8 +200,8 @@ def test_cwl_opaque_include_packing_and_errors(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     t = Tool.load(tool, base_dir=tmp_path)
-    wf_in = Inputs(x=String())
-    s = Step(t(x=wf_in.x), name="s")
+    wf_in = Inputs(x=String)
+    s = Step("s", t).bind(x=wf_in.x)
     wf = Workflow("inc_wf", inputs=wf_in, steps=[s], outputs=Outputs(out=s.outputs.out))
     res = driver.compile_workflow(wf.to_kernel(), target="cwl", out_dir=tmp_path / "out")
     assert res.ok and res.root_path is not None, res.diagnostics
@@ -221,10 +221,10 @@ def test_cwl_mixed_targets_and_step_default_folding(tmp_path: Path) -> None:
     cat_t = Tool.load("cat", base_dir=_CWL_FIX)
     assert isinstance(t1.to_kernel(), abt.ExecTask) and isinstance(t2.to_kernel(), abt.OpaqueTask)
 
-    wf_in = Inputs(msg=String())
-    s1 = Step(t1(msg=wf_in.msg), name="step_v1")
-    s2 = Step(cat_t(file=s1.outputs["out-file"]), name="read_it")
-    s3 = Step(t2(x=s2.outputs.stdout), name="step_v2")
+    wf_in = Inputs(msg=String)
+    s1 = Step("step_v1", t1).bind(msg=wf_in.msg)
+    s2 = Step("read_it", cat_t).bind(file=s1.outputs["out-file"])
+    s3 = Step("step_v2", t2).bind(x=s2.outputs.stdout)
     wf_py = Workflow("mixed_py", inputs=wf_in, steps=[s1, s2, s3], outputs=Outputs(res=s3.outputs.y))
     res_py = driver.compile_workflow(wf_py.to_kernel(), target="cwl", out_dir=tmp_path / "out_py")
     assert res_py.ok and res_py.root_path is not None and res_py.artifact is not None
@@ -319,6 +319,16 @@ def test_cwl_lit_file_and_dir_values(tmp_path: Path) -> None:
     assert ora.value.fields["var_txt"] == abt.StringVal("hello literal\n")
     loc_f = ora.value.fields["located"]
     assert isinstance(loc_f, abt.FileVal) and loc_f.basename == "report.csv"
+
+
+@pytest.mark.skipif(not HAS_CWLTOOL, reason="cwltool unavailable on this platform")
+@pytest.mark.parametrize("mode", ("Fast", "Full", "Off"))
+def test_cwl_runs_the_tool_a_match_case_names(mode: str, tmp_path: Path) -> None:
+    """Each case runs its own tool, and a null case runs nothing, so the result is `Opt`."""
+    res = driver.compile_workflow(_CWL_FIX / "cases/said.wic", target="cwl")
+    assert res.ok and res.workflow is not None, res.diagnostics
+    ora = assert_one_way_conformance(CWL_ADAPTER, res.workflow, {"mode": abt.InjVal(mode, abt.UNIT_VAL)}, tmp_path)
+    assert isinstance(ora, dynamics.Ok)
 
 
 @pytest.mark.skipif(not HAS_CWLTOOL, reason="cwltool unavailable on this platform")

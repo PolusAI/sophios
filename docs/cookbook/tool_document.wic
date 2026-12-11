@@ -14,7 +14,7 @@ steps:
     out:
       file: !& greeting_file
   tally_words:
-    run: tally_words.wic
+    run: tally_words
     in:
       text: !* greeting_file
     out:

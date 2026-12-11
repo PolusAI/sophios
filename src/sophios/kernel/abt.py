@@ -2,7 +2,7 @@
 
 Pure Python standard library: zero YAML, zero I/O, zero filenames or diagnostics.
 """
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 import math
 from types import MappingProxyType
@@ -873,17 +873,21 @@ def erase_meta(wf: Workflow) -> Workflow:
     return Workflow(wf.name, wf.inputs, erased_bindings, erased_outputs)  # type: ignore[arg-type]
 
 
+def map_children(node: Any, fn: Callable[[Any], Any]) -> Any:
+    """`node` with `fn` applied to each child: each item of a tuple, each field of an expression, a predicate, a
+    case arm or a branch. Anything else (a value, a type, a task, a workflow, metadata) is returned as it is."""
+    if isinstance(node, tuple):
+        return tuple(fn(item) for item in node)
+    if isinstance(node, (Expr.__value__, Pred.__value__, CaseArm, ChooseBranch)):
+        cls: Any = type(node)
+        return cls(**{f.name: fn(getattr(node, f.name)) for f in fields(node)})
+    return node
+
+
 def _erase_obj(node: object) -> object:
-    match node:
-        case Workflow():
-            return erase_meta(node)
-        case tuple():
-            return tuple(_erase_obj(item) for item in node)
-        case _ if is_dataclass(node) and not isinstance(node, type) and isinstance(node, (Expr.__value__, CaseArm, ChooseBranch)):
-            cls: Any = type(node)
-            return cls(**{f.name: _erase_obj(getattr(node, f.name)) for f in fields(node)})
-        case _:
-            return node
+    if isinstance(node, Workflow):
+        return erase_meta(node)
+    return map_children(node, _erase_obj)
 
 
 def alpha_equiv(wf1: Workflow, wf2: Workflow) -> bool:

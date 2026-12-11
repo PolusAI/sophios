@@ -8,8 +8,8 @@ ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 def workflow() -> Workflow:
     """Echo only when the workflow input ``loud`` is true."""
-    inp = types.Inputs(loud=types.Bool())
-    echo = Step(Tool.load(ADAPTERS / 'echo.cwl')(message='Hello'), name='echo', when=inp.loud)
+    inp = types.Inputs(loud=types.Bool)
+    echo = Step('echo', Tool.load(ADAPTERS / 'echo.cwl')).bind(message='Hello').when(inp.loud)
     return Workflow('when_wf', inputs=inp, steps=[echo], outputs=types.Outputs(printed=echo.outputs.stdout))
 
 

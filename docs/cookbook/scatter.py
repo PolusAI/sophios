@@ -10,18 +10,12 @@ def workflow() -> Workflow:
     """Echo every pairing of two lists of words."""
     echo_3 = Tool.load(ADAPTERS / 'echo_3.cwl')
     inp = types.Inputs(
-        greetings=types.List(types.String(), default=['Hello', 'Goodbye']),
-        targets=types.List(types.String(), default=['sun', 'moon']),
+        greetings=types.List(types.String, default=['Hello', 'Goodbye']),
+        targets=types.List(types.String, default=['sun', 'moon']),
     )
-    pairs = types.product(inp.greetings, inp.targets, name='pairs')
-    mapped = Step.map(
-        pairs.output,
-        lambda pair: Step(
-            echo_3(message1=pair._0, message2=pair._1, message3='and stars'),
-            name='echo_one',
-        ),
-        name='echo_3',
-    )
+    pairs = types.product('pairs', inp.greetings, inp.targets)
+    mapped = Step('echo_3', echo_3).each(pair=pairs.output)
+    mapped = mapped.bind(message1=lambda pair: pair._0, message2=lambda pair: pair._1, message3='and stars')
     return Workflow(
         'scatter',
         inputs=inp,
