@@ -21,14 +21,6 @@ import pytest
 import sophios
 from sophios import sites
 from sophios.api.python import Step, Tool, Workflow, types
-from sophios.api.python.legacy import (
-    CommandLineTool,
-    Input as LegacyInput,
-    Inputs as LegacyInputs,
-    Output as LegacyOutput,
-    Outputs as LegacyOutputs,
-    cwl,
-)
 from sophios.diagnostics import Code, Severity, SophiosError
 from sophios.runners import Cwltool, Nextflow, RunConfig, Runner, SlurmSettings, Toil
 from sophios.runtime import backends
@@ -37,8 +29,8 @@ from sophios.sites import _run, _site, _ssh, _states
 from sophios.sites._states import Decision
 
 from . import fake_slurm
-from .helpers import ADAPTERS, adapter_step, live_workflow_wic, observed
-from .test_sites_unit import _HOSTILE, _HOSTILE_FOLDER, _build_clt_tool, _fake_slurm, _gpu, _local  # noqa: F401
+from .helpers import ADAPTERS, adapter_step, live_workflow_wic, load_core_tool, observed
+from .test_sites_unit import _HOSTILE, _HOSTILE_FOLDER, _fake_slurm, _local  # noqa: F401
 
 _RUNS = 'Runs.of_a-site+0/runs'
 type _Kind = type[sites.Machine | sites.Slurm]
@@ -47,12 +39,12 @@ type _WfInputs = tuple[Workflow, dict[str, Any]]
 
 def _wf_step(
     name: str,
-    *command: str,
+    which: str,
+    *,
     source: str | None = None,
     kind: str = 'File',
-    tool: Callable[[CommandLineTool], CommandLineTool] = lambda clt: clt,
 ) -> _WfInputs:
-    built = _build_clt_tool(name, *command, has_source=source is not None, kind=kind, tool=tool)
+    built = load_core_tool(which)
     if source is not None:
         port_t = types.File() if kind == 'File' else types.Dir()
         wf_in = types.Inputs(**{f'{name}_source': port_t})
@@ -65,22 +57,27 @@ def _wf_step(
     return Workflow('site', inputs=wf_in, steps=[step], outputs=types.Outputs(out=step.outputs.out)), inputs
 
 
-_COPY = partial(_wf_step, 'copy', 'cat', source='data/in.txt')
+def _shell_at(script: str, outdir: Path) -> _WfInputs:
+    """`sh -c script <outdir>`, so `$0` is that directory."""
+    tool = Tool(
+        'step',
+        command=['sh', '-c', script, str(outdir)],
+        stdout='out.txt',
+        outputs=types.Outputs(out=types.Output(types.File(), glob='out.txt')),
+    )
+    step = Step(tool(), name='step')
+    return Workflow('site', steps=[step], outputs=types.Outputs(out=step.outputs.out)), {}
+
+
+_COPY = partial(_wf_step, 'copy', 'copy', source='data/in.txt')
 
 
 def _fill_tool() -> Tool:
-    in_ports = LegacyInputs(output=LegacyInput(cwl.directory, position=1))
-    out_ports = LegacyOutputs(output=LegacyOutput(cwl.directory, glob='$(inputs.output.basename)'))
-    clt = (
-        CommandLineTool('fill', in_ports, out_ports)
-        .base_command('sh', '-c', 'echo filled > "$0/made.txt"')
-        .stage(in_ports.output, writable=True)
-    )
-    return Tool.from_clt(clt)
+    return load_core_tool('fill')
 
 
 def _filled(folder: str = 'masks') -> _WfInputs:
-    copy_t = _build_clt_tool('copy', 'cat', has_source=True)
+    copy_t = load_core_tool('copy')
     fill_t = _fill_tool()
     wf_in = types.Inputs(copy_source=types.File(), fill_output=types.Dir())
     s_copy = Step(copy_t(source=wf_in.copy_source), name='copy')
@@ -203,7 +200,7 @@ def _job_line(site: Path, runner: Runner, slurm: bool = False, **engine: str) ->
         cwltool='/x/cwltool 3.1.20241217163858',
         nextflow='nextflow version 26.4.2.1',
     )
-    wf, inputs = _COPY(tool=_gpu if slurm else lambda clt: clt)
+    wf, inputs = _wf_step('copy', 'copy_gpu' if slurm else 'copy', source='data/in.txt')
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv('SBATCH_ACCOUNT', 'lab')
         config = RunConfig('results').relative_to(str(site)).slurm_settings(SlurmSettings(time='1:00:00'))
@@ -342,7 +339,7 @@ def _taken(site: Path, ended: bool, made: bool = False) -> None:
 
 _PROBLEMS: list[Any] = [
     (
-        partial(_wf_step, 'copy', 'cat', source='data/gone.txt'),
+        partial(_wf_step, 'copy', 'copy', source='data/gone.txt'),
         'cwl',
         'results',
         {'bin': 'data/empty'},
@@ -351,7 +348,7 @@ _PROBLEMS: list[Any] = [
         '',
     ),
     *(
-        (partial(_wf_step, 'copy', 'cat', source=path), 'cwl', 'results', {}, None, codes, '')
+        (partial(_wf_step, 'copy', 'copy', source=path), 'cwl', 'results', {}, None, codes, '')
         for path, codes in [('~/in.txt', [Code.E401]), ('$HOME/in.txt', [Code.E401]), ('data/../data/in.txt', [])]
     ),
     (_COPY, 'cwl', None, {}, None, [Code.E401], 'relative_to'),
@@ -376,7 +373,7 @@ _PROBLEMS: list[Any] = [
         )
         for builder, engine, extra_codes in (
             (_touch, 'podman', [Code.E404]),
-            (partial(_wf_step, 'say', 'true'), 'podman', []),
+            (partial(_wf_step, 'say', 'ok'), 'podman', []),
             (_touch, 'docker', []),
             (_touch, 'singularity', []),
         )
@@ -396,7 +393,7 @@ _PROBLEMS: list[Any] = [
         for folders, token in [(['m1', 'm2'], 'in a list'), (['/l/1', '/l/2'], 'the path')]
     ),
     (
-        partial(_wf_step, 'list', 'ls', source='data/../data', kind='Directory'),
+        partial(_wf_step, 'list', 'list_dir', source='data/../data', kind='Directory'),
         'cwl',
         'data/../data/masks',
         {},
@@ -405,7 +402,7 @@ _PROBLEMS: list[Any] = [
         'the folder input',
     ),
     (
-        partial(_wf_step, 'copy', 'cat', source='/etc/hosts'),
+        partial(_wf_step, 'copy', 'copy', source='/etc/hosts'),
         'cwl',
         None,
         {'bin': 'data/empty'},
@@ -568,7 +565,7 @@ def test_of_two_runs_started_into_one_outputs_folder_one_takes_it_and_the_other_
         return start(self, run, record, files)
 
     monkeypatch.setattr(_site._Site, '_start', later)
-    fail_wf, fail_in = _wf_step('fail', 'sh', '-c', 'exit 3')
+    fail_wf, fail_in = _wf_step('fail', 'fail')
     with pytest.raises(SophiosError) as caught:
         _machine(site).submit(fail_wf, config, inputs=fail_in)
     (other,), (used,) = taken, caught.value.diagnostics
@@ -611,7 +608,7 @@ def test_every_value_a_user_gives_reaches_the_runner_as_one_word(
     )
     (recording / Toil.name).chmod(0o755)
     machine = _machine(site, bin=str(recording), container_engine=_HOSTILE)
-    workflow, inputs = _wf_step('copy', 'cat', source=f'data/{_HOSTILE}.txt')
+    workflow, inputs = _wf_step('copy', 'copy', source=f'data/{_HOSTILE}.txt')
     config = RunConfig(f'out/{_HOSTILE_FOLDER}').relative_to(str(there))
     run = machine.submit(workflow, config, inputs=inputs, runner=Toil('--writeLogs', _HOSTILE))
     folder = site / 'runs' / run.id
@@ -822,7 +819,7 @@ def test_a_run_that_fails_is_cancelled_killed_or_never_starts_ends_with_no_outpu
     (site / '.bash_profile').write_text(f'PATH={_gnu_stat(site)}:$PATH\n{held_job}', encoding='utf-8')
     monkeypatch.setenv('HOME', str(site))
     outdir, config = site / 'results' / 'p1', RunConfig('results/p1').relative_to(str(site))
-    workflow, inputs = _wf_step('step', 'sh', '-c', 'touch "$0/partial"; sleep 600', str(outdir))
+    workflow, inputs = _shell_at('touch "$0/partial"; sleep 600', outdir)
     run = _machine(site).submit(workflow, config, inputs=inputs)
     folder = site / 'runs' / run.id
 
@@ -844,7 +841,7 @@ def test_a_run_that_fails_is_cancelled_killed_or_never_starts_ends_with_no_outpu
     assert (status.state, status.exit_code, status.steps) == (ended[0], ended[2], ())
     assert ended[1] in str(status.reason) and os.listdir(outdir) == [] and errors() == []
     if end == 'kill':
-        next_wf, next_in = _wf_step('step', 'sh', '-c', 'echo b > "$0/b.txt"', str(outdir))
+        next_wf, next_in = _shell_at('echo b > "$0/b.txt"', outdir)
         after = _machine(site).submit(next_wf, config, inputs=next_in, runner=Cwltool())
         assert after.wait(timeout=300).state is RunState.COMPLETED, after.logs()
         killed = _machine(site).attach(run.id)

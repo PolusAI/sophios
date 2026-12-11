@@ -22,14 +22,6 @@ import yaml
 
 from sophios import runners, sites
 from sophios.api.python import Step, Tool, Workflow, types
-from sophios.api.python.legacy import (
-    CommandLineTool,
-    Input as LegacyInput,
-    Inputs as LegacyInputs,
-    Output as LegacyOutput,
-    Outputs as LegacyOutputs,
-    cwl,
-)
 from sophios.diagnostics import Code, SophiosError
 from sophios.doors.cwl import CwlImporter
 from sophios.runners import Cwltool, Nextflow, RunConfig, Runner, RunSettings, SlurmSettings, Toil
@@ -41,6 +33,7 @@ from sophios.sites._states import ENDED_GRACE, Decision, Folder, Job, decide, re
 
 from . import fake_slurm
 from .budgets import budget
+from .helpers import load_core_tool
 
 #: Spaces, both quotes, a command substitution and a newline: a name a shell reads as many words, or runs.
 _HOSTILE = 'a b\'c"d$(touch PWNED)e\nf'
@@ -65,32 +58,15 @@ def _local(home: Path | None = None) -> Iterator[None]:
         yield
 
 
-def _build_clt_tool(
-    name: str,
-    *command: str,
-    has_source: bool = False,
-    kind: str = 'File',
-    tool: Callable[[CommandLineTool], CommandLineTool] = lambda clt: clt,
-) -> Tool:
-    inputs = (
-        LegacyInputs(source=LegacyInput(cwl.file if kind == 'File' else cwl.directory, position=1))
-        if has_source
-        else LegacyInputs()
-    )
-    clt = tool(CommandLineTool(name, inputs, LegacyOutputs(
-        out=LegacyOutput(cwl.file, glob='out.txt'))).base_command(*command))
-    return Tool.from_clt(clt.stdout('out.txt'))
-
-
 def _step(
     name: str,
-    *command: str,
+    which: str,
+    *,
     source: str | None = None,
     kind: str = 'File',
-    tool: Callable[[CommandLineTool], CommandLineTool] = lambda clt: clt,
 ) -> Workflow:
-    """Build a 1-step `0.2.0` `Workflow` (`<command> <source>` -> `out.txt`) with `source` bound as a workflow default."""
-    built = _build_clt_tool(name, *command, has_source=source is not None, kind=kind, tool=tool)
+    """Build a 1-step workflow around `tests/core/data/tools/<which>.cwl`."""
+    built = load_core_tool(which)
     if source is not None:
         port_t = types.File() if kind == 'File' else types.Dir()
         wf_in = types.Inputs(**{f'{name}_source': port_t})
@@ -99,11 +75,6 @@ def _step(
         wf_in = types.Inputs()
         step = Step(built(), name=name)
     return Workflow('site', inputs=wf_in, steps=[step], outputs=types.Outputs(out=step.outputs.out))
-
-
-def _gpu(tool: CommandLineTool, count: int | None = None) -> CommandLineTool:
-    """`tool`, asking for `count` GPUs, or for a GPU with no count."""
-    return tool.gpu(cuda_version_min='11.4', compute_capability='3.0', device_count_min=count)
 
 
 @pytest.fixture(name='slurm')
@@ -510,7 +481,7 @@ def test_no_setting_is_taken_that_a_site_cannot_read(
         if options is not None and 'run_id' in options:
             machine.attach(options['run_id'])
         elif options is not None:
-            machine.check(_step('s', 'true'), **options)
+            machine.check(_step('s', 'ok'), **options)
 
 
 @pytest.mark.fast
@@ -912,24 +883,24 @@ def test_a_run_is_placed_from_what_slurm_and_your_profile_say_as_they_say_it(
 @pytest.mark.parametrize(
     ('tools', 'needs'),
     [
-        ((lambda tool: tool.resources(ram_max=300), lambda tool: tool.resources(cores_min=2.5, ram_min=100)), (3, 300, 0)),
-        ((lambda tool: tool.resources(cores_max=4, ram_min='$(inputs.source.size)'),), (4, 0, 0)),
-        ((lambda tool: _gpu(tool.resources(cores_min='$(inputs.source.size)')), partial(_gpu, count=2)), (1, 0, 2)),
-        ((_gpu,), (1, 0, 1)),
+        (('needs_ram', 'needs_cores'), (3, 300, 0)),
+        (('needs_js_ram',), (4, 0, 0)),
+        (('needs_js_gpu', 'needs_gpu2'), (1, 0, 2)),
+        (('needs_gpu',), (1, 0, 1)),
     ],
 )
 def test_a_runs_one_job_asks_for_the_most_any_step_states(
-    tools: tuple[Callable[[CommandLineTool], CommandLineTool], ...],
+    tools: tuple[str, ...],
     needs: tuple[int, int, int],
 ) -> None:
     """`workflow_resource_summary` aggregates peak cores (>=1), memory MiB, and GPUs across steps."""
     wf_in = types.Inputs(**{f's{at}_source': types.File() for at in range(len(tools))})
     steps = [
         Step(
-            _build_clt_tool(f's{at}', 'cat', has_source=True, tool=fn)(source=getattr(wf_in, f's{at}_source')),
+            load_core_tool(name)(source=getattr(wf_in, f's{at}_source')),
             name=f's{at}',
         )
-        for at, fn in enumerate(tools)
+        for at, name in enumerate(tools)
     ]
     workflow = Workflow('site', inputs=wf_in, steps=steps, outputs=types.Outputs(out=steps[-1].outputs.out))
     assert workflow_resource_summary(workflow.to_kernel())[0] == needs

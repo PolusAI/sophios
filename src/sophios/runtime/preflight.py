@@ -284,11 +284,6 @@ def _unusable(path: Path, kind: object) -> str | None:
     return None
 
 
-def written_path(raw_loc: str | None) -> str | None:
-    """Extract the local path from a path string or `file://` URI; None for remote URLs."""
-    return local_path_from_uri_or_str(raw_loc)
-
-
 #: Why cwltool and Toil cannot run on this platform, or None. Windows has no `pwd`, which they import
 #: (transitively, in cwltool.provenance).
 PLATFORM_LACKS_RUNNERS: Final = ('cwltool and Toil need the pwd module, which Windows does not have'

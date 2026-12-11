@@ -13,14 +13,6 @@ import pytest
 import yaml
 
 from sophios.api.python import Step, Tool, Workflow, types
-from sophios.api.python.legacy import (
-    CommandLineTool,
-    Input as LegacyInput,
-    Inputs as LegacyInputs,
-    Output as LegacyOutput,
-    Outputs as LegacyOutputs,
-    cwl,
-)
 from sophios.diagnostics import Code, Diagnostic, Severity, SophiosError
 from sophios.kernel import abt
 from sophios.runners import RUNNERS, Cwltool, Nextflow, PolicyAnswer, Runner, RunPolicy, RunSettings, Toil, answer_policy, build
@@ -571,19 +563,13 @@ def test_a_nextflow_run_is_checked_prepared_and_read_back_by_its_sophios_names(
         return [engine_down]
 
     monkeypatch.setattr(preflight, "engine_problems", engine_problems)
-    host_tool = Tool.from_clt(
-        CommandLineTool("host_echo", LegacyInputs(), LegacyOutputs()).base_command("echo", "ok")
-    )
+    host_tool = Tool("host_echo", command=["echo", "ok"])
     host_wf = Workflow("host_wf", steps=[Step(host_tool(), name="echo")])
     _, host_prep = _prepared((host_wf, {}), root, tmp_path / "host_nf")
     assert asked == []
     backend.check(backend.needs(host_prep.documents, ()), _NEXTFLOW_SETTINGS)
 
-    cont_tool = Tool.from_clt(
-        CommandLineTool("cont_echo", LegacyInputs(), LegacyOutputs())
-        .base_command("echo", "ok")
-        .docker("docker.io/bash:4.4")
-    )
+    cont_tool = Tool("cont_echo", command=["echo", "ok"], container="docker.io/bash:4.4")
     cont_wf = Workflow("cont_wf", steps=[Step(cont_tool(), name="echo")])
     cont_low = lower_for_runtime(cont_wf.to_kernel(), target="nextflow")
     cont_docs = backend.write(cont_low, tmp_path / "cont_nf", run=_NEXTFLOW_SETTINGS).documents

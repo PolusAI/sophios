@@ -10,7 +10,6 @@ from ruamel.yaml.comments import TaggedScalar
 import graphviz
 
 from sophios import diagnostics, driver, runners
-from sophios.doors import legacy as legacy_door
 from sophios.doors.cwl import CwlImporter
 from sophios.doors.protocols import sanitize_ident
 from sophios.kernel import abt, statics, types as ktypes
@@ -1091,19 +1090,19 @@ class Workflow:
     _run_ref: str | None
     _base_dir: Path | None
     _loaded: dict[str, abt.Task | abt.Workflow]
-    _declarations: tuple[legacy_door.RealtimeDecl, ...]
+    _sidecar: tuple[object, ...]
     _search_dirs: tuple[Path, ...]
     _namespace_dirs: Mapping[str, tuple[Path, ...]] | None
 
     __slots__ = (
         "_base_dir",
         "_compiled",
-        "_declarations",
         "_doc",
         "_loaded",
         "_namespace_dirs",
         "_run_ref",
         "_search_dirs",
+        "_sidecar",
         "name",
     )
 
@@ -1174,7 +1173,7 @@ class Workflow:
         object.__setattr__(self, "_run_ref", None)
         object.__setattr__(self, "_base_dir", None)
         object.__setattr__(self, "_loaded", resolver.resolved)
-        object.__setattr__(self, "_declarations", ())
+        object.__setattr__(self, "_sidecar", ())
         object.__setattr__(self, "_search_dirs", ())
         object.__setattr__(self, "_namespace_dirs", None)
 
@@ -1191,7 +1190,7 @@ class Workflow:
         run_ref: str | None = None,
         base_dir: Path | None = None,
         loaded: Mapping[str, abt.Task | abt.Workflow] | None = None,
-        declarations: tuple[legacy_door.RealtimeDecl, ...] = (),
+        sidecar: tuple[object, ...] = (),
         search_dirs: Sequence[Path] = (),
         namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
     ) -> Self:
@@ -1202,7 +1201,7 @@ class Workflow:
         object.__setattr__(inst, "_run_ref", run_ref)
         object.__setattr__(inst, "_base_dir", base_dir)
         object.__setattr__(inst, "_loaded", dict(loaded or {}))
-        object.__setattr__(inst, "_declarations", declarations)
+        object.__setattr__(inst, "_sidecar", sidecar)
         object.__setattr__(inst, "_search_dirs", tuple(Path(p) for p in search_dirs))
         norm_ns = {k: tuple(Path(p) for p in v) for k, v in namespace_dirs.items()} if namespace_dirs else None
         object.__setattr__(inst, "_namespace_dirs", norm_ns)
@@ -1227,7 +1226,7 @@ class Workflow:
                 obj,
                 run_ref=str(ref),
                 base_dir=eff_dir,
-                declarations=cast(tuple[legacy_door.RealtimeDecl, ...], loaded.declarations),
+                sidecar=tuple(loaded.declarations),
                 search_dirs=search_dirs,
                 namespace_dirs=namespace_dirs,
             )
@@ -1415,11 +1414,10 @@ class Workflow:
             resolve_relative=True,
             inline_cwl=True,
             container_engine=eff_runner.container_engine,
-            declarations=self._declarations,
         )
         analyses = realtime.for_run(
             run_settings,
-            self._declarations,
+            self._sidecar,
             search_dirs=(root_dir, *self._search_dirs),
             namespace_dirs=self._namespace_dirs,
             running=not generate_run_script and not check,
@@ -1549,8 +1547,8 @@ class Workflow:
         env: Mapping[str, str] | None = None,
     ) -> RunResult:
         """Run this `Workflow` asynchronously; permanently refuses real-time `cwl_subinterpreter` declarations."""
-        if self._declarations:
-            _raise_diags(realtime.refused(self._declarations, "Workflow.run_async()"))
+        if self._sidecar:
+            _raise_diags(realtime.refused(self._sidecar, "Workflow.run_async()"))
         handle = self.start(
             inputs=inputs,
             runner=runner,

@@ -98,9 +98,11 @@ def test_what_the_cli_generates_under_a_search_path_is_not_read_as_a_tool(
     obj_excl, diags_excl = excluded.resolve("w")
     assert not diags_excl and obj_excl is not None
 
+    caller = project / "uses_w.wic"
+    caller.write_text("steps:\n  - id: w\n", encoding="utf-8")
     unexcluded = driver.CompositeResolver(base_dir=project, search_dirs=(project,))
-    target_no_excl, _ = unexcluded.resolve_legacy_target("w", None)  # type: ignore[arg-type]
-    assert target_no_excl is not None
+    found, _diags = unexcluded.resolve(caller.name)
+    assert found is not None
 
 
 @pytest.mark.fast

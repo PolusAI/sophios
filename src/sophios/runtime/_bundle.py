@@ -11,7 +11,6 @@ from urllib.request import url2pathname
 import yaml
 
 from sophios import diagnostics
-from sophios.doors import legacy
 from sophios.doors.cwl import CwlBackdoor, encode_cwl
 from sophios.doors.cwl.codec import dump_cwl
 from sophios.doors.nextflow import (
@@ -54,7 +53,6 @@ class PreparedLowered:
     bound_inputs: dict[str, Any]
     output_targets: frozenset[str]
     notes: tuple[diagnostics.Diagnostic, ...] = ()
-    declarations: tuple[legacy.RealtimeDecl, ...] = ()
 
 
 def directory_literal(name: str) -> dict[str, Any]:
@@ -481,7 +479,6 @@ def lower_for_runtime(
     resolve_relative: bool = False,
     inline_cwl: bool = False,
     container_engine: str = "docker",
-    declarations: tuple[legacy.RealtimeDecl, ...] = (),
     notes: tuple[diagnostics.Diagnostic, ...] = (),
 ) -> PreparedLowered:
     """Validate inputs and lower `workflow` to `target` (`'cwl'` or `'nextflow'`)."""
@@ -560,8 +557,18 @@ def lower_for_runtime(
         bound_inputs=bound_cwl,
         output_targets=out_targets,
         notes=tuple(merged),
-        declarations=declarations,
     )
+
+
+def _authored_step(origin: object) -> tuple[str, int] | None:
+    """Authored 0.0.1 step name and index, when the origin handle carries them."""
+    if getattr(origin, "synthesized", False):
+        return None
+    name = getattr(origin, "authored_name", None)
+    index = getattr(origin, "index", None)
+    if isinstance(name, str) and isinstance(index, int):
+        return name, index
+    return None
 
 
 def _step_display_and_children(
@@ -571,16 +578,16 @@ def _step_display_and_children(
         return {}, {}
     counts: dict[str, int] = {}
     for b in workflow.bindings:
-        origin = b.meta.origin
-        if isinstance(origin, legacy.LegacyOrigin) and not origin.synthesized:
-            counts[origin.authored_name] = counts.get(origin.authored_name, 0) + 1
+        authored = _authored_step(b.meta.origin)
+        if authored is not None:
+            counts[authored[0]] = counts.get(authored[0], 0) + 1
     renames: dict[str, str] = {}
     children: dict[str, abt.Workflow] = {}
     for b in workflow.bindings:
-        origin = b.meta.origin
-        if isinstance(origin, legacy.LegacyOrigin) and not origin.synthesized:
-            base = origin.authored_name
-            renames[b.meta.step_id] = f"{base}@{origin.index}" if counts[base] > 1 else base
+        authored = _authored_step(b.meta.origin)
+        if authored is not None:
+            base, index = authored
+            renames[b.meta.step_id] = f"{base}@{index}" if counts[base] > 1 else base
         expr = b.expr
         while isinstance(expr, abt.MapExpr):
             expr = expr.body

@@ -313,6 +313,7 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
     yaml_stem = yaml_file.stem
     root_dir = yaml_file.parent.resolve()
     print(" starting compilation of", args.yaml)
+    sidecar: list[object] = []
     res = driver.compile_workflow(
         yaml_file.resolve(),
         target=args.target,
@@ -320,6 +321,7 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
         namespace_dirs=namespace_dirs,
         legacy_policy=policy,
         exclude_dir=basepath.resolve(),
+        sidecar=sidecar,
     )
     if not res.ok or res.workflow is None:
         print("Failed to compile", args.yaml, file=sys.stderr)
@@ -327,7 +329,7 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
 
     analyses = realtime.for_run(
         run,
-        res.declarations,
+        tuple(sidecar),
         search_dirs=[root_dir, *search_dirs],
         namespace_dirs=namespace_dirs,
         legacy_policy=policy,
@@ -347,7 +349,6 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
         resolve_relative=_is_local_run(args),
         inline_cwl=bool(args.cwl_inline_runtag),
         container_engine=run.runner.container_engine,
-        declarations=res.declarations,
         notes=res.diagnostics,
     )
 

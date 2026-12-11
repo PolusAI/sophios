@@ -16,7 +16,6 @@ from typing import Any, ClassVar, Final, Protocol
 
 from .. import __version__
 from ..diagnostics import Code, Diagnostic, Locator, Severity, SophiosError, report
-from ..doors import legacy
 from ..doors.nextflow import NEXTFLOW_CONFIG, NF_ENGINE_CONFIG
 from ..kernel import abt
 from ..runners import (
@@ -242,8 +241,7 @@ class _Site:
         self._slurm(slurm, runner)
 
         abt_wf = workflow if isinstance(workflow, abt.Workflow) else workflow.to_kernel()
-        decls = cast_decls = tuple(getattr(workflow, '_declarations', ()) or ())
-        del cast_decls
+        decls = tuple(getattr(workflow, '_sidecar', ()) or ())
         run_id = f'{abt_wf.name}-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}-{secrets.token_hex(4)}'
         run = _run_folder(self.runs, run_id)
 
@@ -256,7 +254,6 @@ class _Site:
             resolve_relative=False,
             inline_cwl=(target == 'cwl'),
             container_engine=nf_engine,
-            declarations=decls,
         )
         found: list[Diagnostic] = [*lowered.notes, *realtime.refused(decls, 'a site')]
         folders = set(lowered.output_targets)
@@ -279,7 +276,6 @@ class _Site:
                 root_dir=Path(relative_to or '/'),
                 resolve_relative=True,
                 container_engine=nf_engine,
-                declarations=decls,
             )
         elif relative_to is not None:
             lowered = lower_for_runtime(
@@ -290,7 +286,6 @@ class _Site:
                 resolve_relative=True,
                 inline_cwl=(target == 'cwl'),
                 container_engine=nf_engine,
-                declarations=decls,
             )
 
         refused = self._engine_refused(runner, lowered)

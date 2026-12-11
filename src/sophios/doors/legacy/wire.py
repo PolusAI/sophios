@@ -36,7 +36,6 @@ from .parse import (
 
 __all__ = [
     "LegacyBuildResult",
-    "LegacyOrigin",
     "LegacyResolver",
     "OverrideLayer",
     "RealtimeDecl",
@@ -50,8 +49,8 @@ type OverrideLayer = tuple[LegacyStepOverride, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class LegacyOrigin:
-    """Erasable 0.0.1 step provenance carried on `StepMeta.origin` for diagnostics and `driver.draw`."""
+class _StepSite:
+    """Authored step name and source span carried on `StepMeta.origin`."""
 
     authored_name: str
     index: int
@@ -1108,7 +1107,7 @@ class _WorkflowBuilder:
                 p.name for p in step.inputs
                 if (e := edge_by_sink.get((step.index, p.name))) is not None and e.inferred
             )
-            origin = LegacyOrigin(step.step_id, step.index, inferred_ports, step.synthesized, step.span)
+            origin = _StepSite(step.step_id, step.index, inferred_ports, step.synthesized, step.span)
             meta = abt.StepMeta(
                 sanitize_ident(f"s{step.index}_{step.step_id}"),
                 origin=origin,
