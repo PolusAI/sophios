@@ -15,7 +15,7 @@ def workflow() -> Workflow:
     )
     pairs = types.product('pairs', inp.greetings, inp.targets)
     mapped = Step('echo_3', echo_3).each(pair=pairs.output)
-    mapped = mapped.bind(message1=lambda pair: pair._0, message2=lambda pair: pair._1, message3='and stars')
+    mapped = mapped.bind(message1=lambda p: p._0, message2=lambda p: p._1, message3='and stars')
     return Workflow(
         'scatter',
         inputs=inp,

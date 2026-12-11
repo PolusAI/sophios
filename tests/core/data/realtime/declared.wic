@@ -2,7 +2,7 @@
 steps:
 - id: slow_log
 # A tool, its `config: in:` every one a literal of the analysis: a plain file name as the corpus npt_amber.wic
-# writes it (read as written, an edge, wic011), and a nested `!ii`.
+# writes it (read as written, an edge, E201), and a nested `!ii`.
 - id: cwl_subinterpreter
   in:
     file_pattern: !ii '*.log'

@@ -1,13 +1,15 @@
 # Git etiquette
 
-How are changes to Sophios branched, committed and merged? Work happens on
+This page is for developers. After it you will know how to branch, commit
+and open a pull request for a change to Sophios. Work happens on
 short-lived branches of a fork, proposed to `PolusAI/sophios` as pull
 requests against `master`, and reviewed before they land.
+[Coding standards](codingstandards.md) lists the checks a change must pass.
 
 ## Branches
 
 One branch per change, made from the current `master` and named for its type
-and subject (`fix/scatter-rank`, `docs/edge-inference`). A branch that grows
+and subject (`fix/scatter-rank`, `docs/old-format`). A branch that grows
 a second concern is split. Long-lived branches are rebased onto `master`
 rather than merged from it, so that their history stays linear and their
 review stays about the change.

@@ -20,7 +20,7 @@ from ._ssh import _q
 #: `executor.queueSize`.
 MAX_PARALLEL: Final = 64
 #: The memory, in GiB, a site gives a step whose tool declares none: Toil's `--defaultMemory`, and on Slurm a Nextflow
-#: task's `process.memory` (`wic066`).
+#: task's `process.memory` (`E403`).
 DEFAULT_MEMORY_GIB: Final = 4
 #: What `--clean` takes, Toil's own names; only Toil leaves scratch outside its outputs, so no other runner has it.
 _CLEAN: Final = ('always', 'onError', 'onSuccess', 'never')
