@@ -282,6 +282,25 @@ def _declared_req_classes(section: Any) -> set[str]:
     return set()
 
 
+def _iter_cwl_steps(doc: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """Return `(step_id, step_dict)` pairs from a CWL Workflow's mapping or list `steps:` section."""
+    steps = doc.get("steps")
+    if isinstance(steps, dict):
+        return [(str(sid), sdoc) for sid, sdoc in steps.items() if isinstance(sdoc, dict)]
+    if isinstance(steps, list):
+        return [(str(sdoc.get("id", f"step_{i}")), sdoc) for i, sdoc in enumerate(steps, 1) if isinstance(sdoc, dict)]
+    return []
+
+
+def _parse_artifact_files(artifact: Artifact) -> dict[str, dict[str, Any]]:
+    """Parse every YAML mapping in `artifact.files` keyed by normalized POSIX path."""
+    return {
+        PurePosixPath(rel).as_posix(): loaded
+        for rel, text in artifact.files.items()
+        if isinstance(loaded := load_cwl_yaml(text), dict)
+    }
+
+
 def _prepare_embedded_cwl_process(process: dict[str, Any]) -> dict[str, Any]:
     """Preserve CWL v1.0 implied hints and list-normalize `secondaryFiles` before stripping `cwlVersion`."""
     node = copy.deepcopy(process)
@@ -299,14 +318,10 @@ def _prepare_embedded_cwl_process(process: dict[str, Any]) -> dict[str, Any]:
                 node["hints"] = {**implied, **(hints or {})}
     for sec in ("inputs", "outputs"):
         ports = node.get(sec)
-        if isinstance(ports, dict):
-            for pval in ports.values():
-                if isinstance(pval, dict) and "secondaryFiles" in pval and not isinstance(pval["secondaryFiles"], list):
-                    pval["secondaryFiles"] = [pval["secondaryFiles"]]
-        elif isinstance(ports, list):
-            for pval in ports:
-                if isinstance(pval, dict) and "secondaryFiles" in pval and not isinstance(pval["secondaryFiles"], list):
-                    pval["secondaryFiles"] = [pval["secondaryFiles"]]
+        pvals = ports.values() if isinstance(ports, dict) else (ports if isinstance(ports, list) else ())
+        for pval in pvals:
+            if isinstance(pval, dict) and "secondaryFiles" in pval and not isinstance(pval["secondaryFiles"], list):
+                pval["secondaryFiles"] = [pval["secondaryFiles"]]
     return node
 
 
@@ -348,11 +363,7 @@ def _unpacked(doc: dict[str, Any]) -> dict[str, Any]:
 
 def inline_cwl_artifact(artifact: Artifact) -> tuple[dict[str, Any], Artifact]:
     """Inline all step `run:` file references in `artifact` into one self-contained CWL v1.2 document."""
-    parsed_files: dict[str, dict[str, Any]] = {}
-    for rel, text in artifact.files.items():
-        loaded = load_cwl_yaml(text)
-        if isinstance(loaded, dict):
-            parsed_files[PurePosixPath(rel).as_posix()] = loaded
+    parsed_files = _parse_artifact_files(artifact)
 
     def _embed_step(sdoc: dict[str, Any], parent_doc: dict[str, Any], cur_parent: PurePosixPath) -> None:
         """`sdoc` running its process in place: a file it names, or a process already written in it, inlined in turn."""
@@ -381,15 +392,8 @@ def inline_cwl_artifact(artifact: Artifact) -> tuple[dict[str, Any], Artifact]:
 
     def _inline_doc(doc: dict[str, Any], cur_parent: PurePosixPath) -> dict[str, Any]:
         node = copy.deepcopy(doc)
-        steps = node.get("steps")
-        if isinstance(steps, dict):
-            for sdoc in steps.values():
-                if isinstance(sdoc, dict):
-                    _embed_step(sdoc, node, cur_parent)
-        elif isinstance(steps, list):
-            for sdoc in steps:
-                if isinstance(sdoc, dict):
-                    _embed_step(sdoc, node, cur_parent)
+        for _, sdoc in _iter_cwl_steps(node):
+            _embed_step(sdoc, node, cur_parent)
         return node
 
     root_key = PurePosixPath(artifact.root_file).as_posix()
@@ -530,11 +534,7 @@ def _flatten_cwl_artifact(artifact: Artifact, workflow: abt.Workflow) -> dict[st
     """Flatten multi-file `artifact` into `<root>.cwl` + `<root>~<step_address>.cwl` for isolated provenance."""
     if len(artifact.files) <= 1:
         return dict(artifact.files)
-    parsed_files: dict[str, dict[str, Any]] = {}
-    for rel, text in artifact.files.items():
-        loaded = load_cwl_yaml(text)
-        if isinstance(loaded, dict):
-            parsed_files[PurePosixPath(rel).as_posix()] = loaded
+    parsed_files = _parse_artifact_files(artifact)
 
     root_key = PurePosixPath(artifact.root_file).as_posix()
     if root_key not in parsed_files:
@@ -546,17 +546,7 @@ def _flatten_cwl_artifact(artifact: Artifact, workflow: abt.Workflow) -> dict[st
         node = copy.deepcopy(doc)
         cur_parent = PurePosixPath(cur_rel).parent
         renames, child_wfs = _step_display_and_children(cur_wf)
-        steps = node.get("steps")
-        entries: list[tuple[str, dict[str, Any]]] = []
-        if isinstance(steps, dict):
-            entries = [(str(sid), sdoc) for sid, sdoc in steps.items() if isinstance(sdoc, dict)]
-        elif isinstance(steps, list):
-            entries = [
-                (str(sdoc.get("id", f"step_{i}")), sdoc)
-                for i, sdoc in enumerate(steps, 1)
-                if isinstance(sdoc, dict)
-            ]
-        for sid, sdoc in entries:
+        for sid, sdoc in _iter_cwl_steps(node):
             run_ref = sdoc.get("run")
             if not isinstance(run_ref, str):
                 continue
@@ -633,53 +623,42 @@ def cwl_containers_from_files(documents: Collection[Path]) -> list[dict[str, str
     """Scan CWL YAML documents (and any referenced relative `.cwl` files) for `DockerRequirement` entries."""
     seen_paths: set[Path] = set()
     found: list[dict[str, str | None]] = []
-    seen_reqs: set[tuple[str | None, str | None, str | None, str | None, str | None]] = set()
+    seen_reqs: set[tuple[str | None, ...]] = set()
+    docker_keys = ("dockerPull", "dockerImageId", "dockerLoad", "dockerImport", "dockerFile")
+    out_keys = ("pull", "image_id", "load", "import_", "build")
 
     def _scan_dict(doc: Mapping[str, Any], base_dir: Path) -> None:
         for sec in ("requirements", "hints"):
             entries = doc.get(sec)
-            items = entries.values() if isinstance(entries, Mapping) else (entries if isinstance(entries, list) else ())
-            if isinstance(entries, Mapping) and "DockerRequirement" in entries:
-                items = [entries["DockerRequirement"]]
+            if isinstance(entries, Mapping):
+                docker_entry = entries.get("DockerRequirement")
+                items: list[Any] = [docker_entry] if docker_entry is not None else []
+            elif isinstance(entries, list):
+                items = entries
+            else:
+                items = []
             for req in items:
                 if not isinstance(req, Mapping):
                     continue
-                if req.get("class", "DockerRequirement") != "DockerRequirement" and not isinstance(entries, Mapping):
+                if not isinstance(entries, Mapping) and req.get("class") != "DockerRequirement":
                     continue
-                if "dockerPull" in req or "dockerImageId" in req or "dockerLoad" in req or "dockerImport" in req or "dockerFile" in req:
-                    tup = (
-                        str(req["dockerPull"]) if req.get("dockerPull") else None,
-                        str(req["dockerImageId"]) if req.get("dockerImageId") else None,
-                        str(req["dockerLoad"]) if req.get("dockerLoad") else None,
-                        str(req["dockerImport"]) if req.get("dockerImport") else None,
-                        str(req["dockerFile"]) if req.get("dockerFile") else None,
-                    )
+                if any(k in req for k in docker_keys):
+                    tup = tuple(str(req[k]) if req.get(k) else None for k in docker_keys)
                     if tup not in seen_reqs:
                         seen_reqs.add(tup)
-                        found.append(
-                            {
-                                "pull": tup[0],
-                                "image_id": tup[1],
-                                "load": tup[2],
-                                "import_": tup[3],
-                                "build": tup[4],
-                            }
-                        )
+                        found.append(dict(zip(out_keys, tup)))
         if isinstance(graph := doc.get("$graph"), list):
             for gitem in graph:
                 if isinstance(gitem, Mapping):
                     _scan_dict(gitem, base_dir)
-        steps = doc.get("steps")
-        step_vals = steps.values() if isinstance(steps, Mapping) else (steps if isinstance(steps, list) else ())
-        for step in step_vals:
-            if isinstance(step, Mapping):
-                run_val = step.get("run")
-                if isinstance(run_val, Mapping):
-                    _scan_dict(run_val, base_dir)
-                elif isinstance(run_val, str) and not run_val.startswith("#"):
-                    child_p = (base_dir / run_val).resolve()
-                    if child_p.is_file():
-                        _scan_path(child_p)
+        for _, step in _iter_cwl_steps(doc):
+            run_val = step.get("run")
+            if isinstance(run_val, Mapping):
+                _scan_dict(run_val, base_dir)
+            elif isinstance(run_val, str) and not run_val.startswith("#"):
+                child_p = (base_dir / run_val).resolve()
+                if child_p.is_file():
+                    _scan_path(child_p)
 
     def _scan_path(path: Path) -> None:
         resolved = path.resolve()
