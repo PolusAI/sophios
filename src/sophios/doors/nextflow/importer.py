@@ -23,7 +23,6 @@ from ._opaque_lift import (
     is_always_true_when,
     lower_opaque_workflow,
 )
-from ._reimport import try_reimport_sophios_module
 from .codec import decode_nextflow, nf_diag
 
 __all__ = ["NextflowImporter", "has_nextflow_jvm", "split_nf_ref"]
@@ -1725,12 +1724,6 @@ class NextflowImporter:
                     span or diagnostics.SourceSpan(str(resolved), 1, 1),
                 ),
             )
-
-        # 3. Structural re-import of NextflowBackdoor bundles when loading whole script
-        if name is None:
-            reimported = try_reimport_sophios_module(entry_mod, config.params)
-            if reimported is not None:
-                return reimported, ()
 
         mod_env = _ModuleEnv(bundle, config)
 

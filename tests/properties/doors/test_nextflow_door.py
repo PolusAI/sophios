@@ -226,3 +226,10 @@ def test_nextflow_service_bundle_contracts() -> None:
         "svc_inner", (abt.PortDecl("x", choice), abt.PortDecl("flag", types.BOOL)), (guarded,), (("out", abt.Var("x")),)
     )
     assert isinstance(bd.compile_service(inner_only), ServiceBundle)
+
+    # Tree-shaking omits unused runtime helpers and `_nf_typed`/`_nf_widen` markers from emitted Nextflow scripts.
+    plain = bd.compile(abt.Workflow("plain", (abt.PortDecl("x", types.INT),), (), (("y", abt.Var("x")),)))
+    assert isinstance(plain, Lowered)
+    nf_src = plain.artifact.files["workflow.nf"]
+    for absent in ("_nf_typed", "_nf_widen", "def _nf_unbox(", "def _nf_join_recs(", "def _nf_to_opaque("):
+        assert absent not in nf_src

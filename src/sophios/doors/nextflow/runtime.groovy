@@ -2,14 +2,6 @@ def _nf_sh(val) {
     return "'" + val.toString().replace("'", "'\"'\"'") + "'"
 }
 
-def _nf_typed(val, _spec) {
-    return val
-}
-
-def _nf_widen(ch, _spec) {
-    return ch
-}
-
 def _nf_cmp_cid(List a, List b) {
     def lim = Math.min(a.size(), b.size())
     def diff = (0..<lim).findResult { idx ->
