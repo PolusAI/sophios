@@ -37,8 +37,11 @@ for yml_dir in (d for dirs in corpus_config()["search_paths_wic"].values() for d
 
 
 def _is_workflow_document(yml_path: Path) -> bool:
-    """Return True iff `yml_path` is a `0.2.0` or `0.0.1` workflow (not a `tool:` or empty fragment)."""
-    raw, diags = syntax.parse_yaml(yml_path.read_text(encoding="utf-8"), path=str(yml_path))
+    """Return True iff `yml_path` is a legacy/cookbook workflow (sibling `0.2.0` repos belong to `tests/core/corpus`)."""
+    text = yml_path.read_text(encoding="utf-8")
+    if ({"mm-workflows", "image-workflows"} & set(yml_path.parts)) and legacy.peek_wic_dialect(text, str(yml_path)) == "0.2.0":
+        return False
+    raw, diags = syntax.parse_yaml(text, path=str(yml_path))
     if diags:
         return True
     if not isinstance(raw, dict) or "tool" in raw or "command" in raw or "script" in raw:
@@ -109,18 +112,18 @@ def _compile_corpus_workflow(
     registry: CorpusRegistry,
     args: argparse.Namespace | None = None,
 ) -> tuple[driver.CompileResult, tuple[object, ...]]:
-    parsed_args = args or cli.get_args(str(yml_path))
+    is_legacy = legacy.peek_wic_dialect(yml_path.read_text(encoding="utf-8"), str(yml_path)) == "0.0.1"
     sidecar: list[object] = []
     result = driver.compile_workflow(
         yml_path,
         target="cwl",
         search_dirs=registry.search_dirs,
         namespace_dirs=registry.namespace_dirs,
-        legacy_policy=_policy_for(parsed_args, registry),
+        legacy_policy=_policy_for(args or cli.get_args(str(yml_path)), registry) if is_legacy else None,
         sidecar=sidecar,
     )
     if not result.ok:
-        if _is_includer_fragment(result.diagnostics):
+        if is_legacy and _is_includer_fragment(result.diagnostics):
             pytest.skip(f"{yml_path_str} consumes unbound inputs/edges from an includer")
         raise diagnostics.SophiosError(result.diagnostics)
     return result, tuple(sidecar)

@@ -46,8 +46,8 @@ _CHECKOUTS = checkouts_root()
 _DOOR_FIX = DOORS_FIXTURES / "nextflow_door"
 _CORPUS_WICS = (
     "image-workflows/workflows/bbbc.wic",
-    "mm-workflows/examples/docking/molgan.wic",
-    "mm-workflows/examples/docking/load_trained_molgan.wic",
+    "mm-workflows/workflows/docking/molgan.wic",
+    "mm-workflows/workflows/docking/load_trained_molgan.wic",
 )
 
 

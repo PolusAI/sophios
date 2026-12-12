@@ -52,8 +52,8 @@ _REIMPORT_BUDGET = budget(12)
 _CHECKOUTS = checkouts_root()
 _CORPUS_WICS = (
     "image-workflows/workflows/bbbc.wic",
-    "mm-workflows/examples/docking/molgan.wic",
-    "mm-workflows/examples/docking/load_trained_molgan.wic",
+    "mm-workflows/workflows/docking/molgan.wic",
+    "mm-workflows/workflows/docking/load_trained_molgan.wic",
 )
 
 

@@ -17,14 +17,12 @@ def _legacy_corpus_targets(axle: Path) -> list[Path]:
         targets.extend(sorted(iw.rglob("*.wic")))
     if (mm := axle / "mm-workflows/examples").is_dir():
         for rel in (
-            "docking/molgan.wic", "docking/load_trained_molgan.wic", "docking/download_smiles_ligand_db.wic",
             "diffdock/run_diffdock.wic", "diffdock/run_diffdock_weekly.wic",
             "rescoring/docking_rescoring.wic", "rescoring/docking_rescoring_weekly.wic",
-            "gromacs/setup.wic", "gromacs/npt.wic", "gromacs/stability.wic",
         ):
             if (cand := mm / rel).is_file():
                 targets.append(cand)
-    return targets
+    return [p for p in targets if legacy.peek_wic_dialect(p.read_text(encoding="utf-8"), str(p)) != "0.2.0"]
 
 
 @pytest.mark.cwl_corpus
