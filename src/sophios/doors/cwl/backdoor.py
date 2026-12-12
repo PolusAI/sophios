@@ -17,7 +17,7 @@ from .codec import (
     decode_cwl,
     dump_cwl,
     encode_cwl,
-    load_cwl,
+    load_cwl_yaml,
     to_cwl_type,
     wire_test_js,
 )
@@ -135,9 +135,9 @@ def _in_sources(step: Mapping[str, Any]) -> Iterator[tuple[str | None, str]]:
 class _CwlLowering:
     """Stateful single-workflow CWL v1.2 compiler emitting multi-file standard CWL."""
 
-    def __init__(self, files: dict[str, str], packed: Mapping[str, str] | None = None) -> None:
+    def __init__(self, files: dict[str, str], relocated: Mapping[int, str] | None = None) -> None:
         self._files = files
-        self._packed = dict(packed) if packed else {}
+        self._relocated = relocated or {}
         self._counter = 0
         self._loops: list[dict[str, str]] | None = None
 
@@ -317,6 +317,19 @@ class _CwlLowering:
             })
         return reqs, hints, namespaces
 
+    @staticmethod
+    def _unwrap_file_type(typ: types.Type) -> types.FileT | None:
+        cur: types.Type = typ
+        while True:
+            if isinstance(cur, types.FileT):
+                return cur
+            if isinstance(cur, types.ListT):
+                cur = cur.elem
+            elif isinstance(cur, types.SumT) and types.is_opt(cur):
+                cur = cur.arms["Some"]
+            else:
+                return None
+
     @classmethod
     def _capture_output(
         cls,
@@ -336,27 +349,42 @@ class _CwlLowering:
         stdout_name: str | None = None
         stderr_name: str | None = None
         entry: dict[str, Any] = {"type": cwl_t}
-        if isinstance(out.typ, types.FileT) and out.typ.companions:
-            entry["secondaryFiles"] = sorted(out.typ.companions)
-        if isinstance(out.typ, types.FileT) and (edam := EdamCodec.to_edam(out.typ.fmt)) is not None:
+        file_t = cls._unwrap_file_type(out.typ)
+        is_nullable = isinstance(out_type, types.SumT) and types.is_opt(out_type)
+        if file_t is not None and file_t.companions:
+            entry["secondaryFiles"] = sorted(file_t.companions)
+        edam = EdamCodec.to_edam(file_t.fmt) if file_t is not None else None
+        if edam is not None and not is_nullable:
             entry["format"] = edam
+        # cwltool crashes setting `format` on a null optional output, so stamp it in outputEval when nullable.
+        stamp_null_fmt = edam if (edam is not None and is_nullable) else None
+        ret_one = f"var f = self[0]; f.format = {json.dumps(stamp_null_fmt)}; return f;" if stamp_null_fmt else "return self[0];"
         match out.capture:
             case abt.StdoutCapture():
                 stdout_name = stdout_glob
                 if nullable_for_tolerate:
-                    entry["outputBinding"] = {"glob": stdout_glob, "outputEval": "$(self.length ? self[0] : null)"}
+                    entry["outputBinding"] = {
+                        "glob": stdout_glob,
+                        "outputEval": f"${{ if (!self.length) return null; {ret_one} }}",
+                    }
                 else:
                     entry["outputBinding"] = {"glob": stdout_glob}
             case abt.StderrCapture():
                 stderr_name = stderr_glob
                 if nullable_for_tolerate:
-                    entry["outputBinding"] = {"glob": stderr_glob, "outputEval": "$(self.length ? self[0] : null)"}
+                    entry["outputBinding"] = {
+                        "glob": stderr_glob,
+                        "outputEval": f"${{ if (!self.length) return null; {ret_one} }}",
+                    }
                 else:
                     entry["outputBinding"] = {"glob": stderr_glob}
             case abt.PathCapture(tmpl):
                 gexpr = f"$({cls._tmpl_js(tmpl, port_types)})"
                 if nullable_for_tolerate:
-                    entry["outputBinding"] = {"glob": gexpr, "outputEval": "$(self.length === 1 ? self[0] : null)"}
+                    entry["outputBinding"] = {
+                        "glob": gexpr,
+                        "outputEval": f"${{ if (self.length !== 1) return null; {ret_one} }}",
+                    }
                 else:
                     entry["outputBinding"] = {
                         "glob": gexpr,
@@ -365,21 +393,29 @@ class _CwlLowering:
             case abt.GlobCapture(tmpl):
                 gexpr = f"$({cls._tmpl_js(tmpl, port_types)})"
                 if isinstance(out.typ, types.ListT):
+                    stamp_list = (
+                        f" for (var i = 0; i < xs.length; i++) xs[i].format = {json.dumps(stamp_null_fmt)};"
+                        if stamp_null_fmt
+                        else ""
+                    )
                     sort_js = (
-                        "${ return self.slice().sort(function(a, b) {"
+                        "${ var xs = self.slice().sort(function(a, b) {"
                         " var ka = a.path, kb = b.path;"
-                        " return ka < kb ? -1 : (ka > kb ? 1 : 0); }); }"
+                        f" return ka < kb ? -1 : (ka > kb ? 1 : 0); }});{stamp_list} return xs; }}"
                     )
                     entry["outputBinding"] = {"glob": gexpr, "outputEval": sort_js}
                 elif isinstance(out.typ, types.SumT) and types.is_opt(out.typ):
                     opt_js = (
                         "${ if (self.length === 0) return null;"
-                        " if (self.length === 1) return self[0];"
+                        f" if (self.length === 1) {{ {ret_one} }}"
                         " throw new Error('CaptureFailed: ambiguous Opt glob'); }"
                     )
                     entry["outputBinding"] = {"glob": gexpr, "outputEval": opt_js}
                 elif nullable_for_tolerate:
-                    entry["outputBinding"] = {"glob": gexpr, "outputEval": "$(self.length === 1 ? self[0] : null)"}
+                    entry["outputBinding"] = {
+                        "glob": gexpr,
+                        "outputEval": f"${{ if (self.length !== 1) return null; {ret_one} }}",
+                    }
                 else:
                     one_js = (
                         "${ if (self.length !== 1) throw new Error('CaptureFailed: expected 1, got ' + self.length);"
@@ -502,8 +538,9 @@ class _CwlLowering:
         cwl_inputs: dict[str, Any] = {}
         for p in task.inputs:
             idef: dict[str, Any] = {"type": to_cwl_type(p.typ, f"in_{p.name}")}
-            if isinstance(p.typ, types.FileT) and p.typ.companions:
-                idef["secondaryFiles"] = sorted(p.typ.companions)
+            in_file_t = self._unwrap_file_type(p.typ)
+            if in_file_t is not None and in_file_t.companions:
+                idef["secondaryFiles"] = sorted(in_file_t.companions)
             cwl_inputs[p.name] = idef
 
         tol = tolerate_codes is not None
@@ -565,10 +602,7 @@ class _CwlLowering:
         match task:
             case abt.OpaqueTask(name, _, payload):
                 assert isinstance(payload, Mapping) and "text" in payload
-                raw_path = payload.get("path")
-                if isinstance(raw_path, str) and raw_path in self._packed:
-                    return self._raw_tool_file(name, self._packed[raw_path])
-                return self._raw_tool_file(name, str(payload["text"]))
+                return self._raw_tool_file(name, self._relocated.get(id(task), str(payload["text"])))
             case abt.ExecTask() | abt.ScriptTask():
                 return self._emit_portable_task(task, tolerate_codes, emit_done=emit_done)
             case abt.CodeTask():
@@ -705,7 +739,7 @@ class _CwlLowering:
         if not isinstance(raw_text, str):
             return {}, {}
         try:
-            parsed = load_cwl(raw_text)
+            parsed = load_cwl_yaml(raw_text)
         except Exception:  # noqa: BLE001 — opaque payload already validated at import
             return {}, {}
         if not isinstance(parsed, Mapping):
@@ -1627,10 +1661,10 @@ class CwlBackdoor:
     def compile(self, workflow: abt.Workflow) -> TargetReport:
         """Audit injectivity & capabilities, then emit multi-file standard CWL v1.2."""
         diags: list[diagnostics.Diagnostic] = []
-        packed: dict[str, str] = {}
-        audit_cwl_workflow(workflow, diags, packed)
+        relocated: dict[int, str] = {}
+        audit_cwl_workflow(workflow, diags, relocated)
         if diags:
             return Refused(tuple(diags))
         files: dict[str, str] = {}
-        root_file = _CwlLowering(files, packed).emit_workflow(workflow, is_root=True)
+        root_file = _CwlLowering(files, relocated).emit_workflow(workflow, is_root=True)
         return Lowered(Artifact("cwl", root_file, files))

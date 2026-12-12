@@ -10,7 +10,7 @@ from urllib.request import url2pathname
 
 from sophios import diagnostics
 from sophios.doors.cwl import CwlBackdoor, encode_cwl
-from sophios.doors.cwl.codec import dump_cwl, load_cwl, read_cwl_file
+from sophios.doors.cwl.codec import dump_cwl, load_cwl_yaml, read_cwl_file
 from sophios.doors.nextflow import (
     NF_ENGINE_CONFIG,
     NextflowBackdoor,
@@ -290,7 +290,7 @@ def _resolve_val_locs(val: abt.Val, base_dir: Path | None, *, keep_bare_folder: 
 
 def read_inputs_yaml(inputs_file: str | Path) -> dict[str, Any]:
     """Load a YAML job-inputs mapping from `inputs_file`."""
-    raw = load_cwl(Path(inputs_file).read_text(encoding="utf-8"))
+    raw = load_cwl_yaml(Path(inputs_file).read_text(encoding="utf-8"))
     if raw is None:
         return {}
     if not isinstance(raw, dict):
@@ -433,13 +433,29 @@ def _unpacked(doc: dict[str, Any]) -> dict[str, Any]:
     """A packed document (`$graph`) as its `#main` process, each `run: "#id"` in it carrying that graph entry."""
     if "$graph" not in doc:
         return doc
-    graph = {entry["id"]: entry for entry in doc["$graph"]}
+    graph = {"#" + entry["id"].removeprefix("#"): entry for entry in doc["$graph"]}
+
+    # cwltool shares named definitions across graph entries using local $import references.
+    definitions: dict[str, dict[str, Any]] = {}
+    pending: list[Any] = list(graph.values())
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            for field in ("id", "name"):
+                ident = node.get(field)
+                if isinstance(ident, str) and ident.startswith("#"):
+                    definitions[ident] = node
+            pending.extend(node.values())
+        elif isinstance(node, list):
+            pending.extend(node)
 
     def carried(node: Any) -> Any:
         if isinstance(node, list):
             return [carried(item) for item in node]
         if not isinstance(node, dict):
             return node
+        if set(node) == {"$import"} and node["$import"] in definitions:
+            return carried(definitions[node["$import"]])
         out = {key: carried(value) for key, value in node.items()}
         if isinstance(node.get("run"), str) and node["run"] in graph:
             out["run"] = carried(graph[node["run"]])
@@ -453,7 +469,7 @@ def inline_cwl_artifact(artifact: Artifact) -> tuple[dict[str, Any], Artifact]:
     """Inline all step `run:` file references in `artifact` into one self-contained CWL v1.2 document."""
     parsed_files: dict[str, dict[str, Any]] = {}
     for rel, text in artifact.files.items():
-        loaded = load_cwl(text)
+        loaded = load_cwl_yaml(text)
         if isinstance(loaded, dict):
             parsed_files[PurePosixPath(rel).as_posix()] = loaded
 
@@ -635,7 +651,7 @@ def _flatten_cwl_artifact(artifact: Artifact, workflow: abt.Workflow) -> dict[st
         return dict(artifact.files)
     parsed_files: dict[str, dict[str, Any]] = {}
     for rel, text in artifact.files.items():
-        loaded = load_cwl(text)
+        loaded = load_cwl_yaml(text)
         if isinstance(loaded, dict):
             parsed_files[PurePosixPath(rel).as_posix()] = loaded
 
@@ -789,7 +805,7 @@ def cwl_containers_from_files(documents: Collection[Path]) -> list[dict[str, str
         if resolved in seen_paths or not resolved.is_file():
             return
         seen_paths.add(resolved)
-        loaded = load_cwl(resolved.read_text(encoding="utf-8"))
+        loaded = load_cwl_yaml(resolved.read_text(encoding="utf-8"))
         if isinstance(loaded, Mapping):
             _scan_dict(loaded, resolved.parent)
 
