@@ -7,21 +7,6 @@ import org.codehaus.groovy.ast.*
 import org.codehaus.groovy.ast.expr.*
 import org.codehaus.groovy.ast.stmt.*
 
-final Set<String> RUNTIME_HELPERS = [
-    '_nf_sh', '_nf_typed', '_nf_widen', '_nf_cmp_cid', '_nf_float_str',
-    '_nf_check_long', '_nf_param_camel', '_nf_has_param', '_nf_get_param',
-    '_nf_in', '_nf_subformat', '_nf_has_type', '_nf_unbox',
-    '_nf_dehydrate_node', '_nf_dehydrate', '_nf_rehydrate_node', '_nf_rehydrate',
-    '_nf_stage_companions', '_nf_split_ext', '_nf_port_val', '_nf_val_str',
-    '_nf_ref_str', '_nf_tmpl', '_nf_words', '_nf_make_path_val', '_nf_utf8_cmp',
-    '_nf_escape_glob', '_nf_glob_matches', '_nf_capture_one', '_nf_finish_task',
-    '_nf_canon_double', '_nf_cmp', '_nf_index', '_nf_zip', '_nf_product',
-    '_nf_group_by', '_nf_join_recs', '_nf_copy_one', '_nf_alloc_target_dir',
-    '_nf_find_published', '_nf_publish_dir', '_nf_publish_file_group',
-    '_nf_collect_dirs', '_nf_to_wire', '_nf_to_opaque_item', '_nf_to_opaque',
-    '_nf_dyn_from_groovy', '_nf_from_opaque', '_nf_pair_opaque_out'
-] as Set
-
 def dumpType(ClassNode cn, int depth = 0) {
     if (cn == null || depth > 4) return null
     def gens = cn.genericsTypes?.collect { gt ->
@@ -219,7 +204,7 @@ def resolveIncludePath(File curFile, String rawSource) {
     return null
 }
 
-def dumpModule(File file, ScriptNode sn, Set<String> runtimeHelpers) {
+def dumpModule(File file, ScriptNode sn) {
     if (sn == null) return null
     List<String> srcLines = file.isFile() ? file.getText('UTF-8').readLines() : []
     return [
@@ -247,14 +232,6 @@ def dumpModule(File file, ScriptNode sn, Set<String> runtimeHelpers) {
                 entries: inc.entries.collect { e ->
                     [name: e.name, alias: e.alias, target_cls: e.target?.getClass()?.simpleName]
                 }
-            ]
-        } ?: [],
-        functions: sn.functions?.findAll { fn -> !runtimeHelpers.contains(fn.name) }?.collect { fn ->
-            [
-                name: fn.name,
-                line: fn.lineNumber,
-                params: fn.parameters?.collect { dumpParam(it) } ?: [],
-                code: dumpStmt(fn.code)
             ]
         } ?: [],
         processes: sn.processes?.collect { p ->
@@ -336,7 +313,7 @@ try {
         }
         def ast = src.getAST()
         if (ast instanceof ScriptNode) {
-            modules[srcFile.canonicalPath] = dumpModule(srcFile, (ScriptNode) ast, RUNTIME_HELPERS)
+            modules[srcFile.canonicalPath] = dumpModule(srcFile, (ScriptNode) ast)
         }
     }
 } catch (Throwable t) {

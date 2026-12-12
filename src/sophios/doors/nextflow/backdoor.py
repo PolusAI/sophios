@@ -17,7 +17,6 @@ from .audit import (
     find_service_output_folders,
 )
 from .codec import (
-    GROOVY_RUNTIME_HELPERS,
     NF_MAX_SAFE_INT,
     NfIntOverflowError,
     check_nf_type,
@@ -25,6 +24,7 @@ from .codec import (
     dumps_nextflow_params,
     encode_nextflow,
     nf_diag,
+    select_runtime_helpers,
     type_spec,
 )
 
@@ -206,11 +206,27 @@ def _word_spec(word: abt.Word) -> dict[str, Any]:
             assert_never(word)
 
 
+def _type_contains(typ: types.Type, predicate: Any) -> bool:
+    """True when `typ` or any nested type (including `Any`) satisfies `predicate`."""
+    if isinstance(typ, types.AnyT) or predicate(typ):
+        return True
+    if isinstance(typ, (types.ListT, types.MapT)):
+        inner = typ.elem if isinstance(typ, types.ListT) else typ.value
+        return _type_contains(inner, predicate)
+    if isinstance(typ, types.RecordT):
+        return any(_type_contains(ft, predicate) for _, ft in typ.items)
+    if isinstance(typ, types.SumT):
+        return any(_type_contains(at, predicate) for _, at in typ.items)
+    if isinstance(typ, types.DirT) and typ.of is not None:
+        return _type_contains(typ.of, predicate)
+    return False
+
+
 def _render_pred_groovy(pred: abt.Pred, var_map: Mapping[str, str]) -> str:
     match pred:
         case abt.PLit(val, of):
             lt = of if of is not None else abt.runtime_val_type(val)
-            return f"_nf_typed({_val_groovy(val, lt)}, {_g_lit(type_spec(lt))})"
+            return _val_groovy(val, lt)
         case abt.PVar(name):
             return var_map[name]
         case abt.PField(target, fld):
@@ -377,41 +393,43 @@ class _NfEmitter:
         if (task.needs.gpus or 0) > 0:
             directives.append(f"    accelerator {task.needs.gpus}")
 
-        port_specs = [[p.name, type_spec(p.typ)] for p in task.inputs]
         helper_lines = [
             f"def {sh_fn}(rawMeta, rawFiles, taskObj) {{",
-            f"    def portSpecs = {_g_lit(port_specs)}",
             "    def shLines = ['#!/usr/bin/env bash', 'set -euo pipefail']",
             "    def env = _nf_rehydrate(rawMeta, rawFiles)",
-            "    env = _nf_stage_companions(env, shLines, [0])",
-            f"    def stageSpecs = {_g_lit(stage_specs)}",
-            "    stageSpecs.each { st ->",
-            "        if( st.sk == 'Input' ) {",
-            "            def tgt = _nf_tmpl(st.as_name, env, taskObj)",
-            "            def cur = env[st.port]",
-            "            def srcPath = cur.path.toString()",
-            "            def qt = _nf_sh(tgt)",
-            "            shLines.add('if [ -e ' + qt + ' ] || [ -L ' + qt + ' ]; then echo StageInput_exists:' + qt + ' >&2; exit 1; fi')",
-            "            shLines.add('mkdir -p \"$(dirname -- ' + qt + ')\"')",
-            "            if( st.writable ) {",
-            "                if( cur.missing )",
-            "                    shLines.add('mkdir -p -- ' + qt)",
-            "                else",
-            "                    shLines.add('cp -RL -- ' + _nf_sh(srcPath) + ' ' + qt)",
-            "            } else {",
-            "                def linkSrc = srcPath.startsWith('/') ? _nf_sh(srcPath) : '\"$PWD\"/' + _nf_sh(srcPath)",
-            "                shLines.add('ln -s -- ' + linkSrc + ' ' + qt)",
-            "            }",
-            "            env = env + [(st.port): (cur + ['path': tgt])]",
-            "        } else {",
-            "            def tgt = _nf_tmpl(st.name, env, taskObj)",
-            "            def txt = _nf_tmpl(st.content, env, taskObj)",
-            "            def qt = _nf_sh(tgt)",
-            "            shLines.add('mkdir -p \"$(dirname -- ' + qt + ')\"')",
-            "            shLines.add('printf \\'%s\\' ' + _nf_sh(txt) + ' > ' + qt)",
-            "        }",
-            "    }",
         ]
+        if any(_type_contains(p.typ, lambda t: isinstance(t, types.FileT) and bool(t.companions)) for p in task.inputs):
+            helper_lines.append("    env = _nf_stage_companions(env, shLines, [0])")
+        if stage_specs:
+            helper_lines.extend([
+                f"    def stageSpecs = {_g_lit(stage_specs)}",
+                "    stageSpecs.each { st ->",
+                "        if( st.sk == 'Input' ) {",
+                "            def tgt = _nf_tmpl(st.as_name, env, taskObj)",
+                "            def cur = env[st.port]",
+                "            def srcPath = cur.path.toString()",
+                "            def qt = _nf_sh(tgt)",
+                "            shLines.add('if [ -e ' + qt + ' ] || [ -L ' + qt + ' ]; then echo StageInput_exists:' + qt + ' >&2; exit 1; fi')",
+                "            shLines.add('mkdir -p \"$(dirname -- ' + qt + ')\"')",
+                "            if( st.writable ) {",
+                "                if( cur.missing )",
+                "                    shLines.add('mkdir -p -- ' + qt)",
+                "                else",
+                "                    shLines.add('cp -RL -- ' + _nf_sh(srcPath) + ' ' + qt)",
+                "            } else {",
+                "                def linkSrc = srcPath.startsWith('/') ? _nf_sh(srcPath) : '\"$PWD\"/' + _nf_sh(srcPath)",
+                "                shLines.add('ln -s -- ' + linkSrc + ' ' + qt)",
+                "            }",
+                "            env = env + [(st.port): (cur + ['path': tgt])]",
+                "        } else {",
+                "            def tgt = _nf_tmpl(st.name, env, taskObj)",
+                "            def txt = _nf_tmpl(st.content, env, taskObj)",
+                "            def qt = _nf_sh(tgt)",
+                "            shLines.add('mkdir -p \"$(dirname -- ' + qt + ')\"')",
+                "            shLines.add('printf \\'%s\\' ' + _nf_sh(txt) + ' > ' + qt)",
+                "        }",
+                "    }",
+            ])
         if is_sing and container is not None:
             helper_lines.append("    shLines.add('export HOME=\"$PWD\"')")
         if env_specs:
@@ -590,9 +608,6 @@ class _NfEmitter:
             cur_env[inp.name] = inp.typ
             cur_chs[inp.name] = t_in
         lines.append("    main:")
-        if not is_root:
-            sub_specs = [[p.name, type_spec(p.typ)] for p in wf.inputs]
-            lines.append(f"    _sub_ports = _nf_typed(true, {_g_lit(sub_specs)})")
 
         def lower_expr(
             expr: abt.Expr,
@@ -611,16 +626,11 @@ class _NfEmitter:
                 case abt.Lit(val, of):
                     lt = of if of is not None else abt.runtime_val_type(val)
                     out_ch = self._fresh("lit")
-                    lines.append(
-                        f"    {out_ch} = {ch_active}.map {{ _cid -> "
-                        f"[_cid, _nf_typed({_val_groovy(val, lt)}, {_g_lit(type_spec(lt))})] }}"
-                    )
+                    lines.append(f"    {out_ch} = {ch_active}.map {{ _cid -> [_cid, {_val_groovy(val, lt)}] }}")
                     return out_ch, lt
                 case abt.WidenExpr(inner, to_t):
                     ich, _ = lower_expr(inner, ch_active, env_t, env_c)
-                    out_ch = self._fresh("wid")
-                    lines.append(f"    {out_ch} = _nf_widen({ich}, {_g_lit(type_spec(to_t))})")
-                    return out_ch, to_t
+                    return ich, to_t
                 case abt.BoxExpr(inner):
                     ich, it = lower_expr(inner, ch_active, env_t, env_c)
                     out_ch = self._fresh("box")
@@ -646,8 +656,7 @@ class _NfEmitter:
                     pch, _ = lower_expr(payload, ch_active, env_t, env_c)
                     out_ch = self._fresh("inj")
                     lines.append(
-                        f"    {out_ch} = {pch}.map {{ _cid, _v -> "
-                        f"[_cid, _nf_typed(['__tag__': {_g_str(lbl)}, '__val__': _v], {_g_lit(type_spec(as_t))})] }}"
+                        f"    {out_ch} = {pch}.map {{ _cid, _v -> [_cid, ['__tag__': {_g_str(lbl)}, '__val__': _v]] }}"
                     )
                     return out_ch, as_t
                 case abt.RecordExpr(f_exprs):
@@ -668,9 +677,7 @@ class _NfEmitter:
                     return out_ch, types.RecordT(ft_map)
                 case abt.ListExpr(items, elem_t):
                     acc = self._fresh("lst")
-                    lines.append(
-                        f"    {acc} = {ch_active}.map {{ _cid -> [_cid, _nf_typed([], {_g_lit(type_spec(elem_t))})] }}"
-                    )
+                    lines.append(f"    {acc} = {ch_active}.map {{ _cid -> [_cid, []] }}")
                     for item_expr in items:
                         ich, _ = lower_expr(item_expr, ch_active, env_t, env_c)
                         nxt = self._fresh("lst")
@@ -960,10 +967,8 @@ class _NfEmitter:
 
         in_acc = self._fresh("opin")
         lines.append(f"    {in_acc} = {ch_active}.map {{ _cid -> [_cid, [:]] }}")
-        arg_refs: list[tuple[str, str]] = []
         for inp in target.inputs:
             ach, _ = lower_expr(arg_map[inp.name], ch_active, env_t, env_c)
-            arg_refs.append((inp.name, ach))
             nxt_in = self._fresh("opin")
             lines.append(
                 f"    {nxt_in} = {in_acc}.join({ach}).map {{ _cid, _m, _v -> [_cid, _m + [{_g_str(inp.name)}: _v]] }}"
@@ -1044,21 +1049,6 @@ class _NfEmitter:
             )
             acc = nxt
 
-        slim_payload = {k: v for k, v in payload.items() if k not in ("module_files", "bin_files")}
-        if isinstance(mfiles := payload.get("module_files"), Mapping):
-            slim_payload["module_paths"] = sorted(str(k) for k in mfiles)
-        if isinstance(bfiles := payload.get("bin_files"), Mapping):
-            slim_payload["bin_paths"] = sorted(str(k) for k in bfiles)
-        op_meta = {
-            "name": target.name,
-            "act": ch_active,
-            "args": arg_refs,
-            "inputs": [[p.name, type_spec(p.typ)] for p in target.inputs],
-            "outputs": [[o.name, type_spec(o.typ)] for o in target.outputs],
-            "payload": slim_payload,
-        }
-        meta_var = self._fresh("opmeta")
-        lines.append(f"    {meta_var} = _nf_typed(true, {_g_lit(op_meta)})")
         final_ch = self._fresh("oprec")
         lines.append(f"    {final_ch} = {acc}.map {{ _cid, _m -> [_cid, ['__kind__': 'Record', 'fields': _m]] }}")
         return final_ch, types.RecordT({o.name: o.typ for o in target.outputs})
@@ -1095,14 +1085,22 @@ class _NfEmitter:
 
         svc_lit = "true" if self._service else "false"
         rep_lit = "false" if self._service else "true"
+        out_types = statics.check_workflow(wf).output_types
+        has_dir_out = any(_type_contains(t, lambda ty: isinstance(ty, types.DirT)) for t in out_types.values())
         entry_lines.extend([
             f"    _sophios_wire = {root_wf}.out.out.map {{ _cid, _rec ->",
             "        def _copies = [:]",
             "        def _taken = [] as Set",
-            "        def _allDirs = []",
-            "        _nf_collect_dirs(_rec.fields, _allDirs)",
-            "        _allDirs.findAll { _p -> !_allDirs.any { _h -> !_p.equals(_h) && _p.startsWith(_h) } }",
-            f"            .each {{ _p -> _nf_publish_dir(_p, workflow.outputDir, _copies, _taken, {rep_lit}) }}",
+            *(
+                [
+                    "        def _allDirs = []",
+                    "        _nf_collect_dirs(_rec.fields, _allDirs)",
+                    "        _allDirs.findAll { _p -> !_allDirs.any { _h -> !_p.equals(_h) && _p.startsWith(_h) } }",
+                    f"            .each {{ _p -> _nf_publish_dir(_p, workflow.outputDir, _copies, _taken, {rep_lit}) }}",
+                ]
+                if has_dir_out
+                else []
+            ),
             f"        return _nf_to_wire(_rec, workflow.outputDir, _copies, _taken, {svc_lit}, {rep_lit})",
             "    }",
         ])
@@ -1130,13 +1128,13 @@ class _NfEmitter:
                 )
         entry_lines.append("}")
 
+        body_blocks = [*self._proc_blocks, *self._wf_blocks, "\n".join(entry_lines)]
+        helpers = select_runtime_helpers("\n\n".join(body_blocks))
         sections = [
             "nextflow.enable.dsl=2",
             *(["\n".join(self._include_lines)] if self._include_lines else []),
-            GROOVY_RUNTIME_HELPERS,
-            *self._proc_blocks,
-            *self._wf_blocks,
-            "\n".join(entry_lines),
+            *([helpers] if helpers else []),
+            *body_blocks,
         ]
         if can_publish:
             out_block = "output {\n" + "".join(f"    {oname} {{ }}\n" for oname, _ in wf.outputs) + "}"

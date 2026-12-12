@@ -4,6 +4,7 @@ from importlib import resources
 import json
 import math
 from pathlib import Path, PurePosixPath
+import re
 from typing import Any, assert_never
 
 from sophios import diagnostics
@@ -20,6 +21,7 @@ __all__ = [
     "dumps_nextflow_params",
     "encode_nextflow",
     "nf_diag",
+    "select_runtime_helpers",
     "type_spec",
 ]
 
@@ -27,6 +29,36 @@ NF_MAX_SAFE_INT: int = (1 << 63) - 1
 GROOVY_RUNTIME_HELPERS: str = (
     resources.files(__package__).joinpath("runtime.groovy").read_text(encoding="utf-8").rstrip()
 )
+_NF_DEF_RE = re.compile(r"(?m)^def (_nf_[A-Za-z0-9_]+)\(")
+_NF_CALL_RE = re.compile(r"\b(_nf_[A-Za-z0-9_]+)\b")
+
+
+def _parse_runtime_helpers(src: str) -> tuple[tuple[str, str, frozenset[str]], ...]:
+    matches = list(_NF_DEF_RE.finditer(src))
+    entries: list[tuple[str, str, frozenset[str]]] = []
+    for idx, match in enumerate(matches):
+        name = match.group(1)
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(src)
+        chunk = src[match.start():end].rstrip()
+        entries.append((name, chunk, frozenset(_NF_CALL_RE.findall(chunk)) - {name}))
+    return tuple(entries)
+
+
+_RUNTIME_HELPERS = _parse_runtime_helpers(GROOVY_RUNTIME_HELPERS)
+_RUNTIME_BY_NAME = {name: (chunk, refs) for name, chunk, refs in _RUNTIME_HELPERS}
+
+
+def select_runtime_helpers(script_body: str) -> str:
+    """Return only the `runtime.groovy` helpers transitively referenced by `script_body`, in source order."""
+    needed: set[str] = set()
+    queue = [name for name in _NF_CALL_RE.findall(script_body) if name in _RUNTIME_BY_NAME]
+    while queue:
+        name = queue.pop()
+        if name in needed:
+            continue
+        needed.add(name)
+        queue.extend(dep for dep in _RUNTIME_BY_NAME[name][1] if dep in _RUNTIME_BY_NAME and dep not in needed)
+    return "\n\n".join(chunk for name, chunk, _ in _RUNTIME_HELPERS if name in needed)
 
 
 def nf_diag(

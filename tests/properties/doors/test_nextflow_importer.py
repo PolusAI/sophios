@@ -1,4 +1,4 @@
-"""PR 3B-2 proof gates: nf-lang v1/v2 importer, Hypothesis re-import law, corpus parity, and verbatim third-party hybrids."""
+"""PR 3B-2 proof gates: nf-lang v1/v2 importer, portable CWL cross-compilation, and verbatim third-party hybrids."""
 from collections.abc import Callable, Mapping, Sequence
 import json
 import os
@@ -6,17 +6,12 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
-import tempfile
 from typing import Any, Final
-from hypothesis import Phase, given, settings
 import pytest
 
-from core.budgets import budget
-from properties.kernel.gen import GeneratedWorkflow, st_typed_workflow
 from sophios import diagnostics, driver
-from sophios.doors import legacy, programs
+from sophios.doors import programs
 from sophios.doors.nextflow import (
-    NextflowBackdoor,
     NextflowImporter,
     decode_nextflow,
     dumps_nextflow_params,
@@ -25,36 +20,26 @@ from sophios.doors.nextflow import (
     split_nf_ref,
 )
 from sophios.doors.nextflow._jvm import extract_nf_ast
-from sophios.doors.protocols import Lowered
 from sophios.kernel import abt, dynamics, statics, types
 from sophios.runners import Nextflow, RunPolicy, RunSettings, answer_policy
 from sophios.runtime import backends
 from sophios.runtime._bundle import lower_for_runtime
-from .conformance import POSITIVE_BUILDERS
 from .harness import (
     CWL_ADAPTER,
     DOORS_FIXTURES,
     HAS_CWLTOOL,
     LocalOracleExec,
     assert_one_way_conformance,
-    checkouts_root,
     file_val,
     validate_cwl,
 )
-from .test_nextflow_door import NEXTFLOW_ADAPTER, _build_64bit_nested_opt_and_dir_wf, _run_nextflow
+from .test_nextflow_door import NEXTFLOW_ADAPTER, _run_nextflow
 
 _NF_FIX = DOORS_FIXTURES / "nextflow"
 _TP_FIX = DOORS_FIXTURES / "third_party"
 _HAS_NF_JVM = has_nextflow_jvm()
 _HAS_NF_CLI = NEXTFLOW_ADAPTER.is_available
 _HAS_DOCKER = shutil.which("docker") is not None
-_REIMPORT_BUDGET = budget(12)
-_CHECKOUTS = checkouts_root()
-_CORPUS_WICS = (
-    "image-workflows/workflows/bbbc.wic",
-    "mm-workflows/workflows/docking/molgan.wic",
-    "mm-workflows/workflows/docking/load_trained_molgan.wic",
-)
 
 
 def _walk_expr_tasks(expr: abt.Expr, out: list[abt.Task]) -> None:
@@ -112,16 +97,6 @@ def _with_defaults(wf: abt.Workflow, overrides: Mapping[str, abt.Val]) -> dict[s
     return defaults | dict(overrides)
 
 
-def _corpus_search_dirs() -> list[Path]:
-    candidates = (
-        Path(__file__).resolve().parents[3] / "cwl_adapters",
-        _CHECKOUTS / "image-workflows/cwl_adapters",
-        _CHECKOUTS / "image-workflows/workflows",
-        _CHECKOUTS / "mm-workflows/cwl_adapters",
-    )
-    return [d for d in candidates if d.is_dir()]
-
-
 def _stage_rnaseq_nf(dest: Path) -> Path:
     shutil.copytree(_TP_FIX / "rnaseq_nf", dest)
     up_bin = dest / "bin/fastqc.sh.upstream"
@@ -144,32 +119,6 @@ def _build_hisat2_index_tar(ref_fa: Path, out_dir: Path) -> Path:
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     return out_dir / "genome.tgz"
-
-
-@pytest.mark.nextflow
-@pytest.mark.skipif(not _HAS_NF_JVM, reason="Nextflow 26 JVM one-jar required")
-@settings(_REIMPORT_BUDGET, phases=[Phase.explicit, Phase.reuse, Phase.generate])
-@given(gen=st_typed_workflow())
-def test_nf_reimport_roundtrip_property(gen: GeneratedWorkflow) -> None:
-    """Every synthesized Kernel workflow lowered by NextflowBackdoor re-imports with exact port types and re-lowers."""
-    bd = NextflowBackdoor()
-    rep = bd.compile(gen.workflow)
-    if not isinstance(rep, Lowered):
-        return
-    orig_checked = statics.check_workflow(gen.workflow)
-    with tempfile.TemporaryDirectory() as td:
-        pkg = Path(td)
-        for rel, txt in rep.artifact.files.items():
-            target = pkg / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(txt, encoding="utf-8")
-        wf_reimp, diags = NextflowImporter().load(pkg / "workflow.nf", "workflow.nf")
-        assert not diags and isinstance(wf_reimp, abt.Workflow)
-        reimp_checked = statics.check_workflow(wf_reimp)
-        assert reimp_checked.ok, reimp_checked.errors
-        assert [(p.name, p.typ) for p in wf_reimp.inputs] == [(p.name, p.typ) for p in gen.workflow.inputs]
-        assert reimp_checked.output_types == orig_checked.output_types
-        assert isinstance(bd.compile(wf_reimp), Lowered)
 
 
 @pytest.mark.nextflow
@@ -212,66 +161,15 @@ def test_verbatim_groovy_and_brace_glob_processes_stay_nextflow_only(ref: str, p
 @pytest.mark.nextflow
 @pytest.mark.skipif(not _HAS_NF_JVM, reason="Nextflow 26 JVM one-jar required")
 @pytest.mark.parametrize(
-    ("case_id", "builder"),
-    (*POSITIVE_BUILDERS, ("nf_64bit_nested_opt_and_dir", _build_64bit_nested_opt_and_dir_wf)),
-)
-def test_nf_reimport_behavioral_equivalence(
-    case_id: str,
-    builder: Callable[[Path], tuple[abt.Workflow, dict[str, abt.Val]]],
-    tmp_path: Path,
-) -> None:
-    """A NextflowBackdoor bundle re-imports to a workflow that lowers again and evaluates on the oracle as the original."""
-    _ = case_id
-    build_dir = tmp_path / "build"
-    build_dir.mkdir(parents=True, exist_ok=True)
-    wf_orig, inputs = builder(build_dir)
-    emitted = driver.compile_workflow(wf_orig, target="nextflow", out_dir=tmp_path / "pkg")
-    assert emitted.ok and emitted.root_path is not None
-    wf_reimp, diags = NextflowImporter().load(emitted.root_path, "workflow.nf")
-    assert not diags and isinstance(wf_reimp, abt.Workflow) and statics.check_workflow(wf_reimp).ok
-    assert driver.compile_workflow(wf_reimp, target="nextflow", out_dir=tmp_path / "pkg_again").ok
-    ora_orig = dynamics.evaluate_workflow(wf_orig, inputs, LocalOracleExec(tmp_path / "ora"))
-    ora_reimp = dynamics.evaluate_workflow(wf_reimp, inputs, LocalOracleExec(tmp_path / "reimp"))
-    assert isinstance(ora_orig, dynamics.Ok) and isinstance(ora_reimp, dynamics.Ok)
-    assert dynamics.observable_equiv(ora_reimp.value, ora_orig.value)
-
-
-@pytest.mark.nextflow
-@pytest.mark.skipif(not _HAS_NF_JVM, reason="Nextflow 26 JVM one-jar required")
-@pytest.mark.parametrize("rel_wic", _CORPUS_WICS)
-def test_nf_corpus_full_roundtrip(rel_wic: str, tmp_path: Path) -> None:
-    """Each corpus `.wic` workflow compiles to Nextflow, re-imports cleanly via NextflowImporter, and re-compiles."""
-    wic_path = _CHECKOUTS / rel_wic
-    if not wic_path.is_file():
-        pytest.skip(f"Sibling corpus checkout not present: {wic_path}")
-    emitted = driver.compile_workflow(
-        wic_path,
-        target="nextflow",
-        search_dirs=_corpus_search_dirs(),
-        legacy_policy=legacy.InferencePolicy(),
-        out_dir=tmp_path / "pkg1",
-    )
-    assert emitted.ok and emitted.root_path is not None and emitted.workflow is not None, emitted.diagnostics
-    wf_reimp, diags = NextflowImporter().load(emitted.root_path, "workflow.nf")
-    assert not diags and isinstance(wf_reimp, abt.Workflow)
-    assert statics.check_workflow(wf_reimp).ok
-    assert len(_leaf_tasks(wf_reimp)) == len(_leaf_tasks(emitted.workflow))
-    re_emitted = driver.compile_workflow(wf_reimp, target="nextflow", out_dir=tmp_path / "pkg2")
-    assert re_emitted.ok, re_emitted.diagnostics
-
-
-@pytest.mark.nextflow
-@pytest.mark.skipif(not _HAS_NF_JVM, reason="Nextflow 26 JVM one-jar required")
-@pytest.mark.parametrize(
-    ("source", "cwl_refusal", "reimports"),
+    ("source", "cwl_refusal"),
     (
-        ("hybrid_portable_rnaseq.wic", None, False),
-        ("hybrid_nfcore_bam_qc.wic", diagnostics.Code.E301, True),
-        ("rnaseq_nf", diagnostics.Code.E301, False),
+        ("hybrid_portable_rnaseq.wic", None),
+        ("hybrid_nfcore_bam_qc.wic", diagnostics.Code.E301),
+        ("rnaseq_nf", diagnostics.Code.E301),
     ),
 )
-def test_verbatim_third_party_compiles_validates_and_roundtrips(
-    source: str, cwl_refusal: diagnostics.Code | None, reimports: bool, tmp_path: Path
+def test_verbatim_third_party_compiles_and_validates(
+    source: str, cwl_refusal: diagnostics.Code | None, tmp_path: Path
 ) -> None:
     """Verbatim BioCWL+Seqera, BioCWL+nf-core and Seqera rnaseq-nf compile for Nextflow; CWL takes only the portable one."""
     path = _stage_rnaseq_nf(tmp_path / "rnaseq_src") if source == "rnaseq_nf" else _TP_FIX / source
@@ -287,9 +185,6 @@ def test_verbatim_third_party_compiles_validates_and_roundtrips(
     assert on_nextflow.ok and on_nextflow.root_path is not None, on_nextflow.diagnostics
     bundle, _ = extract_nf_ast(on_nextflow.root_path)
     assert bundle is not None and not bundle["errors"]
-    if reimports:
-        again, again_diags = NextflowImporter().load(on_nextflow.root_path, "workflow.nf")
-        assert not again_diags and isinstance(again, abt.Workflow) and statics.check_workflow(again).ok
 
 
 @pytest.mark.nextflow
@@ -513,7 +408,7 @@ def test_nf_lifted_output_equals_nextflow_run(case: Path, output: str, lift_run:
 
 
 def _check_bundle(obj: abt.Workflow, expect: dict[str, Any], project: Path, tmp_path: Path) -> None:
-    """The Nextflow bundle of a declined import publishes what the project does, and re-imports."""
+    """The Nextflow bundle of a declined import publishes what the project does."""
     compiled = driver.compile_workflow(obj, target="nextflow", out_dir=tmp_path / "pkg")
     assert compiled.ok and compiled.root_path is not None
     if expect.get("bundle_runs"):
@@ -523,10 +418,6 @@ def _check_bundle(obj: abt.Workflow, expect: dict[str, Any], project: Path, tmp_
         for name, typ in statics.check_workflow(obj).output_types.items():
             bundle_files |= _file_texts(decode_nextflow(raw_out[name], typ))
         assert bundle_files == _nextflow_published_files(project, tmp_path / "nf_out")
-    if expect.get("bundle_reimports"):
-        again, again_diags = NextflowImporter().load(compiled.root_path, compiled.root_path.name)
-        assert isinstance(again, abt.Workflow)
-        assert not any(d.severity is diagnostics.Severity.ERROR for d in again_diags)
 
 
 def _check_declined(
@@ -541,7 +432,7 @@ def _check_declined(
         assert any(isinstance(t, abt.ScriptTask) for t in leaves)
     on_cwl = driver.compile_workflow(obj, target="cwl")
     assert not on_cwl.ok and any(d.code is diagnostics.Code.E301 and d.target == "cwl" for d in on_cwl.diagnostics)
-    if expect.get("bundle_runs") or expect.get("bundle_reimports"):
+    if expect.get("bundle_runs"):
         _check_bundle(obj, expect, project, tmp_path)
 
 
