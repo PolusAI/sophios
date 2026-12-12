@@ -858,6 +858,17 @@ class _CwlLowering:
             walk(oe)
         return targets
 
+    def _emit_cast_step(
+        self, steps: dict[str, dict[str, Any]], tool_name: str, step_hint: str,
+        in_type: Any, out_type: Any, source: str, cur_refs: Mapping[str, _BindingRef], js_expr: str | None = None,
+    ) -> str:
+        if js_expr:
+            cast_t = self._raw_cast_tool(tool_name, in_type, out_type, js_expr)
+        else:
+            cast_t = self._raw_cast_tool(tool_name, in_type, out_type)
+        step_id = self._add_step(steps, step_hint, cast_t, {"v": source}, ["result"], (), cur_refs)
+        return f"{step_id}/result"
+
     def emit_workflow(
         self,
         wf: abt.Workflow,
@@ -1137,26 +1148,16 @@ class _CwlLowering:
                             and types.is_opt(aref.typ)
                             and self._is_non_null_raw_cwl(opaque_in[aname])
                         ):
-                            cast_t = self._raw_cast_tool(
-                                f"cast_in_{step_hint}_{aname}",
-                                to_cwl_type(aref.typ, f"ci_{aname}"),
-                                opaque_in[aname],
+                            step_in[aname] = self._emit_cast_step(
+                                steps, f"cast_in_{step_hint}_{aname}", f"{step_hint}_{aname}_c",
+                                to_cwl_type(aref.typ, f"ci_{aname}"), opaque_in[aname], mat, cur_refs,
                                 "if (inputs.v === null) throw new Error('TYPE_MISMATCH'); return {result: inputs.v};",
                             )
-                            csid = self._add_step(
-                                steps, f"{step_hint}_{aname}_c", cast_t, {"v": mat}, ["result"], (), cur_refs
-                            )
-                            step_in[aname] = f"{csid}/result"
                         elif aname in opaque_in and self._has_narrow_numeric(opaque_in[aname]):
-                            cast_t = self._raw_cast_tool(
-                                f"cast_in_{step_hint}_{aname}",
-                                to_cwl_type(aref.typ, f"ci_{aname}"),
-                                opaque_in[aname],
+                            step_in[aname] = self._emit_cast_step(
+                                steps, f"cast_in_{step_hint}_{aname}", f"{step_hint}_{aname}_c",
+                                to_cwl_type(aref.typ, f"ci_{aname}"), opaque_in[aname], mat, cur_refs,
                             )
-                            csid = self._add_step(
-                                steps, f"{step_hint}_{aname}_c", cast_t, {"v": mat}, ["result"], (), cur_refs
-                            )
-                            step_in[aname] = f"{csid}/result"
                         else:
                             step_in[aname] = mat
                     out_names = [*out_types, "_done"] if add_done else list(out_types)
@@ -1165,15 +1166,10 @@ class _CwlLowering:
                     for on in out_types:
                         raw_src = f"{sid}/{on}"
                         if on in opaque_out and self._has_narrow_numeric(opaque_out[on]):
-                            cast_t = self._raw_cast_tool(
-                                f"cast_out_{step_hint}_{on}",
-                                opaque_out[on],
-                                to_cwl_type(out_types[on], f"co_{on}"),
+                            step_ports[on] = self._emit_cast_step(
+                                steps, f"cast_out_{step_hint}_{on}", f"{step_hint}_{on}_c",
+                                opaque_out[on], to_cwl_type(out_types[on], f"co_{on}"), raw_src, cur_refs,
                             )
-                            csid = self._add_step(
-                                steps, f"{step_hint}_{on}_c", cast_t, {"v": raw_src}, ["result"], (), cur_refs
-                            )
-                            step_ports[on] = f"{csid}/result"
                         else:
                             step_ports[on] = raw_src
                     rec_t = types.RecordT(out_types)
@@ -1274,35 +1270,36 @@ class _CwlLowering:
                         after_deps,
                         cur_refs,
                     )
-                case abt.ZipExpr(lists):
-                    lrefs = [lower_expr(le, f"{step_hint}_z{i}", cur_env, cur_refs) for i, le in enumerate(lists)]
+                case abt.ZipExpr(lists) | abt.ProductExpr(lists):
+                    is_zip = isinstance(expr, abt.ZipExpr)
+                    tag = "z" if is_zip else "p"
+                    lrefs = [lower_expr(le, f"{step_hint}_{tag}{i}", cur_env, cur_refs) for i, le in enumerate(lists)]
                     in_t = {f"l{i}": r.typ for i, r in enumerate(lrefs)}
-                    in_s = {f"l{i}": self._materialize(r, f"{step_hint}_z{i}_m", steps) for i, r in enumerate(lrefs)}
-                    rec_t = types.RecordT({f"_{i}": r.typ.elem for i, r in enumerate(lrefs)
-                                          if isinstance(r.typ, types.ListT)})
-                    out_t = types.ListT(rec_t)
-                    len_chk = " ".join(
-                        f"if (inputs.l{i}.length !== n) throw new Error('LENGTH_MISMATCH');" for i in range(1, len(lrefs))
-                    )
-                    rec_js = ", ".join(f"'_{i}': inputs.l{i}[k]" for i in range(len(lrefs)))
-                    js = f"var n=inputs.l0.length; {len_chk} var out=[]; for (var k=0;k<n;k++) out.push({{{rec_js}}}); return {{result: out}};"
-                    return self._emit_js_step(steps, f"zip_{step_hint}", step_hint, in_t, in_s, out_t, js, after_deps, cur_refs)
-                case abt.ProductExpr(lists):
-                    lrefs = [lower_expr(le, f"{step_hint}_p{i}", cur_env, cur_refs) for i, le in enumerate(lists)]
-                    in_t = {f"l{i}": r.typ for i, r in enumerate(lrefs)}
-                    in_s = {f"l{i}": self._materialize(r, f"{step_hint}_p{i}_m", steps) for i, r in enumerate(lrefs)}
-                    rec_t = types.RecordT({f"_{i}": r.typ.elem for i, r in enumerate(lrefs)
-                                          if isinstance(r.typ, types.ListT)})
-                    out_t = types.ListT(rec_t)
-                    names = ", ".join(f"inputs.l{i}" for i in range(len(lrefs)))
-                    js = (
-                        f"var arrs=[{names}]; var acc=[{{}}];"
-                        " for (var d=0;d<arrs.length;d++){ var next=[];"
-                        " for (var a=0;a<acc.length;a++){ for (var b=0;b<arrs[d].length;b++){"
-                        " var o=Object.assign({}, acc[a]); o['_'+d]=arrs[d][b]; next.push(o); }} acc=next; }"
-                        " return {result: acc};"
-                    )
-                    return self._emit_js_step(steps, f"prod_{step_hint}", step_hint, in_t, in_s, out_t, js, after_deps, cur_refs)
+                    in_s = {
+                        f"l{i}": self._materialize(r, f"{step_hint}_{tag}{i}_m", steps)
+                        for i, r in enumerate(lrefs)
+                    }
+                    elem_fields = {f"_{i}": r.typ.elem for i, r in enumerate(lrefs) if isinstance(r.typ, types.ListT)}
+                    out_t = types.ListT(types.RecordT(elem_fields))
+                    if is_zip:
+                        len_chk = " ".join(
+                            f"if (inputs.l{i}.length !== n) throw new Error('LENGTH_MISMATCH');"
+                            for i in range(1, len(lrefs))
+                        )
+                        rec_js = ", ".join(f"'_{i}': inputs.l{i}[k]" for i in range(len(lrefs)))
+                        js = f"var n=inputs.l0.length; {len_chk} var out=[]; for (var k=0;k<n;k++) out.push({{{rec_js}}}); return {{result: out}};"
+                        prefix = "zip"
+                    else:
+                        names = ", ".join(f"inputs.l{i}" for i in range(len(lrefs)))
+                        js = (
+                            f"var arrs=[{names}]; var acc=[{{}}];"
+                            " for (var d=0;d<arrs.length;d++){ var next=[];"
+                            " for (var a=0;a<acc.length;a++){ for (var b=0;b<arrs[d].length;b++){"
+                            " var o=Object.assign({}, acc[a]); o['_'+d]=arrs[d][b]; next.push(o); }} acc=next; }"
+                            " return {result: acc};"
+                        )
+                        prefix = "prod"
+                    return self._emit_js_step(steps, f"{prefix}_{step_hint}", step_hint, in_t, in_s, out_t, js, after_deps, cur_refs)
                 case abt.GroupByExpr(inner, key):
                     iref = lower_expr(inner, f"{step_hint}_gb", cur_env, cur_refs)
                     assert isinstance(iref.typ, types.ListT) and isinstance(iref.typ.elem, types.RecordT)
