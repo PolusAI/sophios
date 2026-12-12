@@ -14,8 +14,7 @@ from sophios import diagnostics, driver, runners
 from sophios.doors.cwl import CwlImporter
 from sophios.doors.protocols import sanitize_ident
 from sophios.kernel import abt, statics, types as ktypes
-from sophios.runtime import RunHandle, RunResult, RunState, backends, local, preflight, realtime, setup
-from sophios.runtime._bundle import lower_for_runtime
+from sophios.runtime import RunHandle, RunResult, backends, local, realtime
 from sophios.surface import lift, schema, syntax, wic
 from .types import (
     CommandArg,
@@ -1424,85 +1423,22 @@ class Workflow:
         env: Mapping[str, str] | None,
         check: bool = False,
     ) -> backends.RunRequest:
-        eff_target = target if target is not None else (runner.target if runner is not None else "cwl")
-        if eff_target not in ("cwl", "nextflow"):
-            raise ValueError(f"unknown target {eff_target!r}; the targets are cwl, nextflow")
-        eff_runner = runner if runner is not None else runners.build(eff_target, None, ())
-        if eff_runner.target != eff_target:
-            _fail(
-                diagnostics.Code.E404,
-                f"Runner {eff_runner.name!r} targets {eff_runner.target!r}, not {eff_target!r}",
-                f"Pass `target={eff_runner.target!r}` (or omit `target=`) when using `{type(eff_runner).__name__}`.",
-            )
-        if inputs_file and eff_target != "cwl":
-            raise ValueError(f"`inputs_file` is supported only on `target='cwl'`, not {eff_target!r}")
-
-        read_cfg = runners.read_config(config, local=True)
-        if read_cfg.problems:
-            raise ValueError("\n".join(read_cfg.problems))
-
-        given = runners.answer_policy(policy if policy is not None else runners.RunPolicy(), eff_runner.name)
-        eff_runner = eff_runner.evolve(flags=(*given.flags, *eff_runner.flags))
-
-        if read_cfg.log_level is not None and eff_runner.name == runners.Toil.name:
-            eff_runner = eff_runner.evolve(flags=("--logLevel", read_cfg.log_level, *eff_runner.flags))
-
-        root_dir = (
-            Path(read_cfg.relative_to).resolve()
-            if read_cfg.relative_to is not None
-            else (self._base_dir or Path.cwd()).resolve()
-        )
-        outdir = ""
-        if read_cfg.out_dir is not None:
-            raw_out = Path(read_cfg.out_dir)
-            outdir = str(raw_out if raw_out.is_absolute() else (root_dir / raw_out).resolve())
-
-        base_dir_path = Path(basepath)
-        if (prob := preflight.unwritable(base_dir_path, "the compiled workflow", "choose a writable `basepath=`")) is not None:
-            raise diagnostics.SophiosError(prob)
-
-        run_settings = runners.RunSettings(
-            runner=eff_runner,
-            outdir=outdir,
-            inputs_file=str(inputs_file) if inputs_file else "",
-            generate_run_script=generate_run_script,
-            config=given.config,
-        )
-        lowered = lower_for_runtime(
+        return local.prepare_request(
             self._compiled,
-            target=eff_target,
             inputs=inputs,
-            root_dir=root_dir,
-            resolve_relative=True,
-            inline_cwl=True,
-            container_engine=eff_runner.container_engine,
-        )
-        analyses = realtime.for_run(
-            run_settings,
-            self._sidecar,
-            search_dirs=(root_dir, *self._search_dirs),
-            namespace_dirs=self._namespace_dirs,
-            running=not generate_run_script and not check,
-        )
-        stage_settings = setup.Settings(
-            run=run_settings,
-            root_dir=root_dir,
-            bound=lowered.bound_inputs,
-            inputs_file_named="inputs_file=",
+            runner=runner,
+            target=target,
+            config=config,
+            policy=policy,
+            basepath=basepath,
+            inputs_file=inputs_file,
+            generate_run_script=generate_run_script,
+            env=env,
             check=check,
-        )
-        prepared = backends.backend(eff_runner).prepare(lowered, base_dir_path, stage_settings)
-        beside = realtime.prepare(analyses, base_dir_path, prepared.name, stage_settings, env or {})
-        notes = (*lowered.notes, *(n for a in analyses for n in a.diagnostics))
-        if not check:
-            diagnostics.report(notes)
-        return backends.RunRequest(
-            workflow_name=prepared.name,
-            basepath=base_dir_path,
-            run=beside.run,
-            env=dict(env or {}),
-            beside=beside.context,
-            diagnostics=notes,
+            base_dir=self._base_dir,
+            sidecar=self._sidecar,
+            search_dirs=self._search_dirs,
+            namespace_dirs=self._namespace_dirs,
         )
 
     def check(
@@ -1519,16 +1455,8 @@ class Workflow:
     ) -> tuple[diagnostics.Diagnostic, ...]:
         """Validate and pre-flight this `Workflow` for a local run without writing or executing."""
         request = self._prepare_local_request(
-            inputs=inputs,
-            runner=runner,
-            target=target,
-            config=config,
-            policy=policy,
-            basepath=basepath,
-            inputs_file=inputs_file,
-            generate_run_script=False,
-            env=env,
-            check=True,
+            inputs=inputs, runner=runner, target=target, config=config, policy=policy,
+            basepath=basepath, inputs_file=inputs_file, generate_run_script=False, env=env, check=True,
         )
         return request.diagnostics
 
@@ -1546,15 +1474,8 @@ class Workflow:
     ) -> RunHandle:
         """Compile, pre-flight, and start this `Workflow` locally in a supervised child process."""
         request = self._prepare_local_request(
-            inputs=inputs,
-            runner=runner,
-            target=target,
-            config=config,
-            policy=policy,
-            basepath=basepath,
-            inputs_file=inputs_file,
-            generate_run_script=False,
-            env=env,
+            inputs=inputs, runner=runner, target=target, config=config, policy=policy,
+            basepath=basepath, inputs_file=inputs_file, generate_run_script=False, env=env,
         )
         return local.start(request)
 
@@ -1573,27 +1494,11 @@ class Workflow:
     ) -> RunResult:
         """Compile, pre-flight, execute locally until completion, and return `RunResult` (or raise `WorkflowRunError`)."""
         request = self._prepare_local_request(
-            inputs=inputs,
-            runner=runner,
-            target=target,
-            config=config,
-            policy=policy,
-            basepath=basepath,
-            inputs_file=inputs_file,
-            generate_run_script=generate_run_script,
-            env=env,
+            inputs=inputs, runner=runner, target=target, config=config, policy=policy,
+            basepath=basepath, inputs_file=inputs_file, generate_run_script=generate_run_script, env=env,
         )
         if generate_run_script:
-            local.run(request)
-            launched = local.launch(request, backends.backend(request.run.runner))
-            return RunResult(
-                state=RunState.COMPLETED,
-                outputs=None,
-                outdir=Path(launched.outdir),
-                log_file=local.log_path(request).absolute(),
-                exit_code=0,
-                diagnostics=request.diagnostics,
-            )
+            return local.run_script_result(request)
         return local.start(request).collect()
 
     async def run_async(
@@ -1612,14 +1517,8 @@ class Workflow:
         if self._sidecar:
             _raise_diags(realtime.refused(self._sidecar, "Workflow.run_async()"))
         handle = self.start(
-            inputs=inputs,
-            runner=runner,
-            target=target,
-            config=config,
-            policy=policy,
-            basepath=basepath,
-            inputs_file=inputs_file,
-            env=env,
+            inputs=inputs, runner=runner, target=target, config=config, policy=policy,
+            basepath=basepath, inputs_file=inputs_file, env=env,
         )
         try:
             return await asyncio.to_thread(handle.collect)

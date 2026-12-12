@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any as TypingAny, NoReturn, Self
 
 from sophios import diagnostics
 from sophios.kernel import abt, types as ktypes
-from sophios.surface import lift, schema, syntax, wic
+from sophios.surface import lift, schema, syntax, values, wic
 
 if TYPE_CHECKING:
     from ._model import Step
@@ -212,58 +212,7 @@ def _reject_cwl_dict(raw: Mapping[TypingAny, TypingAny]) -> None:
         )
 
 
-def _checked_or_none(raw: TypingAny, expected: ktypes.Type) -> abt.Val | None:
-    """`raw` checked against `expected`, or None when it does not match."""
-    try:
-        return check_python_constant(raw, expected)
-    except diagnostics.SophiosError:
-        return None
-
-
-def check_python_constant(raw: TypingAny, expected: ktypes.Type) -> abt.Val:
-    """Validate a Python constant value against `expected` under strict 0.2.0 call-site rules."""
-    if raw is None:
-        _fail(
-            diagnostics.Code.E203,
-            "`None` is not a valid 0.2.0 port binding or default",
-            "Omit the keyword argument to use default/inference, or pass `types.Null` to bind `null`.",
-        )
-    if isinstance(raw, Mapping):
-        _reject_cwl_dict(raw)
-
-    if isinstance(expected, ktypes.SumT) and ktypes.is_opt(expected):
-        if raw is Null:
-            return abt.InjVal("Null", abt.UNIT_VAL)
-        inner_val = check_python_constant(raw, expected.arms["Some"])
-        return abt.InjVal("Some", inner_val)
-
-    if raw is Null:
-        _fail(
-            diagnostics.Code.E203,
-            f"`Null` requires an `Opt(...)` port, got {wic.format_type(expected)}",
-            "Wrap the port type in `Opt(...)` or pass a non-null value.",
-        )
-
-    if isinstance(expected, ktypes.FileT) and isinstance(raw, Path):
-        return abt.FileVal(raw.as_posix(), raw.name, "", expected.fmt, expected.enc)
-    if isinstance(expected, ktypes.DirT) and isinstance(raw, Path):
-        return abt.DirVal(raw.as_posix(), (), expected.fmt)
-    if isinstance(expected, (ktypes.FileT, ktypes.DirT)):
-        _fail(
-            diagnostics.Code.E203,
-            f"{wic.format_type(expected)} ports take a `Path` or a port handle, not {type(raw).__name__}",
-            "Pass `Path('data/x.txt')`, or declare a workflow input in `Inputs(...)` and pass `wf_in.<port>`.",
-        )
-
-    if isinstance(expected, ktypes.SumT) and ktypes.is_enum(expected):
-        if isinstance(raw, _SymExpr) and raw.enum_label is not None and raw.typ == expected:
-            return abt.InjVal(raw.enum_label, abt.UNIT_VAL)
-        _fail(
-            diagnostics.Code.E203,
-            f"Enum port {wic.format_type(expected)} requires a typed Enum symbol, got {raw!r}",
-            "Pass a `class Mode(Enum):` member such as `Mode.Fast` (never a string).",
-        )
-
+def _reject_sym_expr(raw: TypingAny) -> None:
     if isinstance(raw, _SymExpr):
         _fail(
             diagnostics.Code.E203,
@@ -271,100 +220,32 @@ def check_python_constant(raw: TypingAny, expected: ktypes.Type) -> abt.Val:
             "Pass a constant value for `default=`, or bind the port directly to the symbolic handle.",
         )
 
-    if isinstance(expected, ktypes.AnyT):
-        lit_e, diags = wic.check_yaml_literal(_prepare_yaml_constant(raw, expected), expected)
-        if diags or lit_e is None or not isinstance(lit_e, abt.Lit):
-            raise diagnostics.SophiosError(diags[0])
-        return lit_e.value
 
-    if isinstance(expected, ktypes.SumT) and syntax.is_union_sum(expected):
-        picked: tuple[str, abt.Val] | diagnostics.Diagnostic = syntax.union_arm(raw, expected, _checked_or_none)
-        if isinstance(picked, diagnostics.Diagnostic):
-            raise diagnostics.SophiosError(picked)
-        return abt.InjVal(picked[0], picked[1])
-
-    if isinstance(expected, ktypes.SumT):
-        if isinstance(raw, Mapping) and len(raw) == 1:
-            tag, payload = next(iter(raw.items()))
-            if isinstance(tag, str) and tag in expected.arms:
-                return abt.InjVal(tag, check_python_constant(payload, expected.arms[tag]))
-        _fail(
-            diagnostics.Code.E203,
-            f"Sum {wic.format_type(expected)} requires `{{tag: payload}}` mapping",
-            f"Use one of labels: {', '.join(expected.arms)}.",
-        )
-
-    if isinstance(expected, ktypes.BoolT):
-        if isinstance(raw, bool):
-            return abt.BoolVal(raw)
-        _fail(diagnostics.Code.E203, f"Expected Bool, got {type(raw).__name__}", "Pass `True` or `False`.")
-
-    if isinstance(expected, ktypes.IntT):
-        if isinstance(raw, int) and not isinstance(raw, bool):
-            return abt.IntVal(raw)
-        _fail(diagnostics.Code.E203, f"Expected Int, got {type(raw).__name__}", "Pass an `int` (not `bool`).")
-
-    if isinstance(expected, ktypes.FloatT):
-        if isinstance(raw, float) and math.isfinite(raw):
-            return abt.FloatVal(raw)
-        _fail(diagnostics.Code.E203, f"Expected finite Float, got {raw!r}", "Pass a finite `float` (e.g. `1.0`).")
-
-    if isinstance(expected, ktypes.StringT):
-        if isinstance(raw, str):
-            return abt.StringVal(raw)
-        _fail(diagnostics.Code.E203, f"Expected String, got {type(raw).__name__}", "Pass a `str`.")
-
-    if expected == ktypes.UNIT:
-        if raw == {}:
-            return abt.UNIT_VAL
-        _fail(diagnostics.Code.E203, f"Expected Unit `{{}}`, got {raw!r}", "Pass `{}` for Unit.")
-
-    if isinstance(expected, ktypes.ListT):
-        if isinstance(raw, (list, tuple)):
-            return abt.ListVal(tuple(check_python_constant(it, expected.elem) for it in raw))
-        _fail(diagnostics.Code.E203, f"Expected List, got {type(raw).__name__}", "Pass a Python `list` or `tuple`.")
-
-    if isinstance(expected, ktypes.MapT):
-        if isinstance(raw, Mapping):
-            pairs: list[tuple[str, abt.Val]] = []
-            for k, v in raw.items():
-                if not isinstance(k, str):
-                    _fail(diagnostics.Code.E203, f"Map key must be str, got {k!r}", "Use string keys.")
-                pairs.append((k, check_python_constant(v, expected.value)))
-            return abt.MapVal(tuple(pairs))
-        _fail(diagnostics.Code.E203, f"Expected Map dict, got {type(raw).__name__}", "Pass a `dict[str, V]`.")
-
-    if isinstance(expected, ktypes.RecordT):
-        if isinstance(raw, Mapping):
-            expected_keys = set(expected.fields)
-            for ek in raw:
-                if ek not in expected_keys:
-                    _fail(diagnostics.Code.E203,
-                          f"Unexpected Record field {ek!r}", f"Allowed: {sorted(expected_keys)}.")
-            rec_pairs: list[tuple[str, abt.Val]] = []
-            for fn, ft in expected.items:
-                if fn not in raw:
-                    _fail(diagnostics.Code.E203, f"Missing Record field {fn!r}", f"Provide field `{fn}`.")
-                rec_pairs.append((fn, check_python_constant(raw[fn], ft)))
-            return abt.RecordVal(tuple(rec_pairs))
-        _fail(diagnostics.Code.E203, f"Expected Record mapping, got {type(raw).__name__}", "Pass a field mapping.")
-
-    _fail(diagnostics.Code.E203,
-          f"Value {raw!r} does not match {wic.format_type(expected)}", "Match declared port type.")
+_PYTHON_VALUE_POLICY = values.ValuePolicy(
+    check_file=lambda raw, ft: (
+        abt.FileVal(raw.as_posix(), raw.name, "", ft.fmt, ft.enc) if isinstance(raw, Path) else None
+    ),
+    check_dir=lambda raw, dt: abt.DirVal(raw.as_posix(), (), dt.fmt) if isinstance(raw, Path) else None,
+    check_enum=lambda raw, et: (
+        abt.InjVal(raw.enum_label, abt.UNIT_VAL)
+        if isinstance(raw, _SymExpr) and raw.enum_label is not None and raw.typ == et
+        else None
+    ),
+    null_sentinel=Null,
+    reject_none="`None` is not a valid 0.2.0 port binding or default",
+    any_accepts_null=True,
+    on_mapping=_reject_cwl_dict,
+    on_value=_reject_sym_expr,
+)
 
 
-def _prepare_yaml_constant(raw: TypingAny, expected: ktypes.Type) -> TypingAny:
-    del expected
-    if raw is Null:
-        return None
-    if isinstance(raw, (bool, int, float, str)):
-        return raw
-    if isinstance(raw, (list, tuple)):
-        return [_prepare_yaml_constant(x, ktypes.ANY) for x in raw]
-    if isinstance(raw, Mapping):
-        _reject_cwl_dict(raw)
-        return {k: _prepare_yaml_constant(v, ktypes.ANY) for k, v in raw.items()}
-    _fail(diagnostics.Code.E203, f"Unsupported Any value {raw!r}", "Pass scalars, lists, or string-keyed dicts.")
+def check_python_constant(raw: TypingAny, expected: ktypes.Type) -> abt.Val:
+    """Validate a Python constant value against `expected` under strict 0.2.0 call-site rules."""
+    diags: list[diagnostics.Diagnostic] = []
+    checked = values.coerce_value(raw, expected, _PYTHON_VALUE_POLICY, diags)
+    if diags or checked is None:
+        raise diagnostics.SophiosError(diags[0])
+    return checked
 
 
 class _ScalarType(_TypeSpec):

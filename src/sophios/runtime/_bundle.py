@@ -20,7 +20,7 @@ from sophios.doors.nextflow import (
 )
 from sophios.doors.protocols import Artifact, Lowered, Refused
 from sophios.kernel import abt, statics, types
-from sophios.surface import syntax, wic
+from sophios.surface import values, wic
 from ._job_folders import name_folders_in_job
 
 __all__ = [
@@ -90,6 +90,32 @@ def _resolve_loc(loc: str, base_dir: Path | None, *, keep_bare_folder: bool = Fa
     return str((base_dir / p).resolve())
 
 
+def _check_runtime_file(raw: Any, expected: types.FileT, base_dir: Path | None) -> abt.FileVal | None:
+    if isinstance(raw, (str, Path)):
+        loc = _resolve_loc(str(raw), base_dir)
+        return wic.file_input(abt.FileVal(loc, Path(loc).name), expected)
+    if isinstance(raw, Mapping) and raw.get("class") == "File":
+        given = read_cwl_file(raw)
+        if given.loc:
+            return wic.file_input(_resolve_file_locs(given, base_dir), expected)
+    return None
+
+
+def _check_runtime_dir(raw: Any, expected: types.DirT, base_dir: Path | None, is_output_target: bool) -> abt.DirVal | None:
+    if isinstance(raw, (str, Path)):
+        return abt.DirVal(loc=_resolve_loc(str(raw), base_dir, keep_bare_folder=is_output_target), fmt=expected.fmt)
+    if isinstance(raw, Mapping) and raw.get("class") == "Directory":
+        raw_loc = raw.get("path") or raw.get("location") or raw.get("basename")
+        if isinstance(raw_loc, str):
+            return abt.DirVal(loc=_resolve_loc(raw_loc, base_dir, keep_bare_folder=is_output_target), fmt=expected.fmt)
+    return None
+
+
+def _check_runtime_enum(raw: Any, expected: types.SumT) -> abt.InjVal | None:
+    lbl = getattr(raw, "enum_label", None) if hasattr(raw, "enum_label") else raw
+    return abt.InjVal(lbl, abt.UNIT_VAL) if isinstance(lbl, str) and lbl in expected.arms else None
+
+
 def coerce_runtime_val(
     raw: Any,
     expected: types.Type,
@@ -99,171 +125,26 @@ def coerce_runtime_val(
     is_output_target: bool = False,
 ) -> abt.Val:
     """Validate and convert a runtime Python/YAML input value into a Kernel `abt.Val`."""
-    if isinstance(expected, types.SumT) and types.is_opt(expected):
-        if raw is None:
-            return abt.InjVal("Null", abt.UNIT_VAL)
-        inner = coerce_runtime_val(
-            raw, expected.arms["Some"], port_name=port_name, base_dir=base_dir, is_output_target=is_output_target
-        )
-        return abt.InjVal("Some", inner)
-
-    if raw is None:
-        raise diagnostics.SophiosError.error(
-            diagnostics.Code.E203,
-            f"Input {port_name!r} does not accept null/None",
-            f"Provide a value of type {expected} or declare the input as Opt(...).",
-        )
-
-    if isinstance(expected, types.FileT):
-        if isinstance(raw, (str, Path)):
-            loc = _resolve_loc(str(raw), base_dir)
-            return wic.file_input(abt.FileVal(loc, Path(loc).name), expected)
-        if isinstance(raw, Mapping) and raw.get("class") == "File":
-            given = read_cwl_file(raw)
-            if given.loc:
-                return wic.file_input(_resolve_file_locs(given, base_dir), expected)
-        raise diagnostics.SophiosError.error(
-            diagnostics.Code.E203,
-            f"Input {port_name!r} expects a File path or CWL File mapping, got {type(raw).__name__}",
-            "Pass a file path string, `Path`, or `{'class': 'File', 'path': '...'}`.",
-        )
-
-    if isinstance(expected, types.DirT):
-        if isinstance(raw, (str, Path)):
-            loc = _resolve_loc(str(raw), base_dir, keep_bare_folder=is_output_target)
-            return abt.DirVal(loc=loc, fmt=expected.fmt)
-        if isinstance(raw, Mapping) and raw.get("class") == "Directory":
-            raw_loc = raw.get("path") or raw.get("location") or raw.get("basename")
-            if isinstance(raw_loc, str):
-                loc = _resolve_loc(raw_loc, base_dir, keep_bare_folder=is_output_target)
-                return abt.DirVal(loc=loc, fmt=expected.fmt)
-        raise diagnostics.SophiosError.error(
-            diagnostics.Code.E203,
-            f"Input {port_name!r} expects a Directory path or CWL Directory mapping, got {type(raw).__name__}",
-            "Pass a directory path string, `Path`, or `{'class': 'Directory', 'path': '...'}`.",
-        )
-
-    if isinstance(expected, types.BoolT):
-        if isinstance(raw, bool):
-            return abt.BoolVal(raw)
-        raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Input {port_name!r} expects Bool")
-
-    if isinstance(expected, types.IntT):
-        if isinstance(raw, int) and not isinstance(raw, bool):
-            return abt.IntVal(raw)
-        raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Input {port_name!r} expects Int")
-
-    if isinstance(expected, types.FloatT):
-        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(float(raw)):
-            return abt.FloatVal(float(raw))
-        raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Input {port_name!r} expects finite Float")
-
-    if isinstance(expected, types.StringT):
-        if isinstance(raw, str):
-            return abt.StringVal(raw)
-        raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Input {port_name!r} expects String")
-
-    if expected == types.UNIT:
-        if raw == {}:
-            return abt.UNIT_VAL
-        raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Input {port_name!r} expects `{{}}` for Unit")
-
-    if isinstance(expected, types.ListT):
-        if isinstance(raw, (list, tuple)):
-            return abt.ListVal(
-                tuple(
-                    coerce_runtime_val(
-                        it, expected.elem, port_name=port_name, base_dir=base_dir, is_output_target=is_output_target
-                    )
-                    for it in raw
-                )
-            )
-        raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Input {port_name!r} expects List")
-
-    if isinstance(expected, types.MapT):
-        if isinstance(raw, Mapping) and all(isinstance(k, str) for k in raw):
-            return abt.MapVal(
-                tuple(
-                    (k, coerce_runtime_val(v, expected.value, port_name=port_name, base_dir=base_dir))
-                    for k, v in raw.items()
-                )
-            )
-        raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Input {port_name!r} expects string-keyed Map")
-
-    if isinstance(expected, types.RecordT):
-        if isinstance(raw, Mapping):
-            extra = set(raw) - set(expected.fields)
-            if extra:
-                raise diagnostics.SophiosError.error(
-                    diagnostics.Code.E203, f"Unexpected field(s) {sorted(extra)} in Record input {port_name!r}"
-                )
-            fields_out: list[tuple[str, abt.Val]] = []
-            for fname, ftyp in expected.items:
-                if fname not in raw:
-                    raise diagnostics.SophiosError.error(
-                        diagnostics.Code.E203, f"Missing field {fname!r} in Record input {port_name!r}"
-                    )
-                fields_out.append((fname, coerce_runtime_val(
-                    raw[fname], ftyp, port_name=f"{port_name}.{fname}", base_dir=base_dir)))
-            return abt.RecordVal(tuple(fields_out))
-        raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Input {port_name!r} expects Record mapping")
-
-    if isinstance(expected, types.SumT):
-        if types.is_enum(expected):
-            lbl = getattr(raw, "enum_label", None) if hasattr(raw, "enum_label") else raw
-            if isinstance(lbl, str) and lbl in expected.arms:
-                return abt.InjVal(lbl, abt.UNIT_VAL)
-            raise diagnostics.SophiosError.error(
-                diagnostics.Code.E203,
-                f"Input {port_name!r} expects one of {list(expected.arms)}, got {raw!r}",
-            )
-        if syntax.is_union_sum(expected):
-            picked: tuple[str, abt.Val] | diagnostics.Diagnostic = syntax.union_arm(
-                raw, expected, lambda item, arm: _coerced_or_none(item, arm, port_name=port_name, base_dir=base_dir)
-            )
-            if isinstance(picked, diagnostics.Diagnostic):
-                raise diagnostics.SophiosError(picked)
-            return abt.InjVal(picked[0], picked[1])
-        if isinstance(raw, Mapping) and len(raw) == 1:
-            tag, payload = next(iter(raw.items()))
-            if isinstance(tag, str) and tag in expected.arms:
-                return abt.InjVal(tag, coerce_runtime_val(payload, expected.arms[tag], port_name=port_name, base_dir=base_dir))
-        raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Input {port_name!r} expects `{{case: value}}`")
-
-    if isinstance(expected, types.AnyT):
-        if isinstance(raw, bool):
-            return abt.DynVal(abt.BoolVal(raw))
-        if isinstance(raw, int):
-            return abt.DynVal(abt.IntVal(raw))
-        if isinstance(raw, float) and math.isfinite(raw):
-            return abt.DynVal(abt.FloatVal(raw))
-        if isinstance(raw, str):
-            return abt.DynVal(abt.StringVal(raw))
-        if isinstance(raw, list):
-            return abt.DynVal(
-                abt.ListVal(tuple(coerce_runtime_val(it, types.ANY, port_name=port_name, base_dir=base_dir)
-                            for it in raw)),
-            )
-        if isinstance(raw, Mapping):
-            return abt.DynVal(
-                abt.MapVal(tuple((str(k), coerce_runtime_val(v, types.ANY, port_name=port_name, base_dir=base_dir))
-                           for k, v in raw.items())),
-            )
-    raise diagnostics.SophiosError.error(diagnostics.Code.E203, f"Unsupported input value for {port_name!r}")
+    policy = values.ValuePolicy(
+        check_file=lambda item, ft: _check_runtime_file(item, ft, base_dir),
+        check_dir=lambda item, dt: _check_runtime_dir(item, dt, base_dir, is_output_target),
+        check_enum=_check_runtime_enum,
+        null_sentinel=None,
+        int_to_float=True,
+        any_wraps_nested=True,
+        label=f"Input {port_name!r}",
+    )
+    diags: list[diagnostics.Diagnostic] = []
+    checked = values.coerce_value(raw, expected, policy, diags)
+    if diags or checked is None:
+        raise diagnostics.SophiosError(diags[0])
+    return checked
 
 
 def _resolve_file_locs(given: abt.FileVal, base_dir: Path | None) -> abt.FileVal:
     """`given` with its location and its companions' read from `base_dir`."""
     companions = tuple((suffix, _resolve_file_locs(cf, base_dir)) for suffix, cf in given.companions)
     return replace(given, loc=_resolve_loc(given.loc, base_dir), companions=companions)
-
-
-def _coerced_or_none(raw: Any, expected: types.Type, *, port_name: str, base_dir: Path | None) -> abt.Val | None:
-    """`raw` converted to `expected`, or None when it does not match."""
-    try:
-        return coerce_runtime_val(raw, expected, port_name=port_name, base_dir=base_dir)
-    except diagnostics.SophiosError:
-        return None
 
 
 def _resolve_val_locs(val: abt.Val, base_dir: Path | None, *, keep_bare_folder: bool = False) -> abt.Val:
