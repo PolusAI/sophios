@@ -64,11 +64,14 @@ def validate_cwl(cwl_path: Path) -> None:
     assert proc.returncode == 0, f"cwltool --validate failed on {cwl_path}:\n{proc.stdout}\n{proc.stderr}"
 
 
-def run_cwltool(cwl_path: Path, job: Mapping[str, Any], tmp_dir: Path) -> tuple[int, Mapping[str, Any] | None, str]:
+def run_cwltool(cwl_path: Path, job: Mapping[str, Any] | Path, tmp_dir: Path) -> tuple[int, Mapping[str, Any] | None, str]:
     """Execute `cwltool --no-container` and return `(returncode, parsed_json_or_none, combined_logs)`."""
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    job_path = tmp_dir / "job.json"
-    job_path.write_text(json.dumps(dict(job)), encoding="utf-8")
+    if isinstance(job, Path):
+        job_path = job  # Keep relative File inputs anchored beside the original job.
+    else:
+        job_path = tmp_dir / "job.json"
+        job_path.write_text(json.dumps(dict(job)), encoding="utf-8")
     out_dir = tmp_dir / "out"
     out_dir.mkdir(exist_ok=True)
     proc = subprocess.run(

@@ -12,7 +12,7 @@ import pytest
 from sophios import cli, diagnostics, driver, runners
 from sophios.api.python import Workflow
 from sophios.doors import legacy
-from sophios.doors.cwl.codec import load_cwl
+from sophios.doors.cwl.codec import load_cwl_yaml
 from sophios.doors.protocols import Artifact
 from sophios.runners import RunSettings
 from sophios.runtime import backends, local, realtime, setup
@@ -257,7 +257,7 @@ def _check_residue(artifact: Artifact) -> None:
     for rel_name, text in artifact.files.items():
         if not rel_name.endswith(".cwl"):
             continue
-        doc = load_cwl(text)
+        doc = load_cwl_yaml(text)
         serialized = json.dumps(doc, default=str)
         for word in _RESIDUE_KEYS:
             assert f'"{word}"' not in serialized, f"{rel_name} emits Sophios residue key {word}"
@@ -340,7 +340,7 @@ def test_corpus_compiles_clean_in_every_form(
         legacy_policy=corpus_registry.legacy_policy,
     ):
         root_doc = analysis.lowered.artifact.files[analysis.lowered.artifact.root_file]
-        parsed_doc = load_cwl(root_doc)
+        parsed_doc = load_cwl_yaml(root_doc)
         assert parsed_doc.get("steps"), analysis.declaration.analysis
 
     if not cwltool_available:

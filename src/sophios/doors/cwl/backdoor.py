@@ -17,7 +17,7 @@ from .codec import (
     decode_cwl,
     dump_cwl,
     encode_cwl,
-    load_cwl,
+    load_cwl_yaml,
     to_cwl_type,
     wire_test_js,
 )
@@ -135,9 +135,9 @@ def _in_sources(step: Mapping[str, Any]) -> Iterator[tuple[str | None, str]]:
 class _CwlLowering:
     """Stateful single-workflow CWL v1.2 compiler emitting multi-file standard CWL."""
 
-    def __init__(self, files: dict[str, str], packed: Mapping[str, str] | None = None) -> None:
+    def __init__(self, files: dict[str, str], relocated: Mapping[int, str] | None = None) -> None:
         self._files = files
-        self._packed = dict(packed) if packed else {}
+        self._relocated = relocated or {}
         self._counter = 0
         self._loops: list[dict[str, str]] | None = None
 
@@ -565,10 +565,7 @@ class _CwlLowering:
         match task:
             case abt.OpaqueTask(name, _, payload):
                 assert isinstance(payload, Mapping) and "text" in payload
-                raw_path = payload.get("path")
-                if isinstance(raw_path, str) and raw_path in self._packed:
-                    return self._raw_tool_file(name, self._packed[raw_path])
-                return self._raw_tool_file(name, str(payload["text"]))
+                return self._raw_tool_file(name, self._relocated.get(id(task), str(payload["text"])))
             case abt.ExecTask() | abt.ScriptTask():
                 return self._emit_portable_task(task, tolerate_codes, emit_done=emit_done)
             case abt.CodeTask():
@@ -705,7 +702,7 @@ class _CwlLowering:
         if not isinstance(raw_text, str):
             return {}, {}
         try:
-            parsed = load_cwl(raw_text)
+            parsed = load_cwl_yaml(raw_text)
         except Exception:  # noqa: BLE001 — opaque payload already validated at import
             return {}, {}
         if not isinstance(parsed, Mapping):
@@ -1627,10 +1624,10 @@ class CwlBackdoor:
     def compile(self, workflow: abt.Workflow) -> TargetReport:
         """Audit injectivity & capabilities, then emit multi-file standard CWL v1.2."""
         diags: list[diagnostics.Diagnostic] = []
-        packed: dict[str, str] = {}
-        audit_cwl_workflow(workflow, diags, packed)
+        relocated: dict[int, str] = {}
+        audit_cwl_workflow(workflow, diags, relocated)
         if diags:
             return Refused(tuple(diags))
         files: dict[str, str] = {}
-        root_file = _CwlLowering(files, packed).emit_workflow(workflow, is_root=True)
+        root_file = _CwlLowering(files, relocated).emit_workflow(workflow, is_root=True)
         return Lowered(Artifact("cwl", root_file, files))

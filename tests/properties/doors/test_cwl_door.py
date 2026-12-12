@@ -17,7 +17,7 @@ from sophios.doors.cwl import CWL_MAX_SAFE_INT, CwlBackdoor, CwlImporter, CwlInt
 from sophios.doors.nextflow import NextflowBackdoor
 from sophios.doors.protocols import Lowered, Refused
 from sophios.kernel import abt, dynamics, types
-from sophios.runtime._bundle import coerce_runtime_val
+from sophios.runtime._bundle import coerce_runtime_val, inline_cwl_artifact
 from sophios.api.python import Step, Tool, Workflow
 from sophios.api.python.types import Inputs, Outputs, String
 from .conformance import FAILURE_BUILDERS, POSITIVE_BUILDERS
@@ -164,6 +164,10 @@ def test_cwl_importer_allowlist_and_bindings(tmp_path: Path) -> None:
     ft, fds = imp.load(fdef, fdef.name)
     assert not fds and isinstance(ft, abt.ExecTask) and isinstance(ft.inputs[0].default, abt.FileVal)
     assert Path(ft.inputs[0].default.loc) == (tmp_path / "a.txt").resolve()
+    call = abt.Binding("read", abt.CallExpr(ft, (("f", abt.Var("f")),)), abt.StepMeta("read"))
+    for target in ("cwl", "nextflow"):
+        result = driver.compile_workflow(abt.Workflow("use_default", ft.inputs, (call,), ()), target=target)
+        assert result.ok, result.diagnostics
 
     fcontents = tmp_path / "fcontents.cwl"
     fcontents.write_text(
@@ -393,14 +397,37 @@ _V12 = Path(__file__).resolve().parents[3] / "tests" / "core" / "data" / "cwl-v1
 _V12_CASES = yaml.safe_load((_V12 / "cases.yaml").read_text(encoding="utf-8"))
 
 
+def _comparable_outputs(value: Any) -> Any:
+    """Ignore run-specific locations of files and directories, keeping checksums and ordinary record fields."""
+    if isinstance(value, dict):
+        file_object = value.get("class") in ("File", "Directory")
+        return {k: _comparable_outputs(v) for k, v in value.items() if not (file_object and k in ("location", "path"))}
+    if isinstance(value, list):
+        return [_comparable_outputs(item) for item in value]
+    return value
+
+
 @pytest.mark.fast
 @pytest.mark.needs_cwltool
 @pytest.mark.parametrize("case", _V12_CASES, ids=[case["id"] for case in _V12_CASES])
-def test_a_cwl_v12_workflow_compiles_through_the_door(case: dict[str, Any]) -> None:
-    """A root CWL workflow is one step that calls the document the door loaded; an input with a default stays optional."""
-    res = driver.compile_workflow(_V12 / case["tool"], target="cwl")
+def test_a_cwl_v12_workflow_compiles_through_the_door(case: dict[str, Any], tmp_path: Path) -> None:
+    """Preserve optional inputs and match plain cwltool on every case with a job."""
+    source = _V12 / case["tool"]
+    res = driver.compile_workflow(source, target="cwl", out_dir=tmp_path / "compiled")
     assert res.ok and res.workflow is not None, (case["id"], [(d.code, d.message) for d in res.diagnostics])
     assert set(case.get("optional", ())) <= {port.name for port in res.workflow.inputs if port.default is not None}
+    if "job" in case:
+        assert res.root_path is not None
+        job = _V12 / case["job"]
+        rc, expected, logs = run_cwltool(source, job, tmp_path / "direct")
+        assert rc == 0, logs
+        assert res.artifact is not None
+        _, embedded = inline_cwl_artifact(res.artifact)
+        inline_root = driver.write_artifact(embedded, tmp_path / "inlined")
+        for form, root in (("wrapped", res.root_path), ("embedded", inline_root)):
+            rc, actual, logs = run_cwltool(root, job, tmp_path / form)
+            assert rc == 0, logs
+            assert _comparable_outputs(actual) == _comparable_outputs(expected), form
 
 
 @pytest.mark.fast

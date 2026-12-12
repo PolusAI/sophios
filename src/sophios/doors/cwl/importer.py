@@ -10,7 +10,7 @@ from schema_salad.fetcher import DefaultFetcher
 from sophios import diagnostics
 from sophios.doors.protocols import file_uri_to_path, sanitize_ident
 from sophios.kernel import abt, statics, types
-from .codec import EdamCodec, decode_cwl, load_cwl
+from .codec import EdamCodec, decode_cwl, load_cwl_yaml
 
 __all__ = ["CwlImporter"]
 
@@ -140,6 +140,8 @@ class CwlImporter:
         payload: dict[str, Any] = {"text": raw_text}
         if source_path is not None:
             payload["path"] = str(source_path.resolve())
+        else:
+            payload["source_uri"] = real_uri
         if isinstance(doc, list):
             main_doc = self._pick_graph_main(doc)
             if main_doc is None:
@@ -370,7 +372,7 @@ class CwlImporter:
     def _raw_null_default_ports(cls, raw_text: str) -> frozenset[str]:
         """Return input port names whose raw CWL YAML explicitly declares `default: null`."""
         try:
-            parsed = load_cwl(raw_text)
+            parsed = load_cwl_yaml(raw_text)
         except Exception:  # noqa: BLE001 — syntax already checked by cwl-utils
             return frozenset()
         if not isinstance(parsed, Mapping):
