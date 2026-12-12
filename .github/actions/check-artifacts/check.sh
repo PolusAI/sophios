@@ -48,8 +48,8 @@ for artifact in "$wheel" "$sdist"; do
             exit 1
         fi
         sophios --help > /dev/null
-        python -c "import sophios, sophios.api.python.workflow, sophios.lang"
-        sophios --explain wic016 | tee /dev/stderr | grep -q '^wic016 ('
+        python -c "import sophios, sophios.api.python, sophios.api.python.types, sophios.api.python.legacy"
+        sophios --explain E201 | tee /dev/stderr | grep -q '^E201 ('
 
         # Compile a self-contained workflow with an empty HOME and no config file.
         cat > hello.wic <<'EOF'

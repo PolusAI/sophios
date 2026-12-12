@@ -18,6 +18,7 @@ from sophios.doors.protocols import Backdoor, Lowered, Refused, scan_dir_entries
 from sophios.kernel import abt, dynamics, statics, types
 
 __all__ = [
+    "ArgsExec",
     "CWL_ADAPTER",
     "DOORS_FIXTURES",
     "HAS_CWLTOOL",
@@ -142,6 +143,21 @@ def materialize_val(val: abt.Val, root: Path, counter: list[int] | None = None) 
             return abt.DynVal(materialize_val(payload, root, seq))
         case _:
             return val
+
+
+class ArgsExec:
+    """Executor whose one output is the task name and the arguments it got, so a test can see what each run received."""
+
+    def execute(self, step_id: str, task: abt.Task, args: Mapping[str, abt.Val]) -> dynamics.EvalResult:
+        """Return the task name with its `Int` and `String` arguments and the Enum members it got."""
+        del step_id
+        shown: list[str] = []
+        for name, val in sorted(args.items()):
+            if isinstance(val, (abt.IntVal, abt.StringVal)):
+                shown.append(f"{name}={val.value}")
+            elif isinstance(val, abt.InjVal) and val.payload == abt.UNIT_VAL and val.label != "Null":
+                shown.append(f"{name}={val.label}")
+        return dynamics.Ok(abt.RecordVal(((task.outputs[0].name, abt.StringVal(f"{task.name}({','.join(shown)})")),)))
 
 
 class LocalOracleExec:
@@ -378,6 +394,17 @@ def assert_stage3_totality(backdoor: Backdoor, wf: abt.Workflow) -> None:
             assert_no_proprietary_keys(artifact.files)
 
 
+def _typed_wire_eq(a: Any, b: Any) -> bool:
+    """Compare JSON/CWL wire values without Python's `False == 0` / `True == 1` conflation."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_typed_wire_eq(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, Mapping):
+        return set(a) == set(b) and all(_typed_wire_eq(a[k], b[k]) for k in a)
+    return bool(a == b)
+
+
 def assert_codec_laws(
     adapter: TargetAdapter, typ: types.Type, v1: abt.Val, v2: abt.Val, tmp_dir: Path
 ) -> None:
@@ -394,7 +421,7 @@ def assert_codec_laws(
     dec1 = adapter.decode(enc1, typ)
     assert dynamics.observable_equiv(dec1, mv1), f"Round-trip mismatch on {typ}: {dec1!r} != {mv1!r}"
     if not dynamics.observable_equiv(mv1, mv2):
-        assert enc1 != enc2, f"Non-injective encoding on {typ}: {mv1!r} vs {mv2!r} -> {enc1!r}"
+        assert not _typed_wire_eq(enc1, enc2), f"Non-injective encoding on {typ}: {mv1!r} vs {mv2!r} -> {enc1!r}"
 
 
 def assert_one_way_conformance(

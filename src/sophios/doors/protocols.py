@@ -354,6 +354,7 @@ class LoadedTarget:
     name: str
     ref: str
     kernel: abt.Task | abt.Workflow
+    declarations: tuple[object, ...] = ()
 
     def to_kernel(self) -> abt.Task | abt.Workflow:
         """Return the underlying Kernel Task or Workflow."""
@@ -371,9 +372,13 @@ class Artifact:
 
 @dataclass(frozen=True, slots=True)
 class Lowered:
-    """Successful Stage-3 back-door lowering."""
+    """Successful Stage-3 back-door lowering.
+
+    `notes` are reported and do not refuse the artifact.
+    """
 
     artifact: Artifact
+    notes: tuple[diagnostics.Diagnostic, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

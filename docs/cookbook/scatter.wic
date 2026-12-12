@@ -1,8 +1,22 @@
+workflow: scatter
+inputs:
+  greetings: List(String) = ["Hello", "Goodbye"]
+  targets: List(String) = ["sun", "moon"]
 steps:
+  pairs:
+    product:
+    - !* greetings
+    - !* targets
+    out: !& word_pairs
   echo_3:
-    scatter: [message1, message2]
-    scatterMethod: flat_crossproduct
+    run: echo_3.cwl
+    each:
+      pair: !* word_pairs
     in:
-      message1: !ii [Hello, Goodbye]
-      message2: !ii [sun, moon]
-      message3: !ii and stars
+      message1: !* pair._0
+      message2: !* pair._1
+      message3: and stars
+    out:
+      stdout: !& lines
+outputs:
+  lines: !* lines

@@ -1,9 +1,10 @@
 """Standard CWL v1.2 back door lowering Kernel ABTs to multi-file CWL v1.2 bundles."""
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 import json
 import math
-from typing import Any, assert_never
+from typing import Any, Final, assert_never
 from ruamel.yaml import YAML
 
 from sophios import diagnostics
@@ -99,11 +100,36 @@ class _PredJs:
 
 @dataclass(slots=True)
 class _BindingRef:
-    """How a Kernel `let` binder is wired on the CWL workflow graph."""
+    """How a Kernel `let` binder is wired on the CWL workflow graph: one source, or a record (or a list of records)
+    kept as its ports, one source per field, until something needs it whole."""
 
     typ: types.Type
     source: str | None = None
     step_ports: dict[str, str] | None = None
+
+    def sources(self) -> list[str]:
+        """Every CWL source this binder is wired from."""
+        return [self.source] if self.source is not None else list((self.step_ports or {}).values())
+
+
+#: A placeholder for an item of the list a map walks (`@loop0`), a column of it (`@loop0.field`), or a field read
+#: from the item itself (`@loop0:field`); `@` never appears in a CWL source.
+_LOOP: Final = "@loop"
+
+
+class _NotScattered(Exception):
+    """A map body CWL cannot run as scattered steps; the map scatters a sub-workflow instead."""
+
+
+def _in_sources(step: Mapping[str, Any]) -> Iterator[tuple[str | None, str]]:
+    """Each source a step reads, with the input port it feeds directly, or None when it is inside a spec."""
+    for port, spec in step["in"].items():
+        if isinstance(spec, str):
+            yield port, spec
+        elif isinstance(spec, Mapping):
+            listed = spec.get("source")
+            for src in [listed] if isinstance(listed, str) else (listed or ()):
+                yield None, src
 
 
 class _CwlLowering:
@@ -113,6 +139,7 @@ class _CwlLowering:
         self._files = files
         self._packed = dict(packed) if packed else {}
         self._counter = 0
+        self._loops: list[dict[str, str]] | None = None
 
     def _fresh(self, prefix: str) -> str:
         self._counter += 1
@@ -270,14 +297,16 @@ class _CwlLowering:
             reqs.append({"class": "ToolTimeLimit", "timelimit": needs.time_seconds})
         if needs.network is not None:
             reqs.append({"class": "NetworkAccess", "networkAccess": needs.network})
+        cuda: dict[str, Any] = {}
+        if needs.gpu_runtime is not None:
+            cuda["cudaVersionMin"] = needs.gpu_runtime
+        if needs.gpu_capability is not None:
+            cuda["cudaComputeCapability"] = needs.gpu_capability
         if needs.gpus is not None and needs.gpus > 0:
+            cuda["cudaDeviceCountMin"] = needs.gpus
+        if cuda:
             namespaces["cwltool"] = "http://commonwl.org/cwltool#"
-            hints.append({
-                "class": "cwltool:CUDARequirement",
-                "cudaVersionMin": "11.0",
-                "cudaComputeCapability": "3.0",
-                "cudaDeviceCountMin": needs.gpus,
-            })
+            hints.append({"class": "cwltool:CUDARequirement", **cuda})
         if needs.env:
             reqs.append({
                 "class": "EnvVarRequirement",
@@ -386,6 +415,14 @@ class _CwlLowering:
         return entry, stdout_name, stderr_name
 
     @classmethod
+    def _tmpl_str_or_js(cls, tmpl: abt.Template, port_types: Mapping[str, types.Type]) -> str:
+        if all(isinstance(part, str) for part in tmpl):
+            lit = "".join(part for part in tmpl if isinstance(part, str))
+            if "$(" not in lit and "${" not in lit:
+                return lit
+        return f"$({cls._tmpl_js(tmpl, port_types)})"
+
+    @classmethod
     def _stage_entries(
         cls, stages: tuple[abt.Stage, ...], port_types: Mapping[str, types.Type]
     ) -> list[dict[str, Any]]:
@@ -395,15 +432,15 @@ class _CwlLowering:
                 case abt.StageInput(port, as_name, writable):
                     entry: dict[str, Any] = {
                         "entry": f"$(inputs[{json.dumps(port)}])",
-                        "entryname": f"$({cls._tmpl_js(as_name, port_types)})",
+                        "entryname": cls._tmpl_str_or_js(as_name, port_types),
                     }
                     if writable:
                         entry["writable"] = True
                     listing.append(entry)
                 case abt.StageText(name_t, content_t):
                     listing.append({
-                        "entryname": f"$({cls._tmpl_js(name_t, port_types)})",
-                        "entry": f"$({cls._tmpl_js(content_t, port_types)})",
+                        "entryname": cls._tmpl_str_or_js(name_t, port_types),
+                        "entry": cls._tmpl_str_or_js(content_t, port_types),
                     })
                 case _:
                     assert_never(st)
@@ -417,7 +454,7 @@ class _CwlLowering:
         emit_done: bool = False,
     ) -> str:
         port_types = {p.name: p.typ for p in task.inputs}
-        reqs: list[dict[str, Any]] = [{"class": "InlineJavascriptRequirement"}]
+        reqs: list[dict[str, Any]] = []
         nreqs, hints, ns = self._needs_reqs(task.needs, port_types)
         reqs.extend(nreqs)
 
@@ -455,8 +492,8 @@ class _CwlLowering:
                 else:
                     cwl_args.append({"valueFrom": f"$({self._word_to_js_array(w, port_types)})"})
             stdin_s = f"$({self._port_js(task.stdin, port_types)})" if task.stdin is not None else None
-            stdout_s = f"$({self._tmpl_js(task.stdout, port_types)})" if task.stdout else None
-            stderr_s = f"$({self._tmpl_js(task.stderr, port_types)})" if task.stderr else None
+            stdout_s = self._tmpl_str_or_js(task.stdout, port_types) if task.stdout else None
+            stderr_s = self._tmpl_str_or_js(task.stderr, port_types) if task.stderr else None
 
         listing.extend(self._stage_entries(task.stage, port_types))
         if listing:
@@ -488,7 +525,6 @@ class _CwlLowering:
         doc: dict[str, Any] = {"cwlVersion": "v1.2", "class": "CommandLineTool"}
         if ns:
             doc["$namespaces"] = ns
-        doc["requirements"] = reqs
         if hints:
             doc["hints"] = hints
         doc["baseCommand"] = base_cmd
@@ -504,10 +540,24 @@ class _CwlLowering:
             doc["stderr"] = stderr_s
         if tolerate_codes:
             doc["successCodes"] = [0, *sorted(tolerate_codes)]
+        if self._contains_cwl_expr(doc) or self._contains_cwl_expr(reqs):
+            reqs = [{"class": "InlineJavascriptRequirement"}, *reqs]
+        if reqs:
+            doc["requirements"] = reqs
         suffix = f"_tol_{'_'.join(str(c) for c in sorted(tolerate_codes))}" if tolerate_codes else ""
         if emit_done and not task.outputs:
             suffix = f"{suffix}_done"
         return self._tool_file(f"{task.name}{suffix}", doc)
+
+    @classmethod
+    def _contains_cwl_expr(cls, node: Any) -> bool:
+        if isinstance(node, str):
+            return "$(" in node or "${" in node
+        if isinstance(node, list):
+            return any(cls._contains_cwl_expr(it) for it in node)
+        if isinstance(node, Mapping):
+            return any(cls._contains_cwl_expr(v) for v in node.values())
+        return False
 
     def emit_task(
         self, task: abt.Task, tolerate_codes: frozenset[int] | None = None, *, emit_done: bool = False
@@ -777,6 +827,10 @@ class _CwlLowering:
         assert checked.ok
         narrow = narrow_inputs or {}
         after_targets = self._collect_after_targets(wf)
+        bound = {b.var: b.expr for b in wf.bindings}
+        readers = Counter(
+            name for expr in (*bound.values(), *(oexpr for _, oexpr in wf.outputs)) for name in abt.free_vars_expr(expr)
+        )
         env_types: dict[str, types.Type] = {p.name: p.typ for p in wf.inputs}
         env_refs: dict[str, _BindingRef] = {}
         cwl_inputs: dict[str, Any] = {}
@@ -902,6 +956,8 @@ class _CwlLowering:
                     ft = tref.typ.fields[fld]
                     if tref.step_ports is not None and fld in tref.step_ports and not after_deps:
                         return _BindingRef(ft, source=tref.step_ports[fld])
+                    if tref.source is not None and tref.source.startswith(_LOOP) and not after_deps:
+                        return _BindingRef(ft, source=f"{tref.source}:{fld}")
                     src = self._materialize(tref, f"{step_hint}_mat", steps)
                     return self._emit_js_step(
                         steps, f"field_{step_hint}", step_hint, {"r": tref.typ}, {"r": src}, ft,
@@ -919,6 +975,9 @@ class _CwlLowering:
                             f"return {{result: {json.dumps(lbl)}}};", after_deps, cur_refs,
                         )
                     pref = lower_expr(payload, step_hint, cur_env, cur_refs, after_deps)
+                    if types.is_opt(as_type):
+                        # `Some` changes the type the ports were read under, so the payload is packed first.
+                        return _BindingRef(as_type, source=self._materialize(pref, f"{step_hint}_some", steps))
                     return _BindingRef(as_type, source=pref.source, step_ports=pref.step_ports)
                 case abt.RecordExpr(f_exprs):
                     if not f_exprs:
@@ -1152,6 +1211,14 @@ class _CwlLowering:
                 case abt.FlattenExpr(inner):
                     iref = lower_expr(inner, f"{step_hint}_fl", cur_env, cur_refs)
                     assert isinstance(iref.typ, types.ListT) and isinstance(iref.typ.elem, types.ListT)
+                    crossed = self._crossed(iref, steps)
+                    read_once = isinstance(inner, abt.MapExpr) or (
+                        isinstance(inner, abt.Var) and isinstance(bound.get(inner.name), abt.MapExpr)
+                        and readers[inner.name] == 1
+                    )
+                    if crossed is not None and read_once and not after_deps:
+                        steps[crossed]["scatterMethod"] = "flat_crossproduct"
+                        return _BindingRef(iref.typ.elem, source=iref.source, step_ports=iref.step_ports)
                     src = self._materialize(iref, f"{step_hint}_fl_m", steps)
                     return self._emit_js_step(
                         steps,
@@ -1289,29 +1356,138 @@ class _CwlLowering:
         steps: dict[str, dict[str, Any]],
         lower_expr: Any,
     ) -> _BindingRef:
-        oref = lower_expr(over, f"{step_hint}_over", cur_env, cur_refs)
-        assert isinstance(oref.typ, types.ListT)
-        elem_t = oref.typ.elem
-        osrc = self._materialize(oref, f"{step_hint}_over_m", steps)
+        """A map runs the steps its body makes, scattered over the lists it walks; a body CWL cannot scatter runs as
+        a sub-workflow per item. Inside a map being scattered, the body is lowered once with its item bound to
+        placeholders for the list it walks (a zip walks its lists as columns); a list taken from an enclosing item is
+        no new loop, and its body may only read that item's columns."""
+        if self._loops is None:
+            files = dict(self._files)
+            counter = self._counter
+            before = set(steps)
+            self._loops = []
+            try:
+                ref = self._lower_map(binder, body, over, step_hint, cur_env, cur_refs, after_deps, steps, lower_expr)
+                scattered: _BindingRef | None = self._scatter(steps, [sid for sid in steps if sid not in before], ref)
+            except _NotScattered:
+                scattered = None
+            finally:
+                self._loops = None
+            if scattered is not None:
+                return scattered
+            for sid in [sid for sid in steps if sid not in before]:
+                del steps[sid]
+            self._files.clear()
+            self._files.update(files)
+            self._counter = counter
+            oref = lower_expr(over, f"{step_hint}_over", cur_env, cur_refs)
+            assert isinstance(oref.typ, types.ListT)
+            elem_t = oref.typ.elem
+            osrc = self._materialize(oref, f"{step_hint}_over_m", steps)
 
-        fvs = sorted((abt.free_vars_expr(body) - {binder}) & set(cur_env))
-        sub_inputs = [abt.PortDecl(binder, elem_t), *(abt.PortDecl(fv, cur_env[fv]) for fv in fvs)]
-        sub_name = f"{step_hint}_map_{self._fresh('m')}"
-        sub_wf = abt.Workflow(
-            sub_name,
-            tuple(sub_inputs),
-            (abt.Binding("_res", body, abt.StepMeta("body")),),
-            (("result", abt.Var("_res")),),
+            fvs = sorted((abt.free_vars_expr(body) - {binder}) & set(cur_env))
+            sub_inputs = [abt.PortDecl(binder, elem_t), *(abt.PortDecl(fv, cur_env[fv]) for fv in fvs)]
+            sub_name = f"{step_hint}_map_{self._fresh('m')}"
+            sub_wf = abt.Workflow(
+                sub_name,
+                tuple(sub_inputs),
+                (abt.Binding("_res", body, abt.StepMeta("body")),),
+                (("result", abt.Var("_res")),),
+            )
+            sub_checked = statics.check_workflow(sub_wf)
+            assert sub_checked.ok
+            res_elem_t = sub_checked.output_types["result"]
+            sub_path = self.emit_workflow(sub_wf, is_root=False)
+            step_in: dict[str, Any] = {binder: osrc}
+            for fv in fvs:
+                step_in[fv] = self._materialize(cur_refs[fv], f"{step_hint}_cap_{fv}", steps)
+            sid = self._add_step(steps, step_hint, sub_path, step_in, ["result"], after_deps, cur_refs, scatter=binder)
+            return _BindingRef(types.ListT(res_elem_t), source=f"{sid}/result")
+        if isinstance(over, abt.ZipExpr):
+            zipped = [lower_expr(item, f"{step_hint}_z{i}", cur_env, cur_refs) for i, item in enumerate(over.lists)]
+            columns = {f"_{i}": self._materialize(r, f"{step_hint}_z{i}_m", steps) for i, r in enumerate(zipped)}
+            fields = {f"_{i}": r.typ.elem for i, r in enumerate(zipped) if isinstance(r.typ, types.ListT)}
+            walked = _BindingRef(types.ListT(types.RecordT(fields)), step_ports=columns)
+        else:
+            walked = lower_expr(over, f"{step_hint}_over", cur_env, cur_refs)
+        assert isinstance(walked.typ, types.ListT)
+        env = {**cur_env, binder: walked.typ.elem}
+        if any(self._loops_of(src, steps) for src in walked.sources()):
+            step_count = len(steps)
+            row = _BindingRef(walked.typ.elem, source=walked.source, step_ports=walked.step_ports)
+            body_ref = lower_expr(body, step_hint, env, {**cur_refs, binder: row}, after_deps)
+            read = set(body_ref.sources())
+            if len(steps) != step_count or not read or not read <= set(walked.sources()):
+                raise _NotScattered
+            return _BindingRef(types.ListT(body_ref.typ), source=body_ref.source, step_ports=body_ref.step_ports)
+        index = len(self._loops)
+        mark = f"{_LOOP}{index}"
+        if walked.step_ports is None:
+            assert walked.source is not None
+            item = _BindingRef(walked.typ.elem, source=mark)
+            self._loops.append({mark: walked.source})
+        else:
+            item = _BindingRef(walked.typ.elem, step_ports={field: f"{mark}.{field}" for field in walked.step_ports})
+            self._loops.append({f"{mark}.{field}": column for field, column in walked.step_ports.items()})
+        body_ref = lower_expr(body, step_hint, env, {**cur_refs, binder: item}, after_deps)
+        results = body_ref.sources()
+        if not results or any(":" in src or index not in self._loops_of(src, steps) for src in results):
+            raise _NotScattered
+        return _BindingRef(types.ListT(body_ref.typ), source=body_ref.source, step_ports=body_ref.step_ports)
+
+    def _loops_of(self, source: str, steps: Mapping[str, Mapping[str, Any]]) -> frozenset[int]:
+        """The loops a source carries: its own placeholder's, or those of every source its step reads."""
+        if source.startswith(_LOOP):
+            return frozenset({int(source.removeprefix(_LOOP).replace(":", ".").split(".")[0])})
+        step = steps.get(source.split("/")[0]) if "/" in source else None
+        if step is None:
+            return frozenset()
+        return frozenset().union(*(self._loops_of(src, steps) for _, src in _in_sources(step)))
+
+    def _scatter(self, steps: dict[str, dict[str, Any]], made: list[str], ref: _BindingRef) -> _BindingRef:
+        """Scatter each step a map made over the inputs that carry its loops: one loop walks its inputs together
+        (`dotproduct`); nested loops, one input each, cross (`nested_crossproduct`, outer first). Then every
+        placeholder becomes the array it stands for."""
+        assert self._loops is not None
+        real = {mark: array for loop in self._loops for mark, array in loop.items()}
+        for sid in made:
+            step = steps[sid]
+            carried = {port: self._loops_of(src, steps) for port, src in _in_sources(step)}
+            carried = {port: loops for port, loops in carried.items() if loops}
+            if not carried:
+                continue
+            if "when" in step or None in carried:
+                raise _NotScattered
+            loops = sorted(frozenset().union(*carried.values()))
+            ports = sorted(port for port in carried if port is not None)
+            if len(loops) > 1:
+                by_loop = {min(found): port for port, found in carried.items() if port is not None and len(found) == 1}
+                if len(by_loop) != len(carried) or sorted(by_loop) != loops:
+                    raise _NotScattered
+                ports = [by_loop[index] for index in loops]
+            step["scatter"] = ports[0] if len(ports) == 1 else ports
+            if len(ports) > 1:
+                step["scatterMethod"] = "dotproduct" if len(loops) == 1 else "nested_crossproduct"
+        for sid in made:
+            for port, spec in steps[sid]["in"].items():
+                if isinstance(spec, str) and spec.startswith(_LOOP):
+                    mark, *fields = spec.split(":")
+                    read = "".join(f"[{json.dumps(field)}]" for field in fields)
+                    field_read = {"source": real[mark], "valueFrom": f"$(self{read})"}
+                    steps[sid]["in"][port] = field_read if fields else real[mark]
+        return _BindingRef(
+            ref.typ,
+            source=real.get(ref.source, ref.source) if ref.source is not None else None,
+            step_ports={field: real.get(src, src) for field, src in ref.step_ports.items()} if ref.step_ports else None,
         )
-        sub_checked = statics.check_workflow(sub_wf)
-        assert sub_checked.ok
-        res_elem_t = sub_checked.output_types["result"]
-        sub_path = self.emit_workflow(sub_wf, is_root=False)
-        step_in: dict[str, Any] = {binder: osrc}
-        for fv in fvs:
-            step_in[fv] = self._materialize(cur_refs[fv], f"{step_hint}_cap_{fv}", steps)
-        sid = self._add_step(steps, step_hint, sub_path, step_in, ["result"], after_deps, cur_refs, scatter=binder)
-        return _BindingRef(types.ListT(res_elem_t), source=f"{sid}/result")
+
+    def _crossed(self, ref: _BindingRef, steps: Mapping[str, Mapping[str, Any]]) -> str | None:
+        """The one step that crosses two loops (`nested_crossproduct`) every source of `ref` comes from, if any."""
+        sids = {src.split("/")[0] for src in ref.sources() if "/" in src}
+        if self._loops is not None or len(sids) != 1 or not all("/" in src for src in ref.sources()):
+            return None
+        step = steps.get(next(iter(sids)))
+        crossed = step is not None and step.get("scatterMethod") == "nested_crossproduct" and len(step["scatter"]) == 2
+        return next(iter(sids)) if crossed else None
 
     def _wrap_pass(
         self,
@@ -1354,17 +1530,35 @@ class _CwlLowering:
         return psid
 
     def _materialize(self, ref: _BindingRef, hint: str, steps: dict[str, dict[str, Any]]) -> str:
+        """`ref` as one CWL source: a record kept as its ports, or a list of them kept as columns, is packed once."""
         if ref.source is not None:
             return ref.source
-        assert ref.step_ports is not None and isinstance(ref.typ, types.RecordT)
-        if not ref.typ.items:
+        assert ref.step_ports is not None
+        depth = 0
+        rec_t = ref.typ
+        while isinstance(rec_t, types.ListT):
+            depth += 1
+            rec_t = rec_t.elem
+        assert isinstance(rec_t, types.RecordT)
+        if not rec_t.items:
             uref = self._emit_js_step(steps, f"unit_{hint}", hint, {}, {}, types.UNIT, "return {result: null};", (), {})
             assert uref.source is not None
             return uref.source
-        in_t = dict(ref.typ.items)
+        in_t: dict[str, types.Type] = {}
+        for field, field_t in rec_t.items:
+            for _ in range(depth):
+                field_t = types.ListT(field_t)
+            in_t[field] = field_t
         fjs = ", ".join(f"{json.dumps(k)}: inputs[{json.dumps(k)}]" for k in in_t)
+        zip_js = (
+            "function zip(c, d) { if (d === 0) return c; var ks = Object.keys(c), out = [];"
+            " for (var i = 0; i < c[ks[0]].length; i++) { var row = {};"
+            " for (var j = 0; j < ks.length; j++) row[ks[j]] = c[ks[j]][i]; out.push(zip(row, d - 1)); }"
+            " return out; }"
+        )
         pref = self._emit_js_step(
-            steps, f"pack_{hint}", hint, in_t, dict(ref.step_ports), ref.typ, f"return {{result: {{{fjs}}}}};", (), {}
+            steps, f"pack_{hint}", hint, in_t, dict(ref.step_ports), ref.typ,
+            f"{zip_js} return {{result: zip({{{fjs}}}, {depth})}};", (), {},
         )
         assert pref.source is not None
         return pref.source

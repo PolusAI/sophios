@@ -4,6 +4,7 @@
 
    install
    first-workflow
+   words
 
 
 .. toctree::
@@ -12,12 +13,12 @@
 
    inputs-and-values
    connecting-steps
-   edge-inference
    steps-and-tools
    scatter-and-conditions
    types-and-records
    subworkflows
    converting
+   old-format
 
 
 .. toctree::
@@ -34,6 +35,7 @@
 
    running
    sites
+   compute
    checks-and-errors
    partial-failures
    realtime-analysis
@@ -43,9 +45,8 @@
 
 .. toctree::
    :maxdepth: 1
-   :caption: Concepts
+   :caption: Targets
 
-   workflow-model
    compiling-to-cwl
    nextflow
 
@@ -57,16 +58,8 @@
    wic-reference
    python-api-reference
    cli-reference
-   configuration-reference
    error_codes
    cookbook
-
-
-.. toctree::
-   :maxdepth: 1
-   :caption: Extras
-
-   contrib
 
 
 .. toctree::
@@ -75,14 +68,7 @@
 
    dev/devguide
    dev/architecture
-   dev/language_spec
-   validation
    dev/codingstandards
    dev/gitetiquette
-
-
-.. toctree::
-   :maxdepth: 1
-   :caption: Compute service
-
-   compute
+   dev/page-plan
+   contrib

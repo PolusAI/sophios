@@ -1,24 +1,23 @@
 """The greeting, given when the workflow runs: a workflow input."""
 from pathlib import Path
 
-from sophios.api.python.workflow import Step, Workflow
+from sophios.api.python import Step, Tool, Workflow, types
 
-
-#: The example CWL tools in this repository.
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 def workflow() -> Workflow:
     """Write the workflow input ``message`` into greeting.txt, and read it back."""
-    touch = Step(clt_path=ADAPTERS / 'touch.cwl')
-    touch.inputs.filename = 'greeting.txt'
-    append = Step(clt_path=ADAPTERS / 'append.cwl')
-    append.inputs.file = touch.outputs.file
-    cat = Step(clt_path=ADAPTERS / 'cat.cwl')
-    cat.inputs.file = append.outputs.file
-    flow = Workflow([touch, append, cat], 'greeting_input')
-    append.inputs.str = flow.inputs.message
-    return flow
+    inp = types.Inputs(message=types.String)
+    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
+    append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str=inp.message)
+    cat = Step('cat', Tool.load(ADAPTERS / 'cat.cwl')).bind(file=append.outputs.file)
+    return Workflow(
+        'greeting_input',
+        inputs=inp,
+        steps=[touch, append, cat],
+        outputs=types.Outputs(printed=cat.outputs.output),
+    )
 
 
 if __name__ == '__main__':

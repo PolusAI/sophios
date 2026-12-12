@@ -1,0 +1,20 @@
+workflow: paired_notes
+inputs:
+  notes: List(Opt(String))
+  ns: List(Int)
+steps:
+  paired:
+    each:
+      note: !* notes
+      n: !* ns
+    match:
+      on: !* note
+      cases:
+        Some: {run: pair}
+        Null: null
+    in:
+      s: !* note
+    out:
+      out: !& lines
+outputs:
+  lines: !* lines

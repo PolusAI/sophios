@@ -365,6 +365,7 @@ def lower_opaque_workflow(
             "in_abi": in_abi,
             "out_abi": out_abi,
             "total_nf_outputs": len(outputs),
+            "path": f"{mod_path}#{entry_name}",
         }
         if bin_files:
             payload["bin_files"] = bin_files
@@ -436,6 +437,7 @@ def lower_opaque_workflow(
         payload["bin_files"] = bin_files
     if companion_container:
         payload["process_container"] = companion_container
+    payload["path"] = mod_path
     op_task = abt.OpaqueTask(wf_name, "nextflow", payload, tuple(inputs), tuple(outputs))
     call_args = tuple((p.name, abt.Var(p.name)) for p in inputs)
     wf_outs = tuple((o.name, abt.FieldExpr(abt.Var("entry"), o.name)) for o in outputs)

@@ -1,4 +1,0 @@
-why: A File output is one file; two matches are not one.
-log: found 2
-step: touch_names
-cwltool: fails

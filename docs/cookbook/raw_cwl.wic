@@ -1,7 +1,0 @@
-inputs:
-  greeting:
-    type: string
-steps:
-  echo:
-    in:
-      message: !cwl greeting

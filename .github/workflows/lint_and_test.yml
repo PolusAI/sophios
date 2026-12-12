@@ -228,24 +228,21 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cd sophios/ && pytest tests/core/test_entry_points.py
 
-      # The release lane runs `pytest -m "not skip_pypi_ci"` and the package job
-      # leaves that marker out too, so a test with it runs only where a step
-      # names its file. This is that place, filtered to exactly the complement
-      # so nothing here is run twice.
-      - name: PyTest Environment-Dependent
+      - name: PyTest Core Fast and Cookbook
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 20
-        run: cd sophios/ && pytest tests/core/test_predicates.py tests/core/test_leak_boundary.py tests/core/test_lang_version.py tests/core/test_lang_parser.py -m "skip_pypi_ci"
-
-      # Phase contracts, the laws every compile keeps, and the compiler judged on
-      # example workflows in files: what each compiles to on every leg, and what
-      # cwltool runs each to on POSIX. It does not assert that a retired name has
-      # stayed retired -- a deleted symbol coming back is a review failure, and a
-      # test that names one can only ever restate its own deletion.
-      - name: PyTest IR Phases
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        timeout-minutes: 30
-        run: cd sophios/ && pytest tests/core/test_lower.py tests/core/test_emit.py tests/core/test_resolve.py tests/core/test_infer_phase.py tests/core/test_compiler.py
+        run: >-
+          cd sophios/ && pytest
+          tests/core/test_cookbook.py
+          tests/core/test_config.py
+          tests/core/test_run_config.py
+          tests/core/test_basepath.py
+          tests/core/test_quiet.py
+          tests/core/test_graph_features.py
+          tests/core/test_backends.py
+          tests/core/test_compute.py
+          tests/core/test_sites_unit.py
+          tests/core/test_release.py
 
       # What each shipped Python script makes. Compile-only: no container, no
       # runner, no network, and about a second in total.
@@ -253,9 +250,9 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cd sophios/ && pytest tests/core/test_example_scripts.py
 
-      - name: PyTest Kernel, Surface, and Doors
+      - name: PyTest Kernel, Surface, Doors, and Driver
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/kernel tests/surface tests/doors -m "not cwl_corpus and not nextflow"
+        run: cd sophios/ && pytest tests/kernel tests/surface tests/doors tests/driver -m "not cwl_corpus and not nextflow"
 
       - name: PyTest CWL Door Corpus Census
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
@@ -318,7 +315,7 @@ jobs:
           NXF_ANSI_LOG: "false"
           NXF_OFFLINE: "true"
           NXF_VER: "26.10.5"
-        run: cd sophios/ && pytest tests/core/nextflow tests/core/test_sites.py tests/doors -m "nextflow and not nextflow_corpus" --durations=25
+        run: cd sophios/ && pytest tests/core/test_sites.py tests/doors -m "nextflow and not nextflow_corpus" --durations=25
 
       # NOTE: The steps below are for repository_dispatch only. For all other steps, please insert above
       # this comment.

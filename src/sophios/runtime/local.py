@@ -22,13 +22,14 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from collections.abc import Mapping
-from typing import IO, Final
+from typing import Any, Final, IO
 
-from ..lang.aliases import Json
 from .. import auto_gen_header
 from . import backends, preflight
 from .backends import Backend, Launch, RunRequest
 from .status import RunResult, RunState, RunStatus, StepStatus, WorkflowRunError
+
+type Json = dict[str, Any]
 
 
 def generate_run_script(cmdline: str) -> None:

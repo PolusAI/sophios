@@ -17,6 +17,8 @@ NeedsDict = TypedDict(
         "gpus": int,
         "time": str,
         "network": bool,
+        "gpu_runtime": str,
+        "gpu_capability": str,
     },
     total=False,
 )
@@ -34,7 +36,8 @@ ScriptDict = TypedDict("ScriptDict", {"interp": str | list[str], "body": str})
 
 TolerateDict = TypedDict("TolerateDict", {"tolerate": list[int]})
 
-MapDict = TypedDict("MapDict", {"over": Any, "as": Any, "drop_nulls": NotRequired[bool]})
+# An `each:` block: item names to `!* list` references, with an optional `drop_nulls:` and a nested `each:`.
+type EachDict = dict[str, Any]
 
 MatchDict = TypedDict("MatchDict", {"on": Any, "cases": dict[Any, Any]})
 
@@ -51,23 +54,7 @@ ChooseWhenDict = TypedDict(
     {
         "when": str,
         "then": NotRequired[Any],
-        "title": NotRequired[str],
         "run": NotRequired["str | ToolDict | WorkflowDict"],
-        "in": NotRequired[dict[str, Any]],
-        "out": NotRequired[Any],
-        "map": NotRequired[MapDict | list[MapDict]],
-        "match": NotRequired[MatchDict],
-        "choose": NotRequired[list[Any]],
-        "flatten": NotRequired[Any],
-        "zip": NotRequired[list[Any]],
-        "product": NotRequired[list[Any]],
-        "group_by": NotRequired[GroupByDict],
-        "join": NotRequired[JoinDict],
-        "box": NotRequired[Any],
-        "unbox": NotRequired[UnboxDict],
-        "on_failure": NotRequired[Literal["tolerate"] | TolerateDict],
-        "after": NotRequired[list[str]],
-        "labels": NotRequired[list[str]],
     },
 )
 
@@ -80,7 +67,7 @@ StepDict = TypedDict(
         "run": "str | ToolDict | WorkflowDict",
         "in": dict[str, Any],
         "out": Any,
-        "map": MapDict | list[MapDict],
+        "each": EachDict,
         "when": str,
         "match": MatchDict,
         "choose": list[ChooseArmDict],
@@ -122,6 +109,7 @@ WorkflowDict = TypedDict(
     "WorkflowDict",
     {
         "workflow": str,
+        "title": NotRequired[str],
         "inputs": NotRequired[dict[str, str]],
         "steps": NotRequired[dict[str, StepDict]],
         "outputs": NotRequired[dict[str, Any]],
@@ -156,6 +144,11 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
     ident_str: dict[str, Any] = {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"}
     str_map: dict[str, Any] = {"type": "object", "additionalProperties": str_s}
     str_list: dict[str, Any] = {"type": "array", "items": str_s}
+    port_map: dict[str, Any] = {
+        "type": "object",
+        "additionalProperties": str_s,
+        "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "not": {"enum": sorted(syntax.RESERVED_PORT_NAMES)}},
+    }
 
     non_empty_str: dict[str, Any] = {"type": "string", "minLength": 1}
 
@@ -168,6 +161,8 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "gpus": {"type": "integer", "minimum": 0},
             "time": str_s,
             "network": {"type": "boolean"},
+            "gpu_runtime": non_empty_str,
+            "gpu_capability": non_empty_str,
         },
         "additionalProperties": False,
     }
@@ -221,25 +216,14 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
         ]
     }
 
-    map_clause_s: dict[str, Any] = {
+    # Recursive through `definitions`: each validator below carries them at its root.
+    each_s: dict[str, Any] = {
         "type": "object",
-        "properties": {
-            "over": {},
-            "as": {"anyOf": [str_s, {"type": "array", "items": str_s, "minItems": 1}]},
-            "drop_nulls": {"type": "boolean"},
-        },
-        "required": ["over", "as"],
-        "additionalProperties": False,
+        "minProperties": 1,
+        "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+        "properties": {"drop_nulls": {"type": "boolean"}, "each": {"$ref": "#/definitions/each"}},
     }
-
-    map_s: dict[str, Any] = {"anyOf": [map_clause_s, {"type": "array", "items": map_clause_s, "minItems": 1}]}
-
-    match_s: dict[str, Any] = {
-        "type": "object",
-        "properties": {"on": {}, "cases": {"type": "object", "minProperties": 1}},
-        "required": ["on", "cases"],
-        "additionalProperties": False,
-    }
+    definitions: dict[str, Any] = {"each": each_s}
 
     out_s: dict[str, Any] = {"anyOf": [str_s, str_map]}
 
@@ -287,51 +271,44 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
         for k in ("run", "match", "choose", "flatten", "zip", "product", "group_by", "join", "box", "unbox")
     ]
 
-    choose_val_arm_s: dict[str, Any] = {
-        "type": "object",
-        "properties": {"when": str_s, "then": {}},
-        "required": ["when", "then"],
-        "additionalProperties": False,
+    # A mapping that names `run:` runs it and holds nothing else; any other value is given as it is.
+    case_s: dict[str, Any] = {
+        "if": {"type": "object", "required": ["run"]},
+        "then": {"properties": {"run": run_s}, "additionalProperties": False},
     }
 
-    choose_step_arm_s: dict[str, Any] = {
+    match_s: dict[str, Any] = {
         "type": "object",
-        "properties": {
-            "when": str_s,
-            "title": str_s,
-            "run": run_s,
-            "in": {"type": "object"},
-            "out": out_s,
-            "map": map_s,
-            "match": match_s,
-            "choose": {"type": "array", "minItems": 1},
-            "flatten": {},
-            "zip": {"type": "array", "minItems": 1},
-            "product": {"type": "array", "minItems": 1},
-            "group_by": group_by_s,
-            "join": join_s,
-            "box": {},
-            "unbox": unbox_s,
-            "on_failure": on_failure_s,
-            "after": str_list,
-            "labels": str_list,
-        },
-        "required": ["when"],
-        "oneOf": step_kinds,
-        "additionalProperties": False,
-    }
-
-    choose_else_s: dict[str, Any] = {
-        "type": "object",
-        "properties": {"else": {}},
-        "required": ["else"],
+        "properties": {"on": {}, "cases": {"type": "object", "minProperties": 1, "additionalProperties": case_s}},
+        "required": ["on", "cases"],
         "additionalProperties": False,
     }
 
     choose_s: dict[str, Any] = {
         "type": "array",
         "minItems": 1,
-        "items": {"oneOf": [choose_step_arm_s, choose_val_arm_s, choose_else_s]},
+        "items": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "properties": {"when": str_s, "run": run_s},
+                    "required": ["when", "run"],
+                    "additionalProperties": False,
+                },
+                {
+                    "type": "object",
+                    "properties": {"when": str_s, "then": {}},
+                    "required": ["when", "then"],
+                    "additionalProperties": False,
+                },
+                {
+                    "type": "object",
+                    "properties": {"else": case_s},
+                    "required": ["else"],
+                    "additionalProperties": False,
+                },
+            ]
+        },
     }
 
     step_s: dict[str, Any] = {
@@ -342,7 +319,7 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "in": {"type": "object"},
             "out": out_s,
             "when": str_s,
-            "map": map_s,
+            "each": {"$ref": "#/definitions/each"},
             "match": match_s,
             "choose": choose_s,
             "flatten": {},
@@ -368,7 +345,7 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "needs": needs_s,
             "env": str_map,
             "labels": str_list,
-            "inputs": str_map,
+            "inputs": port_map,
             "outputs": str_map,
             "command": str_s,
             "entrypoint": str_s,
@@ -387,24 +364,26 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
         "type": "object",
         "properties": {
             "workflow": ident_str,
-            "inputs": str_map,
+            "title": str_s,
+            "inputs": port_map,
             "steps": {"type": "object", "additionalProperties": step_s},
             "outputs": {"type": "object"},
         },
         "required": ["workflow"],
         "additionalProperties": False,
+        "definitions": definitions,
     }
 
     root_s: dict[str, Any] = {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "title": "Sophios 0.2.0 Workflow / Tool (.wic)",
         "anyOf": [tool_s, workflow_s],
+        "definitions": definitions,
     }
 
     validators = {
         "tool": jsonschema.Draft7Validator(tool_s),
         "workflow": jsonschema.Draft7Validator(workflow_s),
-        "step": jsonschema.Draft7Validator(step_s),
     }
     return root_s, validators
 

@@ -1,5 +1,6 @@
 """CWL v1.2 representation injectivity, type rendering, YAML serialization, and 53-bit exact value codecs."""
 from collections.abc import Mapping
+import dataclasses
 import io
 import json
 from pathlib import Path
@@ -25,6 +26,7 @@ __all__ = [
     "decode_cwl",
     "dump_cwl",
     "encode_cwl",
+    "read_cwl_file",
     "to_cwl_type",
     "wire_kind",
     "wire_test_js",
@@ -330,17 +332,26 @@ def encode_cwl(val: abt.Val, typ: types.Type, *, for_doc: bool = False) -> Any:
             raise ValueError(f"Cannot encode {val!r} as {typ!r}")
 
 
-def _file_val_from_cwl(raw: Mapping[str, Any]) -> abt.FileVal:
+def read_cwl_file(raw: Mapping[str, Any]) -> abt.FileVal:
+    """A CWL File object as written: its location, basename, format and `secondaryFiles` as companions, unhashed."""
     loc = str(raw.get("path") or file_uri_to_path(str(raw.get("location", ""))))
-    p = Path(loc)
-    bname = str(raw.get("basename") or p.name)
+    bname = str(raw.get("basename") or Path(loc).name)
     comps: list[tuple[str, abt.FileVal]] = []
     for sf in raw.get("secondaryFiles") or ():
         if isinstance(sf, Mapping):
-            sfv = _file_val_from_cwl(sf)
+            sfv = read_cwl_file(sf)
             suffix = sfv.basename.removeprefix(bname) if sfv.basename.startswith(bname) else sfv.basename
             comps.append((suffix, sfv))
-    return abt.FileVal(loc, bname, sha256_file(p), EdamCodec.to_fmt(raw.get("format")), None, tuple(comps))
+    return abt.FileVal(loc, bname, "", EdamCodec.to_fmt(raw.get("format")), None, tuple(comps))
+
+
+def _hashed(fv: abt.FileVal) -> abt.FileVal:
+    companions = tuple((suffix, _hashed(cf)) for suffix, cf in fv.companions)
+    return dataclasses.replace(fv, sha256=sha256_file(Path(fv.loc)), companions=companions)
+
+
+def _file_val_from_cwl(raw: Mapping[str, Any]) -> abt.FileVal:
+    return _hashed(read_cwl_file(raw))
 
 
 def _dir_val_from_cwl(raw: Mapping[str, Any]) -> abt.DirVal:

@@ -1,4 +1,4 @@
 workflow: b
 steps:
-  s: { run: a.wic }
+  s: { run: a }
 outputs: {}

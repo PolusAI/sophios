@@ -34,19 +34,17 @@ steps:
       stats: !& stats_rec
       flagstat: !& flagstat_rec
       idxstats: !& idxstats_rec
-  index_bam:
+  pick_bam:
     match:
       on: !* opt_sorted_bam
       cases:
-        Some:
-          as: !& sb
-          run: ./bio_cwl_tools/samtools_index.cwl
-          in:
-            bam_sorted: !* sb.bam
-        Null:
-          run: ./bio_cwl_tools/samtools_index.cwl
-          in:
-            bam_sorted: !* raw_bam
+        Some: !* opt_sorted_bam.bam
+        Null: !* raw_bam
+    out: !& chosen_bam
+  index_bam:
+    run: ./bio_cwl_tools/samtools_index.cwl
+    in:
+      bam_sorted: !* chosen_bam
     out:
       bam_sorted_indexed: !& indexed_bam
   coverage:

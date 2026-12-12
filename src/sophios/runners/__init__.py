@@ -15,6 +15,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar, Final, Literal, NamedTuple, Self, TypeAlias, get_args
 
+from .protocols import AfterFailure, PolicyAnswer, RunPolicy, answer_policy
+
 
 @dataclass(frozen=True, init=False)
 class _Runner:
@@ -24,7 +26,7 @@ class _Runner:
 
     #: As `--cwl_runner` and the diagnostics name it.
     name: ClassVar[str]
-    #: The language it is given a workflow in: a name of `sophios.targets.TARGETS`.
+    #: The language it is given a workflow in (`'cwl'` or `'nextflow'`).
     target: ClassVar[str]
     #: The program a run calls.
     program: ClassVar[str]
@@ -179,12 +181,14 @@ class RunSettings:
             `<basepath>/outdir_<runner>_<name>_<time>`.
         inputs_file: A job file whose values win over the workflow's, or ''.
         generate_run_script: Write `run.sh` with the runner's command instead of running it.
+        config: Lines added to the `nextflow.config` a Nextflow run reads; a CWL runner has none.
     """
 
     runner: Runner
     outdir: str = ''
     inputs_file: str = ''
     generate_run_script: bool = False
+    config: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)

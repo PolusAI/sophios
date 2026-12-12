@@ -8,10 +8,10 @@ from functools import reduce
 from pathlib import Path, PurePosixPath
 from typing import Final
 
-from ..targets import groovy_literal
+from ..doors.nextflow import groovy_single_quote as groovy_literal
+from ..runners import Cwltool, Nextflow, Runner, RunSettings, Toil
 from ..runtime import backends
 from ..runtime.backends import Launch, RunRequest
-from ..runners import Cwltool, Nextflow, Runner, RunSettings, Toil
 
 from ._ssh import _q
 
@@ -20,7 +20,7 @@ from ._ssh import _q
 #: `executor.queueSize`.
 MAX_PARALLEL: Final = 64
 #: The memory, in GiB, a site gives a step whose tool declares none: Toil's `--defaultMemory`, and on Slurm a Nextflow
-#: task's `process.memory` (`wic066`).
+#: task's `process.memory` (`E403`).
 DEFAULT_MEMORY_GIB: Final = 4
 #: What `--clean` takes, Toil's own names; only Toil leaves scratch outside its outputs, so no other runner has it.
 _CLEAN: Final = ('always', 'onError', 'onSuccess', 'never')

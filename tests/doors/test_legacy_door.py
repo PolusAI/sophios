@@ -1,4 +1,5 @@
 """PR 3A-2 proof gates: quarantined 0.0.1 legacy door, one-way conformance, 46-case infer suite, and corpus."""
+import asyncio
 from collections.abc import Mapping
 from pathlib import Path
 import shutil
@@ -8,12 +9,13 @@ import pytest
 from ruamel.yaml import YAML
 
 from sophios import diagnostics, driver
+from sophios.api.python import Workflow
+from sophios.runners import Toil
 from sophios.doors import legacy
+from sophios.doors.legacy.infer import LegacyGraph
 from sophios.doors.legacy.parse import InlineLiteral, LegacyStep, LegacyStepOverride
-from sophios.doors.legacy.wire import _apply_step_overrides
-from sophios.ir.resolve import _merged_sidecar, _stale_key_reason, step_sidecar
+from sophios.doors.legacy.wire import OverrideLayer, _apply_step_overrides
 from sophios.kernel import abt, dynamics, statics
-from sophios.lang import StepKey, WicSidecar
 from .harness import (
     CWL_ADAPTER,
     DOORS_FIXTURES,
@@ -80,14 +82,7 @@ _OV_LAYER = st.lists(
 )
 
 
-def _sidecar_from_layer(layer: list[tuple[tuple[int | None, str], dict[str, int]]]) -> WicSidecar:
-    return WicSidecar(
-        tuple((StepKey(idx, name), WicSidecar((), (("in", dict(vals)),))) for (idx, name), vals in layer),
-        (),
-    )
-
-
-def _legacy_layer(layer: list[tuple[tuple[int | None, str], dict[str, int]]]) -> legacy.OverrideLayer:
+def _legacy_layer(layer: list[tuple[tuple[int | None, str], dict[str, int]]]) -> OverrideLayer:
     span = diagnostics.SourceSpan("<test>", 1, 1)
     return tuple(
         LegacyStepOverride(
@@ -97,48 +92,55 @@ def _legacy_layer(layer: list[tuple[tuple[int | None, str], dict[str, int]]]) ->
     )
 
 
+def _oracle_apply_layers(
+    step_ids: list[str],
+    layers: tuple[list[tuple[tuple[int | None, str], dict[str, int]]], ...],
+) -> tuple[list[dict[str, int]], int]:
+    """Reference specification for layered `wic: steps:` overrides: bare < positional per layer, outer layers win."""
+    state = [{"p": 0} for _ in step_ids]
+    stale_notes = 0
+    for layer in layers:
+        matched: list[tuple[int, bool, dict[str, int]]] = []
+        for (idx, name), vals in layer:
+            if idx is None:
+                if step_ids.count(name) == 1:
+                    matched.append((step_ids.index(name), False, vals))
+                else:
+                    stale_notes += 1
+            elif 1 <= idx <= len(step_ids) and step_ids[idx - 1] == name:
+                matched.append((idx - 1, True, vals))
+            else:
+                stale_notes += 1
+        for pos, _, vals in sorted(matched, key=lambda item: item[1]):
+            state[pos].update(vals)
+    return state, stale_notes
+
+
 @pytest.mark.fast
 @given(
     step_ids=st.lists(st.sampled_from(["a", "b", "c"]), min_size=1, max_size=4),
     layer1=_OV_LAYER,
     layer2=_OV_LAYER,
 )
-def test_step_overrides_match_ir_step_sidecar_oracle(
+def test_step_overrides_precedence_and_stale_notes(
     step_ids: list[str],
     layer1: list[tuple[tuple[int | None, str], dict[str, int]]],
     layer2: list[tuple[tuple[int | None, str], dict[str, int]]],
 ) -> None:
-    """_apply_step_overrides matches ir.resolve.step_sidecar on uniqueness, bare<positional order, and stale notes."""
+    """_apply_step_overrides obeys uniqueness, bare < positional order per layer, layer precedence, and stale notes."""
     span = diagnostics.SourceSpan("<test>", 1, 1)
     base_steps = tuple(
         LegacyStep(i, sid, sid, {"p": InlineLiteral(0, span)}, {}, (), "dotproduct", None, None, {}, span)
         for i, sid in enumerate(step_ids, start=1)
     )
-    diags1: list[diagnostics.Diagnostic] = []
-    out1, _ = _apply_step_overrides(base_steps, (_legacy_layer(layer1),), diags1)
-    sc1 = _sidecar_from_layer(layer1)
-    stale1 = sum(1 for (idx, name), _ in layer1 if _stale_key_reason(StepKey(idx, name), step_ids) is not None)
-    assert sum(1 for d in diags1 if d.severity is diagnostics.Severity.NOTE) == stale1
-    for step in out1:
-        expected = {"p": 0}
-        sc_step = step_sidecar(sc1, step.index, step.step_id, step_ids.count(step.step_id))
-        if sc_step is not None and isinstance(raw_in := dict(sc_step.entries).get("in"), dict):
-            expected.update({str(k): int(v) for k, v in raw_in.items() if isinstance(v, int)})
-        actual = {k: v.value for k, v in step.inputs.items() if isinstance(v, InlineLiteral)}
-        assert actual == expected
-
-    # Two-layer precedence: canonicalize bare before positional in layer2 so _merged_sidecar matches layer order.
-    canon2 = sorted(layer2, key=lambda item: item[0][0] is not None)
-    diags2: list[diagnostics.Diagnostic] = []
-    out2, _ = _apply_step_overrides(base_steps, (_legacy_layer(layer1), _legacy_layer(canon2)), diags2)
-    merged_sc = _merged_sidecar(sc1, _sidecar_from_layer(canon2), step_ids)
-    for step in out2:
-        expected = {"p": 0}
-        sc_step = step_sidecar(merged_sc, step.index, step.step_id, step_ids.count(step.step_id))
-        if sc_step is not None and isinstance(raw_in := dict(sc_step.entries).get("in"), dict):
-            expected.update({str(k): int(v) for k, v in raw_in.items() if isinstance(v, int)})
-        actual = {k: v.value for k, v in step.inputs.items() if isinstance(v, InlineLiteral)}
-        assert actual == expected
+    for layers in ((layer1,), (layer1, layer2)):
+        diags: list[diagnostics.Diagnostic] = []
+        out, _ = _apply_step_overrides(base_steps, tuple(_legacy_layer(l) for l in layers), diags)
+        expected_state, expected_stale = _oracle_apply_layers(step_ids, layers)
+        assert sum(1 for d in diags if d.severity is diagnostics.Severity.NOTE) == expected_stale
+        for step, expected in zip(out, expected_state, strict=True):
+            actual = {k: v.value for k, v in step.inputs.items() if isinstance(v, InlineLiteral)}
+            assert actual == expected
 
 
 @pytest.mark.fast
@@ -185,7 +187,7 @@ def _infer_policy(raw_pol: Mapping[str, Any]) -> legacy.InferencePolicy:
 
 
 def _assert_infer_case(
-    graph: legacy.LegacyGraph, diags: tuple[diagnostics.Diagnostic, ...], spec: Mapping[str, Any], label: str
+    graph: LegacyGraph, diags: tuple[diagnostics.Diagnostic, ...], spec: Mapping[str, Any], label: str
 ) -> None:
     if "inserted" in spec:
         assert sum(1 for s in graph.steps if s.synthesized) == spec["inserted"], label
@@ -252,16 +254,13 @@ def test_legacy_inference_benchmark_suite(tmp_path: Path) -> None:
 
 
 def test_cookbook_001_compile_and_validate(tmp_path: Path) -> None:
-    """Every active 0.0.1 cookbook workflow compiles to standard CWL v1.2; intentional error/dropped cases fail cleanly."""
+    """Every cookbook workflow `.wic` compiles to standard CWL v1.2; a standalone tool fails cleanly."""
     cookbook_dir = _REPO_ROOT / "docs/cookbook"
-    dropped_e102 = {"greeting_if.wic", "raw_cwl.wic", "record.wic", "when.wic", "tally_words.wic", "tool_document.wic"}
     search_dirs = [_REPO_ROOT / "cwl_adapters", cookbook_dir]
     compiled = 0
     for wf in sorted(cookbook_dir.glob("*.wic")):
         res = driver.compile_workflow(wf, search_dirs=search_dirs, out_dir=tmp_path / wf.stem)
-        if wf.name == "greeting_graph_inferred.wic":
-            assert not res.ok and any(d.code is diagnostics.Code.E208 for d in res.diagnostics)
-        elif wf.name in dropped_e102:
+        if not isinstance(driver.load(wf, search_dirs=search_dirs).kernel, abt.Workflow):
             assert not res.ok and any(d.code is diagnostics.Code.E102 for d in res.diagnostics)
         else:
             assert res.ok and res.root_path is not None and res.artifact is not None, (wf.name, res.diagnostics)
@@ -317,6 +316,22 @@ def test_legacy_corpus_gate(tmp_path: Path) -> None:
         assert res.ok and res.root_path is not None and res.artifact is not None, (wf.name, res.diagnostics)
         assert_no_proprietary_keys(res.artifact.files)
         validate_cwl(res.root_path)
+
+
+@pytest.mark.fast
+def test_a_sidecar_stays_on_the_legacy_load_and_a_non_cwltool_run_refuses_it(tmp_path: Path) -> None:
+    """A `cwl_subinterpreter` step loads onto the legacy load result and a non-cwltool run is E404."""
+    path = _write(
+        tmp_path / "watch.wic",
+        "steps:\n  - id: cwl_subinterpreter\n    in: {cachedir: !ii /tmp/cache}\n",
+    )
+    loaded = driver.load(path)
+    assert isinstance(loaded.kernel, abt.Workflow)
+    assert len(loaded.declarations) == 1
+    assert getattr(loaded.declarations[0], "step_id") == "cwl_subinterpreter"
+    with pytest.raises(diagnostics.SophiosError) as raised:
+        asyncio.run(Workflow.load(path).run_async(runner=Toil()))
+    assert [d.code for d in raised.value.diagnostics] == [diagnostics.Code.E404]
 
 
 def _write(path: Path, text: str) -> Path:
@@ -461,9 +476,7 @@ def test_legacy_file_literals_union_affinity_and_defaults(tmp_path: Path) -> Non
     in_map = {p.name: p for p in ures.workflow.inputs}
     assert in_map["tags"].default == abt.ListVal((abt.StringVal("a"), abt.StringVal("b")))
     assert in_map["note"].default == abt.InjVal("Some", abt.StringVal("hi"))
-    s1_call = ures.workflow.bindings[0].expr
-    s2_call = ures.workflow.bindings[1].expr
-    assert isinstance(s1_call, abt.CallExpr) and isinstance(s2_call, abt.CallExpr)
+    s1_call, s2_call = [b.expr for b in ures.workflow.bindings if isinstance(b.expr, abt.CallExpr)]
     s1_lit = dict(s1_call.args)["v"]
     s2_lit = dict(s2_call.args)["v"]
     assert isinstance(s1_lit, abt.Lit) and isinstance(s1_lit.value, abt.InjVal)
@@ -498,8 +511,9 @@ def test_v02_no_recursive_shadow_and_legacy_diagnostics(tmp_path: Path) -> None:
     )
     rt_res = driver.compile_workflow(rt_root, search_dirs=[tmp_path, _LEG_FIX / "unix_tools"])
     assert rt_res.ok and rt_res.workflow is not None, rt_res.diagnostics
-    assert len(rt_res.declarations) == 2
-    assert {d.workflow for d in rt_res.declarations} == {"rt_root", "rt_child"}
+    loaded = driver.load(rt_root, search_dirs=[tmp_path, _LEG_FIX / "unix_tools"])
+    assert len(loaded.declarations) == 2
+    assert {getattr(d, "workflow") for d in loaded.declarations} == {"rt_root", "rt_child"}
 
     err_cases = (
         ("wic011.wic", "steps:\n  - id: cat\n    in: {file: ~undeclared}\n", diagnostics.Code.E201),
@@ -556,9 +570,10 @@ def test_legacy_enum_validation_plain_step_overrides_and_list_ports(tmp_path: Pa
     ares = driver.compile_workflow(ambig_ov, search_dirs=[tmp_path])
     assert ares.ok and ares.workflow is not None, ares.diagnostics
     assert any(d.severity is diagnostics.Severity.NOTE for d in ares.diagnostics)
-    for b in ares.workflow.bindings:
-        assert isinstance(b.expr, abt.CallExpr)
-        lit = dict(b.expr.args)["mode"]
+    calls = [b.expr for b in ares.workflow.bindings if isinstance(b.expr, abt.CallExpr)]
+    assert len(calls) == 2
+    for call in calls:
+        lit = dict(call.args)["mode"]
         assert isinstance(lit, abt.Lit) and lit.value == abt.InjVal("p", abt.UNIT_VAL)
 
     list_ports = _write(

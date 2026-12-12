@@ -1,21 +1,33 @@
+workflow: greet_many
+inputs:
+  filenames: List(String) = ["alice.txt", "bob.txt", "carol.txt"]
+  lines: List(String) = ["Hello, Alice", "Hello, Bob", "Hello, Carol"]
 steps:
-- id: touch
-  scatter: [filename]
-  scatterMethod: dotproduct
-  in:
-    filename: !ii [alice.txt, bob.txt, carol.txt]
-  out:
-  - file: !& empty_files
-- id: append
-  scatter: [file, str]
-  scatterMethod: dotproduct
-  in:
-    file: !* empty_files
-    str: !ii ["Hello, Alice", "Hello, Bob", "Hello, Carol"]
-  out:
-  - file: !& greeting_files
-- id: cat
-  scatter: [file]
-  scatterMethod: dotproduct
-  in:
-    file: !* greeting_files
+  touch:
+    run: touch.cwl
+    each:
+      filename: !* filenames
+    out:
+      file: !& empty_files
+  paired:
+    zip:
+    - !* empty_files
+    - !* lines
+    out: !& file_and_line
+  append:
+    run: append.cwl
+    each:
+      row: !* file_and_line
+    in:
+      file: !* row._0
+      str: !* row._1
+    out:
+      file: !& greeting_files
+  cat:
+    run: cat.cwl
+    each:
+      file: !* greeting_files
+    out:
+      output: !& messages
+outputs:
+  messages: !* messages

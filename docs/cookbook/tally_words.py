@@ -1,9 +1,15 @@
 """A tool, not a workflow: count the words of a file. The .wic beside it says the same."""
-from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
+from sophios.api.python import Tool, types
 
 
-def tool() -> CommandLineTool:
-    """`wc -w` on a file, in a container (a hint), its standard output kept as counts.txt."""
-    inputs = Inputs(text=Input(cwl.file))
-    return (CommandLineTool('tally_words', inputs, Outputs(counts=Output.stdout()))
-            .docker('debian:bookworm-slim', as_hint=True).stdout('counts.txt').command('wc', '-w', inputs.text))
+def tool() -> Tool:
+    """`wc -w` on a file, in a container, with stdout captured as counts.txt."""
+    inputs = types.Inputs(text=types.File)
+    return Tool(
+        'tally_words',
+        inputs=inputs,
+        outputs=types.Outputs(counts=types.Output(types.File, types.stdout)),
+        container='debian:bookworm-slim',
+        command=['wc', '-w', inputs.text],
+        stdout='counts.txt',
+    )

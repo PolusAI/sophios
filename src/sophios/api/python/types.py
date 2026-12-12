@@ -1,10 +1,11 @@
 """User-facing 0.2.0 types, port schemas, tool specs, labels, and relational combinators."""
-import builtins
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+import functools
 import inspect
 import math
-from typing import TYPE_CHECKING, Any as TypingAny, NoReturn, Self, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Any as TypingAny, NoReturn, Self
 
 from sophios import diagnostics
 from sophios.kernel import abt, types as ktypes
@@ -33,6 +34,7 @@ __all__ = [
     "Outputs",
     "Record",
     "Runtime",
+    "Some",
     "Stage",
     "StageText",
     "String",
@@ -40,10 +42,15 @@ __all__ = [
     "Unit",
     "box",
     "flatten",
+    "glob",
     "group_by",
     "join",
+    "path",
     "product",
+    "stderr",
+    "stdout",
     "symbol",
+    "text",
     "unbox",
     "zip",
 ]
@@ -65,6 +72,18 @@ class _NullType:
 
 
 Null = _NullType()
+
+
+class _SomeType:
+    """Key of the case that holds a value when `Step.match` takes an `Opt`; `Null` keys the absent case."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "Some"
+
+
+Some = _SomeType()
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +140,7 @@ class Enum(metaclass=_EnumMeta):
         et = ktypes.enum_t(*members)
         cls._enum_type = et
         for name in members:
-            setattr(cls, name, _SymExpr(et, enum_label=name))
+            setattr(cls, name, sum_case(et, name))
 
 
 def symbol() -> TypingAny:
@@ -136,7 +155,14 @@ class _TypeSpec:
     typ: ktypes.Type
     default: abt.Val | None = None
 
-    def __or__(self, other: "Self | type[Enum]") -> "_TypeSpec":
+    def __getattr__(self, label: str) -> object:
+        """A case of this type, as `Step.match` keys it (`Shape.circle`, `Opt(File).Some`)."""
+        typ = vars(self).get("typ")
+        if isinstance(typ, ktypes.SumT) and label in typ.arms:
+            return case_keys(typ)[label]
+        raise AttributeError(f"{label!r} is not a case of this type")
+
+    def __or__(self, other: "_TypeSpec | type[Enum]") -> "_TypeSpec":
         rhs = as_type_spec(other).typ
         if isinstance(self.typ, ktypes.SumT) and syntax.is_union_sum(self.typ):
             lm: tuple[ktypes.Type, ...] = tuple(arm for _, arm in self.typ.items)
@@ -165,7 +191,7 @@ def as_type_spec(raw: TypingAny) -> _TypeSpec:
     if isinstance(raw, type) and issubclass(raw, Enum) and raw is not Enum:
         return _TypeSpec(raw._enum_type)
     raise TypeError(
-        f"Expected a `sophios.api.python.types` specification (e.g. Int(), String(), File()), got {raw!r}"
+        f"Expected a `sophios.api.python.types` specification (e.g. Int, String, File), got {raw!r}"
     )
 
 
@@ -182,8 +208,16 @@ def _reject_cwl_dict(raw: Mapping[TypingAny, TypingAny]) -> None:
         _fail(
             diagnostics.Code.E203,
             "Legacy CWL StepInput dictionaries are not supported in 0.2.0",
-            "Use `Step.map`, `flatten`, `zip`, or typed port bindings instead.",
+            "Use `.each(...)`, `flatten`, `zip`, or typed port bindings instead.",
         )
+
+
+def _checked_or_none(raw: TypingAny, expected: ktypes.Type) -> abt.Val | None:
+    """`raw` checked against `expected`, or None when it does not match."""
+    try:
+        return check_python_constant(raw, expected)
+    except diagnostics.SophiosError:
+        return None
 
 
 def check_python_constant(raw: TypingAny, expected: ktypes.Type) -> abt.Val:
@@ -210,11 +244,15 @@ def check_python_constant(raw: TypingAny, expected: ktypes.Type) -> abt.Val:
             "Wrap the port type in `Opt(...)` or pass a non-null value.",
         )
 
+    if isinstance(expected, ktypes.FileT) and isinstance(raw, Path):
+        return abt.FileVal(raw.as_posix(), raw.name, "", expected.fmt, expected.enc)
+    if isinstance(expected, ktypes.DirT) and isinstance(raw, Path):
+        return abt.DirVal(raw.as_posix(), (), expected.fmt)
     if isinstance(expected, (ktypes.FileT, ktypes.DirT)):
         _fail(
             diagnostics.Code.E203,
-            f"{wic.format_type(expected)} ports require a symbolic port handle, not {type(raw).__name__}",
-            "Declare a workflow input in `Inputs(...)` and pass `wf_in.<port>`.",
+            f"{wic.format_type(expected)} ports take a `Path` or a port handle, not {type(raw).__name__}",
+            "Pass `Path('data/x.txt')`, or declare a workflow input in `Inputs(...)` and pass `wf_in.<port>`.",
         )
 
     if isinstance(expected, ktypes.SumT) and ktypes.is_enum(expected):
@@ -240,16 +278,10 @@ def check_python_constant(raw: TypingAny, expected: ktypes.Type) -> abt.Val:
         return lit_e.value
 
     if isinstance(expected, ktypes.SumT) and syntax.is_union_sum(expected):
-        hits: list[tuple[str, abt.Val]] = []
-        for lbl, arm in expected.items:
-            try:
-                hits.append((lbl, check_python_constant(raw, arm)))
-            except diagnostics.SophiosError:
-                continue
-        if len(hits) == 1:
-            return abt.InjVal(hits[0][0], hits[0][1])
-        msg = f"Ambiguous constant for {wic.format_type(expected)}" if hits else f"Value {raw!r} matches no union arm"
-        _fail(diagnostics.Code.E203, msg, f"Pass a value matching {wic.format_type(expected)}.")
+        picked: tuple[str, abt.Val] | diagnostics.Diagnostic = syntax.union_arm(raw, expected, _checked_or_none)
+        if isinstance(picked, diagnostics.Diagnostic):
+            raise diagnostics.SophiosError(picked)
+        return abt.InjVal(picked[0], picked[1])
 
     if isinstance(expected, ktypes.SumT):
         if isinstance(raw, Mapping) and len(raw) == 1:
@@ -426,7 +458,7 @@ def Record(
     default: Mapping[str, TypingAny] = _UNSET,
     **kw_fields: TypeLike,
 ) -> _TypeSpec:
-    """Closed labeled product `Record` (`Record(a=Int(), b=String())` or `Record({...}, default=...)`)."""
+    """Closed labeled product `Record` (`Record(a=Int, b=String)` or `Record({...}, default=...)`)."""
     if fields_map is not None and kw_fields:
         _fail(diagnostics.Code.E102, "Pass Record fields either as a mapping or keywords", "Use one Record form.")
     raw_fields = dict(fields_map) if fields_map is not None else kw_fields
@@ -446,7 +478,7 @@ def Sum(
     default: Mapping[str, TypingAny] = _UNSET,
     **kw_arms: TypeLike,
 ) -> _TypeSpec:
-    """Closed labeled `Sum` (`Sum(Left=Int(), Right=String())` or `Sum({...}, default=...)`)."""
+    """Closed labeled `Sum` (`Sum(Left=Int, Right=String)` or `Sum({...}, default=...)`)."""
     if arms_map is not None and kw_arms:
         _fail(diagnostics.Code.E102, "Pass Sum arms either as a mapping or keywords", "Use one Sum form.")
     raw_arms = dict(arms_map) if arms_map is not None else kw_arms
@@ -457,6 +489,40 @@ def Sum(
     if default is _UNSET:
         return _TypeSpec(st)
     return _TypeSpec(st, check_python_constant(default, st))
+
+
+_TYPE_WORDS: dict[str, object] = {
+    "Bool": Bool,
+    "Int": Int,
+    "Float": Float,
+    "String": String,
+    "Any": Any,
+    "Unit": Unit,
+    "File": File,
+    "Dir": Dir,
+    "List": List,
+    "Map": Map,
+    "Opt": Opt,
+    "Record": Record,
+    "Sum": Sum,
+    "Enum": Enum,
+}
+"""The type word that names each arm of a union, as `syntax.union_label` spells it."""
+
+
+@functools.cache
+def sum_case(sum_t: ktypes.SumT, label: str) -> "_SymExpr":
+    """The one object that names case `label` of an Enum or a declared `Sum`."""
+    return _SymExpr(sum_t, enum_label=label)
+
+
+def case_keys(sum_t: ktypes.SumT) -> dict[str, object]:
+    """Each case label of `sum_t` with the object Python names it by, from where the type was declared."""
+    if ktypes.is_opt(sum_t):
+        return {"Some": Some, "Null": Null}
+    if syntax.is_union_sum(sum_t):
+        return {label: _TYPE_WORDS[label] for label in sum_t.arms}
+    return {label: sum_case(sum_t, label) for label in sum_t.arms}
 
 
 def _fmt_pred_lit(val: object, expected: ktypes.Type) -> str:
@@ -487,18 +553,21 @@ def _fmt_pred_lit(val: object, expected: ktypes.Type) -> str:
     )
 
 
-def _param_names(fn: Callable[..., TypingAny], expected: int) -> list[str]:
-    params = list(inspect.signature(fn).parameters)
-    if len(params) != expected:
+def in_scope(raw: TypingAny, items: Sequence["_SymExpr"]) -> TypingAny:
+    """What a value slot holds: `raw` itself, or what `raw` returns when it is a function of the items in scope.
+
+    The function gets the items by position, so its parameter names are never read.
+    """
+    if not inspect.isfunction(raw):
+        return raw
+    count = len(inspect.signature(raw).parameters)
+    if count != len(items):
         _fail(
             diagnostics.Code.E102,
-            f"Callable must take {expected} parameter(s), got {len(params)}",
-            f"Accept {expected} parameter(s).",
+            f"The function takes {count} parameter(s), but there are {len(items)} item(s) to give it",
+            f"Take {len(items)} parameter(s), one per item, in the order they were named.",
         )
-    for p in params:
-        if p in syntax.RESERVED_IDENTS or p == "runtime":
-            _fail(diagnostics.Code.E102, f"Reserved binder name {p!r}", "Rename the lambda parameter.")
-    return params
+    return raw(*items)
 
 
 @dataclass(frozen=True, slots=True)
@@ -515,7 +584,7 @@ class Runtime:
 
 @dataclass(frozen=True, slots=True)
 class _CmdClause:
-    """Rendered `{port: ...}` or `{port as x: ...}` argv combinator produced from an input handle."""
+    """Rendered `{port: ...}` argv combinator produced from an input handle."""
 
     source: str
 
@@ -557,14 +626,14 @@ class _SymExpr:
     enum_label: str | None = None
     pred_source: str | None = None
     is_input_port: bool = False
-    projected_field: str | None = None
+    declared: tuple[tuple[str, _TypeSpec], ...] = ()
 
     def __bool__(self) -> bool:
         raise diagnostics.SophiosError(
             syntax.diag_err(
                 diagnostics.Code.E206,
                 "Cannot use Python `if`/`bool()` on a symbolic value",
-                "Use `Step(..., when=...)`, `Step.match(...)`, or `Step.choose(...)`.",
+                "Use `.when(...)`, `Step.match(...)`, or `Step.choose(...)`.",
             )
         )
 
@@ -575,12 +644,17 @@ class _SymExpr:
                     self.typ.fields[field],
                     ref_name=f"{self.ref_name}.{field}",
                     is_input_port=self.is_input_port,
-                    projected_field=field,
+                    declared=self.declared,
                 )
-            if isinstance(self.typ, ktypes.FileT) and field in ("basename", "nameroot", "nameext"):
-                return type(self)(ktypes.STRING, ref_name=f"{self.ref_name}.{field}", is_input_port=self.is_input_port)
-            if isinstance(self.typ, ktypes.DirT) and field == "basename":
-                return type(self)(ktypes.STRING, ref_name=f"{self.ref_name}.{field}", is_input_port=self.is_input_port)
+            is_file_name = isinstance(self.typ, ktypes.FileT) and field in ("basename", "nameroot", "nameext")
+            is_dir_name = isinstance(self.typ, ktypes.DirT) and field == "basename"
+            if is_file_name or is_dir_name:
+                return type(self)(
+                    ktypes.STRING,
+                    ref_name=f"{self.ref_name}.{field}",
+                    is_input_port=self.is_input_port,
+                    declared=self.declared,
+                )
         raise AttributeError(f"Unknown field {field!r} on {wic.format_type(self.typ)}")
 
     def __getitem__(self, index: object) -> Self:
@@ -595,7 +669,7 @@ class _SymExpr:
                 idx_s = str(index)
             else:
                 _fail(diagnostics.Code.E206, f"List index must be Int, got {index!r}", "Index Lists by Int.")
-            return type(self)(self.typ.elem, pred_source=f"{src}[{idx_s}]")
+            return self._predicate(self.typ.elem, f"{src}[{idx_s}]", index)
         if isinstance(self.typ, ktypes.MapT):
             if isinstance(index, _SymExpr):
                 if index.typ != ktypes.STRING:
@@ -606,7 +680,7 @@ class _SymExpr:
                 key_s = syntax.format_quoted(index)
             else:
                 _fail(diagnostics.Code.E206, f"Map key must be String, got {index!r}", "Index Maps by String.")
-            return type(self)(self.typ.value, pred_source=f"{src}[{key_s}]")
+            return self._predicate(self.typ.value, f"{src}[{key_s}]", index)
         _fail(
             diagnostics.Code.E206,
             f"Indexing `[...]` requires List or Map, got {wic.format_type(self.typ)}",
@@ -634,7 +708,7 @@ class _SymExpr:
             _fail(
                 diagnostics.Code.E203,
                 f"`.flag()` requires Bool or Opt(Bool), got {wic.format_type(self.typ)}",
-                "Use `.opt(lambda x: ...)` for non-Bool optional ports.",
+                "Use `.opt(...)` for non-Bool optional ports.",
             )
         if not words:
             _fail(diagnostics.Code.E102, "`.flag()` requires at least one argument word",
@@ -642,8 +716,11 @@ class _SymExpr:
         rendered = " ".join(render_cmd_arg(w) for w in words)
         return _CmdClause(f"{{{ref}: {rendered}}}")
 
-    def opt(self, fn: Callable[[Self], Sequence[CommandArg] | CommandArg]) -> _CmdClause:
-        """Emit traced argv words when this `Opt(T)` input is `Some(x)`."""
+    def opt(self, *words: CommandArg | Callable[[Self], Sequence[CommandArg] | CommandArg]) -> _CmdClause:
+        """Emit `words`, then the value, when this `Opt(T)` input has one.
+
+        A single function of the value instead looks inside it and returns the words.
+        """
         ref = self._require_input_handle("opt")
         if not (isinstance(self.typ, ktypes.SumT) and ktypes.is_opt(self.typ)):
             _fail(
@@ -651,16 +728,13 @@ class _SymExpr:
                 f"`.opt()` requires Opt(T), got {wic.format_type(self.typ)}",
                 "Wrap the input type in `Opt(...)`.",
             )
-        binder = _param_names(fn, 1)[0]
-        handle = type(self)(self.typ.arms["Some"], ref_name=binder, is_input_port=True)
-        words = _normalize_cmd_seq(fn(handle))
-        if not words:
-            _fail(diagnostics.Code.E102, "`.opt()` body cannot be empty", "Return one or more argv words.")
-        rendered = " ".join(render_cmd_arg(w) for w in words)
-        return _CmdClause(f"{{{ref} as {binder}: {rendered}}}")
+        return self._clause(ref, self.typ.arms["Some"], words)
 
-    def repeat(self, fn: Callable[[Self], Sequence[CommandArg] | CommandArg]) -> _CmdClause:
-        """Emit traced argv words for each element of this `List(T)` input."""
+    def repeat(self, *words: CommandArg | Callable[[Self], Sequence[CommandArg] | CommandArg]) -> _CmdClause:
+        """Emit `words`, then the item, once per item of this `List(T)` input.
+
+        A single function of the item instead looks inside it and returns the words.
+        """
         ref = self._require_input_handle("repeat")
         if not isinstance(self.typ, ktypes.ListT):
             _fail(
@@ -668,13 +742,35 @@ class _SymExpr:
                 f"`.repeat()` requires List(T), got {wic.format_type(self.typ)}",
                 "Declare the input as `List(...)`.",
             )
-        binder = _param_names(fn, 1)[0]
-        handle = type(self)(self.typ.elem, ref_name=binder, is_input_port=True)
-        words = _normalize_cmd_seq(fn(handle))
-        if not words:
-            _fail(diagnostics.Code.E102, "`.repeat()` body cannot be empty", "Return one or more argv words.")
-        rendered = " ".join(render_cmd_arg(w) for w in words)
-        return _CmdClause(f"{{{ref} as {binder}: {rendered}}}")
+        return self._clause(ref, self.typ.elem, words)
+
+    def _clause(
+        self,
+        ref: str,
+        item_t: ktypes.Type,
+        words: Sequence[CommandArg | Callable[[Self], Sequence[CommandArg] | CommandArg]],
+    ) -> _CmdClause:
+        """The `{port: ...}` clause for `.opt` or `.repeat`; inside it the port's own name is the item.
+
+        The item goes after the words unless a word is a function of it, which places it itself.
+        """
+        item = type(self)(item_t, ref_name=ref, is_input_port=True)
+        body: list[CommandArg] = []
+        for word in words:
+            body.extend(_normalize_cmd_seq(in_scope(word, [item])))
+        if all(not inspect.isfunction(word) for word in words):
+            body.append(item)
+        if not body:
+            _fail(diagnostics.Code.E102, "The clause has no words", "Return one or more argv words from the function.")
+        rendered = " ".join(render_cmd_arg(w) for w in body)
+        return _CmdClause(f"{{{ref}: {rendered}}}")
+
+    def _predicate(self, typ: ktypes.Type, source: str, other: object) -> Self:
+        """A predicate over this handle and `other`, keeping the workflow inputs both read."""
+        declared = self.declared
+        if isinstance(other, _SymExpr):
+            declared = declared + other.declared
+        return type(self)(typ, pred_source=source, declared=declared)
 
     def _pred_src(self) -> str:
         if self.pred_source is not None:
@@ -704,7 +800,7 @@ class _SymExpr:
         if other is Null:
             if not (isinstance(self.typ, ktypes.SumT) and ktypes.is_opt(self.typ)):
                 _fail(diagnostics.Code.E206, "`Null` comparison requires an Opt value", "Use `Null` only on `Opt(...)`.")
-            return type(self)(ktypes.BOOL, pred_source=f"({self._pred_src()} {op} null)")
+            return self._predicate(ktypes.BOOL, f"({self._pred_src()} {op} null)", other)
         if isinstance(other, _SymExpr):
             if other.typ != self.typ or not (ktypes.is_scalar(self.typ) or ktypes.is_enum(self.typ)):
                 _fail(
@@ -712,7 +808,7 @@ class _SymExpr:
                     f"`{op}` requires matching scalar or Enum types, got {wic.format_type(self.typ)} and {wic.format_type(other.typ)}",
                     "Compare matching Bool, Int, Float, String, or Enum values.",
                 )
-            return type(self)(ktypes.BOOL, pred_source=f"({self._pred_src()} {op} {other._pred_src()})")
+            return self._predicate(ktypes.BOOL, f"({self._pred_src()} {op} {other._pred_src()})", other)
         if not (ktypes.is_scalar(self.typ) or ktypes.is_enum(self.typ)):
             _fail(
                 diagnostics.Code.E206,
@@ -720,7 +816,7 @@ class _SymExpr:
                 "Compare scalar fields or `Opt` against `Null`.",
             )
         rsrc = _fmt_pred_lit(other, self.typ)
-        return type(self)(ktypes.BOOL, pred_source=f"({self._pred_src()} {op} {rsrc})")
+        return self._predicate(ktypes.BOOL, f"({self._pred_src()} {op} {rsrc})", other)
 
     def _ord_cmp(self, op: str, other: object) -> Self:
         if self.typ not in (ktypes.INT, ktypes.FLOAT):
@@ -739,7 +835,7 @@ class _SymExpr:
             rsrc = other._pred_src()
         else:
             rsrc = _fmt_pred_lit(other, self.typ)
-        return type(self)(ktypes.BOOL, pred_source=f"({self._pred_src()} {op} {rsrc})")
+        return self._predicate(ktypes.BOOL, f"({self._pred_src()} {op} {rsrc})", other)
 
     def is_null(self) -> Self:
         """Return predicate testing whether an `Opt(T)` handle is `Null`."""
@@ -748,15 +844,15 @@ class _SymExpr:
     def __and__(self, other: Self) -> Self:
         if not isinstance(other, _SymExpr):
             _fail(diagnostics.Code.E206, "`&` requires two symbolic Bool predicates", "Combine two Bool `SymExpr`s.")
-        return type(self)(ktypes.BOOL, pred_source=f"({self._bool_src()} and {other._bool_src()})")
+        return self._predicate(ktypes.BOOL, f"({self._bool_src()} and {other._bool_src()})", other)
 
     def __or__(self, other: Self) -> Self:
         if not isinstance(other, _SymExpr):
             _fail(diagnostics.Code.E206, "`|` requires two symbolic Bool predicates", "Combine two Bool `SymExpr`s.")
-        return type(self)(ktypes.BOOL, pred_source=f"({self._bool_src()} or {other._bool_src()})")
+        return self._predicate(ktypes.BOOL, f"({self._bool_src()} or {other._bool_src()})", other)
 
     def __invert__(self) -> Self:
-        return type(self)(ktypes.BOOL, pred_source=f"(not {self._bool_src()})")
+        return self._predicate(ktypes.BOOL, f"(not {self._bool_src()})", None)
 
     def __eq__(self, other: object) -> TypingAny:
         return self._eq_cmp("==", other)
@@ -778,37 +874,68 @@ class _SymExpr:
 
 
 @dataclass(frozen=True, slots=True)
+class _Source:
+    """Where a tool output comes from: one of `stdout`, `stderr`, `glob(...)`, `path(...)` or `text(...)`."""
+
+    kind: str
+    arg: "str | _Source | None" = None
+
+    def to_wic(self) -> str:
+        """Format as the `.wic` source word."""
+        if isinstance(self.arg, _Source):
+            return f"{self.kind}({self.arg.to_wic()})"
+        if isinstance(self.arg, str):
+            return f"{self.kind}({syntax.format_quoted(self.arg)})"
+        return self.kind
+
+
+stdout = _Source("stdout")
+stderr = _Source("stderr")
+
+
+def glob(pattern: str) -> _Source:
+    """The file or files in the working folder that match `pattern`."""
+    if not isinstance(pattern, str) or not pattern:
+        _fail(diagnostics.Code.E102, f"`glob` takes a non-empty pattern, got {pattern!r}", "Pass e.g. `glob('*.bam')`.")
+    return _Source("glob", pattern)
+
+
+def path(name: str) -> _Source:
+    """The file or folder at `name` in the working folder."""
+    if not isinstance(name, str) or not name:
+        _fail(diagnostics.Code.E102, f"`path` takes a non-empty path, got {name!r}", "Pass e.g. `path('cfg.json')`.")
+    return _Source("path", name)
+
+
+def text(source: "_Source | str") -> _Source:
+    """The text of `stdout`, `stderr` or the file at a path."""
+    if source is stdout or source is stderr or (isinstance(source, str) and source):
+        return _Source("text", source)
+    _fail(diagnostics.Code.E102, f"`text` reads `stdout`, `stderr` or a path, got {source!r}",
+          "Pass `text(stdout)`, `text(stderr)` or `text('note.txt')`.")
+
+
+@dataclass(frozen=True, slots=True)
 class Output:
-    """Declarative `Tool` output port specification (`glob`, `path`, `stdout`, `stderr`, `text`)."""
+    """A `Tool` output port: one type and one source, as in `Output(File, glob('*.bam'))`."""
 
     typ: TypeLike
-    glob: str | None = None
-    path: str | None = None
-    stdout: bool = False
-    stderr: bool = False
-    text: bool = False
+    source: _Source
 
     def __post_init__(self) -> None:
         spec = as_type_spec(self.typ)
         if spec.default is not None:
             _fail(diagnostics.Code.E102, "Output ports cannot declare `default=`", "Remove `default=` from Output.")
+        if not isinstance(self.source, _Source):
+            _fail(
+                diagnostics.Code.E102,
+                f"An output's source is `stdout`, `stderr`, `glob(...)`, `path(...)` or `text(...)`, got {self.source!r}",
+                "Pass e.g. `Output(File, glob('*.bam'))`.",
+            )
 
-    def to_wic_decl(self, name: str) -> str:
+    def to_wic_decl(self) -> str:
         """Format as canonical 0.2.0 `out_decl` string."""
-        tstr = wic.format_type(as_type_spec(self.typ).typ)
-        if self.text:
-            if self.stdout:
-                return f"{tstr} = text(stdout)"
-            if self.stderr:
-                return f"{tstr} = text(stderr)"
-            return f"{tstr} = text({syntax.format_quoted(self.path or self.glob or name)})"
-        if self.stdout:
-            return f"{tstr} = stdout"
-        if self.stderr:
-            return f"{tstr} = stderr"
-        if self.path is not None:
-            return f"{tstr} = path({syntax.format_quoted(self.path)})"
-        return f"{tstr} = glob({syntax.format_quoted(self.glob or name)})"
+        return f"{wic.format_type(as_type_spec(self.typ).typ)} = {self.source.to_wic()}"
 
 
 class Inputs:
@@ -818,11 +945,11 @@ class Inputs:
         specs: dict[str, _TypeSpec] = {}
         handles: dict[str, _SymExpr] = {}
         for name, raw in ports.items():
-            if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_IDENTS:
+            if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_PORT_NAMES:
                 _fail(diagnostics.Code.E102, f"Invalid input port name {name!r}", "Use a non-reserved identifier.")
             sp = as_type_spec(raw)
             specs[name] = sp
-            handles[name] = _SymExpr(sp.typ, ref_name=name, is_input_port=True)
+            handles[name] = _SymExpr(sp.typ, ref_name=name, is_input_port=True, declared=((name, sp),))
         self._specs = specs
         self._handles = handles
 
@@ -859,6 +986,8 @@ class Needs:
     gpus: int | None = None
     time: str | None = None
     network: bool | None = None
+    gpu_runtime: str | None = None
+    gpu_capability: str | None = None
 
     def __post_init__(self) -> None:
         if self.cores is not None and (isinstance(self.cores, bool) or self.cores < 1):
@@ -881,6 +1010,13 @@ class Needs:
             _, ds = syntax.parse_quantity(self.time, "time")
             if ds:
                 raise diagnostics.SophiosError(ds[0])
+        for name, value in (("gpu_runtime", self.gpu_runtime), ("gpu_capability", self.gpu_capability)):
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                _fail(
+                    diagnostics.Code.E102,
+                    f"`{name}` must be a non-blank string, got {value!r}",
+                    f"Omit `{name}` or pass a non-blank string.",
+                )
 
     def to_wic_dict(self) -> schema.NeedsDict:
         """Serialize to a 0.2.0 `NeedsDict`."""
@@ -897,6 +1033,10 @@ class Needs:
             d["time"] = self.time
         if self.network is not None:
             d["network"] = self.network
+        if self.gpu_runtime is not None:
+            d["gpu_runtime"] = self.gpu_runtime
+        if self.gpu_capability is not None:
+            d["gpu_capability"] = self.gpu_capability
         return d
 
 
@@ -942,90 +1082,92 @@ def _step_cls() -> type["Step"]:
 
 
 def box(
+    name: str,
     value: TypingAny,
     *,
-    name: str = "box",
     title: str | None = None,
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
     """Explicitly box a typed symbolic handle or literal into `Any` (`BoxExpr`)."""
-    return _step_cls()._make_box(value, name=name, title=title, after=after, labels=labels)
+    return _step_cls()._make_box(name, value, title=title, after=after, labels=labels)
 
 
 def unbox(
+    name: str,
     value: _SymExpr,
     as_type: TypeLike,
     *,
-    name: str = "unbox",
     title: str | None = None,
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
     """Explicitly unbox an `Any` symbolic handle to `as_type` (`UnboxExpr`, checked in dynamics)."""
-    return _step_cls()._make_unbox(value, as_type_spec(as_type).typ, name=name, title=title, after=after, labels=labels)
+    return _step_cls()._make_unbox(name, value, as_type_spec(as_type).typ, title=title, after=after, labels=labels)
 
 
 def flatten(
+    name: str,
     lists: _SymExpr,
     *,
-    name: str = "flatten",
     title: str | None = None,
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
     """Flatten a `List(List(T))` handle into `List(T)` (`FlattenExpr`)."""
-    return _step_cls()._make_flatten(lists, name=name, title=title, after=after, labels=labels)
+    return _step_cls()._make_flatten(name, lists, title=title, after=after, labels=labels)
 
 
 def zip(
+    name: str,
     *lists: _SymExpr,
-    name: str = "zip",
     title: str | None = None,
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
     """Lockstep zip one or more `List` handles into `List(Record(_0=..., _1=...))` (`ZipExpr`)."""
-    return _step_cls()._make_rel_lists("zip", lists, name=name, title=title, after=after, labels=labels)
+    return _step_cls()._make_rel_lists("zip", name, lists, title=title, after=after, labels=labels)
 
 
 def product(
+    name: str,
     *lists: _SymExpr,
-    name: str = "product",
     title: str | None = None,
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
     """Cartesian product one or more `List` handles into `List(Record(_0=..., _1=...))` (`ProductExpr`)."""
-    return _step_cls()._make_rel_lists("product", lists, name=name, title=title, after=after, labels=labels)
+    return _step_cls()._make_rel_lists("product", name, lists, title=title, after=after, labels=labels)
 
 
 def group_by(
+    name: str,
     rows: _SymExpr,
     *,
     key: Callable[[_SymExpr], _SymExpr],
-    name: str = "group_by",
     title: str | None = None,
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
-    """Order-preserving grouping of `List(Record)` by an `Int` or `String` field (`key=lambda r: r.id`)."""
-    return _step_cls()._make_group_by(rows, key, name=name, title=title, after=after, labels=labels)
+    """Group the rows of a `List(Record)`, in order, by the `Int` or `String` field that `key` returns.
+
+    `key` is a function of one row: `key=lambda r: r.id` writes `key: id`.
+    """
+    return _step_cls()._make_group_by(name, rows, key, title=title, after=after, labels=labels)
 
 
 def join(
+    name: str,
     left: _SymExpr,
     right: _SymExpr,
     *,
     on: Callable[[_SymExpr, _SymExpr], tuple[_SymExpr, _SymExpr]],
-    name: str = "join",
     title: str | None = None,
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
-    """Inner join two `List(Record)` handles on matching `Int`/`String` fields (`on=lambda l, r: (l.id, r.id)`)."""
-    return _step_cls()._make_join(left, right, on, name=name, title=title, after=after, labels=labels)
+    """Inner join two `List(Record)` handles on the field of each row that `on` returns.
 
-
-_PY_ZIP = builtins.zip
-_ = cast(TypingAny, _PY_ZIP)
+    `on` is a function of a left and a right row: `on=lambda a, b: (a.id, b.sample)` writes `on: [id, sample]`.
+    """
+    return _step_cls()._make_join(name, left, right, on, title=title, after=after, labels=labels)

@@ -1,51 +1,45 @@
-"""Setup many tests repeat: files written under a directory, a Python file imported, the command line run
-in-process, the shipped tools as Python API steps, a real-time analysis declared, a run kept off the container
-engine, a test run under each CWL runner, the example workflows of tests/core/data/examples read and run, and the
-segmentation workflow a compute service is sent."""
-from collections.abc import Callable
-import functools
+"""Shared test helpers for directory fixtures, CLI execution, local runs, and 0.2.0 Python SDK workflows."""
+from collections.abc import Callable, Iterable, Mapping
 import hashlib
 import importlib.util
 import io
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 from types import ModuleType
-from typing import Any, Final, Iterable, Mapping, cast
-from unittest.mock import patch
+from typing import Any, Final
 from urllib.parse import unquote, urlsplit
 
 import pytest
 import yaml
 
 import sophios
-import sophios.plugins
-from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl as types
-from sophios.runtime import preflight
-from sophios.api.python.workflow import Step, Workflow
+from sophios.api.python import Step, Tool, Workflow, types
 from sophios.main import main
-from sophios.wic_types import Tools
+from sophios.runtime import preflight
+from sophios.runtime._bundle import lower_for_runtime, write_cwl_bundle
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
-ADAPTERS: Final = REPO_ROOT / 'cwl_adapters'
-HELLOWORLD: Final = REPO_ROOT / 'docs' / 'tutorials' / 'helloworld.wic'
-EACH_RUNNER: Final = pytest.mark.parametrize('runner', ['cwltool', 'toil-cwl-runner'])
-EXAMPLES: Final = Path(__file__).resolve().parent / 'data' / 'examples'
+ADAPTERS: Final = REPO_ROOT / "cwl_adapters"
+CORE_TOOLS: Final = Path(__file__).resolve().parent / "data" / "tools"
+HELLOWORLD: Final = REPO_ROOT / "docs" / "tutorials" / "helloworld.wic"
+EACH_RUNNER: Final = pytest.mark.parametrize("runner", ["cwltool", "toil-cwl-runner"])
 
 
 def write_tree(root: Path, files: Mapping[str, str]) -> Path:
-    """Write each 'relative path: text' under root, making parent directories; return root."""
+    """Write each `relative path: text` entry under `root`, creating parent directories, and return `root`."""
     for relative, text in files.items():
-        (target := root / relative).parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding='utf-8')
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
     return root
 
 
 def import_python_file(name: str, path: Path) -> ModuleType:
-    """The module the Python file at path defines, imported under name."""
+    """Import and execute the Python file at `path` under module name `name`."""
     spec = importlib.util.spec_from_file_location(name, path.absolute())
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -54,38 +48,28 @@ def import_python_file(name: str, path: Path) -> ModuleType:
     return module
 
 
-def python_workflow(path: Path, tools: Tools) -> Workflow:
-    """What `workflow()` in the Python file at `path` returns, a tool its script names by a path that does not resolve
-    from here found in `tools` by its stem."""
-    def step(*args: Any, **kwargs: Any) -> Step:
-        return Step(*args, **{'tool_registry': tools, **kwargs})
-
-    with patch('sophios.api.python.workflow.Step', step):
-        return cast(Workflow, import_python_file(path.stem, path).workflow())
-
-
 def search_config(path: Path, cwl: Iterable[Path | str], wic: Iterable[Path | str] = (), **extra: Any) -> Path:
-    """Write a ``sophios.toml`` config naming CWL and wic search paths; return its path."""
-    target = path / 'sophios.toml' if path.is_dir() or path.suffix != '.toml' else path
+    """Write a `sophios.toml` config naming CWL and `.wic` search paths and return its path."""
+    target = path / "sophios.toml" if path.is_dir() or path.suffix != ".toml" else path
     lines: list[str] = []
-    if 'renaming_conventions' in extra:
-        pairs = ', '.join(json.dumps(list(pair)) for pair in extra['renaming_conventions'])
-        lines.append(f'renaming_conventions = [{pairs}]')
-    lines.append('[search_paths_cwl]')
-    lines.append(f'global = {json.dumps([str(p) for p in cwl])}')
-    lines.append('[search_paths_wic]')
-    lines.append(f'global = {json.dumps([str(p) for p in wic])}')
-    if 'inference_rules' in extra:
-        lines.append('[inference_rules]')
-        for key, value in extra['inference_rules'].items():
-            lines.append(f'{json.dumps(str(key))} = {json.dumps(str(value))}')
-    target.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    if "renaming_conventions" in extra:
+        pairs = ", ".join(json.dumps(list(pair)) for pair in extra["renaming_conventions"])
+        lines.append(f"renaming_conventions = [{pairs}]")
+    lines.append("[search_paths_cwl]")
+    lines.append(f"global = {json.dumps([str(p) for p in cwl])}")
+    lines.append("[search_paths_wic]")
+    lines.append(f"global = {json.dumps([str(p) for p in wic])}")
+    if "inference_rules" in extra:
+        lines.append("[inference_rules]")
+        for key, value in extra["inference_rules"].items():
+            lines.append(f"{json.dumps(str(key))} = {json.dumps(str(value))}")
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return target
 
 
 def run_cli(monkeypatch: pytest.MonkeyPatch, *argv: str | Path) -> int | str | None:
-    """Run the sophios command line in-process; return the exit code, or None when main returns."""
-    monkeypatch.setattr(sys, 'argv', ['sophios', *map(str, argv)])
+    """Run the `sophios` CLI in-process and return its exit code (or `None` on normal return)."""
+    monkeypatch.setattr(sys, "argv", ["sophios", *map(str, argv)])
     try:
         main()
     except SystemExit as exit_:
@@ -93,31 +77,49 @@ def run_cli(monkeypatch: pytest.MonkeyPatch, *argv: str | Path) -> int | str | N
     return None
 
 
+def load_core_tool(name: str) -> Tool:
+    """Load `tests/core/data/tools/<name>.cwl`."""
+    return Tool.load(CORE_TOOLS / f"{name}.cwl")
+
+
 def adapter_step(tool: str, name: str | None = None, **values: Any) -> Step:
-    """A Python API step for a shipped adapter tool, its inputs set to values."""
-    step = Step(clt_path=ADAPTERS / f'{tool}.cwl', step_name=name)
-    for port, value in values.items():
-        setattr(step.inputs, port, value)
-    return step
+    """Create a 0.2.0 `Step` wrapping shipped `cwl_adapters/<tool>.cwl` with `values` bound on its inputs."""
+    loaded = Tool.load(ADAPTERS / f"{tool}.cwl")
+    return Step(name or tool, loaded).bind(**values)
 
 
-def echo_workflow(name: str = 'wf') -> Workflow:
-    """A workflow of one shipped `echo` step."""
-    return Workflow([adapter_step('echo', message='hello')], name)
+def echo_workflow(name: str = "wf") -> Workflow:
+    """Return a single-step `Workflow` running shipped `echo.cwl`."""
+    return Workflow(name, steps=[adapter_step("echo", message="hello")])
 
 
-def live_workflow(name: str, cwl_tool: str = 'touch', config: Any = None) -> Workflow:
-    """A workflow of touch plus a cwl_subinterpreter step declaring a real-time analysis of cwl_tool."""
-    declaration = Step('cwl_subinterpreter')
-    declaration.inputs.file_pattern = 'empty.txt'
-    declaration.inputs.cwl_tool = cwl_tool
-    declaration.inputs.max_times = 2
-    declaration.inputs.config = config if config is not None else {'in': {'filename': 'again.txt'}}
-    return Workflow([adapter_step('touch', filename='empty.txt'), declaration], name)
+def live_workflow_wic(
+    directory: Path,
+    name: str,
+    cwl_tool: str = "touch",
+    config: Any = None,
+) -> Path:
+    """Write a legacy `.wic` workflow with `touch` and a `cwl_subinterpreter` real-time analysis declaration."""
+    cfg = config if config is not None else {"in": {"filename": "again.txt"}}
+    lines = [
+        "steps:",
+        "  - id: touch",
+        "    in:",
+        "      filename: !ii empty.txt",
+        "  - id: cwl_subinterpreter",
+        "    in:",
+        "      file_pattern: !ii empty.txt",
+        f"      cwl_tool: !ii {json.dumps(cwl_tool)}",
+        "      max_times: !ii 2",
+        f"      config: !ii {json.dumps(cfg)}",
+    ]
+    wic_path = directory / f"{name}.wic"
+    wic_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return wic_path
 
 
 def no_preflight(monkeypatch: pytest.MonkeyPatch) -> list[list[Path]]:
-    """Replace the container-engine pull of a run with a recorder of the documents it was asked to prepare."""
+    """Replace container-engine preflight pulls with a recorder of the documents requested."""
     prepared: list[list[Path]] = []
     ready = preflight.ready
 
@@ -127,127 +129,149 @@ def no_preflight(monkeypatch: pytest.MonkeyPatch) -> list[list[Path]]:
         else:
             ready(list(documents), *run_and_jobs, pulling=False, **kwargs)
 
-    monkeypatch.setattr(preflight, 'ready', recorder)
+    monkeypatch.setattr(preflight, "ready", recorder)
     return prepared
 
 
-@functools.cache
-def shipped_tools() -> Tools:
-    """The tools this checkout ships, read from the repository and not from the home."""
-    return sophios.plugins.get_tools_cwl({'search_paths_cwl': {'global': [str(ADAPTERS)]}})
-
-
 def python_process(*argv: str | Path, check: bool = False, **options: Any) -> subprocess.CompletedProcess[str]:
-    """`python <argv>` in a new interpreter that imports the sophios under test, whatever the working directory."""
+    """Run `python <argv>` in a subprocess that imports the `sophios` checkout under test."""
     package = str(Path(sophios.__file__).resolve().parents[1])
-    path = os.pathsep.join(filter(None, (package, os.environ.get('PYTHONPATH'))))
-    return subprocess.run([sys.executable, *map(str, argv)], env={**os.environ, 'PYTHONPATH': path}, text=True,
-                          check=check, **options)
+    path = os.pathsep.join(filter(None, (package, os.environ.get("PYTHONPATH"))))
+    return subprocess.run(
+        [sys.executable, *map(str, argv)],
+        env={**os.environ, "PYTHONPATH": path},
+        text=True,
+        check=check,
+        **options,
+    )
 
 
 def run_local_process(workflow: Path, *flags: str, **options: Any) -> subprocess.CompletedProcess[str]:
-    """`sophios --run_local` on `workflow` in a process of its own, as on the command line: Toil and cwltool share
-    logging state that one process running both leaves broken."""
-    return python_process('-m', 'sophios.main', '--yaml', workflow, '--run_local', '--ignore_docker_install',
-                          '--ignore_docker_processes', *flags, **options)
-
-
-def examples() -> list[Any]:
-    """Each example directory of tests/core/data/examples, by its name."""
-    return [pytest.param(path, id=path.name) for path in sorted(EXAMPLES.iterdir()) if path.is_dir()]
-
-
-def stated(folder: Path) -> Any:
-    """What the example `folder`'s expected.yaml states."""
-    return yaml.safe_load((folder / 'expected.yaml').read_text(encoding='utf-8'))
-
-
-def example_workflow(folder: Path, directory: Path) -> Workflow:
-    """A copy of the example `folder` at `directory`, and the workflow its `workflow.wic` is: read with the tools and
-    child workflows beside it and the tools Sophios ships, its inputs given the values of `job.yml`. A relative path in
-    it is read against the working directory, which the caller makes `directory`."""
-    shutil.copytree(folder, directory)
-    tools = sophios.plugins.get_tools_cwl({'search_paths_cwl': {'global': [str(directory), str(ADAPTERS)]}})
-    children = {'global': {path.stem: path for path in directory.glob('*.wic') if path.name != 'workflow.wic'}}
-    workflow = Workflow.from_wic(directory / 'workflow.wic', tool_registry=tools, workflow_paths=children)
-    job = directory / 'job.yml'
-    for name, value in (yaml.safe_load(job.read_text(encoding='utf-8')) if job.exists() else {}).items():
-        setattr(workflow.inputs, name, value)
-    return workflow
+    """Run `sophios --run_local` on `workflow` in a fresh subprocess."""
+    return python_process(
+        "-m",
+        "sophios.main",
+        "--yaml",
+        workflow,
+        "--run_local",
+        "--ignore_docker_install",
+        "--ignore_docker_processes",
+        *flags,
+        **options,
+    )
 
 
 def tree(path: Path) -> Any:
-    """What a runner-independent observer sees at `path`: a file's text, or a directory's files and texts."""
+    """Read a file's UTF-8 text (or SHA-256 hex digest) or a directory's relative-file mapping."""
     if path.is_dir():
-        return {str(item.relative_to(path)): tree(item) for item in sorted(path.rglob('*')) if item.is_file()}
+        return {str(item.relative_to(path)): tree(item) for item in sorted(path.rglob("*")) if item.is_file()}
     data = path.read_bytes()
     try:
-        return data.decode('utf-8')
+        return data.decode("utf-8")
     except UnicodeDecodeError:
         return hashlib.sha256(data).hexdigest()
 
 
 def observed(value: Any) -> Any:
-    """An output as a runner-independent observer sees it: a File's or Directory's class, basename and contents,
-    never its path; null and a string, number or boolean as they are."""
+    """Project a CWL runner output object to `(class, basename, contents)` independent of host temp paths."""
     if isinstance(value, list):
         return [observed(item) for item in value]
     if not isinstance(value, dict):
         return value
-    # cwltool gives a Directory it left where its step made it a location and no path, and an entry it captured the
-    # path of the file the entry links to: the name is the object's.
-    path = Path(value['path'] if 'path' in value else unquote(urlsplit(value['location']).path))
-    return {'class': value['class'], 'basename': value.get('basename', path.name), 'contents': tree(path)}
+    path = Path(value["path"] if "path" in value else unquote(urlsplit(value["location"]).path))
+    return {"class": value["class"], "basename": value.get("basename", path.name), "contents": tree(path)}
 
 
 def files_beside(directory: Path) -> dict[str, Any]:
-    """What `directory` holds, each file as its text."""
+    """Return `{name: tree(path)}` for every immediate entry in `directory`."""
     return {path.name: tree(path) for path in directory.iterdir()}
 
 
-def cwltool_run(cwltool_main: Callable[..., int], workflow: Workflow, directory: Path) -> tuple[int, str, str]:
-    """cwltool's exit code, output object and messages for the CWL `workflow` compiles to, written in `directory`.
-    Each output stays where its step left it: moved into one directory, two steps' out.txt could not both keep
-    the name."""
-    compiled = workflow.compile()
-    document, job = compiled.write_cwl(directory), compiled.write_job_inputs(directory)
-    stdout, stderr = io.StringIO(), io.StringIO()
+def cwltool_run(
+    cwltool_main: Callable[..., int],
+    workflow: Workflow,
+    directory: Path,
+    inputs: Mapping[str, Any] | None = None,
+) -> tuple[int, str, str]:
+    """Compile `workflow` to CWL in `directory` and invoke `cwltool_main` in-process."""
+    lowered = lower_for_runtime(
+        workflow.to_kernel(),
+        target="cwl",
+        inputs=inputs,
+        root_dir=directory,
+        resolve_relative=True,
+    )
+    document = write_cwl_bundle(lowered, directory)
+    job = directory / f"{document.stem}_inputs.yml"
+    stdout = io.StringIO()
+    stderr = io.StringIO()
     code = cwltool_main(
-        ['--quiet', '--leave-outputs', '--leave-tmpdir', '--tmpdir-prefix', f'{directory}/tmp/',
-         '--tmp-outdir-prefix', f'{directory}/tmp_out/', str(document), str(job)],
-        stdout=stdout, stderr=stderr,
+        [
+            "--quiet",
+            "--leave-outputs",
+            "--leave-tmpdir",
+            "--tmpdir-prefix",
+            f"{directory}/tmp/",
+            "--tmp-outdir-prefix",
+            f"{directory}/tmp_out/",
+            str(document),
+            str(job),
+        ],
+        stdout=stdout,
+        stderr=stderr,
     )
     return code, stdout.getvalue(), stderr.getvalue()
 
 
-def cwltool_outputs(cwltool_main: Callable[..., int], workflow: Workflow, directory: Path) -> dict[str, Any]:
-    """The output object of a successful `cwltool_run`."""
-    code, outputs, messages = cwltool_run(cwltool_main, workflow, directory)
+def cwltool_outputs(
+    cwltool_main: Callable[..., int],
+    workflow: Workflow,
+    directory: Path,
+    inputs: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return the parsed JSON output dictionary of a successful `cwltool_run`."""
+    code, outputs, messages = cwltool_run(cwltool_main, workflow, directory, inputs=inputs)
     assert code == 0, messages
     return dict(json.loads(outputs))
 
 
-def autoseg(plate: str, folder: str | list[str], models: str, on_workflow: bool, gpu: bool = True) -> Workflow:
-    """The owner's segmentation shape: a containerized tool with no base command, asking for a GPU when `gpu`, which
-    reads `plate`, and `models` staged as `./models`, and fills the output folder `folder`, staged writable, and
-    returns it; scattered over `folder` when it is a list. Each is bound on the step, or on a workflow input of its own
-    name, which the Python API never scatters over."""
-    inputs = Inputs(input=Input(types.directory, flag='--inpDir', position=1),
-                    output=Input(types.directory, flag='--outDir', position=2), model=Input(types.directory))
-    tool = CommandLineTool('ichnaea_segmentation', inputs,
-                           Outputs(output=Output(types.directory, glob='$(inputs.output.basename)')))
-    if gpu:
-        tool = tool.gpu(cuda_version_min='12.6', compute_capability='3.0', device_count_min=1)
-    tool = (tool.docker('vjaganat90/ichnaea-segmentation-plugin:devn')
-            .stage(inputs.output, writable=True).stage(inputs.model, entryname='models').resources(cores=4, ram=64000))
-    step = Step(tool, step_name='autoseg')
-    workflow = Workflow([step], 'autoseg')
-    bound = workflow.inputs if on_workflow else step.inputs
-    bound.input, bound.output, bound.model = plate, folder, models
-    if on_workflow:
-        step.inputs.input, step.inputs.output, step.inputs.model = (
-            workflow.inputs.input, workflow.inputs.output, workflow.inputs.model)
+def autoseg(
+    plate: str,
+    folder: str | list[str],
+    models: str,
+    on_workflow: bool,
+    gpu: bool = True,
+) -> tuple[Workflow, dict[str, Any]]:
+    """Build the segmentation workflow shape (container, writable output dir, staged `./models`, optional GPU/scatter)."""
+    tool = load_core_tool("autoseg" if gpu else "autoseg_host")
+
+    del on_workflow
     if isinstance(folder, list):
-        step.scatter_on(step.inputs.output)
-    workflow.outputs.segmentation = step.outputs.output
-    return workflow
+        inp = types.Inputs(
+            input=types.Dir,
+            output=types.List(types.Dir),
+            model=types.Dir,
+        )
+        job: dict[str, Any] = {"input": plate, "output": folder, "model": models}
+        mapped = Step("autoseg_map", tool).bind(input=inp.input, model=inp.model).each(output=inp.output)
+        wf = Workflow(
+            "autoseg",
+            inputs=inp,
+            steps=[mapped],
+            outputs=types.Outputs(segmentation=mapped.outputs.output),
+        )
+    else:
+        inp = types.Inputs(
+            input=types.Dir,
+            output=types.Dir,
+            model=types.Dir,
+        )
+        job = {"input": plate, "output": folder, "model": models}
+        step = Step("autoseg", tool).bind(input=inp.input, output=inp.output, model=inp.model)
+        wf = Workflow(
+            "autoseg",
+            inputs=inp,
+            steps=[step],
+            outputs=types.Outputs(segmentation=step.outputs.output),
+        )
+    return wf, job

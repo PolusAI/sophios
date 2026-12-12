@@ -3,7 +3,7 @@ inputs:
   text: String
 steps:
   s:
-    run: legacy_sub.wic
+    run: legacy_sub
     in:
       msg: !* text
     out:

@@ -19,23 +19,23 @@ class EdamCodec:
     """Bidirectional mapping between EDAM IRIs and Sophios slash format paths (confined to doors/cwl)."""
 
     _EDAM_TO_FMT: dict[str, str] = {
-        "http://edamontology.org/format_1930": "bio/fastq",
-        "http://edamontology.org/format_1929": "bio/fasta",
-        "http://edamontology.org/format_2572": "bio/bam",
-        "http://edamontology.org/format_2573": "bio/sam",
-        "http://edamontology.org/format_3462": "bio/cram",
-        "http://edamontology.org/format_3016": "bio/vcf",
-        "http://edamontology.org/format_1476": "chem/pdb",
-        "http://edamontology.org/format_3814": "chem/sdf",
-        "http://edamontology.org/format_3816": "chem/mol2",
-        "http://edamontology.org/format_3591": "image/tiff",
-        "http://edamontology.org/format_3727": "image/tiff/ome",
-        "http://edamontology.org/format_3603": "image/png",
-        "http://edamontology.org/format_3752": "data/csv",
-        "http://edamontology.org/format_3475": "data/tsv",
-        "http://edamontology.org/format_3464": "data/json",
-        "http://edamontology.org/format_2331": "report/html",
-        "http://edamontology.org/format_2330": "text/plain",
+        "https://edamontology.org/format_1930": "bio/fastq",
+        "https://edamontology.org/format_1929": "bio/fasta",
+        "https://edamontology.org/format_2572": "bio/bam",
+        "https://edamontology.org/format_2573": "bio/sam",
+        "https://edamontology.org/format_3462": "bio/cram",
+        "https://edamontology.org/format_3016": "bio/vcf",
+        "https://edamontology.org/format_1476": "chem/pdb",
+        "https://edamontology.org/format_3814": "chem/sdf",
+        "https://edamontology.org/format_3816": "chem/mol2",
+        "https://edamontology.org/format_3591": "image/tiff",
+        "https://edamontology.org/format_3727": "image/tiff/ome",
+        "https://edamontology.org/format_3603": "image/png",
+        "https://edamontology.org/format_3752": "data/csv",
+        "https://edamontology.org/format_3475": "data/tsv",
+        "https://edamontology.org/format_3464": "data/json",
+        "https://edamontology.org/format_2331": "report/html",
+        "https://edamontology.org/format_2330": "text/plain",
     }
     _FMT_TO_EDAM: dict[str, str] = {v: k for k, v in _EDAM_TO_FMT.items()}
     _EDAM_RE = re.compile(r"^(?:https?://edamontology\.org/|edam:)(format_\d+)$")
@@ -50,7 +50,7 @@ class EdamCodec:
         if raw in cls._EDAM_TO_FMT:
             return cls._EDAM_TO_FMT[raw]
         if (m := cls._EDAM_RE.match(raw)) is not None:
-            full = f"http://edamontology.org/{m.group(1)}"
+            full = f"https://edamontology.org/{m.group(1)}"
             return cls._EDAM_TO_FMT.get(full, f"edam/{m.group(1)}")
         return None
 
@@ -62,7 +62,7 @@ class EdamCodec:
         if fmt in cls._FMT_TO_EDAM:
             return cls._FMT_TO_EDAM[fmt]
         if fmt.startswith("edam/format_"):
-            return f"http://edamontology.org/{fmt.removeprefix('edam/')}"
+            return f"https://edamontology.org/{fmt.removeprefix('edam/')}"
         return None
 
 
@@ -524,10 +524,59 @@ class CwlImporter:
             parts.append(tail)
         return tuple(parts) if parts else ("",)
 
+    @staticmethod
+    def _is_cuda(req: Any) -> bool:
+        if isinstance(req, Mapping):
+            return str(req.get("class", "")).endswith("CUDARequirement")
+        if type(req).__name__.endswith("CUDARequirement"):
+            return True
+        class_ = getattr(req, "class_", None)
+        return isinstance(class_, str) and class_.endswith("CUDARequirement")
+
+    @staticmethod
+    def _cuda_value(req: Any, key: str) -> Any:
+        if isinstance(req, Mapping):
+            return req.get(key)
+        value = getattr(req, key, None)
+        if value is not None:
+            return value
+        ext = getattr(req, "extension_fields", None)
+        if isinstance(ext, Mapping):
+            return ext.get(key)
+        return None
+
+    @staticmethod
+    def _whole_count(value: Any) -> int | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            return None
+        return math.ceil(float(value))
+
+    @staticmethod
+    def _scheduler_text(value: Any) -> tuple[str | None, bool]:
+        """Return `(text, foreign)`. A blank is absent. Anything else is foreign."""
+        if value is None:
+            return None, False
+        if isinstance(value, str):
+            if not value.strip():
+                return None, False
+            return value, False
+        return None, True
+
     @classmethod
     def _extract_requirements(cls, doc: Any) -> tuple[str | None, abt.Needs, bool]:
-        # Hints first so requirements always override hints (CWL v1.2 precedence).
-        reqs = list(getattr(doc, "hints", None) or ()) + list(getattr(doc, "requirements", None) or ())
+        raw_hints = list(getattr(doc, "hints", None) or ())
+        raw_reqs = list(getattr(doc, "requirements", None) or ())
+        # Hints first so a requirement overrides a hint. ResourceRequirement and
+        # CUDARequirement follow cwltool `get_requirement`: last in requirements, else last in hints.
+        reqs = raw_hints + raw_reqs
+        active_res = next(
+            (r for r in reversed(raw_reqs) if type(r).__name__ == "ResourceRequirement"),
+            next((r for r in reversed(raw_hints) if type(r).__name__ == "ResourceRequirement"), None),
+        )
+        active_cuda = next(
+            (r for r in reversed(raw_reqs) if cls._is_cuda(r)),
+            next((r for r in reversed(raw_hints) if cls._is_cuda(r)), None),
+        )
         container: str | None = None
         cores: int | None = None
         memory: int | None = None
@@ -545,24 +594,11 @@ class CwlImporter:
                 if isinstance(pull, str) and pull:
                     container = pull
             elif rname == "ResourceRequirement":
-                for attr, scale, target_kind in (
-                    ("coresMin", 1, "cores"),
-                    ("ramMin", 1024 * 1024, "mem"),
-                    ("outdirMin", 1024 * 1024, "disk"),
-                ):
-                    v = getattr(req, attr, None)
-                    if v is None:
-                        continue
-                    if isinstance(v, (int, float)) and not isinstance(v, bool):
-                        iv = math.ceil(float(v) * scale)
-                        if target_kind == "cores":
-                            cores = max(1, iv)
-                        elif target_kind == "mem":
-                            memory = max(1, iv)
-                        else:
-                            disk = max(1, iv)
-                    else:
-                        opaque = True
+                for min_attr, max_attr in (("coresMin", "coresMax"), ("ramMin", "ramMax"), ("outdirMin", "outdirMax")):
+                    for attr in (min_attr, max_attr):
+                        v = getattr(req, attr, None)
+                        if v is not None and not (isinstance(v, (int, float)) and not isinstance(v, bool)):
+                            opaque = True
             elif rname == "ToolTimeLimit":
                 tl = getattr(req, "timelimit", None)
                 if isinstance(tl, (int, float)) and not isinstance(tl, bool) and tl > 0:
@@ -592,16 +628,64 @@ class CwlImporter:
             elif rname == "InlineJavascriptRequirement":
                 if getattr(req, "expressionLib", None):
                     opaque = True
-            elif rname == "InitialWorkDirRequirement":
+            elif rname in ("InitialWorkDirRequirement", "SoftwareRequirement"):
                 pass
-            elif rname == "SoftwareRequirement":
+            elif cls._is_cuda(req):
                 pass
-            elif isinstance(req, Mapping) and str(req.get("class", "")).endswith("CUDARequirement"):
-                g = req.get("cudaDeviceCountMin", req.get("cudaDeviceCount"))
-                if isinstance(g, int) and g >= 0:
-                    gpus = g
             else:
                 opaque = True
+        # v1.0 had no NetworkAccess and allowed network; cwltool's upgrade to v1.1 turns it on the same way.
+        if network is None and getattr(doc, "cwlVersion", None) == "v1.0":
+            network = True
+
+        if active_res is not None:
+            for min_attr, max_attr, scale, target_kind in (
+                ("coresMin", "coresMax", 1, "cores"),
+                ("ramMin", "ramMax", 1024 * 1024, "mem"),
+                ("outdirMin", "outdirMax", 1024 * 1024, "disk"),
+            ):
+                v_min = getattr(active_res, min_attr, None)
+                v_max = getattr(active_res, max_attr, None)
+                chosen: Any = None
+                if isinstance(v_min, (int, float)) and not isinstance(v_min, bool):
+                    chosen = v_min
+                elif v_min is None and isinstance(v_max, (int, float)) and not isinstance(v_max, bool):
+                    chosen = v_max
+                if chosen is not None:
+                    iv = math.ceil(float(chosen) * scale)
+                    if target_kind == "cores":
+                        cores = max(1, iv)
+                    elif target_kind == "mem":
+                        memory = max(1, iv)
+                    else:
+                        disk = max(1, iv)
+
+        gpu_runtime: str | None = None
+        gpu_capability: str | None = None
+        if active_cuda is not None:
+            g_min = cls._cuda_value(active_cuda, "cudaDeviceCountMin")
+            if g_min is None:
+                g_min = cls._cuda_value(active_cuda, "cudaDeviceCount")
+            g_max = cls._cuda_value(active_cuda, "cudaDeviceCountMax")
+            if g_min is not None:
+                counted = cls._whole_count(g_min)
+                if counted is None:
+                    opaque = True
+                else:
+                    gpus = counted
+            elif g_max is not None:
+                counted = cls._whole_count(g_max)
+                if counted is None:
+                    opaque = True
+                else:
+                    gpus = counted
+            else:
+                gpus = 1
+            gpu_runtime, bad_runtime = cls._scheduler_text(cls._cuda_value(active_cuda, "cudaVersionMin"))
+            gpu_capability, bad_cap = cls._scheduler_text(cls._cuda_value(active_cuda, "cudaComputeCapability"))
+            if bad_runtime or bad_cap:
+                opaque = True
+
         needs = abt.Needs(
             cores=cores,
             memory_bytes=memory,
@@ -610,6 +694,8 @@ class CwlImporter:
             time_seconds=time_s,
             network=network,
             env=tuple(env_pairs),
+            gpu_runtime=gpu_runtime,
+            gpu_capability=gpu_capability,
         )
         return container, needs, opaque
 

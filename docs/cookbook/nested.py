@@ -1,31 +1,23 @@
 """A nested workflow, and a later step that reads its output."""
 from pathlib import Path
 
-from sophios.api.python.workflow import Step, Workflow
+from sophios.api.python import Step, Tool, Workflow, types
 
-
-#: The example CWL tools in this repository.
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 def make_greeting() -> Workflow:
     """Make a file that holds a greeting."""
-    touch = Step(clt_path=ADAPTERS / 'touch.cwl')
-    touch.inputs.filename = 'greeting.txt'
-    append = Step(clt_path=ADAPTERS / 'append.cwl')
-    append.inputs.file = touch.outputs.file
-    append.inputs.str = 'Hello'
-    child = Workflow([touch, append], 'make_greeting')
-    child.outputs.greeting = append.outputs.file
-    return child
+    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
+    append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str='Hello')
+    return Workflow('make_greeting', steps=[touch, append], outputs=types.Outputs(greeting=append.outputs.file))
 
 
 def workflow() -> Workflow:
     """Print the greeting the nested workflow made."""
-    child = make_greeting()
-    cat = Step(clt_path=ADAPTERS / 'cat.cwl')
-    cat.inputs.file = child.outputs.greeting
-    return Workflow([child, cat], 'nested')
+    made = Step('make_greeting', make_greeting())
+    cat = Step('cat', Tool.load(ADAPTERS / 'cat.cwl')).bind(file=made.outputs.greeting)
+    return Workflow('nested', steps=[made, cat], outputs=types.Outputs(message=cat.outputs.output))
 
 
 if __name__ == '__main__':

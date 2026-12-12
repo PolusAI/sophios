@@ -1,0 +1,2 @@
+- inputs: {rows: [{k: 1, v: a}, {k: 3, v: b}], floor: 2}
+  outputs: {out: [null, 'pair(n=3,s=b)']}

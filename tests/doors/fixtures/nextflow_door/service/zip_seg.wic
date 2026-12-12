@@ -4,13 +4,10 @@ inputs:
   outs: List(Dir)
 steps:
   s:
-    map:
-      over: [!* ins, !* outs]
-      as: [!& in_d, !& out_d]
-    run: ./lockstep_seg.wic
-    in:
-      in_dir: !* in_d
-      out_dir: !* out_d
+    each:
+      in_dir: !* ins
+      out_dir: !* outs
+    run: ./lockstep_seg
     out:
       out: !& seg
 outputs:

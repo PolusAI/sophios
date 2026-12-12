@@ -1,12 +1,14 @@
 # Contrib: REST API, ICT conversion, payload fixing
 
-This page is for people who connect Sophios to a graphical workflow builder;
-if you write workflows in `.wic` or Python, nothing here applies to you.
-Three peripheral surfaces ship in the `sophios` package under
-`sophios.contrib`, outside the core: the core never imports them, and no
-other page depends on them. They serve a builder that composes tools
-described by ICT files and sends the result to be compiled. Install their
-dependencies with `python -m pip install 'sophios[contrib]'`.
+This page is for developers who connect Sophios to a graphical workflow
+builder. If you write workflows in `.wic` or Python, nothing here applies to
+you. After this page you will be able to serve compiles over HTTP, turn an
+ICT tool description into a CWL tool, and fill in a builder's payload.
+
+The three parts live in `sophios.contrib`. The rest of Sophios never
+imports them, and no other page depends on them. They serve a builder that
+composes tools described by ICT files and sends the result to be compiled.
+Install what they need with `python -m pip install 'sophios[contrib]'`.
 
 ## The REST API
 
@@ -22,9 +24,10 @@ uvicorn sophios.contrib.rest.api:app --host 0.0.0.0 --port 3000
 The route takes a workflow-builder payload as JSON: the `plugins` the
 builder knows (each with its inputs, outputs and UI entries), the nodes
 placed on the canvas with their settings, and the links between them. It
-converts the payload to a `.wic` document in memory, compiles that with the
-tools named by the nearest `sophios.toml` above the server's working
-directory, and returns the compiled workflow as JSON:
+converts the payload to a `.wic` document in the
+[old format](old-format.md), in memory, compiles it with the tools named by
+the nearest `sophios.toml` above the server's working folder, and returns
+the compiled workflow as JSON:
 
 ```json
 {
@@ -41,8 +44,8 @@ The returned document is the compiled CWL with every `run:` embedded, as
 `--cwl_inline_runtag` writes it, and with `steps` as a mapping keyed by step
 id rather than CWL's list. A payload that declares a
 [real-time analysis](realtime-analysis.md#where-it-runs) is compiled without
-it, and the server prints a line naming the declaration. A payload the compiler rejects is a plain `Internal Server Error`
-500; the diagnostics are only in the server's log. The sample payloads under `tests/contrib/rest_wfb_objects/` in
+it, and the server prints a line naming the declaration. A payload the compiler refuses gets a plain `Internal Server Error`
+(500); the messages are only in the server's log. The sample payloads under `tests/contrib/rest_wfb_objects/` in
 the repository show the shape the route accepts.
 
 ## ICT to CommandLineTool
@@ -78,7 +81,7 @@ each ICT output also a `Directory` output collected by its input's name; the
 container becomes a `DockerRequirement`; an output called `outDir` is staged
 writable with an `InitialWorkDirRequirement`; and `network_access=True` adds
 `NetworkAccess`. The result is a plain mapping
-that `Step.from_cwl_document()` takes, or that you write out as a `.cwl`
+that `Tool.from_clt()` takes, or that you write out as a `.cwl`
 file. For a tool you are writing yourself, the [tool builder](tool-builder.md)
 is the direct route.
 
@@ -90,5 +93,10 @@ plugins declare, and fills them in from the plugin definitions, so the
 payload compiles. `raw_wfb_to_lean_wfb(payload)` strips a payload to the
 fields the conversion reads, and `wfb_to_wic(payload, plugins)` is the
 conversion itself, which the REST route runs. These are the pieces behind the
-route, exposed for a client that wants the `.wic` document rather than the
+route, for a client that wants the `.wic` document rather than the
 compiled CWL.
+
+## Next
+
+[Architecture](dev/architecture.md) shows where these parts sit beside the
+rest of Sophios.
