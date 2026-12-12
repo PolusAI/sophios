@@ -27,7 +27,7 @@ __all__ = [
     "decode_cwl",
     "dump_cwl",
     "encode_cwl",
-    "load_cwl",
+    "load_cwl_yaml",
     "read_cwl_file",
     "to_cwl_type",
     "wire_kind",
@@ -119,7 +119,7 @@ def check_safe_cwl_int(value: int) -> None:
         raise CwlIntOverflowError(value)
 
 
-def load_cwl(text: str) -> Any:
+def load_cwl_yaml(text: str) -> Any:
     """Read CWL YAML with the same YAML 1.2 scalar rules used by dump_cwl."""
     return YAML(typ="safe", pure=True).load(text)
 

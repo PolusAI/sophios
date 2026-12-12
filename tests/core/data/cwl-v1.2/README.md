@@ -6,7 +6,8 @@ resolve. Licensed under the Apache License 2.0 (`LICENSE.txt` in that repository
 
 `cases.yaml` names twelve entries of its `conformance_tests.yaml`: plain `class: Workflow`
 documents (one packed `$graph` with a `main` Workflow), none of which needs a container.
-`tests/properties/doors/test_cwl_door.py` compiles each through the door. Two documents of our own sit beside
+`tests/properties/doors/test_cwl_door.py` runs each job against the original document and compares its outputs
+with both the multi-file and embedded forms emitted by Sophios. Two documents of our own sit beside
 `cases.yaml`: `kept_defaults.cwl` (defaults the wrapper must keep optional) and `input_named_main.cwl`
 (an input with the name the wrapper's step used to take). A root
 `class: Workflow` is one step that calls the document the importer loaded.
