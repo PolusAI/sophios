@@ -5,9 +5,7 @@ from pathlib import Path
 import tempfile
 from typing import Any
 
-import yaml
-
-from sophios.doors.cwl.codec import dump_cwl
+from sophios.doors.cwl.codec import dump_cwl, load_cwl
 from sophios.doors.protocols import Artifact
 from . import preflight
 
@@ -33,7 +31,7 @@ def remove_entrypoints(container_engine: str, artifacts: Iterable[Artifact]) -> 
 
 def _artifact_docker_pulls(artifact: Artifact) -> Iterator[str]:
     for text in artifact.files.values():
-        loaded = yaml.safe_load(text)
+        loaded = load_cwl(text)
         if isinstance(loaded, dict):
             for req in _docker_requirements(loaded):
                 yield req["dockerPull"]
@@ -85,7 +83,7 @@ def dockerPull_append_noentrypoint_artifact(artifact: Artifact) -> Artifact:
     """Return a new `Artifact` with `-noentrypoint` appended across every `.cwl` file."""
     new_files: dict[str, str] = {}
     for rel, text in artifact.files.items():
-        loaded = yaml.safe_load(text)
+        loaded = load_cwl(text)
         if isinstance(loaded, dict):
             new_files[rel] = dump_cwl(dockerPull_append_noentrypoint(loaded))
         else:

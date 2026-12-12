@@ -8,11 +8,9 @@ from typing import Any
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-import yaml
-
 from sophios import diagnostics
 from sophios.doors.cwl import CwlBackdoor, encode_cwl
-from sophios.doors.cwl.codec import dump_cwl, read_cwl_file
+from sophios.doors.cwl.codec import dump_cwl, load_cwl, read_cwl_file
 from sophios.doors.nextflow import (
     NF_ENGINE_CONFIG,
     NextflowBackdoor,
@@ -292,7 +290,7 @@ def _resolve_val_locs(val: abt.Val, base_dir: Path | None, *, keep_bare_folder: 
 
 def read_inputs_yaml(inputs_file: str | Path) -> dict[str, Any]:
     """Load a YAML job-inputs mapping from `inputs_file`."""
-    raw = yaml.safe_load(Path(inputs_file).read_text(encoding="utf-8"))
+    raw = load_cwl(Path(inputs_file).read_text(encoding="utf-8"))
     if raw is None:
         return {}
     if not isinstance(raw, dict):
@@ -455,7 +453,7 @@ def inline_cwl_artifact(artifact: Artifact) -> tuple[dict[str, Any], Artifact]:
     """Inline all step `run:` file references in `artifact` into one self-contained CWL v1.2 document."""
     parsed_files: dict[str, dict[str, Any]] = {}
     for rel, text in artifact.files.items():
-        loaded = yaml.safe_load(text)
+        loaded = load_cwl(text)
         if isinstance(loaded, dict):
             parsed_files[PurePosixPath(rel).as_posix()] = loaded
 
@@ -637,7 +635,7 @@ def _flatten_cwl_artifact(artifact: Artifact, workflow: abt.Workflow) -> dict[st
         return dict(artifact.files)
     parsed_files: dict[str, dict[str, Any]] = {}
     for rel, text in artifact.files.items():
-        loaded = yaml.safe_load(text)
+        loaded = load_cwl(text)
         if isinstance(loaded, dict):
             parsed_files[PurePosixPath(rel).as_posix()] = loaded
 
@@ -791,7 +789,7 @@ def cwl_containers_from_files(documents: Collection[Path]) -> list[dict[str, str
         if resolved in seen_paths or not resolved.is_file():
             return
         seen_paths.add(resolved)
-        loaded = yaml.safe_load(resolved.read_text(encoding="utf-8"))
+        loaded = load_cwl(resolved.read_text(encoding="utf-8"))
         if isinstance(loaded, Mapping):
             _scan_dict(loaded, resolved.parent)
 

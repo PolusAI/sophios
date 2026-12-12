@@ -27,6 +27,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 @pytest.fixture
+def cwltool_available() -> bool:
+    """Whether a cross-platform test can also validate its output with cwltool."""
+    return not NO_CWLTOOL
+
+
+@pytest.fixture
 def cwl_runner(request: pytest.FixtureRequest) -> Any:
     """The CWL runner the suite was invoked with."""
     return request.config.getoption("--cwl_runner")
