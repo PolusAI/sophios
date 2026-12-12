@@ -9,7 +9,7 @@ from ruamel.yaml.comments import TaggedScalar
 from sophios import diagnostics
 from sophios.kernel import abt, statics, types
 from sophios.kernel.step_outputs import bind_step_outputs
-from . import syntax
+from . import syntax, values
 from .schema import (
     ChooseWhenDict,
     EachDict,
@@ -96,26 +96,6 @@ def _scalar_val(val: Any) -> tuple[abt.Val, types.Type] | None:
     return None
 
 
-def _any_val(val: Any, span: diagnostics.SourceSpan | None, diags: list[diagnostics.Diagnostic]) -> abt.Val | None:
-    if (sv := _scalar_val(val)) is not None:
-        return sv[0]
-    if isinstance(val, list):
-        start = len(diags)
-        items = [iv for item in val if (iv := _any_val(item, span, diags)) is not None]
-        return abt.ListVal(tuple(items)) if len(diags) == start else None
-    if isinstance(val, dict):
-        start = len(diags)
-        pairs: list[tuple[str, abt.Val]] = []
-        for k, rv in val.items():
-            if not isinstance(k, str):
-                _err(diags, diagnostics.Code.E203, f"Map key must be String, got {k!r}", "Use string keys.", span)
-            elif (iv := _any_val(rv, span, diags)) is not None:
-                pairs.append((k, iv))
-        return abt.MapVal(tuple(pairs)) if len(diags) == start else None
-    _err(diags, diagnostics.Code.E203, f"Unsupported Any literal {val!r}", "Use a YAML scalar, list, or map.", span)
-    return None
-
-
 def _located(loc: str, span: diagnostics.SourceSpan | None) -> str:
     """A path written in a document, made absolute from the folder of that document and spelled with `/`, as
     the Python API writes it."""
@@ -137,81 +117,22 @@ def file_input(given: abt.FileVal, port: types.FileT) -> abt.FileVal:
     return abt.FileVal(given.loc, given.basename, "", fmt, port.enc, companions)
 
 
-def _checked_or_none(val: Any, expected: types.Type, span: diagnostics.SourceSpan | None) -> abt.Val | None:
-    """`val` checked against `expected`, or None when it does not match."""
-    probe: list[diagnostics.Diagnostic] = []
-    checked = _check_val(val, expected, span, probe)
-    return None if probe else checked
-
-
-def _check_val(
-    val: Any,
-    expected: types.Type,
-    span: diagnostics.SourceSpan | None,
-    diags: list[diagnostics.Diagnostic],
-) -> abt.Val | None:
-    if isinstance(expected, types.FileT) and isinstance(val, str):
-        loc = _located(val, span)
-        return file_input(abt.FileVal(loc, Path(loc).name), expected)
-    if isinstance(expected, types.DirT) and isinstance(val, str):
-        return abt.DirVal(_located(val, span), (), expected.fmt)
-    if isinstance(expected, types.AnyT):
-        inner = _any_val(val, span, diags)
-        return abt.DynVal(inner) if inner is not None else None
-    if isinstance(expected, types.SumT) and types.is_opt(expected):
-        if val is None:
-            return abt.InjVal("Null", abt.UNIT_VAL)
-        iv = _check_val(val, expected.arms["Some"], span, diags)
-        return abt.InjVal("Some", iv) if iv is not None else None
-    if isinstance(expected, types.SumT) and types.is_enum(expected) and isinstance(val, str):
-        if val in expected.arms:
-            return abt.InjVal(val, abt.UNIT_VAL)
-        _err(diags, diagnostics.Code.E203, f"Unknown Enum {val!r}", f"Use one of: {', '.join(expected.arms)}.", span)
-        return None
-    if isinstance(expected, types.SumT) and syntax.is_union_sum(expected):
-        picked: tuple[str, abt.Val] | diagnostics.Diagnostic = syntax.union_arm(
-            val, expected, lambda raw, arm: _checked_or_none(raw, arm, span), span
-        )
-        if isinstance(picked, diagnostics.Diagnostic):
-            diags.append(picked)
-            return None
-        return abt.InjVal(picked[0], picked[1])
-    if (sv := _scalar_val(val)) is not None and sv[1] == expected:
-        return sv[0]
-    if isinstance(expected, types.ListT) and isinstance(val, list):
-        start = len(diags)
-        vs = [v for it in val if (v := _check_val(it, expected.elem, span, diags)) is not None]
-        return abt.ListVal(tuple(vs)) if len(diags) == start else None
-    if isinstance(expected, types.MapT) and isinstance(val, dict):
-        start = len(diags)
-        mp: list[tuple[str, abt.Val]] = []
-        for k, rv in val.items():
-            if not isinstance(k, str):
-                _err(diags, diagnostics.Code.E203, f"Map key must be String, got {k!r}", "Use string keys.", span)
-            elif (v := _check_val(rv, expected.value, span, diags)) is not None:
-                mp.append((k, v))
-        return abt.MapVal(tuple(mp)) if len(diags) == start else None
-    if isinstance(expected, types.RecordT) and isinstance(val, dict):
-        start = len(diags)
-        expected_keys = {fn for fn, _ in expected.items}
-        for extra_k in val:
-            if extra_k not in expected_keys:
-                _err(
-                    diags,
-                    diagnostics.Code.E203,
-                    f"Unexpected record field {extra_k!r}",
-                    "Remove unknown field.",
-                    span,
-                )
-        rp: list[tuple[str, abt.Val]] = []
-        for fn, ft in expected.items:
-            if fn not in val:
-                _err(diags, diagnostics.Code.E203, f"Missing field {fn!r}", f"Add `{fn}`.", span)
-            elif (fv := _check_val(val[fn], ft, span, diags)) is not None:
-                rp.append((fn, fv))
-        return abt.RecordVal(tuple(rp)) if len(diags) == start else None
-    _err(diags, diagnostics.Code.E203, f"Literal does not match {expected}", "Match expected type.", span)
-    return None
+def _yaml_value_policy(span: diagnostics.SourceSpan | None) -> values.ValuePolicy:
+    return values.ValuePolicy(
+        check_file=lambda raw, ft: (
+            file_input(abt.FileVal(loc := _located(raw, span), Path(loc).name), ft) if isinstance(raw, str) else None
+        ),
+        check_dir=lambda raw, dt: abt.DirVal(_located(raw, span), (), dt.fmt) if isinstance(raw, str) else None,
+        check_enum=lambda raw, et: abt.InjVal(raw, abt.UNIT_VAL) if isinstance(raw, str) and raw in et.arms else None,
+        null_sentinel=None,
+        unit_accepts_null=True,
+        any_accepts_null=True,
+        allow_tuple=False,
+        allow_mapping=False,
+        allow_declared_sum=False,
+        span=span,
+        label="Literal",
+    )
 
 
 def check_yaml_literal(
@@ -219,7 +140,7 @@ def check_yaml_literal(
 ) -> tuple[abt.Expr | None, tuple[diagnostics.Diagnostic, ...]]:
     """Bidirectionally check a YAML 1.2 literal value against a Kernel Type (§3.2)."""
     diags: list[diagnostics.Diagnostic] = []
-    checked = _check_val(val, expected, span, diags)
+    checked = values.coerce_value(val, expected, _yaml_value_policy(span), diags)
     return (abt.Lit(checked, expected), ()) if checked is not None and not diags else (None, tuple(diags))
 
 
@@ -274,7 +195,7 @@ def _parse_port(
     if def_s is not None:
         raw, yd = syntax.parse_yaml(def_s, span.path if span else "<default>")
         diags.extend(yd)
-        if yd or (val := _check_val(raw, kt, span, diags)) is None:
+        if yd or (val := values.coerce_value(raw, kt, _yaml_value_policy(span), diags)) is None:
             return None
     return abt.PortDecl(name, kt, val)
 
