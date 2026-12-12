@@ -6,12 +6,11 @@ import json
 from pathlib import Path
 from typing import Any
 from cwl_utils.pack import pack
-from ruamel.yaml import YAML
 
 from sophios import diagnostics
 from sophios.doors.protocols import IntDomain, audit_workflow_common
 from sophios.kernel import abt
-from .codec import CWL_MAX_SAFE_INT, check_cwl_type, cwl_diag
+from .codec import CWL_MAX_SAFE_INT, check_cwl_type, cwl_diag, load_cwl
 
 __all__ = ["audit_cwl_workflow"]
 
@@ -32,7 +31,7 @@ def _opaque_needs_pack(payload: Mapping[str, Any]) -> bool:
     if "$include" not in raw_text and "$import" not in raw_text:
         return False
     try:
-        parsed = YAML(typ="safe").load(raw_text)
+        parsed = load_cwl(raw_text)
     except Exception:  # noqa: BLE001 — already validated at import
         return True
     stack: list[Any] = [parsed]

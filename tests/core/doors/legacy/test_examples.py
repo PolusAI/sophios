@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-import yaml
 
 from sophios import cli, diagnostics, driver, runners
 from sophios.api.python import Workflow
 from sophios.doors import legacy
+from sophios.doors.cwl.codec import load_cwl
 from sophios.doors.protocols import Artifact
 from sophios.runners import RunSettings
 from sophios.runtime import backends, local, realtime, setup
@@ -257,7 +257,7 @@ def _check_residue(artifact: Artifact) -> None:
     for rel_name, text in artifact.files.items():
         if not rel_name.endswith(".cwl"):
             continue
-        doc = yaml.safe_load(text)
+        doc = load_cwl(text)
         serialized = json.dumps(doc, default=str)
         for word in _RESIDUE_KEYS:
             assert f'"{word}"' not in serialized, f"{rel_name} emits Sophios residue key {word}"
@@ -283,28 +283,6 @@ def _check_residue(artifact: Artifact) -> None:
 
     embedded_doc, _ = inline_cwl_artifact(artifact)
     check_embedded(embedded_doc)
-
-
-@pytest.mark.cwl_corpus
-@pytest.mark.parametrize("yml_path_str, yml_path", CHECKED)
-def test_corpus_compiles_clean_in_every_form(
-    yml_path_str: str,
-    yml_path: Path,
-    corpus_registry: CorpusRegistry,
-) -> None:
-    """Every corpus workflow compiles without Sophios residue in nested, flat, and embedded CWL forms."""
-    result, sidecar = _compile_corpus_workflow(yml_path_str, yml_path, corpus_registry)
-    assert result.artifact is not None
-    _check_residue(result.artifact)
-    for analysis in realtime.compile_analyses(
-        sidecar,
-        search_dirs=corpus_registry.search_dirs,
-        namespace_dirs=corpus_registry.namespace_dirs,
-        legacy_policy=corpus_registry.legacy_policy,
-    ):
-        root_doc = analysis.lowered.artifact.files[analysis.lowered.artifact.root_file]
-        parsed_doc = yaml.safe_load(root_doc)
-        assert parsed_doc.get("steps"), analysis.declaration.analysis
 
 
 def _validate_cwl(path: Path) -> int:
@@ -343,17 +321,30 @@ def _tool_defaults(path: Path) -> Counter[tuple[str, str, Any, Any]]:
 
 
 @pytest.mark.cwl_corpus
-@pytest.mark.needs_cwltool
 @pytest.mark.parametrize("yml_path_str, yml_path", CHECKED)
-def test_corpus_validates_in_cwltool_in_every_form(
+def test_corpus_compiles_clean_in_every_form(
     yml_path_str: str,
     yml_path: Path,
-    tmp_path: Path,
     corpus_registry: CorpusRegistry,
+    tmp_path: Path,
+    cwltool_available: bool,
 ) -> None:
-    """`cwltool --validate` accepts nested, flat, embedded, and flat_embedded CWL outputs and preserves v1.0 defaults."""
-    result, _sidecar = _compile_corpus_workflow(yml_path_str, yml_path, corpus_registry)
-    assert result.workflow is not None
+    """Check the compiled corpus artifact and sidecars, then validate flat and embedded bundles on POSIX."""
+    result, sidecar = _compile_corpus_workflow(yml_path_str, yml_path, corpus_registry)
+    assert result.artifact is not None and result.workflow is not None
+    _check_residue(result.artifact)
+    for analysis in realtime.compile_analyses(
+        sidecar,
+        search_dirs=corpus_registry.search_dirs,
+        namespace_dirs=corpus_registry.namespace_dirs,
+        legacy_policy=corpus_registry.legacy_policy,
+    ):
+        root_doc = analysis.lowered.artifact.files[analysis.lowered.artifact.root_file]
+        parsed_doc = load_cwl(root_doc)
+        assert parsed_doc.get("steps"), analysis.declaration.analysis
+
+    if not cwltool_available:
+        return
     wf = result.workflow
     nested_root = write_cwl_bundle(lower_for_runtime(wf, target="cwl"), tmp_path / "nested")
     embedded_root = write_cwl_bundle(lower_for_runtime(wf, target="cwl", inline_cwl=True), tmp_path / "embedded")
