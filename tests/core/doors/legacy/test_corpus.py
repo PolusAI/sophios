@@ -24,7 +24,7 @@ def _legacy_corpus_targets(axle: Path) -> list[Path]:
         ):
             if (cand := mm / rel).is_file():
                 targets.append(cand)
-    return targets
+    return [p for p in targets if legacy.peek_wic_dialect(p.read_text(encoding="utf-8"), str(p)) != "0.2.0"]
 
 
 @pytest.mark.cwl_corpus

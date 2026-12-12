@@ -109,18 +109,18 @@ def _compile_corpus_workflow(
     registry: CorpusRegistry,
     args: argparse.Namespace | None = None,
 ) -> tuple[driver.CompileResult, tuple[object, ...]]:
-    parsed_args = args or cli.get_args(str(yml_path))
+    is_legacy = legacy.peek_wic_dialect(yml_path.read_text(encoding="utf-8"), str(yml_path)) == "0.0.1"
     sidecar: list[object] = []
     result = driver.compile_workflow(
         yml_path,
         target="cwl",
         search_dirs=registry.search_dirs,
         namespace_dirs=registry.namespace_dirs,
-        legacy_policy=_policy_for(parsed_args, registry),
+        legacy_policy=_policy_for(args or cli.get_args(str(yml_path)), registry) if is_legacy else None,
         sidecar=sidecar,
     )
     if not result.ok:
-        if _is_includer_fragment(result.diagnostics):
+        if is_legacy and _is_includer_fragment(result.diagnostics):
             pytest.skip(f"{yml_path_str} consumes unbound inputs/edges from an includer")
         raise diagnostics.SophiosError(result.diagnostics)
     return result, tuple(sidecar)

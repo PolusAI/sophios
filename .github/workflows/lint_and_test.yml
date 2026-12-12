@@ -259,7 +259,7 @@ jobs:
 
       - name: PyTest CWL Door Corpus Census
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/properties/doors tests/core/doors/cwl tests/core/doors/legacy/test_corpus.py -m cwl_corpus
+        run: cd sophios/ && pytest tests/properties/doors tests/core/doors/cwl tests/core/doors/legacy/test_corpus.py tests/core/wic/test_mm_workflows.py -m cwl_corpus
 
       # No runner runs on Windows, so a run there stops at the pre-flight (wic029)
       # and starts nothing; nor does the compute client, which needs a Unix
