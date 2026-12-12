@@ -5,7 +5,6 @@ from dataclasses import dataclass
 import json
 import math
 from typing import Any, Final, assert_never
-from ruamel.yaml import YAML
 
 from sophios import diagnostics
 from sophios.doors.protocols import Artifact, Lowered, Refused, TargetReport, sanitize_ident
@@ -18,6 +17,7 @@ from .codec import (
     decode_cwl,
     dump_cwl,
     encode_cwl,
+    load_cwl,
     to_cwl_type,
     wire_test_js,
 )
@@ -705,7 +705,7 @@ class _CwlLowering:
         if not isinstance(raw_text, str):
             return {}, {}
         try:
-            parsed = YAML(typ="safe").load(raw_text)
+            parsed = load_cwl(raw_text)
         except Exception:  # noqa: BLE001 — opaque payload already validated at import
             return {}, {}
         if not isinstance(parsed, Mapping):

@@ -29,6 +29,7 @@ from ._bundle import (
     PreparedLowered,
     cwl_containers_from_files,
     lower_for_runtime,
+    read_inputs_yaml,
     write_cwl_bundle,
 )
 from .backends import container_flags
@@ -762,7 +763,7 @@ class Watcher:
                     return None
 
     def _job(self) -> Yaml | None:
-        job = yaml.safe_load(self.plan.inputs.read_text(encoding="utf-8")) or {}
+        job = read_inputs_yaml(self.plan.inputs)
         missing: list[str] = []
 
         def resolve(value: Any) -> Any:

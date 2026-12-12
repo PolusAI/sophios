@@ -27,6 +27,7 @@ __all__ = [
     "decode_cwl",
     "dump_cwl",
     "encode_cwl",
+    "load_cwl",
     "read_cwl_file",
     "to_cwl_type",
     "wire_kind",
@@ -116,6 +117,11 @@ def check_safe_cwl_int(value: int) -> None:
     """Raise `CwlIntOverflowError` if `value` is outside `±CWL_MAX_SAFE_INT`."""
     if isinstance(value, bool) or not (-CWL_MAX_SAFE_INT <= value <= CWL_MAX_SAFE_INT):
         raise CwlIntOverflowError(value)
+
+
+def load_cwl(text: str) -> Any:
+    """Read CWL YAML with the same YAML 1.2 scalar rules used by dump_cwl."""
+    return YAML(typ="safe", pure=True).load(text)
 
 
 def dump_cwl(doc: Mapping[str, Any]) -> str:
