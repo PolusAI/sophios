@@ -1,0 +1,13 @@
+workflow: when_foreign
+inputs:
+  loud: Bool
+steps:
+  say:
+    run: clt_a.cwl
+    when: loud
+    in:
+      message: Hello
+    out:
+      stdout: !& printed
+outputs:
+  printed: !* printed

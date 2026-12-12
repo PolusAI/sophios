@@ -1,0 +1,14 @@
+workflow: zip_seg
+inputs:
+  ins: List(Dir)
+  outs: List(Dir)
+steps:
+  s:
+    each:
+      in_dir: !* ins
+      out_dir: !* outs
+    run: ./lockstep_seg
+    out:
+      out: !& seg
+outputs:
+  segmentation: !* seg

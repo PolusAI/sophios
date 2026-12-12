@@ -19,21 +19,30 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 from urllib.parse import urlparse
-from urllib.request import url2pathname
 
 import requests
 
+from ..diagnostics import Code, Diagnostic, Severity, SophiosError
 from ..doors.programs import runner_program
-from ..ir.locations import input_paths
-from ..lang.values import FileValue, read_value
-from ..lang.diagnostics import Diagnostic, Severity, SophiosError
-from ..lang.error_codes import SophiosErrorCode
-from ..lang.tools import ContainerImage
 from ..runners import RunSettings
 from ..utils import strip_terminal_codes
-from ..lang.aliases import Yaml
+from ._bundle import extract_input_file_entries, local_path_from_uri_or_str
+
+type Yaml = dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class ContainerImage:
+    """Container image requirement extracted from a CWL or Nextflow task."""
+
+    pull: str | None = None
+    image_id: str | None = None
+    load: str | None = None
+    import_: str | None = None
+    build: str | None = None
+
 
 #: Engines `<engine> info` reaches: it needs the engine's daemon or machine, and no container or network.
 DOCKER_LIKE: Final = ('docker', 'podman')
@@ -95,7 +104,7 @@ def pull(found: Needs, run: RunSettings) -> None:
     """Make every image the run uses available: pulled, and for docker and podman also loaded or imported.
 
     Raises:
-        SophiosError: `wic037` for the first pull, load or import that failed.
+        SophiosError: `E402` for the first pull, load or import that failed.
     """
     if not found.containers:
         return
@@ -157,7 +166,7 @@ def _load_archive(engine: str, source: str) -> None:
 
 
 def run_engine(cmd: list[str], doing: str, engine: str) -> None:
-    """Run container-engine `cmd`, which `doing` describes; report missing binary or non-zero exit as `wic037`."""
+    """Run container-engine `cmd`, which `doing` describes; report missing binary or non-zero exit as `E402`."""
     try:
         proc = sub.run(cmd, check=False, stderr=sub.PIPE, text=True, errors='replace')
     except FileNotFoundError as error:
@@ -186,9 +195,12 @@ def _engine_said(stderr: str) -> str:
 
 
 def _unavailable(message: str) -> Diagnostic:
-    return Diagnostic(Severity.ERROR, SophiosErrorCode.IMAGE_UNAVAILABLE,
-                      f'{message}: check the image name or source, the network and your registry login, '
-                      'then run again.')
+    return Diagnostic(
+        Severity.ERROR,
+        Code.E402,
+        f"{message}: check the image name or source, the network and your registry login, then run again.",
+        fix="Verify the container image tag, network access, and registry login.",
+    )
 
 
 def ready(documents: Sequence[Path], run: RunSettings, jobs: Sequence[Job] = (), *,
@@ -210,7 +222,7 @@ def ready(documents: Sequence[Path], run: RunSettings, jobs: Sequence[Job] = (),
 
 
 def unwritable(directory: Path, holds: str, remedy: str) -> Diagnostic | None:
-    """A `wic021` error when this user cannot create `directory` or write into it, else None.
+    """A `E401` error when this user cannot create `directory` or write into it, else None.
 
     The nearest part of the path that exists decides: a directory that does not
     exist yet is fine when it can be created.
@@ -228,24 +240,33 @@ def unwritable(directory: Path, holds: str, remedy: str) -> Diagnostic | None:
     if existing.is_dir() and os.access(existing, os.W_OK | os.X_OK):
         return None
     why = 'is not writable by you' if existing.is_dir() else 'is a file'
-    return Diagnostic(Severity.ERROR, SophiosErrorCode.DIRECTORY_NOT_WRITABLE,
-                      f'Sophios writes {holds} to {target}, but {existing} {why}: {remedy}.')
+    return Diagnostic(
+        Severity.ERROR,
+        Code.E401,
+        f'Sophios writes {holds} to {target}, but {existing} {why}: {remedy}.',
+        fix=remedy,
+    )
 
 
 def path_problems(jobs: Sequence[Job]) -> list[Diagnostic]:
-    """One `wic016` for each File or Directory one of `jobs` names that the run could not use."""
+    """One `E401` diagnostic for each File or Directory one of `jobs` names that the run could not use."""
     problems = []
     for job in jobs:
-        for name, value in input_paths(read_value(job.values)):
-            written = written_path(value)
+        for name, kind, raw_loc in extract_input_file_entries(job.values):
+            written = local_path_from_uri_or_str(raw_loc)
             if written is None:
                 continue
             resolved = Path(written) if Path(written).is_absolute() else job.base / written
-            if (why := _unusable(resolved, value.kind)) is not None:
-                problems.append(Diagnostic(
-                    Severity.ERROR, SophiosErrorCode.MISSING_INPUT_FILE,
-                    f"input '{name}' (from {job.origin}, whose relative paths are read from "
-                    f"{job.base}) names {written!r}, which {why}."))
+            if (why := _unusable(resolved, kind)) is not None:
+                problems.append(
+                    Diagnostic(
+                        Severity.ERROR,
+                        Code.E401,
+                        f"input '{name}' (from {job.origin}, whose relative paths are read from "
+                        f"{job.base}) names {written!r}, which {why}.",
+                        fix="Provide an existing, readable file or directory matching the declared input type.",
+                    )
+                )
     return problems
 
 
@@ -261,18 +282,6 @@ def _unusable(path: Path, kind: object) -> str | None:
     if not os.access(path, mode):
         return f'you may not read ({path}): give yourself access (chmod u+{letters} {path})'
     return None
-
-
-def written_path(value: FileValue) -> str | None:
-    """The local path a File or Directory names, without `file://`; None for a literal (one with no location)
-    or a remote URL."""
-    if value.location is None:
-        return None
-    written = value.location.text
-    parsed = urlparse(written)
-    if parsed.scheme == 'file':
-        return url2pathname(parsed.path)
-    return None if len(parsed.scheme) > 1 else written   # one letter is a Windows drive
 
 
 #: Why cwltool and Toil cannot run on this platform, or None. Windows has no `pwd`, which they import
@@ -305,7 +314,7 @@ def _program_problems(found: Needs, run: RunSettings) -> list[Diagnostic]:
 
 
 def nextflow_problems(run: RunSettings) -> list[Diagnostic]:
-    """A `wic029` when a run cannot start `nextflow`: it is not here, or `nextflow -version` fails, as it does
+    """A `E402` when a run cannot start `nextflow`: it is not here, or `nextflow -version` fails, as it does
     without a Java it can run, or Sophios cannot run it on this platform. The first line it printed is quoted.
 
     As `_program_problems` finds a CWL runner: `run.sh` calls the `nextflow` on PATH, and a run Sophios conducts
@@ -332,7 +341,12 @@ def nextflow_problems(run: RunSettings) -> list[Diagnostic]:
 
 
 def _missing(message: str) -> Diagnostic:
-    return Diagnostic(Severity.ERROR, SophiosErrorCode.PROGRAM_MISSING, f'{message}.')
+    return Diagnostic(
+        Severity.ERROR,
+        Code.E402,
+        f"{message}.",
+        fix="Install the required runner or helper tool and ensure it is on PATH.",
+    )
 
 
 def engine_problems(images: Sequence[str], run: RunSettings) -> list[Diagnostic]:
@@ -410,4 +424,9 @@ def _docker_processes() -> int:
 
 
 def _engine_error(message: str) -> Diagnostic:
-    return Diagnostic(Severity.ERROR, SophiosErrorCode.CONTAINER_ENGINE_UNAVAILABLE, f'{message}.')
+    return Diagnostic(
+        Severity.ERROR,
+        Code.E402,
+        f"{message}.",
+        fix="Install and start the container engine, or select another with `--container_engine`.",
+    )

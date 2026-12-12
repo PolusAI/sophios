@@ -1,0 +1,52 @@
+workflow: nf_64_wf
+inputs:
+  big: Int
+  nz: Float
+  nested: Opt(Opt(Int))
+  target_dir: Dir
+steps:
+  pr:
+    run: ./nf_64_probe
+    in:
+      big: !* big
+      nz: !* nz
+    out:
+      line: !& line_txt
+  flat:
+    match:
+      on: !* nested
+      cases:
+        Null: null
+        Some: !* nested
+    out: !& flat_n
+  fallback:
+    match:
+      on: !* nested
+      cases:
+        Null: -1
+        Some: 0
+    out: !& fallback_n
+  pick:
+    match:
+      on: !* flat_n
+      cases:
+        Some: !* flat_n
+        Null: !* fallback_n
+    out: !& picked_n
+  co:
+    run: ./echo_int
+    in:
+      n: !* picked_n
+    out:
+      val: !& branch_txt
+  ds:
+    run: ./fill_dir
+    in:
+      out_dir: !* target_dir
+      tag: "ok"
+    out:
+      filled: !& filled_dir
+outputs:
+  line: !* line_txt
+  branch: !* branch_txt
+  dir_out: !* filled_dir

@@ -1,8 +1,10 @@
 """CWL v1.2 representation injectivity, type rendering, YAML serialization, and 53-bit exact value codecs."""
 from collections.abc import Mapping
+import dataclasses
 import io
 import json
 from pathlib import Path
+import re
 from typing import Any, assert_never
 from ruamel.yaml import YAML
 
@@ -15,22 +17,75 @@ from sophios.doors.protocols import (
     target_diag,
 )
 from sophios.kernel import abt, types
-from .importer import EdamCodec
 
 __all__ = [
     "CWL_MAX_SAFE_INT",
     "CwlIntOverflowError",
+    "EdamCodec",
     "check_cwl_type",
     "cwl_diag",
     "decode_cwl",
     "dump_cwl",
     "encode_cwl",
+    "load_cwl_yaml",
+    "read_cwl_file",
     "to_cwl_type",
     "wire_kind",
     "wire_test_js",
 ]
 
 CWL_MAX_SAFE_INT: int = (1 << 53) - 1
+
+
+class EdamCodec:
+    """Bidirectional mapping between EDAM IRIs and Sophios slash format paths (confined to doors/cwl)."""
+
+    _EDAM_TO_FMT: dict[str, str] = {
+        "https://edamontology.org/format_1930": "bio/fastq",
+        "https://edamontology.org/format_1929": "bio/fasta",
+        "https://edamontology.org/format_2572": "bio/bam",
+        "https://edamontology.org/format_2573": "bio/sam",
+        "https://edamontology.org/format_3462": "bio/cram",
+        "https://edamontology.org/format_3016": "bio/vcf",
+        "https://edamontology.org/format_1476": "chem/pdb",
+        "https://edamontology.org/format_3814": "chem/sdf",
+        "https://edamontology.org/format_3816": "chem/mol2",
+        "https://edamontology.org/format_3591": "image/tiff",
+        "https://edamontology.org/format_3727": "image/tiff/ome",
+        "https://edamontology.org/format_3603": "image/png",
+        "https://edamontology.org/format_3752": "data/csv",
+        "https://edamontology.org/format_3475": "data/tsv",
+        "https://edamontology.org/format_3464": "data/json",
+        "https://edamontology.org/format_2331": "report/html",
+        "https://edamontology.org/format_2330": "text/plain",
+    }
+    _FMT_TO_EDAM: dict[str, str] = {v: k for k, v in _EDAM_TO_FMT.items()}
+    _EDAM_RE = re.compile(r"^(?:https?://edamontology\.org/|edam:)(format_\d+)$")
+
+    @classmethod
+    def to_fmt(cls, raw: Any) -> str | None:
+        """Convert a CWL `format` IRI (or list of IRIs) into a Sophios slash path, or None."""
+        if isinstance(raw, list):
+            raw = raw[0] if len(raw) == 1 else None
+        if not isinstance(raw, str) or not raw:
+            return None
+        if raw in cls._EDAM_TO_FMT:
+            return cls._EDAM_TO_FMT[raw]
+        if (m := cls._EDAM_RE.match(raw)) is not None:
+            full = f"https://edamontology.org/{m.group(1)}"
+            return cls._EDAM_TO_FMT.get(full, f"edam/{m.group(1)}")
+        return None
+
+    @classmethod
+    def to_edam(cls, fmt: str | None) -> str | None:
+        """Convert a Sophios slash format path to an EDAM IRI when mapped, else None."""
+        if not fmt:
+            return None
+        if fmt in cls._FMT_TO_EDAM:
+            return cls._FMT_TO_EDAM[fmt]
+        if fmt.startswith("edam/format_"):
+            return f"https://edamontology.org/{fmt.removeprefix('edam/')}"
+        return None
 
 
 def cwl_diag(
@@ -62,6 +117,11 @@ def check_safe_cwl_int(value: int) -> None:
     """Raise `CwlIntOverflowError` if `value` is outside `±CWL_MAX_SAFE_INT`."""
     if isinstance(value, bool) or not (-CWL_MAX_SAFE_INT <= value <= CWL_MAX_SAFE_INT):
         raise CwlIntOverflowError(value)
+
+
+def load_cwl_yaml(text: str) -> Any:
+    """Read CWL YAML with the same YAML 1.2 scalar rules used by dump_cwl."""
+    return YAML(typ="safe", pure=True).load(text)
 
 
 def dump_cwl(doc: Mapping[str, Any]) -> str:
@@ -330,17 +390,26 @@ def encode_cwl(val: abt.Val, typ: types.Type, *, for_doc: bool = False) -> Any:
             raise ValueError(f"Cannot encode {val!r} as {typ!r}")
 
 
-def _file_val_from_cwl(raw: Mapping[str, Any]) -> abt.FileVal:
+def read_cwl_file(raw: Mapping[str, Any]) -> abt.FileVal:
+    """A CWL File object as written: its location, basename, format and `secondaryFiles` as companions, unhashed."""
     loc = str(raw.get("path") or file_uri_to_path(str(raw.get("location", ""))))
-    p = Path(loc)
-    bname = str(raw.get("basename") or p.name)
+    bname = str(raw.get("basename") or Path(loc).name)
     comps: list[tuple[str, abt.FileVal]] = []
     for sf in raw.get("secondaryFiles") or ():
         if isinstance(sf, Mapping):
-            sfv = _file_val_from_cwl(sf)
+            sfv = read_cwl_file(sf)
             suffix = sfv.basename.removeprefix(bname) if sfv.basename.startswith(bname) else sfv.basename
             comps.append((suffix, sfv))
-    return abt.FileVal(loc, bname, sha256_file(p), EdamCodec.to_fmt(raw.get("format")), None, tuple(comps))
+    return abt.FileVal(loc, bname, "", EdamCodec.to_fmt(raw.get("format")), None, tuple(comps))
+
+
+def _hashed(fv: abt.FileVal) -> abt.FileVal:
+    companions = tuple((suffix, _hashed(cf)) for suffix, cf in fv.companions)
+    return dataclasses.replace(fv, sha256=sha256_file(Path(fv.loc)), companions=companions)
+
+
+def _file_val_from_cwl(raw: Mapping[str, Any]) -> abt.FileVal:
+    return _hashed(read_cwl_file(raw))
 
 
 def _dir_val_from_cwl(raw: Mapping[str, Any]) -> abt.DirVal:

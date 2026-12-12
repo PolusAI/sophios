@@ -1,0 +1,12 @@
+tool: tool_words
+inputs:
+  label: Opt(String)
+  tags: List(String)
+  files: List(File)
+outputs:
+  log: File = stdout
+  errors: File = stderr
+  tables: List(File) = glob("*.tsv")
+  summary: File = path("out/summary.txt")
+  first_line: String = text(stdout)
+command: 'report {label: --label {label}} {tags: --tag {tags}} {files: {files.basename}}'

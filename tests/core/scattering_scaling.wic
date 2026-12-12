@@ -1,16 +1,24 @@
+workflow: scattering_scaling
+inputs:
+  maxval: Int = 10
 steps:
   array_int:
+    run: array_int.cwl
     in:
-      maxval: !ii 10
+      maxval: !* maxval
     out:
-    - array: !& arr_int
-  toString:
-    scatter: [input]
-    in:
+      array: !& arr_int
+  to_string:
+    each:
       input: !* arr_int
+    run: toString.cwl
     out:
-    - output: !& arr_string
+      output: !& arr_string
   echo:
-    scatter: [message]
-    in:
+    each:
       message: !* arr_string
+    run: echo.cwl
+    out:
+      stdout: !& files
+outputs:
+  files: !* files

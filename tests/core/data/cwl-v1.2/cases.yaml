@@ -12,3 +12,5 @@
 - {id: wf_scatter_two_dotproduct, tool: tests/scatter-wf4.cwl, job: tests/scatter-job2.json}
 - {id: wf_input_default_missing, tool: tests/count-lines5-wf.cwl, job: tests/empty.json}
 - {id: wf_scatter_twopar_oneinput_flattenedmerge, tool: tests/count-lines12-wf.cwl, job: tests/count-lines6-job.json}
+- {id: kept_defaults, tool: kept_defaults.cwl, optional: [any, union, file]}
+- {id: input_named_main, tool: input_named_main.cwl}

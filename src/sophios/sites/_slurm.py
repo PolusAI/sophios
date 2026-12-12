@@ -1,17 +1,15 @@
 """`Slurm`, a cluster's login node as a site: the scheduler's part of every site (`_Site`) as Slurm has it, where a
 run's jobs go there, and what its steps ask for."""
-import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, replace
 from pathlib import PurePosixPath
 from typing import ClassVar, Final
 
-from ..ir.resolved import ResolvedWorkflow, tool_steps
-from ..lang.diagnostics import Diagnostic, SophiosError
-from ..lang.error_codes import SophiosErrorCode as Code
-from ..lang.tools import Accelerator, NeedKind, Resources, ToolNode
+from ..diagnostics import Code, Diagnostic, SophiosError
+from ..kernel import abt
 from ..runners import Cwltool, Nextflow, Runner, SlurmSettings, Toil
+from ..runtime._bundle import workflow_resource_summary
 from ..settings import slurm_problems
 
 from ._run import Run
@@ -64,7 +62,7 @@ class Slurm(_Site):
         container_engine: The engine every runner runs containers with: `singularity`, which Apptainer provides.
 
     Raises:
-        SophiosError: `wic062` on Windows itself, as a `Machine`.
+        SophiosError: `E503` on Windows itself, as a `Machine`.
         ValueError: As a `Machine` raises it; a `runs` of letters, digits and `/ . _ - +` only is also one a job's
             `#SBATCH` lines hold.
     """
@@ -96,10 +94,8 @@ class Slurm(_Site):
             raise ValueError('\n'.join(problems))
 
     def _place(self, said: Sequence[str], *, slurm: SlurmSettings, runner: str,
-               view: ResolvedWorkflow) -> tuple[list[Diagnostic], _Placed]:
-        """`wic067` at each Slurm command that does not answer, at each of your settings that sends jobs to another
-        cluster or that the run cannot take, and at each problem of where the run's jobs go (`placement`), all at once;
-        and where they go, which is used only when there is none."""
+               workflow: abt.Workflow) -> tuple[list[Diagnostic], _Placed]:
+        """Check Slurm binaries, user `SBATCH_*` variables, and partition placement (`E403`)."""
         there = host(self.url)
         account, partition, limit, *clusters = said[len(_SLURM):]
         problems = [f'on {there}, `{command}` ' + (
@@ -117,9 +113,9 @@ class Slurm(_Site):
         placed: _Placed = {}
         if (sinfo := said[len(_SLURM) - 1]).startswith('0 '):
             found, placed = placement([row.split('|') for row in sinfo.split(' ')[1:] if row.count('|') == 2],
-                                      (partition, limit), slurm, runner, _needs(view), there)
+                                      (partition, limit), slurm, runner, workflow_resource_summary(workflow)[0], there)
             problems += found
-        return ([_error(Code.SITE_SLURM, problem) for problem in problems],
+        return ([_error(Code.E403, problem) for problem in problems],
                 {**placed, **({'account': (account, 'your SBATCH_ACCOUNT')} if account else {})})
 
     def _header(self, run: str, read: Mapping[str, str]) -> list[str]:
@@ -175,7 +171,7 @@ class Slurm(_Site):
             raise SophiosError([*error.diagnostics, *again.diagnostics, _started(run)]) from None
         if not said.startswith(b'refused\n'):
             return said
-        raise SophiosError([*error.diagnostics, _error(Code.SITE_UNREACHABLE, (
+        raise SophiosError([*error.diagnostics, _error(Code.E503, (
             f'Slurm refused run {run.id} again ({said[8:].decode("utf-8", "replace").strip()[:300]}): it did not '
             'start, and no job of it will, so its outputs folder is free: correct what Slurm says, and submit again'))])
 
@@ -186,7 +182,7 @@ class Slurm(_Site):
                 f'answer sacct -n -X -P --name={_q(run_id)} --starttime={_SUBMITTED} -o JobID,State,End']
 
     def _queue(self, run_id: str, said: _Said, now: int) -> Callable[[], Sequence[Job]]:
-        """The run's jobs, from what `_asked` said; asked for, a Slurm that did not answer raises `wic062`."""
+        """The run's jobs, from what `_asked` said; asked for, a Slurm that did not answer raises `E503`."""
         answers = [('squeue', *said.answer()), ('sacct', *said.answer())]
 
         def listed() -> tuple[Job, ...]:
@@ -296,35 +292,3 @@ def _unlisted(there: str, name: str, source: str, limits: Mapping[str, str], gpu
         return f"{there} has {len(gpus)} partitions with GPUs, {', '.join(gpus)}, and a step asks for a GPU: "
     return (f"{there} has no partition with GPUs, and a step asks for one: sinfo -a lists "
             f"{', '.join(limits) or 'none'}; ")
-
-
-def _needs(view: ResolvedWorkflow) -> tuple[int, int, int]:
-    """The most cores, at least 1, memory, in MiB, and GPUs any of the workflow's steps states in numbers, as the
-    requirement that wins at it states them (`_stated`); 0 memory for none stated, and 0 GPUs when no step asks for
-    one, a `cwltool:CUDARequirement`, which asks for at least 1."""
-    cores = 1
-    memory = 0
-    devices = 0
-    for tool in tool_steps(view):
-        if not isinstance(tool.step.run, ToolNode):
-            continue
-        body = tool.step.run.body(tool.step.inherited)
-        resources = body.need(NeedKind.RESOURCES)
-        if resources is not None and isinstance(resources.body, Resources):
-            cores = max(cores, _stated(resources.body.cores_min, resources.body.cores_max))
-            memory = max(memory, _stated(resources.body.ram_min, resources.body.ram_max))
-        accelerator = body.need(NeedKind.ACCELERATOR)
-        if accelerator is not None:
-            count = (_stated(accelerator.body.devices_min, accelerator.body.devices_max)
-                     if isinstance(accelerator.body, Accelerator) else 0)
-            devices = max(devices, count, 1)
-    return cores, memory, devices
-
-
-def _stated(minimum: object, maximum: object) -> int:
-    """What a requirement reserves, minimum else maximum, rounded up; 0 when it states neither, or an expression,
-    which is not read here."""
-    found = minimum if minimum is not None else maximum
-    if isinstance(found, bool):
-        return 0
-    return math.ceil(found) if isinstance(found, (int, float)) else 0

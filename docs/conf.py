@@ -117,26 +117,8 @@ html_static_path = ['_static']
 
 
 # -- Tables rendered from the code -------------------------------------------
-# docs/nextflow.md shows src/sophios/lang/cwl_fields.py's table and docs/error_codes.md the catalog of
-# src/sophios/lang/error_codes.py and docs/cli-reference.md the flags of src/sophios/cli.py, each where the page
-# holds its marker (`_RENDERED`).
-
-# Where a class's fields are written, for a class whose name does not say.
-_NF_SUPPORT_PLACES = {
-    'WorkflowStep': 'a workflow step',
-    'WorkflowStepInput': "an entry of a step's `in`",
-    'WorkflowInputParameter': 'a workflow input',
-    'InputArraySchema': "a workflow input's array type",
-    'WorkflowOutputParameter': 'a workflow output',
-    'OutputArraySchema': "a workflow output's array type",
-    'CommandInputParameter': 'a tool input',
-    'CommandInputArraySchema': "a tool input's array type",
-    'CommandLineBinding': 'an `inputBinding`, or an `arguments` entry',
-    'CommandOutputParameter': 'a tool output',
-    'CommandOutputBinding': 'an `outputBinding`',
-    'Dirent': 'an entry of an `InitialWorkDirRequirement` listing',
-    'EnvironmentDef': 'an `envDef` entry of an `EnvVarRequirement`',
-}
+# docs/error_codes.md shows the catalog of src/sophios/diagnostics.py and docs/cli-reference.md
+# the flags of src/sophios/cli.py, each where the page holds its marker (`_RENDERED`).
 
 
 def _table(head: str, rows: list[tuple[str, ...]]) -> list[str]:
@@ -144,59 +126,16 @@ def _table(head: str, rows: list[tuple[str, ...]]) -> list[str]:
     return [f'| {head} |', '|' + '---|' * len(columns), *(f"| {' | '.join(row)} |" for row in rows)]
 
 
-def _noted(row: Any) -> str:
-    """A row's note, and for a rejected field the code a refusal of it carries (docs/error_codes.md)."""
-    return row.note if row.code is None else f'{row.note} (`{row.code}`)'
-
-
-def nf_support_markdown() -> str:
-    """The support table as Markdown: a summary line, then one table per class."""
-    from collections import Counter
-    from sophios.lang import SUPPORT_MATRIX, Support
-    from sophios.lang.cwl_fields import FIELDS, REQUIREMENT_CLASSES, State
-
-    native = Counter(FIELDS[cwl_class][name].state for cwl_class, rows in SUPPORT_MATRIX.items()
-                     for name, support in rows.items() if support is Support.NATIVE)
-    lines = [
-        f'Of the {native.total()} fields Sophios supports natively, the Nextflow target lowers '
-        f'{native[State.LOWERED]}, uses {native[State.COMPILE_TIME]} at compile time only, and rejects '
-        f'{native[State.REJECTED]}.',
-    ]
-    requirements = {name for classes in REQUIREMENT_CLASSES.values() for name in classes}
-    for cwl_class, rows in FIELDS.items():
-        if cwl_class in requirements:
-            continue
-        place = _NF_SUPPORT_PLACES.get(cwl_class)
-        lines += ['', f'### `{cwl_class}`' + (f', {place}' if place else ''), '']
-        if (sophios := SUPPORT_MATRIX.get(cwl_class)) is None:
-            lines += _table('Field | Nextflow | Note', [
-                (f'`{name}`', row.state, _noted(row)) for name, row in rows.items()])
-        else:
-            lines += _table('Field | Sophios | Nextflow | Note', [
-                (f'`{name}`', sophios[name], row.state, _noted(row)) for name, row in rows.items()])
-    for level, classes in REQUIREMENT_CLASSES.items():
-        tool = level == 'CommandLineTool'
-        lines += ['', f'### Requirement and hint classes of a `{level}`' + ('' if tool else ' or a step'), '']
-        lines += _table('Class | Nextflow | Note', [
-            (f'`{name}`', row.state, _noted(row)) for name, row in classes.items()])
-        lines += ['', 'Any other class is rejected.' if tool else
-                  'Any other class is inherited by each tool step inside, and lowered or rejected as the same '
-                  'entry written on its tool.']
-    for cwl_class, rows in FIELDS.items():
-        if cwl_class in requirements:
-            lines += ['', f'### `{cwl_class}` fields', '']
-            lines += _table('Field | Nextflow | Note', [
-                (f'`{name}`', row.state, _noted(row)) for name, row in rows.items()])
-    return '\n'.join(lines) + '\n'
-
-
 def error_code_markdown() -> str:
-    """The catalog of error codes as Markdown: one row per code, in the order the codes are declared."""
-    from sophios.lang.error_codes import EXPLANATIONS
+    """The catalog of diagnostic codes as Markdown: one row per code, in declaration order."""
+    from sophios.diagnostics import Code, Diagnostic, Severity, explain_code
 
-    return '\n'.join(_table('Code | Kind | Meaning | Fix', [
-        (f'`{code}`', explanation.kind, explanation.meaning, explanation.fix)
-        for code, explanation in EXPLANATIONS.items()])) + '\n'
+    rows: list[tuple[str, ...]] = []
+    for code in Code:
+        meaning, fix = explain_code(code)
+        stage = str(Diagnostic(Severity.NOTE, code, meaning).kind)
+        rows.append((f'`{code}`', f'`{code.slug}`', stage, meaning, fix))
+    return '\n'.join(_table('Code | Slug | Stage | Meaning | Fix', rows)) + '\n'
 
 
 def cli_flag_markdown() -> str:
@@ -225,7 +164,6 @@ def cli_flag_markdown() -> str:
 
 # Per page, the marker it holds and the table Sphinx renders there from the code.
 _RENDERED = {
-    'nextflow': ('<!-- nf-support-table -->', nf_support_markdown),
     'error_codes': ('<!-- error-code-table -->', error_code_markdown),
     'cli-reference': ('<!-- cli-flag-tables -->', cli_flag_markdown),
 }

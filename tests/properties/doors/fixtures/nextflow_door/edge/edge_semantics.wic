@@ -1,0 +1,30 @@
+workflow: edge_semantics_wf
+inputs:
+  z: Float
+steps:
+  eq_zero:
+    when: "z == 0.0"
+    run: ../nf64/echo_int
+    in:
+      n: 1
+    out:
+      val: !& eq_val
+  ge_zero:
+    choose:
+      - when: "z >= 0.0"
+        run: ../service/echo_str
+      - else: {val: "lt"}
+    in:
+      s: "ge"
+    out:
+      val: !& ge_val
+  rg:
+    run: ./rt_and_unicode
+    out:
+      rt_txt: !& rt_txt
+      uni: !& uni
+outputs:
+  eq_zero: !* eq_val
+  ge_zero: !* ge_val
+  rt_txt: !* rt_txt
+  uni: !* uni

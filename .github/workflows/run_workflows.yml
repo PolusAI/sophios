@@ -104,11 +104,13 @@ jobs:
         ref: ${{ inputs.mm-workflows_ref }}
         path: mm-workflows
 
+    # Until PolusAI/image-workflows#29 merges, image-workflows main still calls the Python API
+    # that sophios#630 deletes: a branch with no image-workflows branch of its own name takes #29's.
     - name: Checkout image-workflows
       uses: actions/checkout@v5
       with:
-        repository: ${{ inputs.image-workflows_owner }}/image-workflows
-        ref: ${{ inputs.image-workflows_ref }}
+        repository: ${{ inputs.image-workflows_ref == 'main' && 'vjaganat90' || inputs.image-workflows_owner }}/image-workflows
+        ref: ${{ inputs.image-workflows_ref == 'main' && 'refactor/cutover-purge' || inputs.image-workflows_ref }}
         path: image-workflows
 
     # The run page shows the dispatched sha, which may be master's; the summary
@@ -118,7 +120,7 @@ jobs:
       env:
         SOPHIOS: ${{ inputs.wic_owner || 'unknown' }}/sophios@${{ inputs.wic_ref || 'unknown' }}
         MM_WORKFLOWS: ${{ inputs.mm-workflows_owner || 'unknown' }}/mm-workflows@${{ inputs.mm-workflows_ref || 'unknown' }}
-        IMAGE_WORKFLOWS: ${{ inputs.image-workflows_owner || 'unknown' }}/image-workflows@${{ inputs.image-workflows_ref || 'unknown' }}
+        IMAGE_WORKFLOWS: ${{ inputs.image-workflows_ref == 'main' && 'vjaganat90' || inputs.image-workflows_owner || 'unknown' }}/image-workflows@${{ inputs.image-workflows_ref == 'main' && 'refactor/cutover-purge' || inputs.image-workflows_ref || 'unknown' }}
       run: |
         sophios_sha=$(git -C sophios rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
         mm_workflows_sha=$(git -C mm-workflows rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
@@ -210,23 +212,12 @@ jobs:
       # One compile and a round of docker pulls per corpus workflow, mostly
       # waiting on the registry: 2.2 min in series, so it gets the same
       # workers as the runs that follow it.
-      run: cd sophios/ && pytest tests/core/test_examples.py -k test_cwl_docker_extract -n "${PYTEST_WORKERS}" --durations=0
+      run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k test_cwl_docker_extract -n "${PYTEST_WORKERS}" --durations=0
       # For self-hosted runners, make sure the docker cache is up-to-date.
 
-    - name: PyTest Tool Builder
+    - name: PyTest Python SDK and Cookbook
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/core/test_python_api_tool_builder.py
-
-    - name: PyTest Python API
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/core/test_python_api_workflow.py
-
-    # Workflow.from_wic and write_wic over every .wic root the config reaches.
-    # No other lane runs this round trip over the mm-workflows and
-    # image-workflows roots, so a break on those roots alone would be green.
-    - name: PyTest Python API from .wic (corpus round trip)
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/core/test_python_api_from_wic.py
+      run: cd sophios/ && pytest tests/properties/surface/test_python_sdk.py tests/core/wic/test_cookbook.py
 
     - name: PyTest Contrib (REST core and WFB, ICT to CLT, WFB payload)
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
@@ -235,7 +226,7 @@ jobs:
 
     - name: PyTest Run Workflows
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/core/test_examples.py -k test_run_workflows_on_push -n "${PYTEST_WORKERS}" --cwl_runner cwltool --durations=0 # --cov
+      run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k test_run_workflows_on_push -n "${PYTEST_WORKERS}" --cwl_runner cwltool --durations=0 # --cov
 
     # The corpus workflows the Nextflow target supports, compiled with it and
     # run under Nextflow with Docker: tests/core/nextflow/test_corpus.py. The
@@ -245,7 +236,7 @@ jobs:
     # installs (install/system_deps_ci.yml).
     - name: PyTest Run Workflows under Nextflow
       if: ${{ !cancelled() && steps.setup.outcome == 'success' && inputs.event_type == 'push' }}
-      run: cd sophios/ && pytest tests/core/nextflow/test_corpus.py -m nextflow_corpus --durations=0
+      run: cd sophios/ && pytest tests/core/doors/nextflow -m nextflow_corpus --durations=0
 
     # NOTE: The steps below are for repository_dispatch only. For all other steps, please insert above
     # this comment.

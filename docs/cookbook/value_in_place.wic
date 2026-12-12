@@ -1,0 +1,10 @@
+workflow: value_in_place
+steps:
+  touch:
+    run: touch.cwl
+    in:
+      filename: empty.txt
+    out:
+      file: !& created
+outputs:
+  created: !* created

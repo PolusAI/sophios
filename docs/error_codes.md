@@ -1,45 +1,38 @@
 # Error codes
 
-What does a code in a Sophios message mean, and what do I change? This page is
-the catalog, one row per code; `sophios --explain <code>` prints the same row.
+Every problem Sophios reports has a code, such as `E203`. This page lists
+them all, with what each means and how to fix it. `sophios --explain E203`
+prints the same row at the terminal.
 
-Every problem Sophios reports carries a code: `wic0NN` for a document or for
-what running it needs from this machine or a [site](sites.md), `api0NN` for a Python API call, and
-`nf-sNNN` for what the Nextflow target cannot run yet. A
-diagnostic reads `file:line:col: error [code] message (step, port)`; the
-position and the step are there when Sophios knows them. A note reports a
-choice Sophios made and stops nothing.
+A message reads:
 
-The kind says what to change:
+```text
+greeting.wic:6:18: error [E203] Unknown input 'file_name' Fix: Allowed: filename.
+```
 
-- `document`: the `.wic` file, the Python workflow, a tool's CWL file, or an imported Nextflow pipeline;
-- `call`: the Python API call;
-- `machine`: this machine or a site, what is installed, running, readable or writable;
-- `run`: nothing in Sophios, a tool failed while it ran;
-- `target`: nothing in the workflow; the target cannot run it yet. Change the
-  construct the message names, or compile with `--target cwl`.
+It gives the file, the line and the column, then `error`, the code, what is
+wrong, and after `Fix:` what to change. Under `--diagnostics json` each
+message is one line of JSON instead. A message that says `note` instead of
+`error` tells you something and stops nothing.
 
-An `nf-sNNN` code is the Nextflow target's support table: when the target
-learns a construct, its code is retired and never reused.
+The first digit of a code says when Sophios found the problem:
 
-`wic040`, `wic041` and `wic042` are not assigned. Section numbers (§) refer to the
-[`.wic` reference](wic-reference.md). [Checks and errors](checks-and-errors.md)
-explains when each kind of check runs and how a diagnostic is laid out. In a
-checkout the rows are in `src/sophios/lang/error_codes.py`; the site builds the
-table from it.
+| Code | Found when |
+|---|---|
+| `E1xx` | reading the file: is it well formed, and does every file it names exist? |
+| `E2xx` | checking the workflow: is every name given once and before its use, every type right, every required input given? |
+| `E3xx` | writing for the [target](words.md#target): can the target say every step? |
+| `E4xx` | checking this machine, before a run: container engine, files, folders, programs |
+| `E5xx` | the run itself |
+
+Sophios reports every problem of one kind before it stops, and does not go
+on to the next kind. So a file with a misspelled key (`E102`) shows no type
+errors until the key is fixed. [Checks and errors](checks-and-errors.md)
+shows how to read a message and fix it, kind by kind.
+
+`E208` is a note about a connection the old format guessed; it appears only
+for files in the old format ([Moving from the old format](old-format.md)).
+
+## Every code
 
 <!-- error-code-table -->
-
-## Pinning an inference choice
-
-A `wic043` note lists the edges inference guessed, one row each, as
-`sink <- source`, and `wic055` says which inputs would read one output. To
-settle one, write the edge yourself: mark the output with `!&` and read it on
-the input with `!*`. For `word_count.text <- shout.shouted` that is
-`out: - shouted: !& text` on `shout` and `in: text: !* text` on
-`word_count`. For `wic055`, write the edge each of the named inputs should
-read. An output inside a subworkflow is pinned on the inner step its path
-names, as `sub.wic/inner.file`, and an input that a row names at a
-subworkflow, as `sub.wic.file`, on the inner step that declares that port. A
-written edge is not a guess, so its row goes away.
-[Edge inference](edge-inference.md) walks through each case.

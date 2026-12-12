@@ -1,0 +1,10 @@
+# Writes into the folder `made`, written in place on the port the tool writes into.
+workflow: write_in_place
+inputs:
+  source: File
+steps:
+  write_into:
+    run: write_into.cwl
+    in:
+      outDir: made
+      source: !* source

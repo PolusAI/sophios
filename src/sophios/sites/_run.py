@@ -1,20 +1,21 @@
 """A run on a site: its status, its logs, waiting for it and cancelling it."""
+from ._states import Decision, Folder, decide
+from ._ssh import _ALIVE, _PUT, _Said, _call, _q
+from ._runners import _emptied
 import shlex
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import Any, Final, TYPE_CHECKING
 
+from ..runners import RunSettings, Toil, build
 from ..runtime import backends
 from ..runtime.backends import RunRequest
-from ..runners import RunSettings, Toil, build
 from ..runtime.status import RunState, RunStatus, StepStatus
-from ..lang.aliases import Json
 
-from ._runners import _emptied
-from ._ssh import _ALIVE, _PUT, _Said, _call, _q
-from ._states import Decision, Folder, decide
+type Json = dict[str, Any]
+
 
 if TYPE_CHECKING:
     from ._site import _Site
@@ -36,7 +37,7 @@ class Run:
 
     Followed as the local `RunHandle` is, `collect` aside: `status`, `wait`, `outputs`, `logs` and `cancel`; and `id`.
     Its run outlives ssh and Python, and `repr(run)` is the line that follows it from any computer. When the site
-    cannot be asked, a method raises `wic062` and decides nothing.
+    cannot be asked, a method raises `E503` and decides nothing.
     """
 
     def __init__(self, site: '_Site', record: Json) -> None:
@@ -62,7 +63,7 @@ class Run:
         to change; the step jobs a runner that ended left are cancelled.
 
         Raises:
-            SophiosError: `wic062`: the site, or its Slurm, could not be asked.
+            SophiosError: `E503`: the site, or its Slurm, could not be asked.
         """
         if self._ended is not None:
             return self._ended

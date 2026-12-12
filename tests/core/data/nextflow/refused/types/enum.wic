@@ -1,3 +1,0 @@
-steps:
-- id: pick
-  run: enum.cwl

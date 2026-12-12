@@ -117,11 +117,13 @@ jobs:
           ref: ${{ inputs.mm-workflows_ref }}
           path: mm-workflows
 
+      # Until PolusAI/image-workflows#29 merges, image-workflows main still calls the Python API
+      # that sophios#630 deletes: a branch with no image-workflows branch of its own name takes #29's.
       - name: Checkout image-workflows
         uses: actions/checkout@v5
         with:
-          repository: ${{ inputs.image-workflows_owner }}/image-workflows
-          ref: ${{ inputs.image-workflows_ref }}
+          repository: ${{ inputs.image-workflows_ref == 'main' && 'vjaganat90' || inputs.image-workflows_owner }}/image-workflows
+          ref: ${{ inputs.image-workflows_ref == 'main' && 'refactor/cutover-purge' || inputs.image-workflows_ref }}
           path: image-workflows
 
       # The run page shows the dispatched sha, which may be master's; the summary
@@ -130,7 +132,7 @@ jobs:
         env:
           SOPHIOS: ${{ inputs.wic_owner || 'unknown' }}/sophios@${{ inputs.wic_ref || 'unknown' }}
           MM_WORKFLOWS: ${{ inputs.mm-workflows_owner || 'unknown' }}/mm-workflows@${{ inputs.mm-workflows_ref || 'unknown' }}
-          IMAGE_WORKFLOWS: ${{ inputs.image-workflows_owner || 'unknown' }}/image-workflows@${{ inputs.image-workflows_ref || 'unknown' }}
+          IMAGE_WORKFLOWS: ${{ inputs.image-workflows_ref == 'main' && 'vjaganat90' || inputs.image-workflows_owner || 'unknown' }}/image-workflows@${{ inputs.image-workflows_ref == 'main' && 'refactor/cutover-purge' || inputs.image-workflows_ref || 'unknown' }}
         run: |
           sophios_sha=$(git -C sophios rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
           mm_workflows_sha=$(git -C mm-workflows rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
@@ -220,7 +222,7 @@ jobs:
       # would find each defect only in run_workflows, behind a container pull.
       - name: PyTest CWL Corpus Forms
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/core/test_examples.py -k "test_corpus_ and not weekly_corpus" -n auto # --cov --cov-config=.coveragerc_serial
+        run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k "test_corpus_ and not weekly_corpus" -n auto # --cov --cov-config=.coveragerc_serial
         timeout-minutes: 20 # backup timeout for windows
 
       # Entry-point resolution. The core/contrib import boundary is the Import Boundaries lint step.
@@ -228,24 +230,22 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cd sophios/ && pytest tests/core/test_entry_points.py
 
-      # The release lane runs `pytest -m "not skip_pypi_ci"` and the package job
-      # leaves that marker out too, so a test with it runs only where a step
-      # names its file. This is that place, filtered to exactly the complement
-      # so nothing here is run twice.
-      - name: PyTest Environment-Dependent
+      - name: PyTest Core Fast and Cookbook
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 20
-        run: cd sophios/ && pytest tests/core/test_predicates.py tests/core/test_leak_boundary.py tests/core/test_lang_version.py tests/core/test_lang_parser.py -m "skip_pypi_ci"
-
-      # Phase contracts, the laws every compile keeps, and the compiler judged on
-      # example workflows in files: what each compiles to on every leg, and what
-      # cwltool runs each to on POSIX. It does not assert that a retired name has
-      # stayed retired -- a deleted symbol coming back is a review failure, and a
-      # test that names one can only ever restate its own deletion.
-      - name: PyTest IR Phases
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        timeout-minutes: 30
-        run: cd sophios/ && pytest tests/core/test_lower.py tests/core/test_emit.py tests/core/test_resolve.py tests/core/test_infer_phase.py tests/core/test_compiler.py
+        run: >-
+          cd sophios/ && pytest
+          tests/core/wic/test_cookbook.py
+          tests/core/wic/test_cookbook_compile.py
+          tests/core/runtime/test_config.py
+          tests/core/runtime/test_run_config.py
+          tests/core/runtime/test_basepath.py
+          tests/core/runtime/test_quiet.py
+          tests/core/runtime/test_graph_features.py
+          tests/core/runtime/test_backends.py
+          tests/core/runtime/test_compute.py
+          tests/core/runtime/test_sites_unit.py
+          tests/core/test_release.py
 
       # What each shipped Python script makes. Compile-only: no container, no
       # runner, no network, and about a second in total.
@@ -253,21 +253,13 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cd sophios/ && pytest tests/core/test_example_scripts.py
 
-      - name: PyTest Kernel, Surface, and Doors
+      - name: PyTest Kernel, Surface, Doors, and Driver
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/kernel tests/surface tests/doors -m "not cwl_corpus and not nextflow"
+        run: cd sophios/ && pytest tests/properties tests/core/doors tests/core/compose -m "not cwl_corpus and not nextflow"
 
       - name: PyTest CWL Door Corpus Census
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/doors -m cwl_corpus
-
-      # A plain CWL workflow under --allow_raw_cwl is handed to the runner as
-      # it is. Twelve conformance workflows (tests/core/data/cwl-v1.2) and a
-      # two-step one run in-process with cwltool, about five seconds; the
-      # Windows leg skips those (needs_cwltool) and runs the rest.
-      - name: PyTest Plain CWL
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/core/test_plain_cwl.py
+        run: cd sophios/ && pytest tests/properties/doors tests/core/doors/cwl tests/core/doors/legacy/test_corpus.py tests/core/wic/test_mm_workflows.py -m cwl_corpus
 
       # No runner runs on Windows, so a run there stops at the pre-flight (wic029)
       # and starts nothing; nor does the compute client, which needs a Unix
@@ -275,7 +267,7 @@ jobs:
       # are POSIX (wic062). The tests run on the Windows leg and skip elsewhere.
       - name: PyTest Runs Where No Runner Runs
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/core/test_run_on_windows.py
+        run: cd sophios/ && pytest tests/core/runtime/test_run_on_windows.py
 
       # Contrib surfaces (ICT, Workflow Builder, REST) run in core CI, but as
       # their own step, so a red build is attributable to a zone without
@@ -309,7 +301,7 @@ jobs:
           echo "${RUNNER_TEMP}" >> "${GITHUB_PATH}"
           NXF_ANSI_LOG=false "${RUNNER_TEMP}/nextflow" -version | grep 'version 26.10.5'
 
-      # tests/core/test_sites.py: its rows marked `nextflow`, which need Nextflow in a site's bin: Nextflow on a machine,
+      # tests/core/runtime/test_sites.py: its rows marked `nextflow`, which need Nextflow in a site's bin: Nextflow on a machine,
       # and on Slurm against the tests' fake Slurm, each task a job of its own; the package job runs the rest.
       - name: PyTest Nextflow Runtime
         if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
@@ -318,7 +310,7 @@ jobs:
           NXF_ANSI_LOG: "false"
           NXF_OFFLINE: "true"
           NXF_VER: "26.10.5"
-        run: cd sophios/ && pytest tests/core/nextflow tests/core/test_sites.py tests/doors -m "nextflow and not nextflow_corpus" --durations=25
+        run: cd sophios/ && pytest tests/core/runtime/test_sites.py tests/properties/doors tests/core/doors tests/core/compose -m "nextflow and not nextflow_corpus" --durations=25
 
       # NOTE: The steps below are for repository_dispatch only. For all other steps, please insert above
       # this comment.

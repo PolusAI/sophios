@@ -1,0 +1,12 @@
+workflow: ro_dir_wf
+inputs:
+  d: Dir
+steps:
+  c:
+    run: ./count_dir
+    in:
+      d: !* d
+    out:
+      n: !& n
+outputs:
+  n: !* n

@@ -1,4 +1,0 @@
-workflow: b
-steps:
-  s: { run: a.wic }
-outputs: {}

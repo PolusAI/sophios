@@ -1,26 +1,31 @@
-"""Scatter: the greeting pipeline, run once for each of three people."""
+"""Map and zip: the greeting pipeline, run once for each of three people."""
 from pathlib import Path
 
-from sophios.api.python.workflow import Step, Workflow
+from sophios.api.python import Step, Tool, Workflow, types
 
-
-#: The example CWL tools in this repository.
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 def workflow() -> Workflow:
-    """Make, write and read one greeting file per name, the lists walked side by side."""
-    touch = Step(clt_path=ADAPTERS / 'touch.cwl')
-    touch.inputs.filename = ['alice.txt', 'bob.txt', 'carol.txt']
-    touch.scatter_on(touch.inputs.filename)
-    append = Step(clt_path=ADAPTERS / 'append.cwl')
-    append.inputs.file = touch.outputs.file
-    append.inputs.str = ['Hello, Alice', 'Hello, Bob', 'Hello, Carol']
-    append.scatter_on(append.inputs.file, append.inputs.str)
-    cat = Step(clt_path=ADAPTERS / 'cat.cwl')
-    cat.inputs.file = append.outputs.file
-    cat.scatter_on(cat.inputs.file)
-    return Workflow([touch, append, cat], 'greet_many')
+    """Make, write, and read one greeting file per name, walking the lists side by side."""
+    touch_tool = Tool.load(ADAPTERS / 'touch.cwl')
+    append_tool = Tool.load(ADAPTERS / 'append.cwl')
+    cat_tool = Tool.load(ADAPTERS / 'cat.cwl')
+
+    inp = types.Inputs(
+        filenames=types.List(types.String, default=['alice.txt', 'bob.txt', 'carol.txt']),
+        lines=types.List(types.String, default=['Hello, Alice', 'Hello, Bob', 'Hello, Carol']),
+    )
+    touch = Step('touch', touch_tool).each(filename=inp.filenames)
+    paired = types.zip('paired', touch.outputs.file, inp.lines)
+    append = Step('append', append_tool).each(row=paired.output).bind(file=lambda r: r._0, str=lambda r: r._1)
+    cat = Step('cat', cat_tool).each(file=append.outputs.file)
+    return Workflow(
+        'greet_many',
+        inputs=inp,
+        steps=[touch, paired, append, cat],
+        outputs=types.Outputs(messages=cat.outputs.output),
+    )
 
 
 if __name__ == '__main__':

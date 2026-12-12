@@ -1,0 +1,25 @@
+workflow: svc_exec_wf
+inputs:
+  opt_xs: Opt(List(Int))
+  out_dirs: List(Dir)
+steps:
+  tag:
+    match:
+      on: !* opt_xs
+      cases:
+        Null: {val: "null"}
+        Some: {run: ./echo_str}
+    in:
+      s: "some"
+    out:
+      val: !& tag_txt
+  seg:
+    each:
+      out_dir: !* out_dirs
+    run: ../nf64/fill_dir
+    in:
+      tag: !* tag_txt
+    out:
+      filled: !& seg_out
+outputs:
+  segmentation: !* seg_out

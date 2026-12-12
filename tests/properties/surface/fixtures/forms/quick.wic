@@ -1,0 +1,7 @@
+tool: quick
+inputs:
+  n: Int
+  s: String
+outputs:
+  out: String = text(stdout)
+command: echo {n} {s}

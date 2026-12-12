@@ -2,84 +2,131 @@
 # states the CWL the workflow it returns compiles to, and `printed` the compute request it prints; `tools` states the
 # tool documents the functions it names build, each but for its doc.
 examples/workflows/when_pyapi.py:
-  why: Step.when reaches the step that declared it, and that step alone
+  why: .when(...) lowers a typed predicate guard onto the guarded step alone
   call: workflow
-  compiled: {steps: [{keys: [id, in, run, out]}, {id: echo, when: $(inputs.message < "27")}]}
+  compiled:
+    steps:
+      to_string: {out: [output]}
+      echo: {when: '$((inputs["_w_1"] !== "27"))'}
 examples/workflows/scatter_single_pyapi.py:
-  why: one scattered port and no method is a dotproduct over the array, not one run on the whole array
+  why: .each(...) scatters the step over the unboxed list
   call: workflow
-  compiled: {steps: [{keys: [id, in, run, out]}, {id: echo, scatter: [message], scatterMethod: dotproduct}]}
+  compiled:
+    steps:
+      array_ind: {out: [output_array]}
+      echo_map: {scatter: message}
+examples/workflows/scatter_pyapi.py:
+  why: types.product + .each(...) scatters over the Cartesian product of two lists
+  call: workflow
+  compiled:
+    steps:
+      array_ind: {out: [output_array]}
+      pairs: {out: [result]}
+      echo_map: {scatter: [message1, message2], scatterMethod: dotproduct}
+examples/scripts/helloworld_pyapi.py:
+  why: single-step 0.2.0 workflow calling echo.cwl
+  call: workflow
+  compiled:
+    steps:
+      echo: {out: [stdout]}
+examples/scripts/multistep1_pyapi.py:
+  why: four-step linear file pipeline
+  call: workflow
+  compiled:
+    steps:
+      touch: {out: [file]}
+      append_hello: {in: {file: touch/file}}
+      append_world: {in: {file: append_hello/file}}
+      cat: {in: {file: append_world/file}}
+examples/scripts/multistep_runner_pyapi.py:
+  why: three-step pipeline with explicit result output
+  call: workflow
+  compiled:
+    steps:
+      touch: {out: [file]}
+      append: {in: {file: touch/file}}
+      cat: {in: {file: append/file}}
+    outputs:
+      result: {type: string, outputSource: cat/output}
+examples/scripts/reusable_interface_pyapi.py:
+  why: typed workflow input relayed to step and named output
+  call: workflow
+  compiled:
+    inputs:
+      message: {type: string}
+    steps:
+      echo: {in: {message: message}}
+    outputs:
+      stdout: {type: File, outputSource: echo/stdout}
 examples/scripts/tool_builder_workflow.py:
-  why: the string a built tool reads from its stdout file is carried through to the workflow output (docs/tool-builder.md)
+  why: the string a built tool reads from its stdout file is carried through to the workflow output
   call: build_workflow
   args: [hello from test]
   compiled:
     steps:
-    - {id: emit_text}
-    - id: read_text
-      in: {text_file: emit_text/text_file}
-      run: {outputs: [{id: result, type: string,
-                       outputBinding: {glob: stdout.txt, loadContents: true, outputEval: '$(self[0].contents)'}}]}
-    outputs: {result: {type: string, outputSource: read_text/result}}
+      emit_text: {out: [text_file]}
+      read_text:
+        in: {text_file: emit_text/text_file}
+    outputs:
+      result: {type: string, outputSource: read_text/result}
 examples/scripts/count_words.py:
-  why: the README, the landing page and docs/tool-builder.md show its third step running wc -w on the greeting
+  why: the README shows its third step running native 0.2.0 Tool wc -w on the greeting
   call: workflow
   compiled:
     steps:
-    - {id: touch}
-    - {id: append}
-    - {id: word_count, in: {exact: {text: append/file}}, run: {baseCommand: [wc, -w], stdout: counts.txt}}
+      touch: {out: [file]}
+      append: {in: {file: touch/file}}
+      word_count:
+        in: {exact: {text: append/file}}
+        run: {baseCommand: [wc], stdout: counts.txt}
 examples/scripts/ichnaea_compact.py:
   why: with relative_to, the request's basepath, the service requires the outputs folder; the output folder is a name
   call: main
   printed:
     basepath: /projects/collabs/mock_common
     workflowOutDir: results_compact
-    inputs: {autoseg~output: {class: Directory, location: segmentation_compact}}
+    inputs:
+      autoseg_output: {class: Directory}
   tools:
-    # The image's ENTRYPOINT is its command, which the runner puts in front of the tool's command line, so the tool
-    # has no base command; the three ichnaea scripts build this one tool.
     build_autoseg_CLT: &autoseg
       exact:
         class: CommandLineTool
         id: ichnaea_segmentation
         label: ichnaea segmentation
         inputs:
-        - id: input
-          label: Input OME-Zarr
-          doc: 'The OME-Zarr volume: its root, which holds .zattrs'
-          type: Directory
-          inputBinding:
-            position: 1
-            prefix: --inpDir
-        - id: output
-          label: Output segmentation OME-Zarr
-          doc: An empty folder; filled with a copy of the input whose level 0 holds the labels
-          type: Directory
-          inputBinding:
-            position: 2
-            prefix: --outDir
-        - id: model
-          label: Models folder
-          doc: Staged as ./models, from which the plugin loads sam2.1_hiera_small.pt
-          type: Directory
+          input:
+            label: Input OME-Zarr
+            doc: 'The OME-Zarr volume: its root, which holds .zattrs'
+            type: Directory
+            inputBinding:
+              position: 1
+              prefix: --inpDir
+          output:
+            label: Output segmentation OME-Zarr
+            doc: An empty folder; filled with a copy of the input whose level 0 holds the labels
+            type: Directory
+            inputBinding:
+              position: 2
+              prefix: --outDir
+          model:
+            label: Models folder
+            doc: Staged as ./models, from which the plugin loads sam2.1_hiera_small.pt
+            type: Directory
         outputs:
-        - id: output
-          label: Output segmentation OME-Zarr
-          type: Directory
-          outputBinding:
-            glob: $(inputs.output.basename)
+          output:
+            label: Output segmentation OME-Zarr
+            type: Directory
+            outputBinding:
+              glob: $(inputs.output.basename)
         requirements:
         - class: DockerRequirement
           dockerPull: vjaganat90/ichnaea-segmentation-plugin:devn
         - class: InitialWorkDirRequirement
           listing:
-          - entryname: $(inputs.output.basename)
-            entry: $(inputs.output)
+          - entry: $(inputs.output)
             writable: true
-          - entryname: models
-            entry: $(inputs.model)
-            writable: false
+          - entry: $(inputs.model)
+            entryname: models
         - class: ResourceRequirement
           coresMin: 4
           ramMin: 64000

@@ -1,29 +1,23 @@
 from pathlib import Path
 
-from sophios.api.python.workflow import Step, Workflow
-
+from sophios.api.python import Step, Tool, Workflow, types
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ADAPTERS = REPO_ROOT / "cwl_adapters"
 
 
 def workflow() -> Workflow:
-    """Scatter one echo step over the selected array values.
+    """Map one echo step over the selected array values."""
+    array_ind = Step("array_ind", Tool.load(ADAPTERS / "array_indices.cwl"))
+    array_ind = array_ind.bind(input_array=["hello world", "not", "what world?"], input_indices=[0, 1])
+    selected = types.unbox("selected", array_ind.outputs.output_array, types.List(types.String))
+    echo_map = Step("echo_map", Tool.load(ADAPTERS / "echo.cwl")).each(message=selected.output)
+    return Workflow(
+        "scatter_single_pyapi_py",
+        steps=[array_ind, selected, echo_map],
+        outputs=types.Outputs(printed=echo_map.outputs.stdout),
+    )
 
-    One scattered port, with no `method`: the compiler picks `dotproduct`.
-    """
-    array_ind = Step(clt_path=ADAPTERS / "array_indices.cwl")
-    array_ind.inputs.input_array = ["hello world", "not", "what world?"]
-    array_ind.inputs.input_indices = [0, 1]
-
-    echo = Step(clt_path=ADAPTERS / "echo.cwl")
-    echo.inputs.message = array_ind.outputs.output_array
-    echo.scatter_on(echo.inputs.message)
-
-    return Workflow([array_ind, echo], "scatter_single_pyapi_py")
-
-
-# Do NOT .run() here
 
 if __name__ == "__main__":
     workflow().run()

@@ -45,23 +45,41 @@ import time
 import weakref
 from collections.abc import Mapping
 from datetime import datetime, timezone
-from typing import Any, ClassVar, Final
+from typing import Any, ClassVar, Final, Protocol
 from urllib.parse import quote, urlsplit
 
 import requests
 import urllib3
 from jsonschema import Draft202012Validator
 
-from . import targets
-from .targets import CompilableWorkflow, ServicePipeline, service_document, service_pipeline
-from .runtime import realtime
-from .runtime.backends import cwl_objects
+from . import diagnostics
+from .doors.nextflow import NextflowBackdoor, ServiceBundle
+from .doors.protocols import Refused
+from .kernel import abt
 from .runners import (  # SlurmSettings is re-exported
-    RunConfig, SlurmSettings, read_config)
+    RunConfig,
+    SlurmSettings,
+    read_config,
+)
+from .runtime import realtime
+from .runtime._bundle import (
+    coerce_runtime_val,
+    inline_cwl_artifact,
+    lower_for_runtime,
+    runner_job_inputs,
+)
+from .runtime.backends import cwl_objects
 from .runtime.status import RunState, RunStatus, StepStatus
-from .settings import SCHEMA, Inference, request_field, schema_problem, slurm_jobs, slurm_problems
-from .lang.aliases import Json
-from .wic_types import TargetName, Tools
+from .settings import SCHEMA, request_field, schema_problem, slurm_jobs, slurm_problems
+
+type Json = dict[str, Any]
+
+
+class _WorkflowLike(Protocol):
+    name: str
+
+    def to_kernel(self) -> abt.Workflow: ...
+
 
 #: The major version of the service's contract (its openapi.json's `info.version`) this Sophios speaks.
 CONTRACT: Final = 3
@@ -125,58 +143,77 @@ def new_run_id(name: str, now: datetime | None = None) -> str:
     return f'{base}-{stamp}-{secrets.token_hex(2)}'
 
 
-def build_request(workflow: CompilableWorkflow, config: RunConfig | None = None, *,
-                  target: TargetName = 'cwl', tool_registry: Tools | None = None,
-                  inference: Inference = Inference()) -> Json:
-    """The request `POST /runs` takes to run `workflow` as `config` says, as `Service.submit` sends it.
+def _cwl_service_inputs(job: Mapping[str, Any]) -> Json:
+    def _conv(val: Any) -> Any:
+        match val:
+            case {'class': 'File' | 'Directory' as kind, 'path': str() as path, **rest} if 'listing' not in val:
+                out: dict[str, Any] = {'class': kind, 'location': path}
+                if 'secondaryFiles' in rest and isinstance(rest['secondaryFiles'], list):
+                    out['secondaryFiles'] = [_conv(s) for s in rest['secondaryFiles']]
+                return out
+            case list():
+                return [_conv(it) for it in val]
+            case dict():
+                return {k: _conv(v) for k, v in val.items()}
+        return val
 
-    Args:
-        workflow: The workflow, compiled here, with its inputs.
-        config: Everything of the request but the workflow and its inputs; None for the service's settings, the
-            outputs in the run's own folder.
-        target: What the service runs: `'cwl'`, the workflow compiled into one CWL document, with Toil; or
-            `'nextflow'`, the pipeline the Nextflow target lowers it to, in the form a service runs, with Nextflow.
-        tool_registry: Tools the workflow's steps may name, besides those it was built with.
-        inference: How unbound inputs are connected.
+    return {k: _conv(v) for k, v in job.items()}
 
-    Raises:
-        SophiosError: The workflow does not compile, with Sophios's own codes; for Nextflow, too, an output whose
-            name Nextflow does not keep (`wic061`).
-        ValueError: No target has that name, as `Workflow.compile` raises it.
-        NotLowered: `'nextflow'`, and a workflow the Nextflow target cannot run, as `Workflow.compile` raises it.
-        RequestRefused: A declaration step (`api008`), an output folder given an absolute path to Nextflow, an
-            outputs folder and a `relative_to` that do not go together (`runners.read_config`), or a value the schema
-            does not take; every one is a line.
-    """
-    if targets.target(target).name == 'nextflow':
-        pipeline = service_pipeline(workflow, tool_registry=tool_registry, inference=inference)
-        declarations = pipeline.declarations
-        compiled: Json = {'files': {'main.nf': pipeline.script}}
-        inputs = _params(pipeline)
+
+def build_request(
+    workflow: _WorkflowLike | abt.Workflow,
+    config: RunConfig | None = None,
+    *,
+    inputs: Mapping[str, Any] | None = None,
+    target: str = 'cwl',
+) -> Json:
+    """Build the validated `POST /runs` JSON payload for `workflow` on `target` (`'cwl'` or `'nextflow'`)."""
+    if target not in ('cwl', 'nextflow'):
+        raise ValueError(f'unknown target {target!r}; the targets are cwl, nextflow')
+    abt_wf = workflow if isinstance(workflow, abt.Workflow) else workflow.to_kernel()
+    declarations = tuple(getattr(workflow, '_sidecar', ()) or ())
+
+    if target == 'nextflow':
+        ports = {p.name: p for p in abt_wf.inputs}
+        given_raw = dict(inputs or {})
+        unknown = sorted(set(given_raw) - set(ports))
+        if unknown:
+            raise diagnostics.SophiosError.error(
+                diagnostics.Code.E201,
+                f"Unknown workflow input(s): {', '.join(unknown)}",
+            )
+        coerced = {
+            k: coerce_runtime_val(v, ports[k].typ, port_name=k)
+            for k, v in given_raw.items()
+        }
+        svc = NextflowBackdoor().compile_service(abt_wf, inputs=coerced)
+        if isinstance(svc, Refused):
+            raise diagnostics.SophiosError(svc.diagnostics)
+        compiled: Json = {'files': {'main.nf': svc.script}}
+        req_inputs = _params(svc)
     else:
-        document = service_document(workflow, tool_registry=tool_registry, inference=inference)
-        declarations = document.declarations
-        compiled = document.cwl
-        inputs = document.job_inputs
+        lowered = lower_for_runtime(
+            abt_wf,
+            target='cwl',
+            inputs=inputs,
+            resolve_relative=False,
+        )
+        inlined_doc, _ = inline_cwl_artifact(lowered.artifact)
+        compiled = inlined_doc
+        req_inputs = _cwl_service_inputs(lowered.bound_inputs)
+
     if declarations:
         refusals = realtime.refused(declarations, 'the compute service')
         raise RequestRefused(*(diagnostic.message for diagnostic in refusals))
-    return request_for(new_run_id(workflow.process_name), compiled, inputs, config, target=target)
+    return request_for(new_run_id(abt_wf.name), compiled, req_inputs, config, target=target)
 
 
 def request_for(run_id: str, workflow: Json, inputs: Json, config: RunConfig | None = None, *,
-                target: TargetName = 'cwl') -> Json:
-    """The request to run the compiled `workflow` with `inputs` on `target` as the run `run_id`, as `config` says:
-    what `build_request` builds once it has compiled the workflow. Only a Nextflow request names its engine, so a
-    CWL request is one a service of contract 3.0.0 takes too. What `config` does not say is left out of the request,
-    `leader` and `steps` included, so the service's own settings apply.
-
-    Raises:
-        ValueError: No target has that name, as `Workflow.compile` raises it.
-        RequestRefused: As `build_request` raises it, but for a declaration step or an output folder of the
-            workflow's.
-    """
-    engine = {'engine': 'nextflow'} if targets.target(target).name == 'nextflow' else {}
+                target: str = 'cwl') -> Json:
+    """Assemble and schema-validate a compute service request payload for `run_id`."""
+    if target not in ('cwl', 'nextflow'):
+        raise ValueError(f'unknown target {target!r}; the targets are cwl, nextflow')
+    engine = {'engine': 'nextflow'} if target == 'nextflow' else {}
     read = read_config(config, local=False)
     given = {'workflowOutDir': read.out_dir, 'basepath': read.relative_to, 'logLevel': read.log_level}
     request: Json = {'id': run_id, **engine, 'workflow': workflow, 'inputs': inputs,
@@ -197,15 +234,8 @@ def request_for(run_id: str, workflow: Json, inputs: Json, config: RunConfig | N
     return request
 
 
-def _params(pipeline: ServicePipeline) -> Json:
-    """The pipeline's parameters as the service takes them, every path as written: each File and Directory at its
-    location, and each output folder given a name the empty folder the service makes in the run.
-
-    The pipeline publishes each of its `output_folders`, filled, under its name in the outputs folder.
-
-    Raises:
-        RequestRefused: An output folder given an absolute path, which only a CWL run writes in place; one line each.
-    """
+def _params(pipeline: ServiceBundle) -> Json:
+    """Normalize `ServiceBundle.params` into compute-service request inputs (`cmp001` on absolute output folders)."""
     folders = pipeline.output_folders
     in_place: list[str] = []
 
@@ -219,6 +249,12 @@ def _params(pipeline: ServicePipeline) -> Json:
                 return {'class': 'Directory', 'basename': path, 'listing': []}
             case {'class': 'File' | 'Directory' as kind, 'path': str() as path}:
                 return {'class': kind, 'location': path}
+            case {'class': 'File' | 'Directory' as kind, 'location': str() as loc} if name in folders and kind == 'Directory':
+                if loc.startswith('/'):
+                    in_place.append(f'input {name}: {loc} is an output folder given an absolute path, which only '
+                                    "target='cwl' writes there, in place: give it a name, such as 'masks', and it "
+                                    'lands in the outputs folder under that name')
+                return {'class': 'Directory', 'basename': loc, 'listing': []}
             case list():
                 return [sent(name, item) for item in value]
         return value
@@ -465,25 +501,16 @@ class Service:
         follows them."""
         self._client.close()
 
-    def submit(self, workflow: CompilableWorkflow, config: RunConfig | None = None, *,
-               target: TargetName = 'cwl', tool_registry: Tools | None = None,
-               inference: Inference = Inference()) -> 'Run':
-        """Send `workflow` to run as `config` says, on `target`, and return its run at once, having printed its id
-        and every warning.
-
-        Every argument is `build_request`'s: `target='nextflow'` runs the pipeline the Nextflow target lowers the
-        workflow to, with Nextflow, as `Workflow.run(target='nextflow')` does locally. It may be sent again, under
-        the same id, while the service cannot be reached or is busy.
-
-        Raises:
-            SophiosError: The workflow does not compile; nothing is sent.
-            ValueError: As `build_request` raises it, `NotLowered` included; nothing is sent.
-            RequestRefused: Sophios or the service refused the request: see `build_request`; or the service runs no
-                Nextflow, being of contract 3.0.0.
-            ServiceUnavailable: The service could not be reached, stayed busy, failed, speaks another contract, or
-                something else answered in its place.
-        """
-        request = build_request(workflow, config, target=target, tool_registry=tool_registry, inference=inference)
+    def submit(
+        self,
+        workflow: _WorkflowLike | abt.Workflow,
+        config: RunConfig | None = None,
+        *,
+        inputs: Mapping[str, Any] | None = None,
+        target: str = 'cwl',
+    ) -> 'Run':
+        """Compile `workflow` for `target`, validate payload, and submit to the compute service."""
+        request = build_request(workflow, config, inputs=inputs, target=target)
         self._client.speaks()
         if target == 'nextflow' and self._client.contract == '3.0.0':
             raise RequestRefused(f'the compute service at {self._client.url} speaks contract 3.0.0, which runs no '

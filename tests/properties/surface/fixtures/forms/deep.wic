@@ -1,0 +1,8 @@
+tool: deep
+inputs:
+  n: Int
+  s: String
+  depth: Int
+outputs:
+  out: String = text(stdout)
+command: echo {n} {s} {depth}

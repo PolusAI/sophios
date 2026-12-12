@@ -1,0 +1,12 @@
+workflow: caller
+inputs:
+  text: String
+steps:
+  s:
+    run: legacy_sub
+    in:
+      msg: !* text
+    out:
+      s1_echo_stdout: !& out_f
+outputs:
+  out: !* out_f

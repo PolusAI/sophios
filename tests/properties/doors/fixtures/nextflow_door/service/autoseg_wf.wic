@@ -1,0 +1,15 @@
+workflow: autoseg_wf
+inputs:
+  autoseg_input: Dir
+  autoseg_output: List(Dir)
+steps:
+  seg:
+    each:
+      output: !* autoseg_output
+    run: ./autoseg
+    in:
+      inp: !* autoseg_input
+    out:
+      output: !& seg_dirs
+outputs:
+  segmentation: !* seg_dirs

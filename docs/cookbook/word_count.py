@@ -1,21 +1,17 @@
 """A step that names its tool by path: a .cwl file beside the workflow."""
 from pathlib import Path
 
-from sophios.api.python.workflow import Step, Workflow
+from sophios.api.python import Step, Tool, Workflow, types
 
-
-#: The example CWL tools in this repository.
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 def workflow() -> Workflow:
     """Create a file, append a line, and count its words with word_count.cwl."""
-    touch = Step(clt_path=ADAPTERS / 'touch.cwl')
-    touch.inputs.filename = 'greeting.txt'
-    append = Step(clt_path=ADAPTERS / 'append.cwl')
-    append.inputs.str = 'Hello, Sophios'
-    count = Step(clt_path=Path(__file__).with_name('word_count.cwl'))
-    return Workflow([touch, append, count], 'word_count')
+    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
+    append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str='Hello, Sophios')
+    count = Step('word_count', Tool.load(Path(__file__).with_name('word_count.cwl'))).bind(text=append.outputs.file)
+    return Workflow('word_count', steps=[touch, append, count], outputs=types.Outputs(counts=count.outputs.counts))
 
 
 if __name__ == '__main__':

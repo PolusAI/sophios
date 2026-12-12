@@ -2,7 +2,7 @@
 
 Pure Python standard library: zero YAML, zero I/O, zero filenames or diagnostics.
 """
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 import math
 from types import MappingProxyType
@@ -403,7 +403,10 @@ type Template = tuple[str | PortRef, ...]
 
 @dataclass(frozen=True, slots=True)
 class Needs:
-    """Task hardware and environment requirements (stored in Bytes and Seconds)."""
+    """Task hardware and environment requirements (stored in Bytes and Seconds).
+
+    `gpu_runtime` and `gpu_capability` are uninterpreted scheduler strings.
+    """
 
     cores: int | None = None
     memory_bytes: int | None = None
@@ -412,6 +415,16 @@ class Needs:
     time_seconds: int | None = None
     network: bool | None = None
     env: tuple[tuple[str, Template], ...] = ()
+    gpu_runtime: str | None = None
+    gpu_capability: str | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("gpu_runtime", "gpu_capability"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"Needs.{name} must be a non-blank string")
 
 
 @dataclass(frozen=True, slots=True)
@@ -586,6 +599,28 @@ class ScriptTask:
     stage: tuple[Stage, ...] = ()
     needs: Needs = Needs()
     labels: frozenset[str] = frozenset()
+
+
+def writable_output_dir_ports(task: "Task | Workflow") -> set[str]:
+    """Return input port names staged writable (`StageInput.writable`) and captured as `DirT` outputs.
+
+    These are the folders a tool writes into; a folder written in place on one keeps its name as written.
+    """
+    if not isinstance(task, (ExecTask, ScriptTask)):
+        return set()
+    writable = {st.port for st in task.stage if isinstance(st, StageInput) and st.writable}
+    returned_dirs: set[str] = set()
+    for out in task.outputs:
+        if isinstance(out.typ, DirT):
+            tmpl: Template = ()
+            if isinstance(out.capture, GlobCapture):
+                tmpl = out.capture.pattern
+            elif isinstance(out.capture, PathCapture):
+                tmpl = out.capture.path
+            for part in tmpl:
+                if isinstance(part, PortRef):
+                    returned_dirs.add(part.port)
+    return writable & returned_dirs
 
 
 @dataclass(frozen=True, slots=True)
@@ -842,6 +877,7 @@ class Workflow:
     inputs: tuple[PortDecl, ...]
     bindings: tuple[Binding, ...]
     outputs: tuple[tuple[str, Expr], ...]
+    title: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -859,17 +895,21 @@ def erase_meta(wf: Workflow) -> Workflow:
     return Workflow(wf.name, wf.inputs, erased_bindings, erased_outputs)  # type: ignore[arg-type]
 
 
+def map_children(node: Any, fn: Callable[[Any], Any]) -> Any:
+    """`node` with `fn` applied to each child: each item of a tuple, each field of an expression, a predicate, a
+    case arm or a branch. Anything else (a value, a type, a task, a workflow, metadata) is returned as it is."""
+    if isinstance(node, tuple):
+        return tuple(fn(item) for item in node)
+    if isinstance(node, (Expr.__value__, Pred.__value__, CaseArm, ChooseBranch)):
+        cls: Any = type(node)
+        return cls(**{f.name: fn(getattr(node, f.name)) for f in fields(node)})
+    return node
+
+
 def _erase_obj(node: object) -> object:
-    match node:
-        case Workflow():
-            return erase_meta(node)
-        case tuple():
-            return tuple(_erase_obj(item) for item in node)
-        case _ if is_dataclass(node) and not isinstance(node, type) and isinstance(node, (Expr.__value__, CaseArm, ChooseBranch)):
-            cls: Any = type(node)
-            return cls(**{f.name: _erase_obj(getattr(node, f.name)) for f in fields(node)})
-        case _:
-            return node
+    if isinstance(node, Workflow):
+        return erase_meta(node)
+    return map_children(node, _erase_obj)
 
 
 def alpha_equiv(wf1: Workflow, wf2: Workflow) -> bool:

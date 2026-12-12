@@ -1,43 +1,33 @@
-"""Artifact-first variant of the ichnaea example, writing its output folder in place on the cluster.
-
-Its `output` input is an absolute path, so the tool writes straight into that folder, once, never copied: what very
-large outputs need. The service creates it, or it must be empty, and used by no run that has not ended, so once a run
-has filled it, the next must name a new path. A run written in place returns its output folders alone, here the one,
-and names no outputs folder, so no `relative_to`: every path is absolute. Given a name instead, as in
-`ichnaea_compact.py`, the output folder is made in the run and copied into the outputs folder.
-"""
-
+"""Artifact-first variant of the ichnaea example, writing its output folder in place on the cluster."""
 import json
-import sys
 from pathlib import Path
+import sys
 
-from sophios.api.python.workflow import RunState, Step, Workflow
-
-from sophios.api.python.tool_builder import CommandLineTool, Input, Inputs, Output, Outputs, cwl
+from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python.legacy import CommandLineTool, Input, Inputs, Output, Outputs, cwl
 from sophios.compute import RunConfig, Service, SlurmSettings, build_request
+from sophios.runtime.status import RunState
 
-#: The compute service: the host it runs on, over your own ssh, such as 'ssh://login.cluster.example.org'. None
-#: only writes the request.
 SERVICE_URL: str | None = None
-#: The directory on the cluster that holds the paths below, absolute: a run written in place takes no relative_to.
 ROOT = '/projects/collabs/mock_common'
 
 
 def build_autoseg_CLT() -> CommandLineTool:
-    """Create the SAM2.1 autosegmentation CLT, the ichnaea segmentation plugin's, using the declarative API."""
+    """Create the SAM2.1 autosegmentation CLT using the legacy CLT builder."""
     inputs = Inputs(
-        input=Input(cwl.directory, flag="--inpDir", position=1).label(
-            "Input OME-Zarr").doc("The OME-Zarr volume: its root, which holds .zattrs"),
-        output=Input(cwl.directory, flag="--outDir", position=2).label("Output segmentation OME-Zarr").doc(
-            "An empty folder; filled with a copy of the input whose level 0 holds the labels"
-        ),
+        input=Input(cwl.directory, flag="--inpDir", position=1)
+        .label("Input OME-Zarr")
+        .doc("The OME-Zarr volume: its root, which holds .zattrs"),
+        output=Input(cwl.directory, flag="--outDir", position=2)
+        .label("Output segmentation OME-Zarr")
+        .doc("An empty folder; filled with a copy of the input whose level 0 holds the labels"),
         model=Input(cwl.directory)
         .label("Models folder")
         .doc("Staged as ./models, from which the plugin loads sam2.1_hiera_small.pt"),
     )
-    outputs = Outputs(output=Output(
-        cwl.directory, glob="$(inputs.output.basename)").label("Output segmentation OME-Zarr"))
-
+    outputs = Outputs(
+        output=Output(cwl.directory, glob="$(inputs.output.basename)").label("Output segmentation OME-Zarr")
+    )
     return (
         CommandLineTool("ichnaea_segmentation", inputs, outputs)
         .describe(
@@ -45,61 +35,47 @@ def build_autoseg_CLT() -> CommandLineTool:
             "SAM2.1 autosegmentation of an OME-Zarr volume, one Z slice at a time.\n",
         )
         .edam()
-        # One device: it runs on torch.device("cuda"); its torch wheels are built for CUDA 12.6.
         .gpu(cuda_version_min="12.6", compute_capability="3.0", device_count_min=1)
         .docker("vjaganat90/ichnaea-segmentation-plugin:devn")
         .stage(inputs.output, writable=True)
-        # It opens models/sam2.1_hiera_small.pt relative to its working directory, the job's output folder.
         .stage(inputs.model, entryname="models")
         .resources(cores=4, ram=64000)
-        # No base command: the image's ENTRYPOINT, python3 -m ichnaea.segmentation, is the command. Docker and
-        # `singularity run` put it in front of these options, and CWL cannot override it, so this tool relies on it
-        # (see docs/running.md, Images that rely on an entrypoint).
     )
 
 
-def workflow(input_dicts: dict[str, str], workflow_name: str) -> Workflow:
-    """Build the test workflow"""
-    # =========== BUILD CLT ==========================
-    autoseg_clt = build_autoseg_CLT()  # directly building the CLT in memory
-    # write validated built CWL CLT to disk for verifiability (optional)
-    autoseg_clt.write_cwl(Path(__file__).with_name(
-        'built-ichnaea-autosegmentation.cwl'), validate=True)
-    # =========== CREATE A STEP ======================
-    # build a step from the defined CLT
-    autoseg = Step(autoseg_clt, step_name='autoseg')
-    # assign input values to the step
-    autoseg.output = input_dicts['output_dir']
-    autoseg.input = input_dicts['input_dir']
-    autoseg.model = input_dicts['model_dir']
-    # =========== CREATE A SOPHIOS WORKFLOW ==========
-    # arrange steps
-    steps = [autoseg]
-    # create workflow from steps DAG
-    wkflw = Workflow(steps, workflow_name)
-    # =========== RETURN SOPHIOS WORKFLOW OBJECT =====
-    return wkflw
+def workflow(workflow_name: str = "autoseg_workflow") -> Workflow:
+    """Validate and write the CLT beside this script, then return the 0.2.0 `Workflow`."""
+    autoseg_clt = build_autoseg_CLT()
+    autoseg_clt.write_cwl(Path(__file__).with_name('built-ichnaea-autosegmentation.cwl'), validate=True)
+    autoseg_tool = Tool.from_clt(autoseg_clt)
+    wf_in = types.Inputs(
+        autoseg_input=types.Dir,
+        autoseg_output=types.Dir,
+        autoseg_model=types.Dir,
+    )
+    autoseg = Step("autoseg", autoseg_tool).bind(
+        input=wf_in.autoseg_input, output=wf_in.autoseg_output, model=wf_in.autoseg_model
+    )
+    return Workflow(
+        workflow_name,
+        inputs=wf_in,
+        steps=[autoseg],
+        outputs=types.Outputs(autoseg_output=autoseg.outputs.output),
+    )
 
 
 def main() -> int:
-    """Write the built tool, the compiled workflow and its request to disk; run it when SERVICE_URL is set."""
-    # ========== INPUTS TO WORKFLOW ==================
-    # Paths on the cluster, as written; Sophios never looks at them. The input is the OME-Zarr volume's root; the
-    # models folder holds sam2.1_hiera_small.pt. The output folder, beside the input, is an absolute path, so it is
-    # written in place: the service creates it, or it must be empty.
-    input_dicts = {'input_dir': f'{ROOT}/input_directory', 'output_dir': f'{ROOT}/output_directory3',
-                   'model_dir': f'{ROOT}/model_directory'}
-
-    # ========== BUILD WORKFLOW ======================
-    autoseg_workflow = workflow(input_dicts, "autoseg_workflow")
-    # write compiled workflow artifacts to autogenerated/ for verifiability (optional)
-    compiled_workflow = autoseg_workflow.compile()
-    compiled_workflow.write("autogenerated")
-    # No outputs folder: the run returns its output folder alone, written in place.
+    """Write the built tool, compiled workflow, and request JSON; submit when `SERVICE_URL` is set."""
+    job_inputs = {
+        'autoseg_input': f'{ROOT}/input_directory',
+        'autoseg_output': f'{ROOT}/output_directory3',
+        'autoseg_model': f'{ROOT}/model_directory',
+    }
+    autoseg_workflow = workflow("autoseg_workflow")
+    autoseg_workflow.compile(out_dir="autogenerated")
     config = RunConfig().slurm_settings(SlurmSettings(steps_partition='normal', gpu_partition='normal_gpu'))
 
-    # ========== WRITE THE REQUEST ====================
-    request = build_request(autoseg_workflow, config)
+    request = build_request(autoseg_workflow, config, inputs=job_inputs)
     output_path = Path(f'compute_{request["id"]}_integrated.json')
     output_path.write_text(json.dumps(request, indent=4, sort_keys=True), encoding='utf-8')
 
@@ -110,13 +86,12 @@ def main() -> int:
         )
         return 0
 
-    # =========  RUN ON THE COMPUTE SERVICE ===========
-    run = Service(SERVICE_URL).submit(autoseg_workflow, config)
+    run = Service(SERVICE_URL).submit(autoseg_workflow, config, inputs=job_inputs)
     status = run.wait()
     if status.state is RunState.COMPLETED:
         print(f'{run.id} COMPLETED: {run.outputs()}')
         return 0
-    print(run.logs(), file=sys.stderr)  # Toil's log of the whole run
+    print(run.logs(), file=sys.stderr)
     return 1
 
 

@@ -1,193 +1,107 @@
 # Partial failures
 
-When a step scatters over a hundred samples and one of them fails, a CWL
-runner stops the whole workflow, and the ninety-nine good results go with
-it. This page shows you how to keep going instead: with
-`--partial_failure_enable`, a job that fails counts as a success with no
-output, and every later step runs on what it was given and skips what it was
-not. You need [scatter](scatter-and-conditions.md) to follow it.
+After this page you will be able to let a [loop](words.md#loop-each) keep
+going when some of its runs fail, and give the results that did come back to
+the next step.
+
+When a step runs over a hundred samples and one of them fails, the whole
+workflow stops, and the ninety-nine good results are lost with it. A step
+that says `on_failure: tolerate` turns a failed run into a missing result
+instead, and the steps after it work on what is there.
 
 ## An example
 
-`test_rand_fail.wic`, one of the examples in `docs/tutorials/` of the
-Sophios checkout, scatters a tool that fails on purpose:
+This workflow, `test_rand_fail.wic` in the `docs/tutorials/` folder of the
+Sophios checkout, runs a tool that fails on purpose:
 
 ```{literalinclude} tutorials/test_rand_fail.wic
 :language: yaml
 :caption: test_rand_fail.wic
 ```
 
+The tool it loops over, `fail.wic`, exits with an error with the
+probability it is given:
+
 ```{literalinclude} tutorials/fail.wic
 :language: yaml
 :caption: fail.wic
 ```
 
-Read it as three steps. `array_float` makes a list of eleven numbers, from
-0.9 to 1.0. `fail.wic`, a [subworkflow](subworkflows.md) with one step, runs
-`fail.cwl` once per number, scattered over its input `with_probability`, and
-`fail.cwl` exits with status 1 with the probability it is given. So nearly
-every one of the eleven jobs fails, which is the point: it stands in for a
-scatter over a hundred real samples, a few of which are bad. Then `echo`
-prints whatever each job produced. Run as it is, from the checkout, the
-workflow stops at the first failure:
+The same workflow in Python, as an excerpt (`ADAPTERS` is the checkout's
+`cwl_adapters/` folder and `TUTORIALS` its `docs/tutorials/` folder):
+
+```python
+numbers = Step('array_float', Tool.load(ADAPTERS / 'array_float.cwl'))
+numbers = numbers.bind(minval=0.9, maxval=1.0, step=0.01, decimal_places=2)
+fail = Step('fail', Tool.load(TUTORIALS / 'fail.wic'), tolerate=True).each(with_probability=numbers.outputs.array)
+echo = Step('echo', Tool.load(ADAPTERS / 'echo.cwl')).each(message=fail.outputs.failout, drop_nulls=True)
+flow = Workflow('test_rand_fail', steps=[numbers, fail, echo])
+```
+
+Run it from the checkout:
 
 ```bash
 sophios --yaml docs/tutorials/test_rand_fail.wic --run_local
 ```
 
-```text
-...
-WARNING [job fail] exited with status: 1
-WARNING [job fail] completed permanentFail
-WARNING [step fail_2] completed permanentFail
-ERROR Workflow cannot make any more progress.
-WARNING Final process status is permanentFail
-Failure! step 'fail' exited with status 1. Its own messages are above, under its name.
-```
+The workflow has three steps. `array_float` makes a list of eleven numbers,
+from 0.9 to 1.0. `fail` runs once per number, and each run fails with that
+probability, so nearly every run fails. It stands in for a loop over a
+hundred real samples, a few of which are bad. `echo` prints what each run
+that succeeded wrote.
 
-With the flag:
+The run ends with `Success!`. `output_test_rand_fail.json` lists what `echo`
+printed: one file for each run of `fail` that succeeded, and nothing for the
+others. Without `on_failure: tolerate`, the same workflow stops at the first
+run of `fail` that fails.
 
-```bash
-sophios --yaml docs/tutorials/test_rand_fail.wic --run_local --partial_failure_enable
-```
+## What it means
 
-every job of `fail` is logged `completed success` whether its command was
-`true` or `false`, the run ends with `Success!`, and `echo` runs eleven
-times. Here that is because `fail.cwl` computes its output with an
-expression (`outputEval: $("not fail")`) rather than reading a file, so a
-job that exited 1 still has an output. A tool whose output is a file it
-failed to write ends with that output `null` instead, and that is what the
-flag's other change is for.
-
-## In Python
-
-`RunPolicy` is the flags as one value, and `compile()`, `run()`, `start()`,
-`run_async()` and `check()` take it as `policy=`. For a `Workflow` `flow`:
-
-```python
-from sophios.api.python.workflow import RunPolicy
-
-flow.run(policy=RunPolicy(partial_failure=True))
-flow.run(policy=RunPolicy(partial_failure=True, success_codes=(0, 1, 2)))
-```
-
-`partial_failure` is `--partial_failure_enable`, and `success_codes` are the
-exit codes that count as success: `(0, 1)` unless you give others, as on the
-command line, and `0` always counts. A range is
-`success_codes=tuple(range(2, 5))`. `compile(policy=...)` returns the CWL the
-flags write for the same workflow, and `run(policy=...)` runs that. The
-Nextflow target has no partial failure: `compile(target="nextflow",
-policy=RunPolicy(partial_failure=True))` raises `NotLowered`, as the command
-line refuses `--target nextflow` with any of the flags.
-
-## What the flag changes in the compiled CWL
-
-Two things, both visible in the files of the tree in `autogenerated/`:
-
-- Every tool gets `successCodes`, its own and the exit codes you name, so
-  that they count as success, and each of its outputs becomes optional,
-  however its type is written: `string` becomes `string?`, `File[]` becomes
-  `File[]?`, a union gains `'null'`, and a type written in full, such as
-  `{type: array, items: File}` or a record, becomes `['null', <that type>]`.
-  A type that already accepts `null` is left alone. A `stdout` or `stderr`
-  output becomes a `File?` that globs the stream's file: the one the tool
-  names in its own `stdout:` or `stderr:`, or else one Sophios names for it,
-  by the scheme cwltool names one by. A job that fails with one of those
-  codes and leaves no output then ends with that output `null` rather than
-  failing the step.
-  `fail.cwl` compiled with the flag:
+**`on_failure: tolerate`** sits on the step, beside `run:`. In Python it is
+`tolerate=True`, given when the step is made. A run of the step that exits
+with status 1 gives no result instead of failing the workflow. When the
+program uses other exit codes for an expected failure, name them:
 
 ```yaml
-outputs:
-  failout:
-    type: string?
-    outputBinding:
-      outputEval: $("not fail")
-successCodes:
-- 0
-- 1
+    on_failure:
+      tolerate: [1, 2]
 ```
 
-- Every step with required inputs gets a `when:` over them that runs it only
-  when they are not `null`. The compiled `echo` step:
+In Python this is `tolerate=[1, 2]`. Only the codes you name are forgiven.
+A run that exits with any other code still fails the workflow, and so does
+a run that exits 0 but does not write the outputs it declares. Name only the
+codes that mean "this sample did not work"; a code that means a crash should
+stay a failure.
 
-```yaml
-- id: echo
-  in:
-    message:
-      source: fail/fail~failout
-  run: test_rand_fail~echo.cwl
-  out:
-  - stdout
-  scatter:
-  - message
-  when: $(inputs["message"] != null)
-```
+**Each output becomes optional.** A `String` output becomes `Opt(String)`:
+present when the run succeeded, absent when it did not. Under `each:`, the
+step's outputs are lists of optional values, one per item, in the order of
+the items, so you can tell which item failed.
 
-A step whose input came from a job that produced nothing is therefore
-skipped, and its own outputs are `null` in turn, so the skip travels along
-the arrows of the graph from the failed job, and no further. A step with several required inputs runs only when
-all of them are present. A step with no required inputs keeps its own
-`when:`, if it had one.
+**Using what is left.** A later step that loops over those results says
+`drop_nulls: true` in its `each:` block (`drop_nulls=True` in Python), as
+`echo` does above, and runs once for each result that is there. To act on
+one optional result, use a [match](words.md#match): the `Some` case runs a
+tool with the value, and the `Null` case runs another, or nothing.
 
-A step that has a `when:` of its own keeps it, after the checks, so its
-condition is read only once every required input has arrived, and only
-once. In `conditional_example.wic`, another of the examples, `echo` runs
-`when: '$(inputs.message < "27")'`, and compiled with the flag:
+A step that waits on a tolerated step with `after:` runs whether that step
+succeeded or not.
 
-```yaml
-  when: $(inputs["message"] != null && (inputs.message < "27"))
-```
+**What it does not do.** `on_failure` does not run a failed step again. A
+workflow whose every run failed still ends with `Success!` and empty
+outputs, as the example above often does. Read `output_<workflow>.json` to
+see what was kept.
 
-Written as a body, `${ return inputs.message < "27"; }`, the same condition
-returns `false` first:
-`${if (!(inputs["message"] != null)) { return false; } return inputs.message < "27"; }`.
-A `when:` that is not one `$(...)` or one `${...}` is written as it is.
+## What can go wrong
 
-The codes that count as success are `0` plus those you name:
+| What you see | What happened | What to do |
+|---|---|---|
+| `error [E303] ... supports Tolerate only on direct portable ExecTask/ScriptTask calls` | the tolerated step runs a whole workflow, or a CWL tool Sophios runs as it is written | tolerate the failing step inside the workflow, or write the tool in `.wic` ([Writing tools in Python](tool-builder.md)) |
+| the run still stops at a failed step | the program exited with a code you did not name | add the code to `tolerate: [...]` |
+| `[E203] Cannot coerce ...` on the step after the tolerated one | it expects a value, and the output may be absent | add `drop_nulls: true` to its loop, or match on the value |
 
-- `--partial_failure_success_codes 1 2` lists codes;
-- `--partial_failure_success_codes_range 1 5` names a range, lower bound
-  included and upper bound excluded; a lower bound above the upper is an
-  error.
+## Next
 
-Both default to `0` and `1`, so with the flag alone an exit status of `1` is
-a partial failure and anything else still fails the step. Give a tool's real
-failure codes; a code that means a crash should stay a failure.
-
-## What to expect
-
-- cwltool warns, for each step that reads from one with a `when:`, that the
-  source `may produce null`. With the flag every step with required inputs
-  has one, so the warning repeats; it is expected and changes nothing.
-- A tool's own expressions are not rewritten. An `outputEval` that reads
-  `self[0].contents` fails on a job that wrote nothing, even though the
-  command's exit code was forgiven; write such expressions to return `null`
-  when `self[0]` is missing, as the [developer guide](dev/devguide.md) shows.
-- A plain CWL workflow under `--allow_raw_cwl` cannot take the flag, since
-  Sophios compiles nothing to rewrite.
-- `--cwl_inline_subworkflows` leaves a call nested when the flag added a
-  `when:` to it.
-- A [real-time analysis](realtime-analysis.md) is compiled with the flag
-  too: its steps get the `when:`, and its tools the success codes and the
-  optional outputs. So is one run from Python with a `RunPolicy`.
-
-## What it is not
-
-Partial failures do not retry a job, and do not make a workflow succeed that
-produced nothing: a step with no surviving input is skipped, and a workflow
-whose every job failed ends with empty outputs. The runner's output
-(`output_<workflow>.json`) shows `null` where a job failed, which is how you
-find out what was lost. For a tool that may legitimately fail and whose
-failure a later step should see, give it a `successCodes` of its own and let
-it write a marker output instead.
-
-## Recap
-
-`--partial_failure_enable` lets the exit codes you name count as success,
-makes each tool's outputs optional, and gives every step with required
-inputs a `when:` that skips it when an input is missing, before any
-`when:` of its own; from Python, `policy=RunPolicy(partial_failure=True)`
-does the same. The run goes on
-past failed jobs, and `output_<workflow>.json` shows `null` where a job left
-nothing.
+[Loops, conditions and matches](scatter-and-conditions.md) covers loops and
+matches in full. [Checks and errors](checks-and-errors.md) shows how to read
+a failed run.

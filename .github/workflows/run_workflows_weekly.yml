@@ -165,9 +165,9 @@ jobs:
       id: setup
       run: 'true'
 
-    - name: PyTest Tool Builder
+    - name: PyTest Python SDK
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/core/test_python_api_tool_builder.py
+      run: cd sophios/ && pytest tests/properties/surface/test_python_sdk.py
 
     - name: PyTest Run Workflows (On Push)
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
@@ -213,7 +213,7 @@ jobs:
 
     - name: PyTest Inline Forms Keep Meaning (Weekly)
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/core/test_examples.py -k weekly_corpus
+      run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k weekly_corpus
 
     - name: PyTest Run Inlined Workflows (Weekly)
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}

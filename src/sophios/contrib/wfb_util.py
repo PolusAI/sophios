@@ -1,6 +1,6 @@
-from typing import TypedDict
+from typing import Any, TypedDict
 
-from sophios.lang.aliases import Json
+type Json = dict[str, Any]
 
 
 class PluginNodeConfig(TypedDict):
