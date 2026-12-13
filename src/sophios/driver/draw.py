@@ -23,7 +23,15 @@ class GraphSettings(TypedDict):
 
 @dataclass(frozen=True, slots=True)
 class GraphOptions:
-    """Typed rendering options for `draw_workflow`."""
+    """Typed rendering options for `draw_workflow`.
+
+    Attributes:
+        dark_theme: Use white foreground text and lines for dark backgrounds.
+        label_edges: Annotate edges with source output port names.
+        label_stepname: Label nodes with qualified step identifiers instead of titles.
+        inline_depth: Maximum subworkflow nesting depth expanded inline as subgraphs.
+        background: Explicit Graphviz background color (defaults to transparent).
+    """
 
     dark_theme: bool = False
     label_edges: bool = False
@@ -442,7 +450,16 @@ def draw_workflow(
     options: GraphOptions | None = None,
     name: str | None = None,
 ) -> graphviz.Digraph:
-    """Render a Kernel `abt.Workflow` into a Graphviz `Digraph` without double-drawing subworkflows."""
+    """Render a Kernel `abt.Workflow` into a Graphviz `Digraph`.
+
+    Args:
+        workflow: Statically checked Kernel workflow to visualize.
+        options: Visual styling and subworkflow expansion options (`GraphOptions`).
+        name: Optional override for the root Graphviz graph name.
+
+    Returns:
+        A `graphviz.Digraph` ready for Jupyter display, `.render()`, or `.pipe()`.
+    """
     opts = options or GraphOptions()
     root_name = name or workflow.name
     fg = _fg(opts)

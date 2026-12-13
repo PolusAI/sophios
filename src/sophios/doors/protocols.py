@@ -349,7 +349,14 @@ def audit_workflow_common(
 
 @dataclass(frozen=True, slots=True)
 class LoadedTarget:
-    """Imported tool or workflow handle wrapping a Kernel `Task` or `Workflow`."""
+    """Imported tool or workflow handle wrapping a Kernel `Task` or `Workflow`.
+
+    Attributes:
+        name: Sanitized identifier derived from the target filename or fragment.
+        ref: Original reference string passed to the loader.
+        kernel: Elaborated Kernel `abt.Task` or `abt.Workflow`.
+        declarations: Any legacy real-time analysis declarations collected during load.
+    """
 
     name: str
     ref: str
@@ -363,7 +370,13 @@ class LoadedTarget:
 
 @dataclass(frozen=True, slots=True)
 class Artifact:
-    """Target output bundle mapping relative filenames to UTF-8 text contents."""
+    """Target output bundle mapping relative filenames to UTF-8 text contents.
+
+    Attributes:
+        target: Target backend name (`'cwl'` or `'nextflow'`).
+        root_file: Relative path of the entrypoint file inside `files`.
+        files: Mapping from relative POSIX paths to file text contents.
+    """
 
     target: str
     root_file: str
@@ -372,9 +385,11 @@ class Artifact:
 
 @dataclass(frozen=True, slots=True)
 class Lowered:
-    """Successful Stage-3 back-door lowering.
+    """Successful Stage-3 back-door lowering result.
 
-    `notes` are reported and do not refuse the artifact.
+    Attributes:
+        artifact: Generated target `Artifact` bundle.
+        notes: Non-fatal informational diagnostics reported alongside the artifact.
     """
 
     artifact: Artifact
@@ -383,7 +398,11 @@ class Lowered:
 
 @dataclass(frozen=True, slots=True)
 class Refused:
-    """Failed Stage-3 back-door capability or lowering check."""
+    """Failed Stage-3 back-door capability or lowering check.
+
+    Attributes:
+        diagnostics: Error diagnostics (`E301`–`E303`) explaining why lowering refused.
+    """
 
     diagnostics: tuple[diagnostics.Diagnostic, ...]
 
@@ -392,23 +411,54 @@ type TargetReport = Lowered | Refused
 
 
 class Importer(Protocol):
-    """Foreign language front door importing a file into Kernel `Task` or `Workflow`."""
+    """Foreign-language front door importing a file into a Kernel `Task` or `Workflow`.
+
+    Attributes:
+        dialect: Dialect identifier (for example `'cwl'` or `'nextflow'`).
+    """
 
     dialect: str
 
     def load(
         self, path: Path, ref: str, span: diagnostics.SourceSpan | None = None
     ) -> tuple[abt.Task | abt.Workflow | None, tuple[diagnostics.Diagnostic, ...]]:
-        """Import `path` into a Kernel `Task` or `Workflow`, or return Stage-1 diagnostics."""
+        """Import `path` into a Kernel `Task` or `Workflow`.
+
+        Args:
+            path: Resolved path to the foreign source file.
+            ref: Original reference string (including optional `#FRAGMENT`).
+            span: Optional caller source span for diagnostics.
+
+        Returns:
+            A `(target_or_none, diagnostics)` tuple.
+        """
 
 
 class Backdoor(Protocol):
-    """Target back door checking injectivity and lowering Kernel `Workflow` to standard target files."""
+    """Target back door checking type injectivity and lowering Kernel workflows.
+
+    Attributes:
+        target: Target backend name (for example `'cwl'` or `'nextflow'`).
+    """
 
     target: str
 
     def check_type(self, typ: types.Type) -> tuple[diagnostics.Diagnostic, ...]:
-        """Verify representation injectivity for `typ` on this target."""
+        """Verify representation injectivity for `typ` on this target.
+
+        Args:
+            typ: Kernel type to validate.
+
+        Returns:
+            Tuple of `E303` diagnostics (empty when representable).
+        """
 
     def compile(self, workflow: abt.Workflow) -> TargetReport:
-        """Lower a statically checked Kernel `Workflow` into standard target files or Stage-3 diagnostics."""
+        """Lower a statically checked Kernel `Workflow` into target files.
+
+        Args:
+            workflow: Statically checked Kernel `abt.Workflow`.
+
+        Returns:
+            Either `Lowered(artifact, notes)` or `Refused(diagnostics)`.
+        """

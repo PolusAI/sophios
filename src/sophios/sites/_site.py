@@ -168,7 +168,24 @@ class _Site:
         target: str = 'cwl',
         runner: Runner | None = None,
     ) -> list[Diagnostic]:
-        """Return every diagnostic `submit` would hit on this site without writing files locally or remotely."""
+        """Compile and pre-flight `workflow` against this site without writing or launching.
+
+        Args:
+            workflow: A `Workflow` object or Kernel `abt.Workflow`.
+            config: Output directory and optional `SlurmSettings` (`RunConfig`).
+            inputs: Runtime workflow inputs overriding defaults.
+            target: Backend target (`'cwl'` or `'nextflow'`).
+            runner: Explicit `Cwltool`, `Toil`, or `Nextflow` runner (defaults to `Toil()`
+                for `'cwl'` and `Nextflow()` for `'nextflow'`).
+
+        Returns:
+            List of `Diagnostic` records (errors and informational notes).
+
+        Raises:
+            ValueError: If `self.bin` is missing, `config` is invalid, or `target`/`runner`
+                do not match.
+            SophiosError: With `E503` if the site cannot be reached over SSH.
+        """
         return self._prepare(workflow, config, target, runner, inputs)[0]
 
     def submit(
@@ -180,7 +197,23 @@ class _Site:
         target: str = 'cwl',
         runner: Runner | None = None,
     ) -> 'Run':
-        """Compile, check, upload, and launch `workflow` on this remote site."""
+        """Compile, pre-flight, upload workflow files, and launch `workflow` on this site.
+
+        Args:
+            workflow: A `Workflow` object or Kernel `abt.Workflow`.
+            config: Output directory and optional `SlurmSettings` (`RunConfig`).
+            inputs: Runtime workflow inputs overriding defaults.
+            target: Backend target (`'cwl'` or `'nextflow'`).
+            runner: Explicit `Cwltool`, `Toil`, or `Nextflow` runner.
+
+        Returns:
+            A live `Run` handle whose remote execution outlives SSH and Python.
+
+        Raises:
+            ValueError: If `self.bin`, `config`, `target`, or `runner` is invalid.
+            SophiosError: With `E3xx`/`E4xx` if compilation or pre-flight fails, or
+                `E503` if SSH submission fails.
+        """
         diagnostics, record, files = self._prepare(workflow, config, target, runner, inputs)
         if any(diagnostic.severity is Severity.ERROR for diagnostic in diagnostics):
             raise SophiosError(diagnostics)
@@ -200,7 +233,19 @@ class _Site:
         return run
 
     def attach(self, run_id: str) -> 'Run':
-        """Attach to an existing `run_id` recorded under `self.runs` on this site."""
+        """Attach to an existing run recorded under `self.runs` on this site.
+
+        Args:
+            run_id: Run identifier printed at submission (`<workflow>-<YYYYMMDD>T<HHMMSS>-<8 hex>`).
+
+        Returns:
+            A `Run` handle that polls status, logs, outputs, and cancellation for `run_id`.
+
+        Raises:
+            ValueError: If `run_id` is not a valid run identifier.
+            SophiosError: With `E503` if the site is unreachable, no such run exists under
+                `self.runs`, or the run was submitted with a different site class.
+        """
         if not (isinstance(run_id, str) and _WRITTEN_NAME.fullmatch(run_id)):
             raise ValueError(f'{run_id!r} is not a run id: <workflow>-<YYYYMMDD>T<HHMMSS>-<8 hex>')
         record = _Said(_call(self.url, f'{_PUT}\nput {_q(_run_folder(self.runs, run_id) + "/run.json")} 0')).file()

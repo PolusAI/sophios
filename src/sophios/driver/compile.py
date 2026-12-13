@@ -16,7 +16,15 @@ __all__ = ["CompileResult", "compile_workflow"]
 
 @dataclass(frozen=True, slots=True)
 class CompileResult:
-    """Structured result of compiling a workflow through Stages 1-3."""
+    """Structured result of compiling a workflow through Stages 1–3.
+
+    Attributes:
+        workflow: Elaborated and statically checked Kernel `abt.Workflow`, or `None` if
+            Stage 1 failed.
+        artifact: Lowered target `Artifact` bundle, or `None` if compilation failed.
+        diagnostics: All diagnostics (errors and notes) accumulated across Stages 1–3.
+        root_path: Written root artifact path when `out_dir` was supplied, else `None`.
+    """
 
     workflow: abt.Workflow | None
     artifact: Artifact | None
@@ -61,7 +69,26 @@ def compile_workflow(
     pack: bool = False,
     sidecar: list[object] | None = None,
 ) -> CompileResult:
-    """Compile a `.wic` workflow path or elaborated `abt.Workflow` to `target` with strict stage barriers."""
+    """Compile a workflow file or Kernel `abt.Workflow` to `target` across Stages 1–3.
+
+    Args:
+        source: Path to a `.wic`, `.cwl`, or `.nf` workflow file, or an already
+            elaborated Kernel `abt.Workflow`.
+        target: Registered back-door target name (`'cwl'` or `'nextflow'`).
+        search_dirs: Additional directories searched when resolving relative `run:` refs.
+        namespace_dirs: Optional namespace-keyed search directories (from `sophios.toml`).
+        legacy_policy: Optional inference policy for quarantined 0.0.1 `.wic` files.
+        exclude_dir: Optional directory excluded from recursive legacy file discovery.
+        out_dir: Directory where generated target files are written. When `None`, files
+            stay in memory on `CompileResult.artifact`.
+        pack: When `True` and `target == 'cwl'`, also emit a single packed CWL file via
+            `cwltool --pack`.
+        sidecar: Optional output list populated with legacy real-time analysis declarations.
+
+    Returns:
+        A `CompileResult` whose `.ok` is `True` iff an artifact was produced with zero
+        error diagnostics.
+    """
     notes: list[diagnostics.Diagnostic] = []
     if isinstance(source, Path):
         resolver = CompositeResolver(

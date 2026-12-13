@@ -164,7 +164,14 @@ def _read_wic_source(text_or_path: str | Path) -> tuple[str, str, Path]:
 
 
 class Tool:
-    """Frozen 0.2.0 `Tool` compiling 1-to-1 to Kernel `abt.Task` and `.wic`."""
+    """Immutable 0.2.0 tool description compiling 1-to-1 to a Kernel `Task` and `.wic`.
+
+    A `Tool` wraps a single containerized (or host) command or script with typed
+    inputs, output captures, optional working-directory staging, environment
+    variables, and hardware/scheduler requirements (`Needs`).
+
+    Provide exactly one execution body: `command=`, `entrypoint=`, or `script=`.
+    """
 
     __slots__ = ("_compiled", "_doc", "_run_ref", "name")
     name: str
@@ -191,6 +198,36 @@ class Tool:
         stderr: str | None = None,
         labels: Sequence[Label] = (),
     ) -> None:
+        """Build and statically validate a 0.2.0 `Tool`.
+
+        Args:
+            name: Identifier matching `[A-Za-z_][A-Za-z0-9_]*` and not reserved.
+            inputs: Declared input ports (`types.Inputs(...)`).
+            outputs: Declared output ports mapping names to `types.Output(...)`.
+            command: Explicit argv sequence overriding the container entrypoint.
+                Mutually exclusive with `entrypoint` and `script`.
+            entrypoint: Arguments passed to the container image's `ENTRYPOINT`.
+                Mutually exclusive with `command` and `script`.
+            script: Script body executed by `interp` (defaults to `bash -euo pipefail`).
+                Mutually exclusive with `command` and `entrypoint`.
+            interp: Interpreter command for `script` (for example `'python3'` or
+                `['python3', '-u']`). Only valid alongside `script`.
+            container: Container image reference (for example `'debian:bookworm-slim'`).
+                Omit to run directly on the host.
+            env: Environment variables mapped to literal/template strings or input handles.
+            needs: Hardware and scheduler requirements (`types.Needs(...)`).
+            stage: Files, directories, or templated text materialized into the task workdir.
+            stdin: Tool input port handle (`inp.<file_port>`) connected to standard input.
+            stdout: Filename in the workdir capturing standard output.
+            stderr: Filename in the workdir capturing standard error.
+            labels: Scheduling or policy labels (`types.Label` / `types.Labels`).
+
+        Raises:
+            TypeError: If `inputs`, `outputs`, `needs`, `stage`, `labels`, `command`,
+                or `entrypoint` receives a value of the wrong type.
+            SophiosError: With `E102`/`E201`–`E206` if the tool declaration fails syntax
+                or static type checking.
+        """
         if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_IDENTS:
             _fail(diagnostics.Code.E102, f"Invalid Tool name {name!r}", "Use a valid identifier for `Tool` name.")
         if inputs is not None and not isinstance(inputs, Inputs):
@@ -304,7 +341,24 @@ class Tool:
 
     @classmethod
     def from_clt(cls, clt: Any, *, base_dir: Path | None = None) -> Self:
-        """Convert a CWL `CommandLineTool` (`legacy.CommandLineTool`, `cwl-utils` CLT, or dict) into a 0.2.0 `Tool`."""
+        """Convert a CWL `CommandLineTool` into a 0.2.0 `Tool`.
+
+        Declarative CWL tools lift into portable Kernel `ExecTask` values that
+        compile to both CWL and Nextflow. Tools using CWL-only features such as
+        inline JavaScript stay `OpaqueTask('cwl')` and compile to CWL only.
+
+        Args:
+            clt: A `sophios.api.python.legacy.CommandLineTool`, a `cwl-utils`
+                `CommandLineTool` instance, or a raw CWL `CommandLineTool` mapping.
+            base_dir: Base directory for resolving relative paths referenced by `clt`.
+
+        Returns:
+            An immutable `Tool` wrapping the imported Kernel task.
+
+        Raises:
+            TypeError: If `clt` is not a recognized CWL `CommandLineTool` object or mapping.
+            SophiosError: With `E103` if `clt` is a CWL `Workflow` or fails CWL import.
+        """
         if hasattr(clt, "to_cwl_document") and callable(clt.to_cwl_document):
             raw_doc = clt.to_cwl_document()
             tool_name = sanitize_ident(str(getattr(clt, "name", None) or raw_doc.get("id") or "cwl_tool"))
@@ -348,7 +402,21 @@ class Tool:
         search_dirs: Sequence[Path] = (),
         namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
     ) -> Self:
-        """Load a `.wic` `tool:`, `.cwl` `CommandLineTool`, `.nf#PROCESS`, or `std/` tool via `driver`."""
+        """Load a tool from `.wic`, `.cwl`, `.nf#PROCESS`, or built-in `std/`.
+
+        Args:
+            ref: Path, stem, or Nextflow `path/to/module.nf#PROCESS` reference.
+            base_dir: Directory used to resolve relative references (defaults to CWD).
+            search_dirs: Additional directories searched in order for relative references.
+            namespace_dirs: Optional namespace-keyed search directories (from `sophios.toml`).
+
+        Returns:
+            An immutable `Tool` referencing the loaded target.
+
+        Raises:
+            SophiosError: With `E104` if not found, `E103` on foreign parse error, or
+                `E203` if `ref` resolves to a `Workflow` rather than a `Tool`.
+        """
         loaded = driver.load(ref, base_dir=base_dir, search_dirs=search_dirs, namespace_dirs=namespace_dirs)
         obj = loaded.kernel
         is_cwl_wf = (
@@ -367,7 +435,19 @@ class Tool:
 
     @classmethod
     def from_wic(cls, text_or_path: str | Path) -> Self:
-        """Parse and elaborate a 0.2.0 `tool:` `.wic` document (YAML text or file path) into a `Tool`."""
+        """Parse and statically check a 0.2.0 `tool:` `.wic` document.
+
+        Args:
+            text_or_path: Either raw YAML text containing a `tool:` document or a
+                filesystem path to a `.wic` tool file.
+
+        Returns:
+            An immutable `Tool` elaborated from the document.
+
+        Raises:
+            SophiosError: With `E104` if a file path does not exist, `E101`/`E102` on
+                syntax/schema failure, or `E203` if the document declares `workflow:`.
+        """
         raw_text, src_path, _ = _read_wic_source(text_or_path)
         doc, pdiags = wic.parse_wic(raw_text, src_path)
         if pdiags or doc is None:
@@ -385,13 +465,31 @@ class Tool:
         return cls._from_task(task.name, task, doc=doc, run_ref=run_ref)
 
     def to_kernel(self) -> abt.Task:
-        """Return the elaborated Kernel `abt.Task`."""
+        """Return the statically checked Kernel `Task` (`ExecTask`, `ScriptTask`, or `OpaqueTask`).
+
+        Returns:
+            The underlying immutable Kernel task representation.
+        """
         return self._compiled
 
     def write_wic(self, *, convert: bool = False, scaffold: bool = False) -> str:
-        """Write this `Tool` as `.wic` text: its own text, as it is.
+        """Serialize this `Tool` to canonical 0.2.0 `.wic` YAML text.
 
-        A tool that was only loaded has none: `convert=True` converts it, `scaffold=True` writes an editable stub.
+        Tools constructed in Python or parsed via `Tool.from_wic` already have native
+        `.wic` text. Tools loaded from `.cwl` or `.nf` require `convert=True` to
+        lift portable definitions into `.wic` (or `scaffold=True` for an editable stub).
+
+        Args:
+            convert: Convert a foreign-loaded portable tool into `.wic` text.
+            scaffold: Emit an editable `.wic` stub when a foreign tool is opaque.
+
+        Returns:
+            Canonical UTF-8 `.wic` YAML text.
+
+        Raises:
+            SophiosError: With `E301` if the tool was only loaded from a foreign format
+                and `convert=False`, or if an opaque tool cannot be converted without
+                `scaffold=True`.
         """
         if scaffold:
             return wic.write_wic(_to_wic_doc(self._compiled, scaffold=True))
@@ -604,7 +702,11 @@ def _check_step_name(name: object) -> str:
 
 
 class Step:
-    """An immutable workflow step: it runs a `Tool` or `Workflow`, a `match`, a `choose`, or a relational op."""
+    """Immutable workflow step executing a `Tool`, sub-`Workflow`, `match`, `choose`, or relational op.
+
+    Every combinator (`.bind()`, `.each()`, `.when()`) returns a new `Step` without
+    mutating the receiver, so steps can be chained fluently and reused safely.
+    """
 
     name: str
     _target: _CallTarget | None
@@ -638,6 +740,26 @@ class Step:
         after: Sequence[Self] = (),
         labels: Sequence[Label] = (),
     ) -> None:
+        """Create a step that invokes `target`.
+
+        Args:
+            name: Unique step identifier within its enclosing `Workflow`.
+            target: A `Tool` or sub-`Workflow` to run. Convert legacy CWL builders first
+                with `Tool.from_clt(clt)`.
+            title: Human-readable label shown in `Workflow.draw()` diagrams.
+            tolerate: Failure-tolerance policy. Pass `True` to turn any non-zero exit into
+                `Null` (wrapping the step's output in `Opt`), or a sequence of positive exit
+                codes (for example `[1, 2]`) to tolerate only those codes.
+            after: Upstream steps that must finish before this step starts, even without a
+                data edge between them.
+            labels: Scheduling or policy labels attached to this step.
+
+        Raises:
+            TypeError: If `name` is not a string, `target` is not a `Tool`/`Workflow`, or
+                `after`/`labels` contain invalid items.
+            SophiosError: With `E102` if `name` is reserved/invalid or `tolerate` contains
+                non-positive exit codes.
+        """
         _check_step_name(name)
         if not isinstance(target, (Tool, Workflow)):
             if hasattr(target, "to_cwl_document"):
@@ -713,7 +835,25 @@ class Step:
         return self._evolve(spec=spec, declared=_declared_in(raw))
 
     def bind(self, **values: object) -> Self:
-        """Give ports values; a port bound again takes the last value, and a function gets the loop items."""
+        """Bind input ports of this step to handles, literals, or item functions.
+
+        Re-binding an already bound port replaces its previous value. When called after
+        `.each(...)`, any keyword value may be a callable receiving the enclosing loop
+        items positionally in the order they were introduced.
+
+        Args:
+            **values: Mapping of target input port names to workflow input handles,
+                upstream step outputs, typed Python constants, `Path` values (for `File`
+                or `Dir` ports), or callables of the loop items.
+
+        Returns:
+            A new `Step` with the bindings applied.
+
+        Raises:
+            SophiosError: With `E203` on unknown port names or type mismatches, `E202` if
+                a port is already bound as an `.each()` item, or `E102` if a callable has
+                the wrong arity.
+        """
         step = self
         items = {str(item.ref_name) for item in self._items}
         for port, raw in values.items():
@@ -731,9 +871,26 @@ class Step:
         return step
 
     def each(self, *, drop_nulls: bool = False, **lists: _SymExpr | Callable[..., _SymExpr]) -> Self:
-        """Run once per item; lists named in one call walk together and a second call nests inside the first.
+        """Scatter this step over one or more `List` handles.
 
-        A name that is a port gets the item; any other name only names it. A function gets the outer items.
+        Lists passed in a single `.each(...)` call are zipped in lockstep; chaining a
+        second `.each(...)` nests an inner loop inside the outer loop. An item name that
+        matches an input port of the target binds that port directly; any other name
+        introduces a loop binder available to subsequent `.bind()`, `.when()`, and nested
+        `.each()` callables.
+
+        Args:
+            drop_nulls: If `True` (single list only), filter `Null` elements from a
+                `List(Opt(T))` before running the step on each present `T`.
+            **lists: Mapping from item binder names to `List` handles (or callables of
+                outer loop items returning a `List` handle).
+
+        Returns:
+            A new `Step` whose output type is wrapped in `List(...)`.
+
+        Raises:
+            SophiosError: With `E102` on empty/invalid lists or multi-list `drop_nulls`,
+                `E202` on duplicate or already-bound names, or `E203` on non-`List` inputs.
         """
         if not lists:
             _fail(diagnostics.Code.E102, "`.each()` needs at least one list", "Pass e.g. `.each(sample=wf_in.samples)`.")
@@ -770,7 +927,24 @@ class Step:
         return self._evolve(loops=(*self._loops, level), items=tuple(items), declared=tuple(declared))
 
     def when(self, condition: _SymExpr | Callable[..., _SymExpr]) -> Self:
-        """Run only when `condition` holds; a function gets the loop items. A later `.when` replaces it."""
+        """Guard this step so it runs only when `condition` evaluates to `True`.
+
+        When `condition` is `False` at runtime, the step is skipped and produces `Null`
+        (wrapping the step's output type in `Opt`). Calling `.when()` again replaces the
+        previous guard.
+
+        Args:
+            condition: A symbolic `Bool` handle/comparison, or a callable of the enclosing
+                `.each()` loop items returning a symbolic `Bool` predicate.
+
+        Returns:
+            A new `Step` with the guard applied.
+
+        Raises:
+            TypeError: If `condition` does not evaluate to a symbolic expression.
+            SophiosError: With `E206` if `condition` is not `Bool`-typed, or `E102` on
+                callable arity mismatch.
+        """
         holds = in_scope(condition, self._items)
         if not isinstance(holds, _SymExpr):
             raise TypeError("`.when(...)` takes a Bool handle, a comparison, or a function of the loop items")
@@ -837,8 +1011,31 @@ class Step:
         after: Sequence[Self] = (),
         labels: Sequence[Label] = (),
     ) -> Self:
-        """Run what `table` gives for the case `value` is in (`None`: nothing); `.bind`, `.each` and `.when` reach
-        every case. The table is keyed by the matched type's own cases (`Mode.Fast`, `Some`, `File`, `Shape.circle`)."""
+        """Dispatch exhaustively on the runtime case of an `Enum`, `Opt`, union, or `Sum`.
+
+        Every case of `value`'s type must appear in `table`, keyed by the type's own
+        case objects (`Mode.Fast`, `types.Some`/`types.Null`, `types.File`/`types.Dir`,
+        or `MySum.arm`) — never by raw strings. Branches may run a `Tool` or `Workflow`,
+        return a plain value/handle, or be `None` (no-op producing `Null`). Subsequent
+        `.bind()`, `.each()`, and `.when()` calls apply across all running branches.
+
+        Args:
+            name: Unique step identifier within the enclosing `Workflow`.
+            value: Symbolic handle of type `Enum`, `Opt`, union, or `Sum`.
+            table: Exhaustive mapping from case objects to branch targets/values (or `None`).
+            title: Human-readable label shown in `Workflow.draw()`.
+            tolerate: Failure-tolerance policy (`True` or sequence of positive exit codes).
+            after: Ordering-only upstream step dependencies.
+            labels: Scheduling or policy labels attached to this step.
+
+        Returns:
+            An immutable `Step` representing the exhaustive case dispatch.
+
+        Raises:
+            TypeError: If `table` is empty or not a mapping, or a branch passes a `Step`.
+            SophiosError: With `E203` if `value` is not a sum type, or `E205` if a key
+                is not a valid case of `value`'s type (or cases are missing at check time).
+        """
         if not isinstance(value, _SymExpr) or not isinstance(value.typ, ktypes.SumT):
             got = wic.format_type(value.typ) if isinstance(value, _SymExpr) else type(value).__name__
             _fail(diagnostics.Code.E203, f"`Step.match` requires an Enum, an Opt, a union or a Sum, got {got}",
@@ -867,8 +1064,25 @@ class Step:
         after: Sequence[Self] = (),
         labels: Sequence[Label] = (),
     ) -> Self:
-        """Run the first branch whose condition holds, else `default` (`None`: nothing); `.bind` and `.each` reach
-        every branch."""
+        """Select the first branch whose `Bool` predicate holds, or fall back to `default`.
+
+        Args:
+            name: Unique step identifier within the enclosing `Workflow`.
+            *branches: Ordered `(condition, target_or_value)` pairs evaluated top to bottom.
+            default: Fallback `Tool`, `Workflow`, value/handle, or `None` when no branch holds.
+            title: Human-readable label shown in `Workflow.draw()`.
+            tolerate: Failure-tolerance policy (`True` or sequence of positive exit codes).
+            after: Ordering-only upstream step dependencies.
+            labels: Scheduling or policy labels attached to this step.
+
+        Returns:
+            An immutable `Step` representing the multi-branch conditional.
+
+        Raises:
+            TypeError: If any branch is not a `(Bool_expr, target_or_value)` 2-tuple.
+            SophiosError: With `E206` if a branch condition is not `Bool`, or `E203` if
+                every branch is `None` or branch output types disagree.
+        """
         declared: list[tuple[str, _TypeSpec]] = []
         for branch in branches:
             if not isinstance(branch, tuple) or len(branch) != 2 or not isinstance(branch[0], _SymExpr):
@@ -1136,7 +1350,12 @@ def _work_out_outputs(workflow: str, steps: Sequence[Step]) -> Outputs:
 
 
 class Workflow:
-    """Frozen 0.2.0 `Workflow` compiling 1-to-1 to Kernel `abt.Workflow` and `.wic`."""
+    """Immutable 0.2.0 workflow compiling 1-to-1 to a Kernel `Workflow` and `.wic`.
+
+    A `Workflow` composes ordered `Step` instances with typed inputs and outputs,
+    checks the complete graph at construction time, and exposes `.compile()`,
+    `.check()`, `.draw()`, `.run()`, `.start()`, `.run_async()`, and `.write_wic()`.
+    """
 
     name: str
     _doc: wic.WorkflowWicDoc | None
@@ -1170,7 +1389,26 @@ class Workflow:
         outputs: Outputs | None = None,
         tool_registry: Mapping[str, _CallTarget] | None = None,
     ) -> None:
-        """Compose `steps`; without `inputs=` or `outputs=`, the workflow works that side of its interface out."""
+        """Compose and statically check a 0.2.0 `Workflow`.
+
+        When `inputs` is omitted, Sophios gathers every declared `Inputs` handle
+        referenced by `steps`/`outputs` plus any required port left unbound on a step.
+        When `outputs` is omitted, every unread step output becomes a workflow output.
+
+        Args:
+            name: Unique workflow identifier matching `[A-Za-z_][A-Za-z0-9_]*`.
+            title: Human-readable title shown in `draw()` diagrams.
+            inputs: Explicit workflow input table (`types.Inputs(...)`). Omit to derive
+                from handles used by `steps`.
+            steps: Ordered sequence of `Step` instances forming the DAG.
+            outputs: Explicit workflow outputs (`types.Outputs(...)`). Omit to expose all
+                unread step outputs.
+            tool_registry: Optional name-to-`Tool`/`Workflow` map for resolving references.
+
+        Raises:
+            TypeError: If `inputs`, `outputs`, `steps`, or `tool_registry` has invalid types.
+            SophiosError: With `E102`/`E201`–`E206` if validation or static checking fails.
+        """
         if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_IDENTS:
             _fail(diagnostics.Code.E102, f"Invalid Workflow name {name!r}", "Use a non-reserved identifier.")
         if inputs is not None and not isinstance(inputs, Inputs):
@@ -1279,7 +1517,21 @@ class Workflow:
         search_dirs: Sequence[Path] = (),
         namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
     ) -> Self:
-        """Load a `0.2.0` `.wic`, `0.0.1` `.wic`, `.cwl` `Workflow`, or `.nf` workflow via `driver`."""
+        """Load a workflow from 0.2.0 `.wic`, legacy 0.0.1 `.wic`, `.cwl`, or `.nf`.
+
+        Args:
+            ref: File path or relative stem of the workflow document.
+            base_dir: Base directory for resolving relative references (defaults to CWD).
+            search_dirs: Extra directories searched in order for subworkflows and tools.
+            namespace_dirs: Optional namespace-keyed search directories (from `sophios.toml`).
+
+        Returns:
+            An immutable `Workflow` ready to compile, draw, run, or nest as a `Step`.
+
+        Raises:
+            SophiosError: With `E104` if not found, `E101`–`E103` on parse errors, or
+                `E203` if `ref` resolves to a `Tool` rather than a `Workflow`.
+        """
         loaded = driver.load(ref, base_dir=base_dir, search_dirs=search_dirs, namespace_dirs=namespace_dirs)
         obj = loaded.kernel
         eff_dir = base_dir or (Path(ref).resolve().parent if Path(ref).exists() else Path.cwd())
@@ -1320,7 +1572,23 @@ class Workflow:
         namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
         tool_registry: Mapping[str, _CallTarget] | None = None,
     ) -> Self:
-        """Parse and elaborate a 0.2.0 `workflow:` `.wic` document (YAML text or file path) into a `Workflow`."""
+        """Parse and statically check a 0.2.0 `workflow:` `.wic` document.
+
+        Args:
+            text_or_path: Raw YAML text or a path to a `.wic` workflow file.
+            base_dir: Base directory for resolving relative `run:` references. Defaults
+                to the file's parent directory (or CWD for inline strings).
+            search_dirs: Additional directories searched for `run:` references.
+            namespace_dirs: Optional namespace-keyed search directories.
+            tool_registry: In-memory `Tool`/`Workflow` objects resolved before disk lookup.
+
+        Returns:
+            An immutable `Workflow` elaborated from the document.
+
+        Raises:
+            SophiosError: With `E104` on missing files, `E101`/`E102` on syntax errors,
+                `E203` if the document declares `tool:`, or `E201`–`E206` on static errors.
+        """
         raw_text, src_path, inferred_dir = _read_wic_source(text_or_path)
         doc, pdiags = wic.parse_wic(raw_text, src_path)
         if pdiags or doc is None:
@@ -1346,14 +1614,32 @@ class Workflow:
         return cls._from_kernel(wf.name, wf, doc=doc, run_ref=run_ref, base_dir=eff_dir, loaded=resolver.resolved)
 
     def to_kernel(self) -> abt.Workflow:
-        """Return the elaborated Kernel `abt.Workflow`."""
+        """Return the statically checked Kernel `abt.Workflow`.
+
+        Returns:
+            The underlying immutable Kernel workflow representation.
+        """
         return self._compiled
 
     def write_wic(self, *, convert: bool = False, scaffold: bool = False) -> str:
-        """Write this `Workflow` as `.wic` text: pieces built in Python in place, pieces read from a file by reference.
+        """Serialize this `Workflow` to canonical 0.2.0 `.wic` YAML text.
 
-        `convert=True` also converts every piece read from a file and writes it in place, or fails with `E301`;
-        a workflow that was only loaded needs it. `scaffold=True` writes an editable stub where it cannot convert.
+        Tools/subworkflows built in Python are written in place; those loaded from files
+        are kept as `run:` references unless `convert=True` lifts them in place.
+
+        Args:
+            convert: Convert loaded tools/workflows and inline them into the output `.wic`.
+                Required for workflows loaded from legacy 0.0.1 `.wic`, `.cwl`, or `.nf`.
+            scaffold: Emit editable `.wic` stubs where an opaque foreign tool cannot be
+                converted losslessly.
+
+        Returns:
+            Canonical UTF-8 `.wic` YAML text.
+
+        Raises:
+            SophiosError: With `E301` if a foreign/legacy target cannot be written without
+                `convert=True` or `scaffold=True`, or if the workflow declares a legacy
+                real-time analysis.
         """
         if (convert or scaffold) and self._sidecar:
             _raise_diags(realtime.unwritable(self._sidecar))
@@ -1381,7 +1667,24 @@ class Workflow:
         out_dir: Path | str | None = None,
         pack: bool = False,
     ) -> driver.CompileResult:
-        """Compile this `Workflow` through `driver` to `target`, optionally writing emitted files to `out_dir`."""
+        """Compile this `Workflow` to standalone CWL v1.2 or Nextflow DSL2 artifacts.
+
+        Args:
+            target: Backend target name: `'cwl'` (default) or `'nextflow'`.
+            out_dir: Directory where generated target files are written. When `None`,
+                files are returned in memory on `CompileResult.artifact` without disk I/O.
+            pack: When `True` and `target == 'cwl'`, also invoke `cwltool --pack` to
+                produce a single packed `.cwl` file.
+
+        Returns:
+            A `CompileResult` containing the compiled `Artifact`, any informational notes,
+            and `root_path` if `out_dir` was given.
+
+        Raises:
+            ValueError: If `target` is not `'cwl'` or `'nextflow'`.
+            SophiosError: With `E301`–`E303` if the target refuses an unsupported or
+                opaque construct.
+        """
         if target not in ("cwl", "nextflow"):
             raise ValueError(f"unknown target {target!r}; the targets are cwl, nextflow")
         dest = Path(out_dir) if out_dir is not None else None
@@ -1399,7 +1702,19 @@ class Workflow:
         inline_depth: int = sys.maxsize,
         background: str | None = None,
     ) -> graphviz.Digraph:
-        """Render this `Workflow` into a Graphviz `Digraph` via `driver.draw_workflow`."""
+        """Render this `Workflow` as a Graphviz `Digraph` for notebooks, PNG/SVG export, or DOT.
+
+        Args:
+            dark_theme: Render white foreground lines/text for dark backgrounds.
+            label_edges: Annotate edges with output port names.
+            label_stepname: Label nodes with qualified step identifiers instead of titles.
+            inline_depth: Maximum subworkflow nesting depth expanded as subgraphs.
+            background: Explicit Graphviz background color (defaults to transparent).
+
+        Returns:
+            A `graphviz.Digraph` that displays inline in Jupyter notebooks and supports
+            `.render(...)` and `.pipe(format='png')`.
+        """
         opts = driver.GraphOptions(
             dark_theme=dark_theme,
             label_edges=label_edges,
@@ -1453,7 +1768,27 @@ class Workflow:
         inputs_file: Path | str = "",
         env: Mapping[str, str] | None = None,
     ) -> tuple[diagnostics.Diagnostic, ...]:
-        """Validate and pre-flight this `Workflow` for a local run without writing or executing."""
+        """Compile and run local machine pre-flight checks without writing files or executing.
+
+        Verifies workflow compilation, input paths, output permissions, runner availability,
+        and container engine readiness.
+
+        Args:
+            inputs: Runtime workflow input values overriding defaults.
+            runner: Explicit runner configuration (`Cwltool`, `Toil`, or `Nextflow`).
+            target: Target name (`'cwl'` or `'nextflow'`), inferred from `runner` if given.
+            config: Output directory and run configuration (`runners.RunConfig`).
+            policy: Optional failure/retry policy (`runners.RunPolicy`).
+            basepath: Working directory where compiled files would be written.
+            inputs_file: Optional YAML/JSON job inputs file (CWL target only).
+            env: Extra environment variables passed to the runner process.
+
+        Returns:
+            Tuple of informational `Diagnostic` notes (empty when clean).
+
+        Raises:
+            SophiosError: With `E3xx`/`E4xx` diagnostics if compilation or pre-flight fails.
+        """
         request = self._prepare_local_request(
             inputs=inputs, runner=runner, target=target, config=config, policy=policy,
             basepath=basepath, inputs_file=inputs_file, generate_run_script=False, env=env, check=True,
@@ -1472,7 +1807,28 @@ class Workflow:
         inputs_file: Path | str = "",
         env: Mapping[str, str] | None = None,
     ) -> RunHandle:
-        """Compile, pre-flight, and start this `Workflow` locally in a supervised child process."""
+        """Compile, pre-flight, pull images, and start this `Workflow` in a child process.
+
+        Returns immediately with a `RunHandle` supporting `.status()`, `.wait()`,
+        `.collect()`, `.logs()`, and `.cancel()`.
+
+        Args:
+            inputs: Runtime workflow input values.
+            runner: Explicit runner (`Cwltool`, `Toil`, or `Nextflow`). Defaults to `Cwltool()`
+                for `'cwl'` and `Nextflow()` for `'nextflow'`.
+            target: Compilation target (`'cwl'` or `'nextflow'`).
+            config: Output folder and run settings (`runners.RunConfig`).
+            policy: Optional failure handling policy.
+            basepath: Directory where compiled artifacts, logs, and default outdirs land.
+            inputs_file: Optional CWL job YAML/JSON file whose values override defaults.
+            env: Additional environment variables for the runner subprocess.
+
+        Returns:
+            A live `RunHandle` supervising the running workflow.
+
+        Raises:
+            SophiosError: With `E3xx`/`E4xx` if compilation, pre-flight, or image pull fails.
+        """
         request = self._prepare_local_request(
             inputs=inputs, runner=runner, target=target, config=config, policy=policy,
             basepath=basepath, inputs_file=inputs_file, generate_run_script=False, env=env,
@@ -1492,7 +1848,27 @@ class Workflow:
         generate_run_script: bool = False,
         env: Mapping[str, str] | None = None,
     ) -> RunResult:
-        """Compile, pre-flight, execute locally until completion, and return `RunResult` (or raise `WorkflowRunError`)."""
+        """Compile, pre-flight, and run this `Workflow` locally to completion.
+
+        Args:
+            inputs: Runtime workflow input values.
+            runner: Explicit runner (`Cwltool`, `Toil`, or `Nextflow`).
+            target: Compilation target (`'cwl'` or `'nextflow'`).
+            config: Output folder and run settings (`runners.RunConfig`).
+            policy: Optional failure handling policy.
+            basepath: Directory where compiled artifacts, logs, and default outdirs land.
+            inputs_file: Optional CWL job YAML/JSON file whose values override defaults.
+            generate_run_script: If `True`, write a standalone `run.sh` launcher instead
+                of executing the runner.
+            env: Additional environment variables for the runner subprocess.
+
+        Returns:
+            A `RunResult` containing parsed `outputs`, `outdir`, and run metadata.
+
+        Raises:
+            SophiosError: With `E3xx`/`E4xx` if compilation or pre-flight fails.
+            WorkflowRunError: If the runner exits non-zero or a step fails (`E501`/`E502`).
+        """
         request = self._prepare_local_request(
             inputs=inputs, runner=runner, target=target, config=config, policy=policy,
             basepath=basepath, inputs_file=inputs_file, generate_run_script=generate_run_script, env=env,
@@ -1513,7 +1889,27 @@ class Workflow:
         inputs_file: Path | str = "",
         env: Mapping[str, str] | None = None,
     ) -> RunResult:
-        """Run this `Workflow` asynchronously; permanently refuses real-time `cwl_subinterpreter` declarations."""
+        """Execute this `Workflow` asynchronously, cancelling the runner if the task is cancelled.
+
+        Args:
+            inputs: Runtime workflow input values.
+            runner: Explicit runner (`Cwltool`, `Toil`, or `Nextflow`).
+            target: Compilation target (`'cwl'` or `'nextflow'`).
+            config: Output folder and run settings (`runners.RunConfig`).
+            policy: Optional failure handling policy.
+            basepath: Directory where compiled artifacts, logs, and default outdirs land.
+            inputs_file: Optional CWL job YAML/JSON file whose values override defaults.
+            env: Additional environment variables for the runner subprocess.
+
+        Returns:
+            A `RunResult` containing parsed `outputs` and `outdir`.
+
+        Raises:
+            SophiosError: With `E404` if the workflow declares a legacy real-time analysis
+                (use `await asyncio.to_thread(flow.run)` instead), or `E3xx`/`E4xx` on
+                compile/pre-flight errors.
+            WorkflowRunError: If execution fails (`E501`/`E502`).
+        """
         if self._sidecar:
             _raise_diags(realtime.refused(self._sidecar, "Workflow.run_async()"))
         handle = self.start(

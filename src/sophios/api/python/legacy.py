@@ -376,7 +376,18 @@ def _validate_cwl_path(path: Path) -> ValidationResult:
 
 
 def validate_cwl_document(document: Mapping[str, Any], *, filename: str = "tool.cwl") -> ValidationResult:
-    """Validate a rendered CWL `CommandLineTool` document via `cwltool`."""
+    """Validate a rendered CWL v1.2 `CommandLineTool` mapping via `cwltool`.
+
+    Args:
+        document: CWL `CommandLineTool` dictionary (for example from `to_cwl_document()`).
+        filename: Virtual filename used inside the temporary validation directory.
+
+    Returns:
+        A `ValidationResult` holding the temporary path, URI, and parsed process object.
+
+    Raises:
+        ToolBuilderValidationError: If `cwltool` or `schema-salad` rejects the document.
+    """
     with tempfile.TemporaryDirectory(prefix="sophios-legacy-clt-") as tmpdir:
         temp_path = Path(tmpdir) / filename
         temp_path.write_text(syntax.dump_yaml(dict(document)), encoding="utf-8")
@@ -385,7 +396,18 @@ def validate_cwl_document(document: Mapping[str, Any], *, filename: str = "tool.
 
 @dataclass(slots=True)
 class CommandLineTool:
-    """Trimmed CWL v1.2 `CommandLineTool` builder (use `Tool.from_clt(clt)` to compose in 0.2.0)."""
+    """CWL v1.2 `CommandLineTool` builder for CWL-only features beyond portable `.wic` tools.
+
+    Use this escape hatch when a tool needs inline JavaScript expressions, custom CWL
+    `ShellCommandRequirement`, or specialized CWL extensions, then wrap it into a 0.2.0
+    workflow via `Tool.from_clt(clt)`.
+
+    Attributes:
+        name: Tool `id` written into the CWL document.
+        inputs: Named CWL input parameter declarations (`legacy.Inputs`).
+        outputs: Named CWL output parameter declarations (`legacy.Outputs`).
+        cwl_version: CWL schema version string (defaults to `'v1.2'`).
+    """
 
     name: str
     inputs: Inputs
@@ -510,7 +532,18 @@ class CommandLineTool:
         docker_output_directory: str | None = None,
         as_hint: bool = False,
     ) -> Self:
-        """Configure `DockerRequirement`."""
+        """Configure CWL `DockerRequirement` on this tool.
+
+        Args:
+            image: Container image tag (`dockerPull` shorthand).
+            docker_pull: Explicit `dockerPull` image tag (overrides `image`).
+            docker_image_id: Optional `dockerImageId`.
+            docker_output_directory: Optional `dockerOutputDirectory`.
+            as_hint: Emit under `hints:` instead of `requirements:`.
+
+        Returns:
+            This `CommandLineTool` for fluent chaining.
+        """
         d: dict[str, Any] = {}
         _set_opt(d, "dockerPull", docker_pull or image)
         _set_opt(d, "dockerImageId", docker_image_id)
@@ -556,7 +589,17 @@ class CommandLineTool:
         device_count_min: int | str | None = None,
         as_hint: bool = True,
     ) -> Self:
-        """Configure `cwltool:CUDARequirement` (hint by default)."""
+        """Configure `cwltool:CUDARequirement` (emitted as a hint by default).
+
+        Args:
+            cuda_version_min: Minimum CUDA version string (for example `'12.6'`).
+            compute_capability: Minimum GPU compute capability (for example `'8.0'`).
+            device_count_min: Minimum GPU count (integer or CWL expression).
+            as_hint: Emit under `hints:` (`True`, default) or `requirements:`.
+
+        Returns:
+            This `CommandLineTool` for fluent chaining.
+        """
         self.namespace("cwltool")
         d: dict[str, Any] = {}
         _set_opt(d, "cudaVersionMin", cuda_version_min)
@@ -661,7 +704,18 @@ class CommandLineTool:
         return syntax.dump_yaml(self.to_cwl_document())
 
     def write_cwl(self, path: str | Path, *, validate: bool = False) -> Path:
-        """Write the rendered `.cwl` file to `path` and optionally validate with `cwltool`."""
+        """Write the rendered CWL v1.2 YAML document to `path`.
+
+        Args:
+            path: Destination `.cwl` path (parent directories are created automatically).
+            validate: If `True`, validate the written file with `cwltool`.
+
+        Returns:
+            Resolved `Path` written to disk.
+
+        Raises:
+            ToolBuilderValidationError: If `validate=True` and `cwltool` rejects the file.
+        """
         out_path = Path(path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(self.to_cwl_yaml(), encoding="utf-8")
@@ -670,5 +724,12 @@ class CommandLineTool:
         return out_path
 
     def validate(self) -> ValidationResult:
-        """Validate this `CommandLineTool` with `cwltool`."""
+        """Validate this `CommandLineTool` with `cwltool` in a temporary directory.
+
+        Returns:
+            A `ValidationResult` describing the validated CWL process.
+
+        Raises:
+            ToolBuilderValidationError: If `cwltool` rejects the rendered document.
+        """
         return validate_cwl_document(self.to_cwl_document(), filename=f"{self.name}.cwl")

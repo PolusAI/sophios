@@ -10,7 +10,14 @@ __all__ = ["get_backdoor", "write_artifact"]
 
 
 def get_backdoor(target: str) -> Backdoor | None:
-    """Return the registered Backdoor for `target`, or None if unknown."""
+    """Return the registered `Backdoor` implementation for `target`, or `None`.
+
+    Args:
+        target: Compilation target name (`'cwl'` or `'nextflow'`).
+
+    Returns:
+        A `Backdoor` instance, or `None` if `target` is not registered.
+    """
     registry: dict[str, Backdoor] = {
         "cwl": CwlBackdoor(),
         "nextflow": NextflowBackdoor(),
@@ -19,7 +26,20 @@ def get_backdoor(target: str) -> Backdoor | None:
 
 
 def write_artifact(artifact: Artifact, out_dir: Path, *, pack: bool = False) -> Path:
-    """Write all files in `artifact` under `out_dir`, optionally packing CWL via `cwltool --pack`."""
+    """Write all files in `artifact` under `out_dir`, preserving executable bits on Nextflow `bin/`.
+
+    Args:
+        artifact: Compiled target `Artifact` mapping relative paths to UTF-8 text.
+        out_dir: Destination directory (created if missing).
+        pack: When `True` and `artifact.target == 'cwl'`, invoke `cwltool --pack` and
+            return the packed `.cwl` file path instead of the root workflow file.
+
+    Returns:
+        Path to the written root artifact (or packed CWL file when `pack=True`).
+
+    Raises:
+        subprocess.CalledProcessError: If `pack=True` and `cwltool --pack` fails.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     for rel, text in artifact.files.items():
         dest = out_dir / rel
