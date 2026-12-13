@@ -1,12 +1,56 @@
-# Writing Tools
+# Writing Tools (Reproducible Programs)
 
-When a program does not yet have a `.cwl` or `.nf` wrapper — or when you want a single portable tool definition that compiles cleanly to **both** CWL v1.2 and Nextflow DSL2 — describe it directly as a 0.2.0 `Tool` in Python or a `tool:` `.wic` file.
+A Sophios **tool** (`Tool` in Python, `tool:` in `.wic`) turns any command-line program or script into a **standalone, typed, reproducible unit** that you can share, test, reuse across projects, and compile cleanly to **both** CWL v1.2 and Nextflow DSL2.
+
+**Containerization is completely optional.** Omit `container` to run host binaries, Conda-installed tools, or local Python/R/Bash scripts directly on your machine. Add `container` whenever you want a pinned Docker, Podman, or Singularity image. Both host-native and containerized tools behave identically inside workflows and can be mixed freely.
 
 ---
 
-## A minimal portable tool
+## Host-native vs. containerized tools
 
-This tool runs `wc -w` on an input file inside `debian:bookworm-slim` and captures standard output into `counts.txt`:
+Start with the exact same `wc -w` word counter written both ways:
+
+### Host-native tool (no container required)
+
+Runs `wc` directly from the execution machine's `PATH` (ideal for local scripts, Conda environments, and fast iteration):
+
+::::{tab-set}
+:::{tab-item} Python
+:sync: python
+
+```python
+from sophios.api.python import Tool, types
+
+inputs = types.Inputs(text=types.File)
+tally_local = Tool(
+    "tally_words_local",
+    inputs=inputs,
+    outputs=types.Outputs(counts=types.Output(types.File, types.stdout)),
+    command=["wc", "-w", inputs.text],
+    stdout="counts.txt",
+)
+```
+
+:::
+:::{tab-item} .wic
+:sync: wic
+
+```yaml
+tool: tally_words_local
+inputs:
+  text: File
+outputs:
+  counts: File = stdout
+command: wc -w {text}
+stdout: counts.txt
+```
+
+:::
+::::
+
+### Containerized tool (portable across laptops & HPC)
+
+Add `container:` to pin the exact OS/binary environment (verified pair from `docs/cookbook/`):
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -17,7 +61,7 @@ This tool runs `wc -w` on an input file inside `debian:bookworm-slim` and captur
 :caption: docs/cookbook/tally_words.py
 ```
 
-Write it out as a standalone `.wic` tool file any workflow can reuse:
+Export any Python `Tool` to a reusable `.wic` file at any time:
 
 ```python
 from pathlib import Path
@@ -38,7 +82,7 @@ Path("tally_words.wic").write_text(tool().write_wic(), encoding="utf-8")
 :::
 ::::
 
-A `Tool` built in Python can be passed straight into `Step("count", tool())` with no intermediate file, or saved as a `.wic` file beside your workflows (`run: tally_words`).
+A `Tool` built in Python goes straight into `Step("count", tool())` with no extra file, or saves cleanly as `<name>.wic` so `.wic` workflows can call it with `run: tally_words`.
 
 ---
 
@@ -46,13 +90,13 @@ A `Tool` built in Python can be passed straight into `Step("count", tool())` wit
 
 Every tool declares **exactly one** execution body (`E102` if none or more than one):
 
-| Body | When to use it | Container behavior |
+| Body | When to use it | Host vs. container behavior |
 |---|---|---|
-| **`command`** | Standard CLI invocations where you name the executable explicitly (`['samtools', 'sort', ...]`). **Preferred** for portability. | Overrides the container's `ENTRYPOINT` (`--entrypoint ''` on Docker/Nextflow; `baseCommand` on CWL). Runs identically on host if `container` is omitted. |
-| **`entrypoint`** | Container images whose `ENTRYPOINT` *is* the program and expects only arguments (common in PolusAI / BioContainers plugins). | Preserves the image's `ENTRYPOINT` and passes your argument words to it on both CWL and Nextflow. |
-| **`script`** | Multi-line shell or interpreter scripts (Bash by default with `bash -euo pipefail`, or custom `interp` like `python3`). | Executes the script body in the task working directory with `{port}` interpolation. |
+| **`command`** | Standard CLI invocations naming the executable explicitly (`['samtools', 'sort', ...]`). **Preferred** for portability. | On host: runs the command directly. In a container: overrides the image's `ENTRYPOINT` so `command` runs cleanly on both CWL and Nextflow. |
+| **`entrypoint`** | Container images whose `ENTRYPOINT` *is* the program and expects only arguments (common in PolusAI / BioContainers plugins). | Preserves the image's `ENTRYPOINT` and passes your argument words on both CWL and Nextflow. |
+| **`script`** | Multi-line Bash, Python, R, or Perl scripts (`bash -euo pipefail` by default, or any custom `interp`). | Executes the script body in the task working directory (on host or inside `container`) with `{port}` interpolation. |
 
-### Script example with custom interpreter
+### Inline script with custom interpreter (Python, R, Bash, …)
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -66,6 +110,7 @@ normalize = Tool(
     "normalize",
     inputs=inp,
     outputs=types.Outputs(scaled=types.Output(types.File, types.path("scaled.tsv"))),
+    # Omit `container=` to use your active Conda Python, or pin an image:
     container="python:3.12-slim",
     interp=["python3", "-u"],
     script=(
@@ -82,7 +127,7 @@ normalize = Tool(
 
 ```yaml
 tool: normalize
-container: python:3.12-slim
+container: python:3.12-slim   # optional: omit to run local python3
 inputs:
   table: File
   scale: Float = 1.0
@@ -103,7 +148,7 @@ outputs:
 
 ## Building command lines safely (`flag`, `opt`, `repeat`)
 
-CLI tools frequently have boolean flags, optional `--key value` arguments, and repeated `--tag A --tag B` arguments. Instead of assembling shell strings (which breaks quoting and forces engine-specific JavaScript/Groovy), Sophios provides structured argv combinators that preserve exact argument boundaries on both CWL and Nextflow:
+CLI tools frequently accept boolean switches, optional `--key value` arguments, and repeated `--tag A --tag B` arguments. Instead of fragile shell string concatenation (which breaks quoting and forces engine-specific JavaScript or Groovy), Sophios gives you structured argv combinators that preserve exact argument boundaries on both CWL and Nextflow:
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -137,7 +182,7 @@ CLI tools frequently have boolean flags, optional `--key value` arguments, and r
 | `List(File)` (custom) | `inp.files.repeat(lambda f: f.basename)` | `{files: {files.basename}}` | One projected word per item |
 | Runtime resources | `types.Runtime.cores`, `types.Runtime.memory` | `{runtime.cores}`, `{runtime.memory}` | Allocated core count / RAM MiB |
 
-Notice how `.opt(...)` and `.repeat(...)` follow the exact same rule as `Step.bind(...)`: passing a plain prefix appends the item automatically, while passing a lambda places or projects the item (such as `f.basename`, `f.nameroot`, `f.nameext`, or a `Record` field) yourself.
+`.opt(...)` and `.repeat(...)` follow the exact same positional-lambda rule as `Step.bind(...)`: passing a plain prefix appends the value automatically, while passing a lambda places or projects the item (`f.basename`, `f.nameroot`, `f.nameext`, or a `Record` field) yourself.
 
 ---
 

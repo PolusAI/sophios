@@ -71,6 +71,8 @@ else:
 # -- Options for HTML output -------------------------------------------------
 
 html_static_path = ["_static"]
+pygments_style = "friendly"
+pygments_dark_style = "monokai"
 
 if building_pdf:
     html_theme = "basic"

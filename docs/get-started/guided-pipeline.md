@@ -1,37 +1,43 @@
 # Guided Pipeline: A Real Multi-Sample Workflow
 
-The [Quickstart](quickstart.md) ran three steps in a straight line. Real scientific workflows are rarely straight lines: they process lists of structured sample records, skip blanks, dispatch to different algorithms based on configuration, survive an occasional failing sample, and fan results back together.
+The [Quickstart](quickstart.md) ran three steps on a single file. Real lab analyses are messier:
 
-In this walkthrough you will build and inspect a realistic multi-sample QC workflow that exercises every core primitive of Sophios 0.2.0 — and see what happens when you introduce a deliberate bug.
+- You have a **table of samples**, where each row holds a sample ID and a data file.
+- Some rows are **blank controls** that should be skipped rather than analyzed.
+- You want a **switch** (`Fast` for a quick look, `Careful` for publication runs) that picks which analysis tool runs.
+- On a 200-sample cohort, **one bad or corrupt sample should not kill the other 199**.
+
+This walkthrough builds a realistic multi-sample quality-control pipeline that handles all four needs cleanly — without writing fragile shell loops or ad-hoc error-handling scripts.
 
 ---
 
-## The pipeline architecture
-
-Suppose you have a cohort of samples where each sample carries an `id` and a `reads` file, plus a run-level `mode` (`Fast` or `Careful`):
+## What we are building
 
 ```text
-  inputs: samples: List(Record(id: String, reads: File))
-          mode:    Enum(Fast, Careful)
+  Inputs:
+    samples  = list of { id: text, reads: file }
+    mode     = Fast  or  Careful
 
-  samples ──> [ clean ] (each sample, when sample.id != "blank", on_failure: tolerate)
-                 │  trimmed: List(Opt(File))
+  samples ──> [ clean ]  (run once per sample; skip if id == "blank"; tolerate failures)
+                 │
+                 │  gives back one optional file per sample (present or missing)
                  ▼
-              [ check ] (each reads with drop_nulls: true,
-                 │       match mode: Fast -> quick | Careful -> careful)
+              [ check ]  (drop the skipped/failed samples; run `quick` if Fast, `careful` if Careful)
+                 │
                  ▼
-              outputs.reports: List(File)
+              reports    (list of final QC reports for every surviving sample)
 ```
 
-Notice what happens to the **types** at each boundary:
+Why this design works so well:
 
-1. `clean` loops over `samples` (`List(Record)`), guards with `when` (wrapping each item in `Opt`), and sets `on_failure: tolerate` (absorbing failed samples into `Null` instead of aborting the cohort). Its `trimmed` output therefore has type **`List(Opt(File))`**.
-2. `check` scatters over `trimmed` with `drop_nulls: true`. Sophios statically narrows each element from `Opt(File)` to **`File`**, stripping skipped and failed samples automatically.
-3. Inside `check`, `match` dispatches on `mode` (`Enum(Fast, Careful)`). Sophios statically proves that **every** enum member is handled and that both `quick` and `careful` return a compatible `report: File` output.
+1. **Every sample runs independently** (`each`), so CWL (`Toil`) or Nextflow can fan them out in parallel across CPU cores or Slurm cluster nodes automatically.
+2. **Skipping a blank (`when`) or tolerating a failure (`on_failure: tolerate`)** turns that sample's output into an *optional* result (`Opt(File)` — either a real file or missing).
+3. **The next step (`check`) explicitly drops missing items (`drop_nulls: true`)**, so you can never accidentally hand a missing file to a tool that expects a real file.
+4. **Choosing the tool (`match`)** checks at compile time that you handled **every** option in `mode` (`Fast` and `Careful`) and that both tools return the same kind of output.
 
 ---
 
-## Step 1: Define the workflow
+## Step 1: Write the pipeline
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -53,21 +59,24 @@ from sophios.api.python.types import (
 )
 
 
+# Define the allowed run modes as a closed choice (no typo-prone strings)
 class Mode(Enum):
     Fast = symbol()
     Careful = symbol()
 
 
-# Assume trim.wic, quick.wic, and careful.wic sit beside this script
+# Load your three tools (each can be a host-native .wic tool, containerized .wic, .cwl, or .nf)
 trim = Tool.load("trim.wic")
 quick = Tool.load("quick.wic")
 careful = Tool.load("careful.wic")
 
+# Declare what the workflow asks the user for at run time
 wf_in = Inputs(
     samples=List(Record(id=String, reads=File)),
     mode=Mode(default=Mode.Careful),
 )
 
+# Step 1: Trim every non-blank sample; if one sample fails, keep going
 clean = (
     Step("clean", trim, title="Trim reads", tolerate=True)
     .each(sample=wf_in.samples)
@@ -79,6 +88,7 @@ clean = (
     )
 )
 
+# Step 2: Drop skipped/failed samples and run either `quick` or `careful`
 check = (
     Step.match("check", wf_in.mode, {Mode.Fast: quick, Mode.Careful: careful}, title="QC check")
     .each(reads=clean.outputs.trimmed, drop_nulls=True)
@@ -136,24 +146,21 @@ outputs:
 :::
 ::::
 
-### Why the Python lambdas are NOT runtime callbacks
+### How those Python lambdas work (no Python needed on the cluster!)
 
-Look closely at `.when(lambda s: s.id != "blank")` and `.bind(reads=lambda s: s.reads)`. Sophios does **not** serialize Python bytecode or require Python inside your containers:
+If you read `.when(lambda s: s.id != "blank")` and wondered whether Sophios pickles Python code into your cluster jobs — it doesn't!
 
-- When `Step.when()` or `Step.bind()` runs on your authoring machine, Sophios invokes your lambda **once** with a typed symbolic placeholder representing the loop item `sample`.
-- `s.id != "blank"` records a pure, terminating Kernel predicate (`sample.id != "blank"`).
-- `s.reads` records a typed field projection (`!* sample.reads`).
-- Calling `qc.write_wic()` produces the exact `.wic` YAML shown in the second tab, and compiling to CWL or Nextflow emits pure, standalone target code.
+When Python builds `clean`, Sophios calls your lambda **once** right on your machine with a typed placeholder for `sample`. `s.id != "blank"` records the pure rule `sample.id != "blank"`, and `s.reads` records `!* sample.reads`. Calling `qc.write_wic()` produces the exact `.wic` YAML in the second tab, and compiling to CWL or Nextflow emits standalone target files with zero Python dependency at runtime.
 
-:::{warning} Never use Python `if` on a symbolic handle
-Writing `if s.id != "blank":` inside a Python workflow raises `E206` immediately, because `s.id` is a symbolic workflow value whose runtime value is unknown during graph construction. Always express runtime branching with `.when(...)`, `Step.match(...)`, or `Step.choose(...)`.
+:::{warning} Don't write Python `if` on a workflow value
+Writing `if s.id != "blank":` inside a workflow raises **`E206`** immediately, because Sophios is building a plan before any data exists. Always express runtime decisions with `.when(...)`, `Step.match(...)`, or `Step.choose(...)`.
 :::
 
 ---
 
 ## Step 2: Inspect the graph before running
 
-Before committing to a long cluster job, visualize the checked workflow:
+Look at the workflow visually before running on a big cohort:
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -164,7 +171,7 @@ drawing = qc.draw(label_edges=True)
 drawing.render("cohort_qc", format="png")
 ```
 
-In a Jupyter notebook, putting `qc.draw()` as the last expression in a cell displays the graph inline.
+In Jupyter, placing `qc.draw()` as the last line of a cell renders the diagram inline.
 
 :::
 :::{tab-item} .wic
@@ -177,32 +184,23 @@ sophios --yaml cohort_qc.wic --graphviz --graph_label_edges
 :::
 ::::
 
-Visual cues in every Sophios drawing tell you the execution semantics at a glance:
-
-- **Bold rounded box:** step loops (`each:`).
-- **Dashed border:** step is conditional (`when:`) or tolerates failure (`on_failure: tolerate`) — its output is optional (`Opt`).
+Every visual cue tells you how the step behaves:
+- **Bold rounded box:** runs in a loop (`each`).
+- **Dashed border:** conditional (`when`) or failure-tolerant (`on_failure: tolerate`) — may produce no output for some items.
 - **Double border:** nested subworkflow (when collapsed via `inline_depth`).
-- **Blue arrows:** explicit dataflow edges; **dashed blue arrows:** ordering-only `after:` dependencies.
+- **Blue arrows:** explicit data connections; **dashed blue arrows:** ordering-only `after` dependencies.
 
 ---
 
-## Step 3: Deliberately break it — and watch static checking catch it
+## Step 3: See how Sophios catches real mistakes upfront
 
-Try three common real-world mistakes and notice what Sophios tells you **before** any container launches:
+Here are three mistakes that routinely waste hours on a cluster — and how Sophios stops all three in under a second on your laptop:
 
-### Mistake A: Forget `drop_nulls`
+1. **Forgetting `drop_nulls`:** Wire `clean.outputs.trimmed` (`List(Opt(File))`) into `check` without `drop_nulls=True`. Sophios stops with **`E203` (`type_mismatch`)**, pointing directly at `check.reads` because `quick` expects a real `File`, not a possibly missing `Opt(File)`.
+2. **Adding a new mode and forgetting to wire it:** Add `Deep = symbol()` to `Mode` without adding a `Mode.Deep` branch to `Step.match`. Sophios stops with **`E205` (`non_exhaustive`)** naming the unhandled `Deep` case.
+3. **Using a raw string key in Python `Step.match`:** Pass `{"Fast": quick}` instead of `{Mode.Fast: quick}`. Sophios refuses with **`E205`** so typos like `"Fsat"` can never slip past review.
 
-If you wire `clean.outputs.trimmed` (`List(Opt(File))`) into `check` without `drop_nulls=True`, `quick` and `careful` expect a `File`, not an `Opt(File)`. Sophios halts immediately at Stage 2 with **`E203` (`type_mismatch`)**, pointing directly at step `check`, port `reads`, and telling you the exact mismatch (`Opt(File)` vs. `File`).
-
-### Mistake B: Add an enum case and forget to update `match`
-
-Suppose a teammate adds `Deep = symbol()` to `Mode` (`Enum(Fast, Careful, Deep)`). Because `match` must be exhaustive, compilation halts with **`E205` (`non_exhaustive`)** naming the missing `Deep` arm.
-
-### Mistake C: Pass a string key instead of an Enum member in Python
-
-Writing `{ "Fast": quick, "Careful": careful }` instead of `{ Mode.Fast: quick, Mode.Careful: careful }` is refused with **`E205`** — match tables are always keyed by the matched type's own case objects (`Mode.Fast`, `types.Some`/`types.Null`, `types.File`/`types.Dir`, or `MySum.arm`), never raw strings.
-
-To inspect the meaning and standard remediation of any diagnostic code at any time, run:
+Look up any diagnostic code at any time with:
 
 ```bash
 sophios --explain E205
@@ -210,20 +208,21 @@ sophios --explain E205
 
 ---
 
-## Step 4: Try runnable pairs from the Cookbook
+## Runnable examples to try right now
 
-Every concept in this walkthrough has a standalone runnable pair in `docs/cookbook/` that you can copy and execute immediately:
+Every building block in this walkthrough has a ready-to-run `(.py, .wic)` pair in `docs/cookbook/`:
 
-- `greet_many.py` / `greet_many.wic` — scattering three chained steps over a list of items.
-- `greeting_if.py` / `greeting_if.wic` — conditional execution with `when`.
+- `greet_many.py` / `greet_many.wic` — scattering three chained steps across a list.
+- `greeting_if.py` / `greeting_if.wic` — conditional steps with `when`.
 - `greeting_match.py` / `greeting_match.wic` — exhaustive `Enum` dispatch with `match`.
-- `optional_file.py` / `optional_file.wic` — matching `Some` / `Null` on an `Opt(File)`.
+- `optional_file.py` / `optional_file.wic` — matching `Some` vs. `Null` on an optional file.
 - `docs/tutorials/test_rand_fail.wic` — tolerating partial failures in a loop with `on_failure: tolerate` + `drop_nulls: true`.
 
 ---
 
 ## Where to go next
 
-- Want full mastery of file staging, companions (`.bam`/`.bai`), and writable output folders? Read [Files, Directories & Paths](../authoring/files-and-paths.md).
-- Ready to compose existing `bio-cwl-tools` and `nf-core` modules in one workflow? Jump to [Mixing CWL & Nextflow Ecosystems](../authoring/mixing-ecosystems.md).
-- Ready to run on Slurm or a remote workstation? See [Choosing a Remote Execution Mode](../execution/choosing-remote.md).
+- **Want to wrap your own scripts or local tools (with or without Docker)?** Read [Writing Tools](../authoring/writing-tools.md).
+- **Want to understand files, relative paths, staging, and `.bam`/`.bai` companions?** Read [Files, Directories & Paths](../authoring/files-and-paths.md).
+- **Want to combine existing `bio-cwl-tools` and `nf-core` modules in one workflow?** Read [Mixing CWL & Nextflow Ecosystems](../authoring/mixing-ecosystems.md).
+- **Ready to run on a remote workstation or Slurm cluster?** Read [Choosing a Remote Execution Mode](../execution/choosing-remote.md).

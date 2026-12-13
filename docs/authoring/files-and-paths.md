@@ -2,7 +2,7 @@
 
 Most real bugs in scientific workflow engines happen at the filesystem boundary: relative paths resolving against the wrong working directory, missing index files (`.bai`, `.fai`), tools expecting writable directories, or files silently disappearing because a program wrote to `/tmp` instead of its task working directory.
 
-This guide explains **exactly** how Sophios models files and directories, where paths resolve, and what happens inside the container on both CWL and Nextflow.
+This guide explains **exactly** how Sophios models files and directories, where paths resolve, and what happens inside the task working directory (whether running directly on the host or inside a container) on both CWL and Nextflow.
 
 ---
 
@@ -64,15 +64,14 @@ To pass a file at runtime instead of baking it into the workflow, declare a `Fil
 Knowing which directory anchors a relative path prevents almost every `E401` (`missing_path`) error:
 
 ```text
-WHERE THE PATH IS WRITTEN                 ANCHOR DIRECTORY
-----------------------------------------  --------------------------------------------------
-Inside a .wic file (file_in_place.wic)    The folder containing that .wic file
-In Python Path("data/reads.fq")           Local run: current working directory (or
-                                          RunConfig(...).relative_to(dir) if set)
-                                          Sites / Compute: MUST be relative to relative_to()
-In --inputs_file job.yml                  The folder containing job.yml
-In RunConfig("results")                   Local: current working directory (or relative_to)
-                                          Sites / Compute: relative_to() (required!)
+WHERE THE PATH IS WRITTEN             ANCHOR DIRECTORY
+------------------------------------  ------------------------------------------
+Inside a .wic file                    The folder containing that .wic file
+Python Path("data/reads.fq")          Local: CWD (or RunConfig.relative_to())
+                                      Sites/Compute: must use relative_to()
+In --inputs_file job.yml              The folder containing job.yml
+In RunConfig("results")               Local: CWD (or relative_to)
+                                      Sites/Compute: relative_to() (required!)
 ```
 
 :::{warning} Never use `~` or `$ENV_VAR` in remote paths
@@ -146,9 +145,9 @@ These projections are part of the neutral kernel (`PortRef`), so they lower iden
 
 ---
 
-## Container working directory & staging (`stage:`)
+## Task working directory & staging (`stage:`)
 
-When a tool runs inside a container (on CWL or Nextflow), its **working directory starts empty** and input files are mounted **read-only** at runner-chosen locations.
+When a tool runs (on the host or inside a container, on either CWL or Nextflow), its **working directory starts empty** and input files are staged **read-only** at runner-chosen locations.
 
 Two consequences follow immediately:
 
@@ -161,7 +160,7 @@ Two consequences follow immediately:
 
 ```python
 from sophios.api.python import Tool
-from sophios.api.python.types import File, Inputs, Output, Outputs, Stage, StageText, path
+from sophios.api.python.types import File, Inputs, Output, Outputs, Stage, StageText, String, path
 
 inp = Inputs(table=File, threshold=String)
 tool = Tool(

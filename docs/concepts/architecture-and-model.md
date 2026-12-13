@@ -5,13 +5,13 @@ Most workflow tools grow out of one execution engine — a YAML wrapper bolted o
 Sophios takes a classic programming-languages compiler architecture instead: **everything enters one small, pure, typed Kernel in the middle, and every backend lowers strictly downward from that Kernel.**
 
 ```text
-  FRONT DOORS (parse & elaborate)       NEUTRAL KERNEL (~2.6k LOC)        BACK DOORS (lower)
-  -------------------------------       --------------------------        ------------------
-  0.2.0 .wic       (surface/)    ──┐                                  ┌── CWL v1.2       (doors/cwl/)
-  Python SDK       (api/python/) ──┼──> Abstract Binding Tree (ABT) ──┼── Nextflow DSL2  (doors/nextflow/)
-  0.0.1 .wic       (doors/legacy)──┤    + Static checker (statics.py) └── 0.2.0 .wic     (surface/lift.py)
-  CWL v1.0-v1.2    (doors/cwl/)  ──┤    + Reference oracle (dynamics)     + Graphviz DOT (driver/draw.py)
-  Nextflow DSL2    (doors/nf/)   ──┘
+FRONT DOORS (parse & elaborate)  NEUTRAL KERNEL (~2.6k LOC)    BACK DOORS (lower)
+-------------------------------  --------------------------    ------------------
+0.2.0 .wic    (surface/)     ─┐                              ┌─> CWL v1.2   (doors/cwl)
+Python SDK    (api/python/)  ─┼─> Abstract Binding Tree     ─┼─> Nextflow   (doors/nf)
+0.0.1 .wic    (doors/legacy) ─┤   + Static checker (statics) └─> 0.2.0 .wic (lift.py)
+CWL v1.0-v1.2 (doors/cwl/)   ─┤   + Reference oracle             + Graphviz (draw.py)
+Nextflow DSL2 (doors/nf/)    ─┘
 ```
 
 A front door never talks to a back door, and peer doors (`doors/cwl/`, `doors/nextflow/`, `doors/legacy/`) never import one another. Adding a new target language (such as WDL or Flyte) or a new authoring surface requires zero edits to the Kernel.
@@ -20,7 +20,7 @@ A front door never talks to a back door, and peer doors (`doors/cwl/`, `doors/ne
 
 ## Core vocabulary
 
-- **Tool:** A description of one executable unit (`command`, `entrypoint`, or `script`), its container image, hardware `Needs`, typed inputs, and output captures. A tool does nothing on its own.
+- **Tool:** A self-contained, reproducible description of one executable unit (`command`, `entrypoint`, or `script`), its optional container image, hardware `Needs`, typed inputs, and output captures. Export it to `.wic` to share as a standalone program, or compose it inside any workflow.
 - **Step:** One invocation of a tool, subworkflow, `match`, `choose`, or relational operator (`zip`, `product`, `flatten`, `group_by`, `join`, `box`, `unbox`) inside a workflow, with bound inputs and optional `each`, `when`, `on_failure`, and `after`.
 - **Workflow:** A named, typed, lexically ordered sequence of steps mapping declared `inputs` to declared `outputs`.
 - **Target:** The standalone workflow language Sophios emits (`cwl` or `nextflow`).

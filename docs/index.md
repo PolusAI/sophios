@@ -1,32 +1,74 @@
 # Sophios
 
-**Write typed, containerized workflows once in Python or `.wic` YAML. Compose the CWL and Nextflow tools you already own. Catch wiring, type, and machine errors before a single container starts — then emit standalone CWL v1.2 or Nextflow DSL2 pipelines that run locally, over SSH, or on Slurm with zero runtime lock-in.**
+**Turn everyday commands, scripts, and existing tools into reproducible programs and multi-step workflows that run the same way on your laptop, a colleague's workstation, or an HPC cluster — with or without containers.**
+
+If you run analysis commands by hand or glue them together with fragile shell scripts, Sophios gives you a clean, checkable way to describe **both** individual reproducible tools (`Tool` / `tool:`) and multi-step workflows (`Workflow` / `workflow:`). Write them in **Python** or short **`.wic` YAML**, run steps directly on your machine or inside containers (Docker, Podman, Singularity) whenever you choose, check every connection before anything executes, and emit standalone **CWL v1.2** or **Nextflow DSL2** pipelines with zero runtime lock-in.
 
 ```text
-  WRITE OR IMPORT                    STATICALLY CHECKED CORE          RUN STANDALONE ANYWHERE
-  ---------------                    -----------------------          -----------------------
-  Python SDK      (Workflow/Step) ┐                                ┌─ CWL v1.2     (cwltool, Toil)
-  .wic YAML       (0.2.0)         ├─> Neutral Kernel (ABT) ────────┼─ Nextflow DSL2 (tree-shaken)
-  .cwl tools/wf   (v1.0 - v1.2)   │   Strict types, Record/Sum/Opt └─ .wic 0.2.0  + Graphviz draw()
-  .nf modules     (DSL2 v1 & v2)  │   each/when/match/tolerate
-  legacy .wic     (0.0.1)         ┘   E101-E504 diagnostics           Local | SSH | Slurm | Compute
+AUTHOR OR IMPORT           CHECK ONCE (NO CYCLES)     RUN ANYWHERE
+----------------           ----------------------     ------------
+Python   Tool / Workflow ─┐                         ┌─> CWL v1.2 (cwltool, Toil)
+.wic     tool / workflow ─┼─> Neutral Typed Kernel ─┼─> Nextflow DSL2
+CWL      .cwl files      ─┤   Strict types · File   └─> .wic 0.2.0 + draw()
+Nextflow .nf / nf-core   ─┤   each/when/match/join
+Legacy   0.0.1 .wic      ─┘   tolerate · E101-E504      Host OR Docker/Podman/
+                                                        Singularity · Local,
+                                                        SSH, Slurm, Compute
 ```
 
-## Why Sophios exists
+## Start where you are
 
-Scientific analyses rarely live in one program. You preprocess raw data, fan out across hundreds of samples, branch on quality metrics, tolerate the occasional failed sample without losing the rest of the cohort, and join the surviving outputs into a final report.
+Sophios serves a wide spectrum of users. Pick the path that matches what you are trying to do today:
 
-Writing that glue by hand breaks down the moment you need reproducibility across laptops and HPC clusters, or when half your lab's tools are CWL adapters and the other half are `nf-core` Nextflow modules. Sophios sits above the execution engines as a **small, typed workflow compiler**:
+::::{grid} 1 2 2 2
+:gutter: 3
 
-- **Two isomorphic authoring faces:** Write in Python (`sophios.api.python`) or concise `.wic` YAML. Both express the exact same workflow and round-trip cleanly (`write_wic()` / `Workflow.from_wic()`).
-- **Real cross-ecosystem composition:** Wire unmodified `bio-cwl-tools` `.cwl` files, `nextflow-io` processes, `nf-core` modules/subworkflows, and inline Python `Tool(...)` definitions in the same workflow. Portable tools compile to **both** CWL and Nextflow; engine-specific tools run natively on their home target and fail loudly (`E301`) rather than silently misbehaving on the other.
-- **Fail in seconds, not hours into a cluster job:** One static type and exhaustiveness checker verifies every port connection, file format/encoding/companion (`.bam` + `.bai`), and `match` branch before launch — and lexical binding makes dependency cycles structurally impossible.
-- **Standalone, lock-in-free output:** Compiled CWL v1.2 and Nextflow DSL2 run directly with `cwltool`, `Toil`, or `nextflow` without Sophios installed. Emitted Nextflow pipelines are tree-shaken to include only the runtime helpers your workflow uses.
-- **Zero-install remote & HPC submission:** Submit from your laptop to another workstation or a Slurm cluster over plain `ssh` (`sophios.sites`), or to a cluster's `PolusAI/compute` service (`sophios.compute`), using the same `RunConfig` as a local run.
+:::{grid-item-card} 1. New to workflows & bench scientists
+:link: get-started/index
+:link-type: doc
 
-## A first look
+No Docker or compiler background required. Start from plain English: install Sophios, wrap one command into a reproducible tool, chain three steps, and see a picture of your pipeline before you run it.
+:::
 
-This branching workflow writes a greeting into a file, runs two steps in parallel (`shout` and `word_count`), and combines both results into one report. Click either tab — switching between **Python** and **`.wic`** syncs across the entire documentation site:
+:::{grid-item-card} 2. Bioinformaticians & imaging practitioners
+:link: authoring/index
+:link-type: doc
+
+Process real cohorts with scatter (`each`), partial-failure tolerance, `.bam`/`.bai` companions, GPUs, optional containers, and unmodified `bio-cwl-tools` + `nf-core` modules in one workflow.
+:::
+
+:::{grid-item-card} 3. Python SDK & HPC power users
+:link: execution/index
+:link-type: doc
+
+Build tools and workflows programmatically, supervise local/async runs, target standalone CWL or Nextflow, or submit zero-install jobs over SSH to workstations, Slurm clusters, and `PolusAI/compute`.
+:::
+
+:::{grid-item-card} 4. Language designers & compiler developers
+:link: concepts/index
+:link-type: doc
+
+Dive into the 2.6k-LOC pure-stdlib ABT kernel, strict structural types, `door <= dynamics` Hypothesis conformance, the 10-layer `import-linter` stack, and how to add a new target door.
+:::
+
+::::
+
+---
+
+## Why people use Sophios
+
+- **Reproducible tools AND workflows:** Wrap a single script or CLI command into a self-contained, typed `.wic` or Python `Tool` you can share and run anywhere — or compose dozens of tools and subworkflows into a full pipeline.
+- **Containers are optional, not mandatory:** Omit `container` to run host binaries and Conda scripts directly with zero container setup; add `container:` (Docker, Podman, or Singularity) on any tool where you want a pinned, portable image. Mix both freely in the same workflow.
+- **Python and `.wic` say the exact same thing:** Prefer a readable declarative YAML file? Write `.wic`. Prefer programmatic loops, notebooks, and IDE autocomplete? Write Python. Convert freely in either direction (`write_wic()` / `Workflow.from_wic()`).
+- **Keep the tools you already own:** Wire existing `.cwl` tools, Nextflow DSL2 `.nf` processes, and `nf-core` modules/subworkflows side by side without rewriting them. Portable tools compile to **both** CWL and Nextflow; engine-specific tools run natively on their home engine and refuse the other loudly (`E301`) rather than silently breaking.
+- **Catch mistakes in seconds, not hours into a cluster job:** Static checking verifies every port name, type, file format/encoding/companion, and `match` arm before a single job starts — and lexical scoping makes dependency cycles structurally impossible.
+- **Zero runtime lock-in:** Compiled CWL v1.2 and tree-shaken Nextflow DSL2 run directly with `cwltool`, `Toil`, or `nextflow` even on machines without Sophios installed.
+
+---
+
+## A quick taste: one branching workflow in Python and `.wic`
+
+This workflow creates a file, runs two steps in parallel (`shout` and `word_count`), and combines their outputs into a single report. Click either tab — your choice of **Python** or **`.wic`** stays synced across the entire site:
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -34,7 +76,7 @@ This branching workflow writes a greeting into a file, runs two steps in paralle
 
 ```{literalinclude} cookbook/greeting_graph.py
 :language: python
-:caption: greeting_graph.py
+:caption: docs/cookbook/greeting_graph.py
 ```
 
 :::
@@ -43,17 +85,19 @@ This branching workflow writes a greeting into a file, runs two steps in paralle
 
 ```{literalinclude} cookbook/greeting_graph.wic
 :language: yaml
-:caption: greeting_graph.wic
+:caption: docs/cookbook/greeting_graph.wic
 ```
 
 :::
 ::::
 
-Calling `workflow().draw()` (or `sophios --yaml greeting_graph.wic --graphviz`) projects the checked workflow directly to Graphviz:
+Calling `workflow().draw()` (or `sophios --yaml greeting_graph.wic --graphviz`) turns the checked workflow straight into a diagram so you can verify the wiring by eye before running:
 
 ![The greeting graph: append feeds shout and word_count, which both feed combine](cookbook/greeting_graph.wic.gv.png)
 
-## Where to start
+---
+
+## Explore all sections
 
 ::::{grid} 1 2 2 3
 :gutter: 3
@@ -62,42 +106,42 @@ Calling `workflow().draw()` (or `sophios --yaml greeting_graph.wic --graphviz`) 
 :link: get-started/index
 :link-type: doc
 
-Install Docker/Conda/Sophios, run your first workflow in 5 minutes, and build a realistic multi-sample pipeline.
+Install (with optional Docker & Nextflow), 5-minute Quickstart, and a 15-minute guided multi-sample pipeline.
 :::
 
 :::{grid-item-card} Authoring Guides
 :link: authoring/index
 :link-type: doc
 
-Deep guides on wiring, files & companions, scatter/conditions/matches, partial failures, writing tools, and mixing CWL + Nextflow.
+Wiring, files & companions, control flow, partial failures, writing tools, mixing CWL + Nextflow, and migrating 0.0.1 `.wic`.
 :::
 
 :::{grid-item-card} Execution & HPC
 :link: execution/index
 :link-type: doc
 
-Run locally with cwltool, Toil, or Nextflow; submit over SSH or Slurm (`sites`); or target `PolusAI/compute`.
+Local runs, CWL target, Nextflow target, SSH & Slurm sites, `PolusAI/compute`, debugging, and `sophios.toml`.
 :::
 
-:::{grid-item-card} Concepts & Semantics
+:::{grid-item-card} Concepts
 :link: concepts/index
 :link-type: doc
 
-Understand the neutral ABT kernel, the strict type system, and how portable vs. opaque engine doors keep workflows honest.
+Mental model & the 4 rules, strict type system, and portable vs. opaque engine doors.
 :::
 
 :::{grid-item-card} Reference
 :link: reference/index
 :link-type: doc
 
-Authoritative lookup for `.wic` syntax, the Python & Developer APIs, CLI flags, `E101`–`E504` diagnostics, and `sophios.toml`.
+`.wic` grammar & live schema, split Python & Developer APIs, CLI flags, `E101`–`E504` error codes, and CWL escape hatch.
 :::
 
 :::{grid-item-card} Cookbook & Developers
 :link: cookbook/index
 :link-type: doc
 
-Copy CI-verified `(.py, .wic)` recipe pairs, or dive into the compiler architecture and contribution workflow.
+CI-verified `(.py, .wic)` recipe gallery plus compiler architecture, extension guide, and contribution workflow.
 :::
 
 ::::
