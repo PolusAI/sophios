@@ -10,7 +10,7 @@ build-backend = "setuptools.build_meta"
 name = "sophios"
 dynamic = ["version"]
 authors = [{name = "Jake Fennick", email = "jake.fennick@axleinfo.com"}]
-description = "A workflow compiler: write workflows in Python or YAML, check them before they run, and compile them to CWL"
+description = "A workflow compiler: write workflows in Python or YAML, check them before they run, and compile them to CWL or Nextflow"
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
@@ -105,9 +105,12 @@ mypy-types = [
 ]
 # See docs/requirements.txt
 doc = [
-    "sphinx",
+    "sphinx>=8.2",
     "myst-parser",
     "sphinx-autodoc-typehints",
+    "pydata-sphinx-theme",
+    "sphinx-design",
+    "sphinx-copybutton",
 ]
 plots = ["matplotlib"]
 all_except_runner_src = ["sophios[contrib,test,doc,plots,mypy-types]"]

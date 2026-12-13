@@ -1,4 +1,7 @@
 myst-parser
-# The api page uses automodule's :no-index:, which needs Sphinx 7.2 or newer.
-sphinx>=7.2.5
+# pydata-sphinx-theme and automodule :no-index: require modern Sphinx.
+sphinx>=8.2
 sphinx-autodoc-typehints
+pydata-sphinx-theme
+sphinx-design
+sphinx-copybutton
