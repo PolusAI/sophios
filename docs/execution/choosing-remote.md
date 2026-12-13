@@ -29,7 +29,7 @@ Sophios supports four ways to run the exact same `Workflow` object, all sharing 
 | **Run outlives laptop / SSH?** | No (unless `nohup`) | **Yes** (`attach(id)` anywhere) | **Yes** (`attach(id)` anywhere) | **Yes** (`attach(id)` anywhere) |
 | **Unix / Slurm account** | Your user | Your SSH user | Your SSH user + `SBATCH_ACCOUNT` | Shared compute service account |
 | **Targets supported** | CWL (`cwltool`, `Toil`), Nextflow | CWL (`Toil`, `cwltool`), Nextflow | CWL (`Toil`, `cwltool`), Nextflow | CWL (`Toil`), Nextflow (contract 3.1+) |
-| **Container engine** | Docker (default), Podman, Singularity | Docker (default), Podman, Singularity | Singularity (default), Docker, Podman | Singularity (Apptainer) only |
+| **Containers** | Optional (host or Docker/Podman/Singularity) | Optional (host or Docker/Podman/Singularity) | Optional (host or Singularity/Docker/Podman; Singularity default) | Singularity (Apptainer) only |
 | **Step parallelism** | Single machine | Up to 64 concurrent (configurable) | Each step = own Slurm job (Toil/NF) | Each step = own Slurm job (Toil/NF) |
 | **Zero-copy in-place TB output folders** | Local CWL | Refused (`E401`) | Refused (`E401`) | **Yes** (CWL target, absolute paths) |
 | **Output retention** | Permanent | Permanent (`<runs>/<id>/`) | Permanent (`<runs>/<id>/`) | Named outdirs permanent; unnamed runs deleted after retention window (default 14 days) |

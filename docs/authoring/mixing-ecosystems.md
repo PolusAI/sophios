@@ -1,6 +1,22 @@
 # Mixing CWL & Nextflow Ecosystems
 
-You do not need to rewrite existing bioinformatics or imaging tools to adopt Sophios. One of Sophios's core capabilities is composing **unmodified upstream CWL tools, Nextflow DSL2 processes, and `nf-core` modules/subworkflows** inside a single statically typed workflow — with clear, compile-time guarantees about which target engine can run the result.
+You do not need to rewrite existing bioinformatics or imaging tools to adopt Sophios. You can import unmodified CWL tools and workflows, Nextflow DSL2 processes and workflows, and `nf-core` modules and subworkflows directly into a statically typed Sophios workflow.
+
+## The guarantee: same-ecosystem runs natively; `E301` is cross-target only
+
+- **Same-ecosystem workflows have zero opacity limitations.** Import Nextflow or `nf-core` tools and subworkflows, mix them with other Nextflow steps, native `.wic`/Python tools, or declarative `.cwl` tools, and compile to `--target nextflow` — Nextflow runs the imported code verbatim. The same guarantee holds in reverse for CWL tools and workflows on `--target cwl`.
+- **`E301` applies only when cross-compiling or cross-mixing opaque features:** asking `--target cwl` to run Groovy/`nf-core` logic, asking `--target nextflow` to run CWL JavaScript or CWL subworkflows, or combining both kinds of opaque step in one workflow.
+
+```text
+WORKFLOW CONTENTS                                    --target cwl      --target nextflow
+---------------------------------------------------  ----------------  -----------------
+Native Python / .wic tools only                      YES               YES
+Nextflow / nf-core + native (+ portable .cwl)        E301*             YES (guaranteed)
+CWL (any, incl. JS/Workflow) + native (+ port. .nf)  YES (guaranteed)  E301*
+Portable .cwl + portable .nf + native                YES               YES
+Opaque .cwl (JS/Workflow) + opaque .nf (nf-core)     E301              E301
+                                                     (*only if an opaque step is present)
+```
 
 ---
 
@@ -15,8 +31,10 @@ Any `run:` in `.wic` — or `Tool.load(...)` / `Workflow.load(...)` in Python �
 | `hisat2_align_pe.nf#HISAT2_ALIGN` | `doors/nextflow` (`nf-lang`) | Specific DSL2 process or named workflow in a `.nf` file |
 | `main.nf` | `doors/nextflow` (`nf-lang`) | Default entry workflow of a Nextflow DSL2 pipeline |
 
-:::{note} Nextflow import requirement
-Reading `.nf` files uses Nextflow's own `nf-lang` `ScriptParser` (supporting both DSL2 v1 and typed v2 syntax; legacy DSL1 is rejected). That requires `nextflow` and Java installed on your authoring machine ([Install: Step 5](../get-started/install.md#5-optional-install-nextflow)). Reading `.cwl` and `.wic` files does not require Nextflow.
+:::{admonition} Nextflow import requirement
+:class: note
+
+Reading `.nf` files uses Nextflow's own `nf-lang` `ScriptParser` (supporting both DSL2 v1 and typed v2 syntax; legacy DSL1 is rejected). That requires `nextflow` and Java installed on your authoring machine ({ref}`Install: Nextflow <install-nextflow>`). Reading `.cwl` and `.wic` files does not require Nextflow.
 :::
 
 ---

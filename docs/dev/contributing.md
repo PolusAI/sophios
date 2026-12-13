@@ -6,7 +6,7 @@ Everything you need to set up a development checkout, run the test and lint gate
 
 ## 1. Set up a development environment
 
-Install and start a container engine first (Docker is the default; see [Install](../get-started/install.md)). Then clone the repository and create the `sophios_dev` Conda environment:
+Clone the repository and create the `sophios_dev` Conda environment (Docker is optional — only needed if you run container integration tests marked `-m docker`):
 
 ```bash
 git clone https://github.com/PolusAI/sophios.git

@@ -747,9 +747,10 @@ class Step:
             target: A `Tool` or sub-`Workflow` to run. Convert legacy CWL builders first
                 with `Tool.from_clt(clt)`.
             title: Human-readable label shown in `Workflow.draw()` diagrams.
-            tolerate: Failure-tolerance policy. Pass `True` to turn any non-zero exit into
-                `Null` (wrapping the step's output in `Opt`), or a sequence of positive exit
-                codes (for example `[1, 2]`) to tolerate only those codes.
+            tolerate: Failure-tolerance policy. Pass `True` to tolerate exit code `1`
+                (turning exit `1` into `Null` and wrapping the step's output in `Opt`),
+                or a sequence of positive exit codes (for example `[1, 2]`) to tolerate
+                only those specific codes.
             after: Upstream steps that must finish before this step starts, even without a
                 data edge between them.
             labels: Scheduling or policy labels attached to this step.

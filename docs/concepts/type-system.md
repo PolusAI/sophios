@@ -28,7 +28,7 @@ Surface shorthands (elaborated directly to Record / Sum):
 ## Strict scalars (no silent coercion)
 
 - **`Bool`:** `true` / `false`. Python `True`/`False` are **not** accepted for `Int` ports (unlike Python's `isinstance(True, int)` quirk).
-- **`Int`:** Exact mathematical integer in the Kernel; targets enforce exact 64-bit signed bounds (`±2^63 - 1`, `E303` outside range).
+- **`Int`:** Exact mathematical integer in the Kernel; CWL enforces 53-bit IEEE-754 exact bounds (`±(2^53 - 1)`) and Nextflow enforces 64-bit signed Long bounds (`±(2^63 - 1)`), rejecting out-of-range literals with `E303`.
 - **`Float`:** Finite IEEE-754 binary64 (`NaN` and `±Inf` are rejected statically with `E203`). An `Int` is **not** silently coerced to `Float`.
 - **`String`:** UTF-8 text. Never silently coerced to `File`, `Int`, or `Enum`.
 

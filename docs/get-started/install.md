@@ -125,6 +125,7 @@ The first run pulls `debian:bookworm-slim`, runs three steps, and ends with `Suc
 
 ---
 
+(install-nextflow)=
 ## 5. Optional: install Nextflow
 
 Install Nextflow and OpenJDK into the same Conda environment if you want to compile and run workflows with `--target nextflow` or import `.nf` / `nf-core` modules:
@@ -141,7 +142,7 @@ mkdir sophios-nextflow-check && cd sophios-nextflow-check
 sophios --yaml ../sophios/docs/cookbook/named_output.wic --target nextflow --run_local
 ```
 
-Expect `Success! Runner outputs are under ...`. (Note: `greeting.wic` calls `append.cwl`, which uses a CWL expression specific to the CWL target, so running it on Nextflow refuses cleanly with `E301` — see [Portable vs. Opaque Tools](../concepts/portable-vs-opaque.md).)
+Expect `Success! Runner outputs are under ...`. (Note: `greeting.wic` calls `append.cwl`, which uses CWL's `ShellCommandRequirement` for an unquoted `>>` redirect, so compiling it with `--target nextflow` refuses cleanly with `E301` — see [Portable vs. Opaque Tools](../concepts/portable-vs-opaque.md).)
 
 ---
 

@@ -1,13 +1,13 @@
 # Guided Pipeline: A Real Multi-Sample Workflow
 
-The [Quickstart](quickstart.md) ran three steps on a single file. Real lab analyses are messier:
+The [Quickstart](quickstart.md) ran three steps on a single file. Multi-sample lab pipelines need four additional capabilities:
 
-- You have a **table of samples**, where each row holds a sample ID and a data file.
-- Some rows are **blank controls** that should be skipped rather than analyzed.
-- You want a **switch** (`Fast` for a quick look, `Careful` for publication runs) that picks which analysis tool runs.
-- On a 200-sample cohort, **one bad or corrupt sample should not kill the other 199**.
+- A **table of samples**, where each row holds a sample ID and a data file.
+- Skipping **blank controls** conditionally instead of analyzing them.
+- A **mode switch** (`Fast` or `Careful`) that selects which analysis tool runs.
+- **Partial-failure tolerance** so one bad sample in a 200-sample cohort does not abort the remaining 199.
 
-This walkthrough builds a realistic multi-sample quality-control pipeline that handles all four needs cleanly — without writing fragile shell loops or ad-hoc error-handling scripts.
+This walkthrough builds a multi-sample quality-control pipeline using Sophios's typed control-flow primitives.
 
 ---
 
@@ -152,7 +152,9 @@ If you read `.when(lambda s: s.id != "blank")` and wondered whether Sophios pick
 
 When Python builds `clean`, Sophios calls your lambda **once** right on your machine with a typed placeholder for `sample`. `s.id != "blank"` records the pure rule `sample.id != "blank"`, and `s.reads` records `!* sample.reads`. Calling `qc.write_wic()` produces the exact `.wic` YAML in the second tab, and compiling to CWL or Nextflow emits standalone target files with zero Python dependency at runtime.
 
-:::{warning} Don't write Python `if` on a workflow value
+:::{admonition} Don't write Python `if` on a workflow value
+:class: warning
+
 Writing `if s.id != "blank":` inside a workflow raises **`E206`** immediately, because Sophios is building a plan before any data exists. Always express runtime decisions with `.when(...)`, `Step.match(...)`, or `Step.choose(...)`.
 :::
 
@@ -192,9 +194,9 @@ Every visual cue tells you how the step behaves:
 
 ---
 
-## Step 3: See how Sophios catches real mistakes upfront
+## Step 3: Catching wiring mistakes before execution
 
-Here are three mistakes that routinely waste hours on a cluster — and how Sophios stops all three in under a second on your laptop:
+Three common cohort-pipeline mistakes are caught statically on your laptop before any job starts:
 
 1. **Forgetting `drop_nulls`:** Wire `clean.outputs.trimmed` (`List(Opt(File))`) into `check` without `drop_nulls=True`. Sophios stops with **`E203` (`type_mismatch`)**, pointing directly at `check.reads` because `quick` expects a real `File`, not a possibly missing `Opt(File)`.
 2. **Adding a new mode and forgetting to wire it:** Add `Deep = symbol()` to `Mode` without adding a `Mode.Deep` branch to `Step.match`. Sophios stops with **`E205` (`non_exhaustive`)** naming the unhandled `Deep` case.

@@ -73,7 +73,7 @@ outputs:
 
 ## Identifiers & tags
 
-- **Identifiers** (`workflow`, `tool`, step names, port names, record fields, sum labels) match `^[A-Za-z_][A-Za-z0-9_]*$` and may not be reserved words (`true`, `false`, `null`, `and`, `or`, `not`, `in`, `out`, `run`, `runtime`, `each`, `drop_nulls`).
+- **Identifiers** (`workflow`, `tool`, step names, port names, record fields, sum labels) match `^[A-Za-z_][A-Za-z0-9_]*$` and may not be reserved words (`true`, `false`, `null`, `and`, `or`, `not`). Input port names additionally reserve `each` and `drop_nulls`.
 - **`!& name`** binds a step output to a lexically scoped variable.
 - **`!* name`** (or `!* name.field`) reads an input, loop item, or earlier `!&` binding.
 - **`!ii path`** explicitly tags an in-place `File` or `Dir` literal path (also accepted as a plain string when bound to a `File`/`Dir` port).
@@ -95,7 +95,7 @@ outputs:
 | Record | `'Record(id: String, reads: File)'` | Closed labeled product |
 | Sum | `'Sum(circle: Float, square: Float)'` | Closed labeled tagged union |
 | Dynamic | `Any` | Explicit `box:` / `unbox:` boundary |
-| Default value | `Int = 20`, `Mode = Careful`, `Opt(Int) = null` | Validated statically at Stage 1/2 |
+| Default value | `Int = 20`, `Enum(Fast, Careful) = Careful`, `Opt(Int) = null` | Validated statically at Stage 1/2 |
 
 ---
 

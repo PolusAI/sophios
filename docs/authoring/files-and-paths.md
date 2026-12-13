@@ -74,7 +74,9 @@ In RunConfig("results")               Local: CWD (or relative_to)
                                       Sites/Compute: relative_to() (required!)
 ```
 
-:::{warning} Never use `~` or `$ENV_VAR` in remote paths
+:::{admonition} Never use `~` or `$ENV_VAR` in remote paths
+:class: warning
+
 Local shells expand `~` and `$HOME`, but remote `sites` and `compute` services never pass paths through a shell. Always give concrete POSIX paths (or paths relative to `RunConfig(...).relative_to('/shared/project')`).
 :::
 
