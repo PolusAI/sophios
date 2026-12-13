@@ -1,5 +1,5 @@
 """PR 3B-1 proof gates: Nextflow Hypothesis codec/totality laws, one-way soundness, service form, and corpus."""
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 import json
 import os
 from pathlib import Path
@@ -14,7 +14,6 @@ import pytest
 from core.budgets import budget
 from properties.kernel.gen import GeneratedWorkflow, st_mixed_members, st_type, st_typed_workflow, st_val
 from sophios import diagnostics, driver
-from sophios.doors import legacy
 from sophios.doors.nextflow import (
     NF_MAX_SAFE_INT,
     NextflowBackdoor,
@@ -24,19 +23,16 @@ from sophios.doors.nextflow import (
     dumps_nextflow_params,
     encode_nextflow,
 )
-from sophios.doors.nextflow.audit import any_container, find_service_output_folders
+from sophios.doors.nextflow.audit import find_service_output_folders
 from sophios.doors.nextflow.codec import check_nf_service_type
 from sophios.doors.protocols import Lowered, Refused
 from sophios.kernel import abt, dynamics, types
-from .conformance import FAILURE_BUILDERS, POSITIVE_BUILDERS
 from .harness import (
     DOORS_FIXTURES,
     TargetAdapter,
     assert_codec_laws,
-    assert_one_way_conformance,
     assert_stage3_totality,
     checkouts_root,
-    file_val,
     materialize_val,
 )
 

@@ -4,11 +4,14 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 
+from hypothesis import given
 import pytest
 
+from core.budgets import budget
 from core.helpers import REPO_ROOT
-from properties.doors.conformance import FAILURE_BUILDERS, POSITIVE_BUILDERS
+from properties.doors.conformance import FAILURE_BUILDERS, POSITIVE_BUILDERS, st_runnable_workflow
 from properties.doors.harness import DOORS_FIXTURES, assert_one_way_conformance, checkouts_root, file_val
 from properties.doors.test_nextflow_door import (
     NEXTFLOW_ADAPTER,
@@ -50,6 +53,17 @@ def test_nextflow_one_way_positive_conformance(
     _ = case_id
     wf, inputs = builder(tmp_path)
     assert isinstance(assert_one_way_conformance(NEXTFLOW_ADAPTER, wf, inputs, tmp_path), dynamics.Ok)
+
+
+@pytest.mark.nextflow
+@pytest.mark.skipif(not _HAS_NEXTFLOW, reason="nextflow CLI required")
+@budget(3)
+@given(case=st_runnable_workflow())
+def test_nextflow_generated_one_way_conformance(case: tuple[abt.Workflow, dict[str, abt.Val]]) -> None:
+    """Generated runnable workflows conform one-way (`Nextflow <= kernel.dynamics`)."""
+    wf, inputs = case
+    with tempfile.TemporaryDirectory() as raw_tmp:
+        assert isinstance(assert_one_way_conformance(NEXTFLOW_ADAPTER, wf, inputs, Path(raw_tmp)), dynamics.Ok)
 
 
 @pytest.mark.nextflow

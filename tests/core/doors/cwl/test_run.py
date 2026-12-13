@@ -1,11 +1,14 @@
 """CWL documents compiled and run through the door."""
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+from hypothesis import given
 import pytest
 
+from core.budgets import budget
 from core.helpers import REPO_ROOT
-from properties.doors.conformance import FAILURE_BUILDERS, POSITIVE_BUILDERS
+from properties.doors.conformance import FAILURE_BUILDERS, POSITIVE_BUILDERS, st_runnable_workflow
 from properties.doors.harness import (
     CWL_ADAPTER,
     DOORS_FIXTURES,
@@ -168,6 +171,16 @@ def test_cwl_runs_the_tool_a_match_case_names(mode: str, tmp_path: Path) -> None
     assert res.ok and res.workflow is not None, res.diagnostics
     ora = assert_one_way_conformance(CWL_ADAPTER, res.workflow, {"mode": abt.InjVal(mode, abt.UNIT_VAL)}, tmp_path)
     assert isinstance(ora, dynamics.Ok)
+
+
+@pytest.mark.skipif(not HAS_CWLTOOL, reason="cwltool unavailable on this platform")
+@budget(6)
+@given(case=st_runnable_workflow())
+def test_cwl_generated_one_way_conformance(case: tuple[abt.Workflow, dict[str, abt.Val]]) -> None:
+    """Generated runnable workflows conform one-way (`CWL <= kernel.dynamics`)."""
+    wf, inputs = case
+    with tempfile.TemporaryDirectory() as raw_tmp:
+        assert isinstance(assert_one_way_conformance(CWL_ADAPTER, wf, inputs, Path(raw_tmp)), dynamics.Ok)
 
 
 @pytest.mark.skipif(not HAS_CWLTOOL, reason="cwltool unavailable on this platform")

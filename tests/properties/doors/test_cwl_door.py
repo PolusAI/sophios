@@ -1,5 +1,5 @@
 """PR 3A-1 proof gates: CWL Hypothesis codec/totality properties, one-way soundness, and corpus census."""
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -16,22 +16,16 @@ from sophios import diagnostics, driver, std
 from sophios.doors.cwl import CWL_MAX_SAFE_INT, CwlBackdoor, CwlImporter, CwlIntOverflowError, decode_cwl, encode_cwl
 from sophios.doors.nextflow import NextflowBackdoor
 from sophios.doors.protocols import Lowered, Refused
-from sophios.kernel import abt, dynamics, types
+from sophios.kernel import abt, types
 from sophios.runtime._bundle import coerce_runtime_val, inline_cwl_artifact
 from sophios.api.python import Step, Tool, Workflow
 from sophios.api.python.types import Inputs, Outputs, String
-from .conformance import FAILURE_BUILDERS, POSITIVE_BUILDERS
 from .harness import (
     CWL_ADAPTER,
     DOORS_FIXTURES,
     HAS_CWLTOOL,
     assert_codec_laws,
-    assert_no_proprietary_keys,
-    assert_one_way_conformance,
     assert_stage3_totality,
-    checkouts_root,
-    dir_val,
-    file_val,
     run_cwltool,
     validate_cwl,
 )
