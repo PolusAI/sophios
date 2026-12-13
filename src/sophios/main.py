@@ -18,7 +18,7 @@ from .doors import legacy
 from .runners import RunSettings
 from .runtime import backends, local, preflight, realtime, setup
 from .runtime._bundle import lower_for_runtime
-from .surface import schema as surface_schema, wic
+from .surface import infer as surface_infer, schema as surface_schema, wic
 
 type Json = dict[str, Any]
 
@@ -216,6 +216,27 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
         renaming_conventions=tuple(config.renamings_of(project_config)),
         format_rules=format_rules,
     )
+    conv_targets: list[Any] = []
+    if policy.insert_steps_automatically and (raw_convs := project_config.get("converters")):
+        conv_resolver = driver.CompositeResolver(
+            base_dir=yaml_file.parent.resolve(),
+            search_dirs=search_dirs,
+            namespace_dirs=namespace_dirs,
+        )
+        for cref in raw_convs:
+            ctarget, cds = conv_resolver.resolve(str(cref))
+            if any(d.severity is Severity.ERROR for d in cds) or ctarget is None:
+                raise SophiosError(cds)
+            conv_targets.append(ctarget)
+    infer_policy = surface_infer.InferencePolicy(
+        disabled=policy.disabled,
+        strict=policy.strict,
+        use_naming_conventions=policy.use_naming_conventions,
+        renaming_conventions=policy.renaming_conventions,
+        insert_steps_automatically=policy.insert_steps_automatically,
+        format_rules=policy.format_rules,
+        converters=tuple(conv_targets),
+    )
 
     yaml_stem = yaml_file.stem
     root_dir = yaml_file.parent.resolve()
@@ -227,6 +248,7 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
         search_dirs=search_dirs,
         namespace_dirs=namespace_dirs,
         legacy_policy=policy,
+        inference_policy=infer_policy,
         exclude_dir=basepath.resolve(),
         sidecar=sidecar,
     )

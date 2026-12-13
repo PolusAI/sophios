@@ -14,7 +14,7 @@ from sophios.doors.legacy.wire import OverrideLayer, RealtimeDecl, ResolvedTarge
 from sophios.doors.nextflow import NextflowImporter, split_nf_ref
 from sophios.doors.protocols import Importer, LoadedTarget, sanitize_ident
 from sophios.kernel import abt
-from sophios.surface import wic
+from sophios.surface import infer, wic
 
 __all__ = ["CompositeResolver", "load"]
 
@@ -25,6 +25,24 @@ def _err(code: diagnostics.Code, msg: str, fix: str, span: diagnostics.SourceSpa
 
 def _has_errors(diags: tuple[diagnostics.Diagnostic, ...]) -> bool:
     return any(d.severity is diagnostics.Severity.ERROR for d in diags)
+
+
+def _effective_inference_policy(
+    inference_policy: infer.InferencePolicy | None,
+    legacy_policy: legacy.InferencePolicy | None,
+) -> infer.InferencePolicy:
+    if inference_policy is not None:
+        return inference_policy
+    if legacy_policy is not None:
+        return infer.InferencePolicy(
+            disabled=legacy_policy.disabled,
+            strict=legacy_policy.strict,
+            use_naming_conventions=legacy_policy.use_naming_conventions,
+            renaming_conventions=legacy_policy.renaming_conventions,
+            insert_steps_automatically=legacy_policy.insert_steps_automatically,
+            format_rules=legacy_policy.format_rules,
+        )
+    return infer.InferencePolicy()
 
 
 class CompositeResolver:
@@ -38,6 +56,7 @@ class CompositeResolver:
         namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
         importers: Mapping[str, Importer] | None = None,
         legacy_policy: legacy.InferencePolicy | None = None,
+        inference_policy: infer.InferencePolicy | None = None,
         exclude_dir: Path | None = None,
         _in_progress: set[tuple[Path, str]] | None = None,
         _cache: dict[tuple[Path, str], tuple[abt.Task | abt.Workflow,
@@ -59,6 +78,7 @@ class CompositeResolver:
             else {".cwl": CwlImporter(), ".nf": NextflowImporter()}
         )
         self._legacy_policy = legacy_policy
+        self._inference_policy = inference_policy
         self._exclude_dir = exclude_dir.resolve() if exclude_dir is not None else None
         self._in_progress: set[tuple[Path, str]] = _in_progress if _in_progress is not None else set()
         self._cache: dict[tuple[Path, str], tuple[abt.Task | abt.Workflow, tuple[diagnostics.Diagnostic, ...]]] = (
@@ -84,6 +104,7 @@ class CompositeResolver:
             namespace_dirs=self._namespace_dirs,
             importers=self._importers,
             legacy_policy=self._legacy_policy,
+            inference_policy=self._inference_policy,
             exclude_dir=self._exclude_dir,
             _in_progress=self._in_progress,
             _cache=self._cache,
@@ -257,7 +278,12 @@ class CompositeResolver:
                         ),
                     )
                 else:
-                    obj, ds = wic.from_wic(text, path=str(target_path), resolver=self._child(target_path.parent))
+                    obj, ds = wic.from_wic(
+                        text,
+                        path=str(target_path),
+                        resolver=self._child(target_path.parent),
+                        policy=_effective_inference_policy(self._inference_policy, self._legacy_policy),
+                    )
             else:
                 obj, ds = self._importers[suffix].load(target_path, ref, span)
             if not _has_errors(ds) and obj is not None:
@@ -416,7 +442,12 @@ class CompositeResolver:
             )
             self._declarations.extend(lres.declarations)
             return lres.workflow, lres.diagnostics
-        return wic.from_wic(text, resolver=self, path=virtual_path)
+        return wic.from_wic(
+            text,
+            resolver=self,
+            path=virtual_path,
+            policy=_effective_inference_policy(self._inference_policy, self._legacy_policy),
+        )
 
     def list_converters(self, span: diagnostics.SourceSpan) -> tuple[ConverterSpec, ...]:
         """Discover `insert_steps_automatically_*` tools/workflows across search directories in sorted name order."""
@@ -447,6 +478,7 @@ def load(
     search_dirs: Sequence[Path] = (),
     namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
     legacy_policy: legacy.InferencePolicy | None = None,
+    inference_policy: infer.InferencePolicy | None = None,
 ) -> LoadedTarget:
     """Load any `.wic`, `.cwl`, `.nf`, or `std/` tool/workflow into a `LoadedTarget`.
 
@@ -469,6 +501,7 @@ def load(
         search_dirs=search_dirs,
         namespace_dirs=namespace_dirs,
         legacy_policy=legacy_policy,
+        inference_policy=inference_policy,
     )
     obj, ds = resolver.resolve(ref_str)
     errors = [d for d in ds if d.severity is diagnostics.Severity.ERROR]
@@ -476,4 +509,5 @@ def load(
         raise diagnostics.SophiosError(errors if errors else ds)
     file_part, frag = split_nf_ref(ref_str)
     step_name = sanitize_ident(frag or Path(file_part).stem)
-    return LoadedTarget(name=step_name, ref=ref_str, kernel=obj, declarations=resolver.declarations)
+    notes = tuple(d for d in ds if d.severity is diagnostics.Severity.NOTE)
+    return LoadedTarget(name=step_name, ref=ref_str, kernel=obj, declarations=resolver.declarations, notes=notes)

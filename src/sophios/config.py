@@ -24,6 +24,7 @@ def empty_config() -> Json:
         'search_paths_cwl': {},
         'search_paths_wic': {},
         'inference_rules': {},
+        'converters': [],
     }
 
 
@@ -77,6 +78,13 @@ def read_config_from_disk(config_file: Path) -> Json:
             raise TypeError(
                 f'renaming_conventions must be a list of [before, after] pairs, not {type(conventions).__name__}')
         result['renaming_conventions'] = [[str(before), str(after)] for before, after in conventions]
+    raw_convs = raw.get('converters')
+    if raw_convs is None and isinstance(raw.get('inference'), dict):
+        raw_convs = raw['inference'].get('converters')
+    if raw_convs is not None:
+        if not isinstance(raw_convs, list):
+            raise TypeError(f'converters must be a list of paths, not {type(raw_convs).__name__}')
+        result['converters'] = [os.path.abspath(resolved_base / str(path)) for path in raw_convs]
     return result
 
 

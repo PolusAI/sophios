@@ -15,7 +15,7 @@ from sophios.doors.cwl import CwlImporter
 from sophios.doors.protocols import Artifact, sanitize_ident
 from sophios.kernel import abt, statics, types as ktypes
 from sophios.runtime import RunHandle, RunResult, backends, local, realtime
-from sophios.surface import lift, schema, syntax, wic
+from sophios.surface import infer as surface_infer, lift, schema, syntax, wic
 from ._specs import (
     Inputs,
     Needs,
@@ -1422,10 +1422,10 @@ def _name_clash(workflow: str, name: str, what: str) -> NoReturn:
     )
 
 
-def _work_out_inputs(
+def _declared_inputs_only(
     workflow: str, steps: Sequence[Step], outputs: Outputs | None
-) -> tuple[Inputs, list[Step]]:
-    """The inputs a workflow reads, and its steps with each unbound required port bound to the input of its name."""
+) -> Inputs:
+    """Gather explicitly referenced `Inputs` handles without eagerly promoting unbound step ports."""
     declared: dict[str, _TypeSpec] = {}
     sources: list[tuple[tuple[str, _TypeSpec], ...]] = [step._declared for step in steps]
     if outputs is not None:
@@ -1439,47 +1439,122 @@ def _work_out_inputs(
     read = _read_names(documents)
     made = frozenset(step._binder() for step in steps)
     specs = {name: spec for name, spec in declared.items() if name in read and name not in made}
-    unbound_by_step: list[dict[str, ktypes.Type]] = []
-    for step in steps:
-        unbound = _required_unbound(step)
-        for port, port_t in unbound.items():
-            if port in specs:
-                _name_clash(workflow, port, "a port two steps leave unbound, or one a declared input already has")
-            specs[port] = _TypeSpec(port_t)
-        unbound_by_step.append(unbound)
-    inputs = Inputs(**specs)
-    bound_steps: list[Step] = []
-    for step, unbound in zip(steps, unbound_by_step):
-        for port in unbound:
-            step = step._bind_in(port, getattr(inputs, port))
-        bound_steps.append(step)
-    return inputs, bound_steps
+    return Inputs(**specs)
 
 
-def _work_out_outputs(workflow: str, steps: Sequence[Step]) -> Outputs:
-    """Every output of a step that no step of the workflow reads, under the output's own name."""
-    read = _read_refs([step._to_step_dict() for step in steps])
-    found: dict[str, _SymExpr] = {}
-    for step in steps:
-        if step._binder() in read:
+def _sync_derived_outputs_to_doc(
+    wf: abt.Workflow,
+    steps: Sequence[Step],
+    step_map: dict[str, wic.StepDict],
+    data: wic.WorkflowDict,
+) -> None:
+    """Populate `data['outputs']` and required `step['out']` binders for auto-derived outputs."""
+    by_bind = {f"_step_{s.name}": s for s in steps}
+    binding_exprs = {b.var: b.expr for b in wf.bindings}
+    out_d: dict[str, Any] = {}
+    used_binders: set[str] = {p.name for p in wf.inputs} | {s.name for s in steps}
+    for s_dict in step_map.values():
+        existing_out = s_dict.get("out")
+        if isinstance(existing_out, TaggedScalar):
+            used_binders.add(str(existing_out.value))
+        elif isinstance(existing_out, dict):
+            used_binders.update(str(v.value) for v in existing_out.values() if isinstance(v, TaggedScalar))
+
+    def _claim(base: str) -> str:
+        cand = base
+        idx = 2
+        while cand in used_binders:
+            cand = f"{base}_{idx}"
+            idx += 1
+        used_binders.add(cand)
+        return cand
+
+    def _find_field_name(expr: abt.Expr) -> str | None:
+        match expr:
+            case abt.FieldExpr(_, fname):
+                return fname
+            case abt.InjExpr("Some", inner, _):
+                return _find_field_name(inner)
+            case abt.MapExpr(_, body, _):
+                return _find_field_name(body)
+            case abt.CaseExpr(_, arms):
+                for arm in arms:
+                    if arm.label == "Some":
+                        return _find_field_name(arm.body)
+        return None
+
+    def _step_and_field(expr: abt.Expr) -> tuple[str, str | None] | None:
+        match expr:
+            case abt.Var(v) if v in by_bind:
+                return v, None
+            case abt.Var(v) if v in binding_exprs:
+                return _step_and_field(binding_exprs[v])
+            case abt.FieldExpr(abt.Var(v), fname) if v in by_bind:
+                return v, fname
+            case abt.MapExpr(_, body, over):
+                inner = _step_and_field(over)
+                if inner is not None and inner[1] is None:
+                    sub = _find_field_name(body)
+                    if sub is not None:
+                        return inner[0], sub
+            case abt.CaseExpr(scrut, arms):
+                inner = _step_and_field(scrut)
+                if inner is not None and inner[1] is None:
+                    for arm in arms:
+                        if arm.label == "Some":
+                            sub = _find_field_name(arm.body)
+                            if sub is not None:
+                                return inner[0], sub
+        return None
+
+    for oname, oexpr in wf.outputs:
+        found = _step_and_field(oexpr)
+        if found is None:
+            if isinstance(oexpr, abt.Var):
+                out_d[oname] = syntax.tagged("!*", oexpr.name)
             continue
-        read_ports = {ref.split(".")[1] for ref in read if ref.split(".")[0] == step._binder()}
-        ports = _record_fields(step._result_type())
-        unread: dict[str, _SymExpr] = {}
-        if not ports:
-            unread[step.name] = step.output
-        for port in ports:
-            if port not in read_ports:
-                unread[port] = getattr(step.outputs, port)
-        for out_name, handle in unread.items():
-            if out_name in found:
-                _fail(
-                    diagnostics.Code.E202,
-                    f"Workflow {workflow!r} has two outputs named {out_name!r}",
-                    "Say which with `outputs=`.",
-                )
-            found[out_name] = handle
-    return Outputs(**found)
+        sbind, fname = found
+        step = by_bind[sbind]
+        sdict = step_map[step.name]
+        if fname is None:
+            existing = sdict.get("out")
+            if isinstance(existing, TaggedScalar):
+                bname = str(existing.value)
+            else:
+                bname = _claim(step._binder())
+                sdict["out"] = syntax.tagged("!&", bname)
+            out_d[oname] = syntax.tagged("!*", bname)
+        else:
+            existing = sdict.get("out")
+            out_map: dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
+            if fname in out_map and isinstance(out_map[fname], TaggedScalar):
+                bname = str(out_map[fname].value)
+            else:
+                bname = _claim(f"{step._binder()}_{fname}")
+                out_map[fname] = syntax.tagged("!&", bname)
+                sdict["out"] = out_map
+            out_d[oname] = syntax.tagged("!*", bname)
+    if out_d:
+        data["outputs"] = out_d
+
+
+def _inference_policy_from_kwargs(
+    *,
+    infer: bool,
+    strict_inference: bool,
+    converters: Sequence[_CallTarget],
+) -> surface_infer.InferencePolicy:
+    conv_kernels: list[abt.Task | abt.Workflow] = []
+    for conv in converters:
+        if not isinstance(conv, (Tool, Workflow)):
+            raise TypeError(f"`converters` items must be `Tool` or `Workflow` instances, got {type(conv).__name__}")
+        conv_kernels.append(conv.to_kernel())
+    return surface_infer.InferencePolicy(
+        disabled=not infer,
+        strict=strict_inference,
+        insert_steps_automatically=bool(conv_kernels),
+        converters=tuple(conv_kernels),
+    )
 
 
 class Workflow:
@@ -1497,6 +1572,7 @@ class Workflow:
     _base_dir: Path | None
     _loaded: dict[str, abt.Task | abt.Workflow]
     _sidecar: tuple[object, ...]
+    _notes: tuple[diagnostics.Diagnostic, ...]
     _search_dirs: tuple[Path, ...]
     _namespace_dirs: Mapping[str, tuple[Path, ...]] | None
 
@@ -1506,6 +1582,7 @@ class Workflow:
         "_doc",
         "_loaded",
         "_namespace_dirs",
+        "_notes",
         "_run_ref",
         "_search_dirs",
         "_sidecar",
@@ -1521,26 +1598,33 @@ class Workflow:
         steps: Sequence[Step] = (),
         outputs: Outputs | None = None,
         tool_registry: Mapping[str, _CallTarget] | None = None,
+        infer: bool = True,
+        strict_inference: bool = False,
+        converters: Sequence[_CallTarget] = (),
     ) -> None:
         """Compose and statically check a 0.2.0 `Workflow`.
 
-        When `inputs` is omitted, Sophios gathers every declared `Inputs` handle
-        referenced by `steps`/`outputs` plus any required port left unbound on a step.
-        When `outputs` is omitted, every unread step output becomes a workflow output.
+        When `inputs` is omitted, Sophios first infers edges between `steps` (when
+        `infer=True`), then promotes any still-unbound required step port to a workflow
+        input alongside explicitly referenced `Inputs` handles. When `outputs` is omitted,
+        every unread step output becomes a workflow output.
 
         Args:
             name: Unique workflow identifier matching `[A-Za-z_][A-Za-z0-9_]*`.
             title: Human-readable title shown in `draw()` diagrams.
             inputs: Explicit workflow input table (`Inputs(...)`). Omit to derive
-                from handles used by `steps`.
+                from handles used by `steps` after edge inference.
             steps: Ordered sequence of `Step` instances forming the DAG.
             outputs: Explicit workflow outputs (`Outputs(...)`). Omit to expose all
                 unread step outputs.
             tool_registry: Optional name-to-`Tool`/`Workflow` map for resolving references.
+            infer: Enable Stage-2a edge inference for unbound required step ports.
+            strict_inference: Promote ambiguous or fallback `E208` notes to hard errors.
+            converters: Optional `Tool`/`Workflow` pool for depth-1 converter synthesis.
 
         Raises:
-            TypeError: If `inputs`, `outputs`, `steps`, or `tool_registry` has invalid types.
-            SophiosError: With `E102`/`E201`–`E206` if validation or static checking fails.
+            TypeError: If `inputs`, `outputs`, `steps`, `converters`, or `tool_registry` has invalid types.
+            SophiosError: With `E102`/`E201`–`E208` if validation or static checking fails.
         """
         if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_IDENTS:
             _fail(diagnostics.Code.E102, f"Invalid Workflow name {name!r}", "Use a non-reserved identifier.")
@@ -1566,10 +1650,13 @@ class Workflow:
                     "Give each step its own name: `Step('distinct_name', tool)`.",
                 )
             names.add(s.name)
+        policy = _inference_policy_from_kwargs(
+            infer=infer, strict_inference=strict_inference, converters=converters
+        )
+        inputs_omitted = inputs is None
+        outputs_omitted = outputs is None
         if inputs is None:
-            inputs, steps = _work_out_inputs(name, steps, outputs)
-        if outputs is None:
-            outputs = _work_out_outputs(name, steps)
+            inputs = _declared_inputs_only(name, steps, outputs)
 
         step_map: dict[str, wic.StepDict] = {}
         for s in steps:
@@ -1597,9 +1684,21 @@ class Workflow:
 
         doc = wic.WorkflowWicDoc(data, "<python>")
         resolver = _RecordingResolver(syntax.DictResolver(targets))
-        wf, ds = wic.elaborate_workflow(doc, resolver)
-        if ds or wf is None:
-            _raise_diags(ds)
+        wf, ds = wic.elaborate_workflow(
+            doc,
+            resolver,
+            policy=policy,
+            promote_unbound=inputs_omitted,
+            derive_outputs=outputs_omitted,
+        )
+        errors = [d for d in ds if d.severity is diagnostics.Severity.ERROR]
+        if errors or wf is None:
+            _raise_diags(errors or ds)
+        if inputs_omitted and wf.inputs:
+            data["inputs"] = {p.name: lift.format_port_decl(p) for p in wf.inputs}
+        if outputs_omitted and wf.outputs:
+            _sync_derived_outputs_to_doc(wf, steps, step_map, data)
+        notes = tuple(d for d in ds if d.severity is diagnostics.Severity.NOTE)
 
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "_doc", doc)
@@ -1608,8 +1707,14 @@ class Workflow:
         object.__setattr__(self, "_base_dir", None)
         object.__setattr__(self, "_loaded", resolver.resolved)
         object.__setattr__(self, "_sidecar", ())
+        object.__setattr__(self, "_notes", notes)
         object.__setattr__(self, "_search_dirs", ())
         object.__setattr__(self, "_namespace_dirs", None)
+
+    @property
+    def notes(self) -> tuple[diagnostics.Diagnostic, ...]:
+        """Informational diagnostics (such as `E208` inferred-edge notes) collected during elaboration."""
+        return self._notes
 
     def __setattr__(self, attr: str, value: object) -> None:
         raise AttributeError("`Workflow` instances are immutable")
@@ -1625,6 +1730,7 @@ class Workflow:
         base_dir: Path | None = None,
         loaded: Mapping[str, abt.Task | abt.Workflow] | None = None,
         sidecar: tuple[object, ...] = (),
+        notes: tuple[diagnostics.Diagnostic, ...] = (),
         search_dirs: Sequence[Path] = (),
         namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
     ) -> Self:
@@ -1636,6 +1742,7 @@ class Workflow:
         object.__setattr__(inst, "_base_dir", base_dir)
         object.__setattr__(inst, "_loaded", dict(loaded or {}))
         object.__setattr__(inst, "_sidecar", sidecar)
+        object.__setattr__(inst, "_notes", notes)
         object.__setattr__(inst, "_search_dirs", tuple(Path(p) for p in search_dirs))
         norm_ns = {k: tuple(Path(p) for p in v) for k, v in namespace_dirs.items()} if namespace_dirs else None
         object.__setattr__(inst, "_namespace_dirs", norm_ns)
@@ -1649,6 +1756,9 @@ class Workflow:
         base_dir: Path | None = None,
         search_dirs: Sequence[Path] = (),
         namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
+        infer: bool = True,
+        strict_inference: bool = False,
+        converters: Sequence[_CallTarget] = (),
     ) -> Self:
         """Load a workflow from 0.2.0 `.wic`, legacy 0.0.1 `.wic`, `.cwl`, or `.nf`.
 
@@ -1657,6 +1767,9 @@ class Workflow:
             base_dir: Base directory for resolving relative references (defaults to CWD).
             search_dirs: Extra directories searched in order for subworkflows and tools.
             namespace_dirs: Optional namespace-keyed search directories (from `sophios.toml`).
+            infer: Enable Stage-2a edge inference for unbound required step ports.
+            strict_inference: Promote ambiguous or fallback `E208` notes to hard errors.
+            converters: Optional `Tool`/`Workflow` pool for depth-1 converter synthesis.
 
         Returns:
             An immutable `Workflow` ready to compile, draw, run, or nest as a `Step`.
@@ -1665,7 +1778,16 @@ class Workflow:
             SophiosError: With `E104` if not found, `E101`–`E103` on parse errors, or
                 `E203` if `ref` resolves to a `Tool` rather than a `Workflow`.
         """
-        loaded = driver.load(ref, base_dir=base_dir, search_dirs=search_dirs, namespace_dirs=namespace_dirs)
+        policy = _inference_policy_from_kwargs(
+            infer=infer, strict_inference=strict_inference, converters=converters
+        )
+        loaded = driver.load(
+            ref,
+            base_dir=base_dir,
+            search_dirs=search_dirs,
+            namespace_dirs=namespace_dirs,
+            inference_policy=policy,
+        )
         obj = loaded.kernel
         eff_dir = base_dir or (Path(ref).resolve().parent if Path(ref).exists() else Path.cwd())
         if isinstance(obj, abt.Workflow):
@@ -1675,6 +1797,7 @@ class Workflow:
                 run_ref=str(ref),
                 base_dir=eff_dir,
                 sidecar=tuple(loaded.declarations),
+                notes=loaded.notes,
                 search_dirs=search_dirs,
                 namespace_dirs=namespace_dirs,
             )
@@ -1704,6 +1827,9 @@ class Workflow:
         search_dirs: Sequence[Path] = (),
         namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
         tool_registry: Mapping[str, _CallTarget] | None = None,
+        infer: bool = True,
+        strict_inference: bool = False,
+        converters: Sequence[_CallTarget] = (),
     ) -> Self:
         """Parse and statically check a 0.2.0 `workflow:` `.wic` document.
 
@@ -1714,13 +1840,16 @@ class Workflow:
             search_dirs: Additional directories searched for `run:` references.
             namespace_dirs: Optional namespace-keyed search directories.
             tool_registry: In-memory `Tool`/`Workflow` objects resolved before disk lookup.
+            infer: Enable Stage-2a edge inference for unbound required step ports.
+            strict_inference: Promote ambiguous or fallback `E208` notes to hard errors.
+            converters: Optional `Tool`/`Workflow` pool for depth-1 converter synthesis.
 
         Returns:
             An immutable `Workflow` elaborated from the document.
 
         Raises:
             SophiosError: With `E104` on missing files, `E101`/`E102` on syntax errors,
-                `E203` if the document declares `tool:`, or `E201`–`E206` on static errors.
+                `E203` if the document declares `tool:`, or `E201`–`E208` on static errors.
         """
         raw_text, src_path, inferred_dir = _read_wic_source(text_or_path)
         doc, pdiags = wic.parse_wic(raw_text, src_path)
@@ -1733,18 +1862,26 @@ class Workflow:
                 "Use `Tool.from_wic(...)` for tool documents.",
             )
         eff_dir = base_dir or inferred_dir
+        policy = _inference_policy_from_kwargs(
+            infer=infer, strict_inference=strict_inference, converters=converters
+        )
         disk_res = driver.CompositeResolver(
             base_dir=eff_dir,
             search_dirs=search_dirs,
             namespace_dirs=namespace_dirs,
+            inference_policy=policy,
         )
         reg_map = {k: v.to_kernel() for k, v in (tool_registry or {}).items()}
         resolver = _RecordingResolver(_OverlayResolver(reg_map, disk_res) if reg_map else disk_res)
-        wf, ediags = wic.elaborate_workflow(doc, resolver)
-        if ediags or wf is None:
-            _raise_diags(ediags)
+        wf, ediags = wic.elaborate_workflow(doc, resolver, policy=policy)
+        errors = [d for d in ediags if d.severity is diagnostics.Severity.ERROR]
+        if errors or wf is None:
+            _raise_diags(errors or ediags)
+        notes = tuple(d for d in ediags if d.severity is diagnostics.Severity.NOTE)
         run_ref = None if src_path == "<string>" else str(text_or_path)
-        return cls._from_kernel(wf.name, wf, doc=doc, run_ref=run_ref, base_dir=eff_dir, loaded=resolver.resolved)
+        return cls._from_kernel(
+            wf.name, wf, doc=doc, run_ref=run_ref, base_dir=eff_dir, loaded=resolver.resolved, notes=notes
+        )
 
     def to_kernel(self) -> abt.Workflow:
         """Return the statically checked Kernel `abt.Workflow`.
@@ -1760,6 +1897,7 @@ class Workflow:
         *,
         convert: bool = False,
         scaffold: bool = False,
+        explicit: bool = False,
     ) -> str:
         """Serialize this `Workflow` to canonical 0.2.0 `.wic` YAML text, optionally writing `path`.
 
@@ -1772,6 +1910,8 @@ class Workflow:
                 Required for workflows loaded from legacy 0.0.1 `.wic`, `.cwl`, or `.nf`.
             scaffold: Emit editable `.wic` stubs where an opaque foreign tool cannot be
                 converted losslessly.
+            explicit: Materialize every inferred edge and synthesized converter step
+                explicitly from the compiled workflow.
 
         Returns:
             Canonical UTF-8 `.wic` YAML text.
@@ -1781,10 +1921,12 @@ class Workflow:
                 `convert=True` or `scaffold=True`, or if the workflow declares a legacy
                 real-time analysis.
         """
-        if (convert or scaffold) and self._sidecar:
+        if (convert or scaffold or explicit) and self._sidecar:
             _raise_diags(realtime.unwritable(self._sidecar))
         if scaffold:
             rendered = wic.write_wic(_to_wic_doc(self._compiled, scaffold=True))
+        elif explicit:
+            rendered = wic.write_wic(_convert(self._compiled))
         elif self._doc is None:
             if not convert:
                 _refuse_unconverted("Workflow", self.name, self._run_ref)
@@ -1837,6 +1979,10 @@ class Workflow:
         res = driver.compile_workflow(self._compiled, target=target, out_dir=dest, pack=pack)
         if not res.ok:
             _raise_diags(res.diagnostics)
+        if self._notes:
+            return driver.CompileResult(
+                res.workflow, res.artifact, (*self._notes, *res.diagnostics), res.root_path
+            )
         return res
 
     def draw(

@@ -7,7 +7,7 @@ from sophios import diagnostics
 from sophios.doors import legacy
 from sophios.doors.protocols import Artifact, Lowered, Refused
 from sophios.kernel import abt, statics
-from sophios.surface import wic
+from sophios.surface import infer, wic
 from .frontdoor import CompositeResolver
 from .targets import get_backdoor, write_artifact
 
@@ -111,6 +111,7 @@ def compile_workflow(
     search_dirs: Sequence[Path] = (),
     namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
     legacy_policy: legacy.InferencePolicy | None = None,
+    inference_policy: infer.InferencePolicy | None = None,
     exclude_dir: Path | None = None,
     out_dir: Path | None = None,
     pack: bool = False,
@@ -143,6 +144,7 @@ def compile_workflow(
             search_dirs=search_dirs,
             namespace_dirs=namespace_dirs,
             legacy_policy=legacy_policy,
+            inference_policy=inference_policy,
             exclude_dir=exclude_dir,
         )
         obj, stage12_diags = resolver.resolve(source.name)
