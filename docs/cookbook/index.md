@@ -1,6 +1,6 @@
 # Cookbook
 
-Every recipe below is backed by a **CI-verified pair** of files in `docs/cookbook/`: `<name>.py` and `<name>.wic`. On every push, `tests/core/wic/test_cookbook.py` verifies that both files elaborate to the **exact same alpha-equivalent Kernel workflow** and that `write_wic()` round-trips cleanly back to that workflow.
+Every recipe below is backed by a **CI-verified pair** of files in `docs/cookbook/`: `<name>.py` and `<name>.wic`. On every push, `tests/core/wic/test_cookbook.py` verifies that both files elaborate to the **exact same alpha-equivalent Kernel workflow** and that `.write()` round-trips cleanly back to that workflow.
 
 ---
 

@@ -1,7 +1,8 @@
 """Reusable workflow interface example for the Sophios Python API."""
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow
+from sophios.api.python.types import String
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ADAPTERS = REPO_ROOT / "cwl_adapters"
@@ -9,13 +10,13 @@ ADAPTERS = REPO_ROOT / "cwl_adapters"
 
 def workflow() -> Workflow:
     """Build a workflow with a reusable input and a named output."""
-    inp = types.Inputs(message=types.String)
+    inp = Inputs(message=String)
     echo = Step("echo", Tool.load(ADAPTERS / "echo.cwl")).bind(message=inp.message)
     return Workflow(
         "reusable_interface_pyapi_py",
         inputs=inp,
         steps=[echo],
-        outputs=types.Outputs(stdout=echo.outputs.stdout),
+        outputs=Outputs(stdout=echo.outputs.stdout),
     )
 
 

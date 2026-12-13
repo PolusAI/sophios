@@ -19,15 +19,17 @@ Runs `wc` directly from the execution machine's `PATH` (ideal for local scripts,
 :sync: python
 
 ```python
-from sophios.api.python import Tool, types
+from sophios.api.python import Inputs, Outputs, Tool, stdout
+from sophios.api.python.types import File
 
-inputs = types.Inputs(text=types.File)
+inputs = Inputs(text=File)
+outputs = Outputs(counts=stdout("counts.txt"))
+
 tally_local = Tool(
     "tally_words_local",
     inputs=inputs,
-    outputs=types.Outputs(counts=types.Output(types.File, types.stdout)),
+    outputs=outputs,
     command=["wc", "-w", inputs.text],
-    stdout="counts.txt",
 )
 ```
 
@@ -61,13 +63,15 @@ Add `container:` to pin the exact OS/binary environment (verified pair from `doc
 :caption: docs/cookbook/tally_words.py
 ```
 
-Export any Python `Tool` to a reusable `.wic` file at any time:
+Export any Python `Tool` to a reusable `.wic` file, or emit a standalone CWL `CommandLineTool` or Nextflow DSL2 bundle directly through the back doors:
 
 ```python
-from pathlib import Path
 from tally_words import tool
 
-Path("tally_words.wic").write_text(tool().write_wic(), encoding="utf-8")
+t = tool()
+t.write("tally_words.wic")                # canonical 0.2.0 .wic tool
+t.emit("cwl").write("dist/cwl")           # standalone tally_words.cwl
+t.emit("nextflow").write("dist/nextflow") # standalone Nextflow DSL2 bundle
 ```
 
 :::
@@ -103,13 +107,16 @@ Every tool declares **exactly one** execution body (`E102` if none or more than 
 :sync: python
 
 ```python
-from sophios.api.python import Tool, types
+from sophios.api.python import Inputs, Outputs, Tool, path
+from sophios.api.python.types import File, Float
 
-inp = types.Inputs(table=types.File, scale=types.Float(default=1.0))
+inputs = Inputs(table=File, scale=Float(default=1.0))
+outputs = Outputs(scaled=path("scaled.tsv"))
+
 normalize = Tool(
     "normalize",
-    inputs=inp,
-    outputs=types.Outputs(scaled=types.Output(types.File, types.path("scaled.tsv"))),
+    inputs=inputs,
+    outputs=outputs,
     # Omit `container=` to use your active Conda Python, or pin an image:
     container="python:3.12-slim",
     interp=["python3", "-u"],
@@ -180,7 +187,7 @@ CLI tools frequently accept boolean switches, optional `--key value` arguments, 
 | `Opt(File)` (custom) | `inp.ref.opt(lambda f: ["--ref", f.basename])` | `{ref: --ref {ref.basename}}` | `--ref <basename>` iff present |
 | `List(T)` | `inp.tags.repeat("--tag")` | `{tags: --tag {tags}}` | `--tag A --tag B ...` once per item |
 | `List(File)` (custom) | `inp.files.repeat(lambda f: f.basename)` | `{files: {files.basename}}` | One projected word per item |
-| Runtime resources | `types.Runtime.cores`, `types.Runtime.memory` | `{runtime.cores}`, `{runtime.memory}` | Allocated core count / RAM MiB |
+| Runtime resources | `Runtime.cores`, `Runtime.memory` | `{runtime.cores}`, `{runtime.memory}` | Allocated core count / RAM MiB |
 
 `.opt(...)` and `.repeat(...)` follow the exact same positional-lambda rule as `Step.bind(...)`: passing a plain prefix appends the value automatically, while passing a lambda places or projects the item (`f.basename`, `f.nameroot`, `f.nameext`, or a `Record` field) yourself.
 
@@ -188,15 +195,15 @@ CLI tools frequently accept boolean switches, optional `--key value` arguments, 
 
 ## Capturing outputs
 
-Every tool output declares both its **type** and its **capture source** (`Output(type, source)` in Python; `Type = source` in `.wic`):
+Every tool output declares both its **type** and its **capture source** (`stdout`, `stderr`, `path`, `glob`, `text` directly inside `Outputs(...)` in Python; `Type = source` in `.wic`). All captures accept input port handles (for example `path(inputs.reads.nameroot, ".bam")` or `path(inputs.out_dir, Dir)`):
 
-| Capture source | Python | `.wic` | Meaning |
+| Capture source | Python (`sophios.api.python`) | `.wic` | Meaning |
 |---|---|---|---|
-| Standard output file | `Output(File, types.stdout)` | `File = stdout` | Captures `stdout` (name the file with `stdout: out.txt`) |
-| Standard error file | `Output(File, types.stderr)` | `File = stderr` | Captures `stderr` (name the file with `stderr: err.log`) |
-| Exact path | `Output(File, types.path("out/summary.txt"))` | `File = path("out/summary.txt")` | Exact relative file or `Dir` inside the workdir |
-| Glob match | `Output(List(File), types.glob("*.tsv"))` | `List(File) = glob("*.tsv")` | Matches sorted deterministically in Unicode code-point order |
-| Text read | `Output(String, types.text(types.stdout))` | `String = text(stdout)` | Reads UTF-8 text from `stdout`, `stderr`, or a relative file path into a `String` output (`E203` for non-`String` types) |
+| Standard output file | `stdout("counts.txt")` or bare `stdout` | `File = stdout` + `stdout: counts.txt` | Captures `stdout` as `File` (optionally pass a `File(...)` type) |
+| Standard error file | `stderr("err.log")` or bare `stderr` | `File = stderr` + `stderr: err.log` | Captures `stderr` as `File` |
+| Exact path | `path("out/summary.txt")` / `path("masks", Dir)` | `File = path("out/summary.txt")` | Exact relative `File` (default) or `Dir` inside the workdir |
+| Glob match | `glob("*.tsv", List(File))` | `List(File) = glob("*.tsv")` | Matches sorted deterministically in Unicode code-point order; type is always explicit |
+| Text read | `text(stdout)` / `text("ver.txt")` | `String = text(stdout)` | Reads UTF-8 text from `stdout`, `stderr`, or a relative file path into a `String` output |
 
 :::{admonition} Cardinality rules on `glob`
 :class: important
@@ -210,22 +217,25 @@ Every tool output declares both its **type** and its **capture source** (`Output
 
 ## Resources, GPUs, environment, and staging
 
-Declare hardware/scheduler needs with `needs:` (`types.Needs(...)`), environment variables at top-level `env:`, and workdir file staging with `stage:` (`types.Stage`, `types.StageText`):
+Declare hardware/scheduler needs with `needs:` (`Needs(...)`), environment variables at top-level `env:`, and workdir file staging with `stage:` (`Stage`, `StageText`):
 
 ::::{tab-set}
 :::{tab-item} Python
 :sync: python
 
 ```python
-from sophios.api.python import Tool, types
+from sophios.api.python import Inputs, Needs, Outputs, Stage, Tool, path
+from sophios.api.python.types import Dir, File
 
-inp = types.Inputs(model=types.File, images=types.Dir)
+inputs = Inputs(model=File, images=Dir)
+outputs = Outputs(masks=path("masks", Dir))
+
 infer = Tool(
     "segment_cells",
-    inputs=inp,
-    outputs=types.Outputs(masks=types.Output(types.Dir, types.path("masks"))),
+    inputs=inputs,
+    outputs=outputs,
     container="ghcr.io/polusai/cell-seg:2.1",
-    needs=types.Needs(
+    needs=Needs(
         cores=4,
         memory="16 GiB",
         disk="40 GiB",
@@ -235,10 +245,9 @@ infer = Tool(
         gpu_runtime="12.6",
         gpu_capability="8.0",
     ),
-    env={"OMP_NUM_THREADS": "4", "MODEL_NAME": inp.model.basename},
-    stage=[types.Stage(inp.model, as_path="weights.pt")],
-    command=["segment", "--weights", "weights.pt", "--in", inp.images, "--out", "masks"],
-    labels=[types.Labels.gpu],
+    env={"OMP_NUM_THREADS": "4", "MODEL_NAME": inputs.model.basename},
+    stage=[Stage(inputs.model, as_path="weights.pt")],
+    command=["segment", "--weights", "weights.pt", "--in", inputs.images, "--out", "masks"],
 )
 ```
 
@@ -261,7 +270,6 @@ needs:
 env:
   OMP_NUM_THREADS: "4"
   MODEL_NAME: "{model.basename}"
-labels: [gpu]
 inputs:
   model: File
   images: Dir

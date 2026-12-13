@@ -1,7 +1,8 @@
-"""Map and zip: the greeting pipeline, run once for each of three people."""
+"""Lockstep scatter: the greeting pipeline, run once for each of three people."""
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow
+from sophios.api.python.types import List, String
 
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
@@ -12,20 +13,15 @@ def workflow() -> Workflow:
     append_tool = Tool.load(ADAPTERS / 'append.cwl')
     cat_tool = Tool.load(ADAPTERS / 'cat.cwl')
 
-    inp = types.Inputs(
-        filenames=types.List(types.String, default=['alice.txt', 'bob.txt', 'carol.txt']),
-        lines=types.List(types.String, default=['Hello, Alice', 'Hello, Bob', 'Hello, Carol']),
+    inputs = Inputs(
+        filenames=List(String, default=['alice.txt', 'bob.txt', 'carol.txt']),
+        lines=List(String, default=['Hello, Alice', 'Hello, Bob', 'Hello, Carol']),
     )
-    touch = Step('touch', touch_tool).each(filename=inp.filenames)
-    paired = types.zip('paired', touch.outputs.file, inp.lines)
-    append = Step('append', append_tool).each(row=paired.output).bind(file=lambda r: r._0, str=lambda r: r._1)
+    touch = Step('touch', touch_tool).each(filename=inputs.filenames)
+    append = Step('append', append_tool).each(file=touch.outputs.file, str=inputs.lines)
     cat = Step('cat', cat_tool).each(file=append.outputs.file)
-    return Workflow(
-        'greet_many',
-        inputs=inp,
-        steps=[touch, paired, append, cat],
-        outputs=types.Outputs(messages=cat.outputs.output),
-    )
+    outputs = Outputs(messages=cat.outputs.output)
+    return Workflow('greet_many', inputs=inputs, steps=[touch, append, cat], outputs=outputs)
 
 
 if __name__ == '__main__':

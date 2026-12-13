@@ -2,7 +2,7 @@
 from pathlib import Path
 import sys
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Outputs, Step, Tool, Workflow
 from sophios.api.python.legacy import (
     CommandLineTool,
     Input as LegacyInput,
@@ -78,7 +78,7 @@ def build_workflow(message: str = "hello from tool_builder") -> Workflow:
     return Workflow(
         "tool_builder_workflow_demo",
         steps=[emit_step, read_step],
-        outputs=types.Outputs(result=read_step.outputs.result),
+        outputs=Outputs(result=read_step.outputs.result),
     )
 
 

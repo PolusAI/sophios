@@ -18,8 +18,8 @@ from sophios.doors.nextflow import NextflowBackdoor
 from sophios.doors.protocols import Lowered, Refused
 from sophios.kernel import abt, types
 from sophios.runtime._bundle import coerce_runtime_val, inline_cwl_artifact
-from sophios.api.python import Step, Tool, Workflow
-from sophios.api.python.types import Inputs, Outputs, String
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow
+from sophios.api.python.types import String
 from .harness import (
     CWL_ADAPTER,
     DOORS_FIXTURES,

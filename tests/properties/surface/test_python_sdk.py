@@ -14,7 +14,7 @@ import pytest
 from core.budgets import budget
 from properties.doors.harness import ArgsExec
 from sophios import diagnostics
-from sophios.api.python import Step, Tool, Workflow, legacy
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, glob, legacy, path, stdout, text
 from sophios.api.python import types as T
 from sophios.doors.nextflow import has_nextflow_jvm
 from sophios.kernel import abt, dynamics, statics
@@ -45,18 +45,18 @@ class _EchoExec:
 
 
 def _make_sink_tool() -> Tool:
-    tin = T.Inputs(n=T.Int, pairs_n=T.Int)
+    tin = Inputs(n=T.Int, pairs_n=T.Int)
     return Tool(
         "sink_count",
         inputs=tin,
-        outputs=T.Outputs(total=T.Output(T.String, T.text(T.stdout))),
+        outputs=Outputs(total=text(stdout)),
         command=["echo", tin.n, tin.pairs_n],
     )
 
 
 def _build_relational_workflow(sink: Tool) -> Workflow:
     row_t = T.Record(k=T.String, v=T.Int)
-    wf_in = T.Inputs(
+    wf_in = Inputs(
         nested=T.List(T.List(T.Int), default=[[1, 2]]),
         extra=T.List(T.String, default=["a", "b"]),
         left=T.List(row_t, default=[{"k": "a", "v": 1}]),
@@ -67,28 +67,27 @@ def _build_relational_workflow(sink: Tool) -> Workflow:
         opt_tag=T.Opt(T.String, default=T.Null),
         mode=_Mode(default=_Mode.Fast),
     )
-    flat = T.flatten("flat", wf_in.nested)
-    zipped = T.zip("zipped", flat.output, wf_in.extra)
-    prod = T.product("prod", flat.output, wf_in.extra)
-    grouped = T.group_by("grouped", wf_in.left, key=lambda r: r.k)
-    joined = T.join("joined", wf_in.left, wf_in.right, on=lambda a, b: (a.k, b.k))
-    boxed = T.box("boxed", wf_in.raw_num)
-    unboxed = T.unbox("unboxed", boxed.output, T.Int)
+    flat = Step.flatten("flat", wf_in.nested)
+    prod = Step.product("prod", flat.output, wf_in.extra)
+    grouped = Step.group_by("grouped", wf_in.left, key=lambda r: r.k)
+    joined = Step.join("joined", wf_in.left, wf_in.right, on=lambda a, b: (a.k, b.k))
+    boxed = Step.box("boxed", wf_in.raw_num)
+    unboxed = Step.unbox("unboxed", boxed.output, T.Int)
     guarded = Step("guarded", sink, title="Summarize\nRows").bind(n=unboxed.output, pairs_n=wf_in.raw_num)
     guarded = guarded.when((wf_in.nums[0] > 0) & wf_in.flags["go"])
+    outputs = Outputs(
+        flat=flat.output,
+        prod=prod.output,
+        grouped=grouped.output,
+        joined=joined.output,
+        unboxed=unboxed.output,
+        summary=guarded.outputs.total,
+    )
     return Workflow(
         "rel_wf",
         inputs=wf_in,
-        steps=[flat, zipped, prod, grouped, joined, boxed, unboxed, guarded],
-        outputs=T.Outputs(
-            flat=flat.output,
-            zipped=zipped.output,
-            prod=prod.output,
-            grouped=grouped.output,
-            joined=joined.output,
-            unboxed=unboxed.output,
-            summary=guarded.outputs.total,
-        ),
+        steps=[flat, prod, grouped, joined, boxed, unboxed, guarded],
+        outputs=outputs,
     )
 
 
@@ -101,7 +100,7 @@ def test_tools_steps_and_workflows_are_immutable() -> None:
     """A `Tool`, a `Step` and a `Workflow` refuse a changed attribute, and `inputs` is never a plain dict."""
     sink = _make_sink_tool()
     step = Step("s", sink).bind(n=1, pairs_n=2)
-    wf = Workflow("imm", steps=[step], outputs=T.Outputs(res=step.outputs.total))
+    wf = Workflow("imm", steps=[step], outputs=Outputs(res=step.outputs.total))
     for frozen in (sink, step, wf):
         with pytest.raises(AttributeError):
             setattr(frozen, "name", "mutated")
@@ -130,7 +129,7 @@ def test_relational_any_index_and_defaults_property(
     """Relational steps, `box`/`unbox`, `PIndex`, titles, and defaults round-trip through `.wic` and match Python."""
     sink = _make_sink_tool()
     wf = _build_relational_workflow(sink)
-    reloaded = Workflow.from_wic(wf.write_wic())
+    reloaded = Workflow.from_wic(wf.write())
     assert abt.alpha_equiv(wf.to_kernel(), reloaded.to_kernel())
     assert any(b.meta.step_id == "guarded" and b.meta.title == "Summarize\nRows" for b in reloaded.to_kernel().bindings)
 
@@ -165,10 +164,10 @@ def test_relational_any_index_and_defaults_property(
 @pytest.mark.fast
 def test_unbox_mismatch_and_index_bounds_dynamics() -> None:
     """`unbox` type mismatch and out-of-range/missing `PIndex` fail cleanly with `EvalError` at runtime."""
-    wf_in = T.Inputs(text=T.String, xs=T.List(T.Int), flags=T.Map(T.Bool))
-    boxed = T.box("boxed", wf_in.text)
-    bad_unbox = T.unbox("bad_unbox", boxed.output, T.Int)
-    wf_unbox = Workflow("bad_u", inputs=wf_in, steps=[boxed, bad_unbox], outputs=T.Outputs(n=bad_unbox.output))
+    wf_in = Inputs(text=T.String, xs=T.List(T.Int), flags=T.Map(T.Bool))
+    boxed = Step.box("boxed", wf_in.text)
+    bad_unbox = Step.unbox("bad_unbox", boxed.output, T.Int)
+    wf_unbox = Workflow("bad_u", inputs=wf_in, steps=[boxed, bad_unbox], outputs=Outputs(n=bad_unbox.output))
     base_args: dict[str, abt.Val] = {
         "text": abt.StringVal("nope"),
         "xs": abt.ListVal(()),
@@ -179,7 +178,7 @@ def test_unbox_mismatch_and_index_bounds_dynamics() -> None:
 
     sink = _make_sink_tool()
     idx_step = Step("idx_s", sink).bind(n=1, pairs_n=1).when((wf_in.xs[0] > 0) & wf_in.flags["missing"])
-    wf_idx = Workflow("bad_i", inputs=wf_in, steps=[idx_step], outputs=T.Outputs(r=idx_step.outputs.total))
+    wf_idx = Workflow("bad_i", inputs=wf_in, steps=[idx_step], outputs=Outputs(r=idx_step.outputs.total))
     res_i = dynamics.evaluate_workflow(wf_idx.to_kernel(), base_args, _EchoExec())
     assert isinstance(res_i, dynamics.Fail) and isinstance(res_i.error, dynamics.EvalError)
 
@@ -199,13 +198,13 @@ def test_unbox_mismatch_and_index_bounds_dynamics() -> None:
 )
 def test_call_site_literal_refusals(port_name: str, bad_arg: Any) -> None:
     """2C call-site boundary rejects path strings/dicts for `File`/`Dir`, strings for `Enum`, `bool` for `Int`, and `None`."""
-    tin = T.Inputs(
+    tin = Inputs(
         f=T.Opt(T.File, default=T.Null),
         d=T.Opt(T.Dir, default=T.Null),
         m=_Mode(default=_Mode.Fast),
         n=T.Int(default=1),
     )
-    tool = Tool("strict_ports", inputs=tin, outputs=T.Outputs(), command=["echo", tin.n])
+    tool = Tool("strict_ports", inputs=tin, outputs=Outputs(), command=["echo", tin.n])
     with pytest.raises(diagnostics.SophiosError) as exc:
         Step("s", tool).bind(**{port_name: bad_arg})
     assert exc.value.diagnostic.code is diagnostics.Code.E203
@@ -220,7 +219,7 @@ def test_step_target_and_predicate_refusals() -> None:
         with pytest.raises(TypeError):
             Step("s", bad_target)  # type: ignore[arg-type]
 
-    wf_in = T.Inputs(a=T.String, b=T.String, m=_Mode, opt_n=T.Opt(T.Int))
+    wf_in = Inputs(a=T.String, b=T.String, m=_Mode, opt_n=T.Opt(T.Int))
     for op in ("__lt__", "__le__", "__gt__", "__ge__"):
         with pytest.raises(diagnostics.SophiosError) as exc_ord:
             getattr(wf_in.a, op)(wf_in.b)
@@ -264,9 +263,9 @@ def test_legacy_clt_and_cross_door_composition(tmp_path: Path) -> None:
     opaque_k = opaque_tool.to_kernel()
     assert isinstance(opaque_k, abt.OpaqueTask) and opaque_k.dialect == "cwl"
     with pytest.raises(diagnostics.SophiosError) as exc_lift:
-        opaque_tool.write_wic(scaffold=False)
+        opaque_tool.write(scaffold=False)
     assert exc_lift.value.diagnostic.code is diagnostics.Code.E301
-    stub = Tool.from_wic(opaque_tool.write_wic(scaffold=True))
+    stub = Tool.from_wic(opaque_tool.write(scaffold=True))
     assert isinstance(stub.to_kernel(), abt.ScriptTask)
 
     cwl_tool = Tool.load(FIXTURES / "echo_tag.cwl")
@@ -276,7 +275,7 @@ def test_legacy_clt_and_cross_door_composition(tmp_path: Path) -> None:
     titles = [b.meta.title for b in legacy_wf.to_kernel().bindings if isinstance(b.expr, abt.CallExpr)]
     assert titles == ["Greet\nUser", "Override\nSub"]
 
-    wf_in = T.Inputs(greeting=T.String)
+    wf_in = Inputs(greeting=T.String)
     s_clt = Step("s_clt", decl_tool).bind(text=wf_in.greeting)
     s_cwl = Step("s_cwl", cwl_tool).bind(msg=wf_in.greeting)
     s_cat = Step("s_cat", std_cat).bind(file=s_cwl.outputs.out)
@@ -285,7 +284,7 @@ def test_legacy_clt_and_cross_door_composition(tmp_path: Path) -> None:
         "cross_door",
         inputs=wf_in,
         steps=[s_clt, s_cwl, s_cat, s_leg],
-        outputs=T.Outputs(prep=s_clt.outputs.out, cat_out=s_cat.outputs.stdout, leg=s_leg.outputs.first_out),
+        outputs=Outputs(prep=s_clt.outputs.out, cat_out=s_cat.outputs.stdout, leg=s_leg.outputs.first_out),
     )
     assert not composed.check()
     compiled = composed.compile(target="cwl", out_dir=tmp_path / "cwl_out")
@@ -308,9 +307,9 @@ def _from_clt(path: Path) -> Tool:
 
 def _calling(piece: Tool | Workflow) -> Workflow:
     """A workflow of one step, `call`, that runs `piece` on its own input and returns the step's whole value."""
-    wf_in = T.Inputs(greeting=T.String)
+    wf_in = Inputs(greeting=T.String)
     call = Step("call", piece).bind(**{piece.to_kernel().inputs[0].name: wf_in.greeting})
-    return Workflow("outer", inputs=wf_in, steps=[call], outputs=T.Outputs(out=call.output))
+    return Workflow("outer", inputs=wf_in, steps=[call], outputs=Outputs(out=call.output))
 
 
 def _references(node: object) -> set[str]:
@@ -337,12 +336,12 @@ _PIECES = (
 
 @pytest.mark.fast
 @pytest.mark.parametrize(("obtain", "fixture", "files", "converts"), _PIECES)
-def test_write_wic_holds_what_was_built_and_names_what_was_read(
+def test_write_holds_what_was_built_and_names_what_was_read(
     obtain: Callable[[Path], Tool | Workflow], fixture: str, files: tuple[str, ...], converts: bool, tmp_path: Path
 ) -> None:
     """A step holds in place what was built here and names a file by reference; `convert=True` writes all in place."""
     built = _calling(obtain(FIXTURES / fixture))
-    text = built.write_wic()
+    text = built.write()
     written, _ = wic.parse_wic(text)
     assert isinstance(written, wic.WorkflowWicDoc)
     assert isinstance(written.data["steps"]["call"]["run"], dict) is (fixture.removesuffix(".wic") not in files)
@@ -351,10 +350,10 @@ def test_write_wic_holds_what_was_built_and_names_what_was_read(
 
     if not converts:
         with pytest.raises(diagnostics.SophiosError) as refused:
-            built.write_wic(convert=True)
+            built.write(convert=True)
         assert refused.value.diagnostic.code is diagnostics.Code.E301
         return
-    converted_text = built.write_wic(convert=True)
+    converted_text = built.write(convert=True)
     converted, _ = wic.parse_wic(converted_text)
     assert isinstance(converted, wic.WorkflowWicDoc) and not _references(converted.data)
     reloaded = Workflow.from_wic(converted_text, base_dir=tmp_path).to_kernel()
@@ -364,26 +363,26 @@ def test_write_wic_holds_what_was_built_and_names_what_was_read(
 @pytest.mark.fast
 @pytest.mark.parametrize(("loader", "fixture"), ((Tool.load, "echo_tag.cwl"), (Workflow.load, "legacy_titled.wic")))
 def test_something_loaded_is_written_only_by_converting_it(loader: Any, fixture: str) -> None:
-    """What was loaded has no `.wic` text of its own: plain `write_wic()` refuses, `convert=True` writes text that loads."""
+    """What was loaded has no `.wic` text of its own: plain `write()` refuses, `convert=True` writes text that loads."""
     loaded = loader(FIXTURES / fixture)
     with pytest.raises(diagnostics.SophiosError) as refused:
-        loaded.write_wic()
+        loaded.write()
     assert refused.value.diagnostic.code is diagnostics.Code.E301
-    assert type(loaded).from_wic(loaded.write_wic(convert=True)).to_kernel().name == loaded.name
+    assert type(loaded).from_wic(loaded.write(convert=True)).to_kernel().name == loaded.name
 
 
 @pytest.mark.fast
 def test_a_tool_with_no_text_and_no_file_cannot_be_written() -> None:
     """A step may call an in-memory tool that needs JavaScript, but the workflow's text cannot name it."""
     with pytest.raises(diagnostics.SophiosError) as refused:
-        _calling(_from_clt(FIXTURES / "needs_js.cwl")).write_wic()
+        _calling(_from_clt(FIXTURES / "needs_js.cwl")).write()
     assert refused.value.diagnostic.code is diagnostics.Code.E301
 
 
 @pytest.mark.fast
 def test_an_explicit_null_argument_survives_the_lift() -> None:
     """A `Null` passed to an optional input with a default is written as null, not left for the default to fill."""
-    tool = Tool("sample", inputs=T.Inputs(x=T.Opt(T.String, default="fallback")), command=["echo"])
+    tool = Tool("sample", inputs=Inputs(x=T.Opt(T.String, default="fallback")), command=["echo"])
     before = Workflow("demo", steps=[Step("s", tool).bind(x=T.Null)]).to_kernel()
     doc, diags = lift.to_wic_doc(before)
     assert doc is not None and not diags
@@ -394,13 +393,13 @@ def test_an_explicit_null_argument_survives_the_lift() -> None:
 @pytest.mark.needs_cwltool
 def test_each_workflow_reads_a_shared_step_on_its_own() -> None:
     """One step gives its port to one workflow, its whole value to another, and both to a third."""
-    tool = Tool("t", inputs=T.Inputs(n=T.Int), outputs=T.Outputs(o=T.Output(T.String, T.text(T.stdout))),
+    tool = Tool("t", inputs=Inputs(n=T.Int), outputs=Outputs(o=text(stdout)),
                 command=["echo"])
-    wf_in = T.Inputs(n=T.Int)
+    wf_in = Inputs(n=T.Int)
     shared = Step("s", tool).bind(n=wf_in.n)
-    by_port = Workflow("a", inputs=wf_in, steps=[shared], outputs=T.Outputs(x=shared.outputs.o))
-    by_value = Workflow("b", inputs=wf_in, steps=[shared], outputs=T.Outputs(rec=shared.output))
-    both = Workflow("c", inputs=wf_in, steps=[shared], outputs=T.Outputs(x=shared.outputs.o, rec=shared.output))
+    by_port = Workflow("a", inputs=wf_in, steps=[shared], outputs=Outputs(x=shared.outputs.o))
+    by_value = Workflow("b", inputs=wf_in, steps=[shared], outputs=Outputs(rec=shared.output))
+    both = Workflow("c", inputs=wf_in, steps=[shared], outputs=Outputs(x=shared.outputs.o, rec=shared.output))
     assert not by_port.check() and not by_value.check() and not both.check()
 
 
@@ -412,14 +411,14 @@ def test_cross_door_nextflow_composition(tmp_path: Path) -> None:
     assert isinstance(nf_tool.to_kernel(), abt.ScriptTask)
     legacy_wf = Workflow.load(FIXTURES / "legacy_titled.wic")
 
-    wf_in = T.Inputs(greeting=T.String)
+    wf_in = Inputs(greeting=T.String)
     s_nf = Step("s_nf", nf_tool).bind(msg=wf_in.greeting)
     s_leg = Step("s_leg", legacy_wf, title="Legacy\nCall").bind(greeting=s_nf.outputs.out)
     composed = Workflow(
         "cross_door_nf",
         inputs=wf_in,
         steps=[s_nf, s_leg],
-        outputs=T.Outputs(leg=s_leg.outputs.first_out),
+        outputs=Outputs(leg=s_leg.outputs.first_out),
     )
     assert not composed.check()
     compiled = composed.compile(target="cwl", out_dir=tmp_path / "cwl_out")
@@ -427,13 +426,13 @@ def test_cross_door_nextflow_composition(tmp_path: Path) -> None:
 
 
 def _pair_tool(name: str = "pair", **extra: Any) -> Tool:
-    tin = T.Inputs(n=T.Int, s=T.String, **extra)
-    return Tool(name, inputs=tin, outputs=T.Outputs(out=T.Output(T.String, T.text(T.stdout))), command=["echo"])
+    tin = Inputs(n=T.Int, s=T.String, **extra)
+    return Tool(name, inputs=tin, outputs=Outputs(out=text(stdout)), command=["echo"])
 
 
 def _run(wf: Workflow, **inputs: abt.Val) -> abt.Val:
     """Evaluate `wf` after a round trip through its written `.wic`, which must hold the same workflow."""
-    reloaded = Workflow.from_wic(wf.write_wic()).to_kernel()
+    reloaded = Workflow.from_wic(wf.write()).to_kernel()
     assert abt.alpha_equiv(wf.to_kernel(), reloaded)
     res = dynamics.evaluate_workflow(reloaded, inputs, ArgsExec())
     assert isinstance(res, dynamics.Ok)
@@ -445,11 +444,11 @@ def _run(wf: Workflow, **inputs: abt.Val) -> abt.Val:
 @given(pairs=st.lists(st.tuples(st.integers(0, 9), st.sampled_from("abc")), max_size=3))
 def test_each_walks_lists_together_in_one_call_and_nests_on_a_second(pairs: list[tuple[int, str]]) -> None:
     """`.each(n=xs, s=ys)` runs once per pair; `.each(n=xs).each(s=ys)` once per combination, grouped by `n`."""
-    wf_in = T.Inputs(ns=T.List(T.Int), ss=T.List(T.String))
+    wf_in = Inputs(ns=T.List(T.Int), ss=T.List(T.String))
     pair = _pair_tool()
     together = Step("together", pair).each(n=wf_in.ns, s=wf_in.ss)
     nested = Step("nested", pair).each(n=wf_in.ns).each(s=wf_in.ss)
-    wf = Workflow("loops", steps=[together, nested], outputs=T.Outputs(a=together.outputs.out, b=nested.outputs.out))
+    wf = Workflow("loops", steps=[together, nested], outputs=Outputs(a=together.outputs.out, b=nested.outputs.out))
     ns = [n for n, _ in pairs]
     ss = [s for _, s in pairs]
     result = _run(
@@ -474,19 +473,19 @@ def _with_names(fn: Callable[..., Any], names: list[str]) -> Callable[..., Any]:
 def _every_slot_written(slot: Callable[[Callable[..., Any]], Callable[..., Any]]) -> list[str]:
     """One workflow per value slot, each slot holding a function of the items in scope, as written `.wic`."""
     row_t = T.Record(id=T.String, k=T.Int)
-    wf_in = T.Inputs(grid=T.List(T.List(T.String)), rows=T.List(row_t), samples=T.List(T.Record(sample=T.String)),
-                     floor=T.Int)
-    tin = T.Inputs(msg=T.String, k=T.Int, label=T.Opt(T.File), bams=T.List(T.File))
+    wf_in = Inputs(grid=T.List(T.List(T.String)), rows=T.List(row_t), samples=T.List(T.Record(sample=T.String)),
+                   floor=T.Int)
+    tin = Inputs(msg=T.String, k=T.Int, label=T.Opt(T.File), bams=T.List(T.File))
     label = tin.label.opt(slot(lambda f: ["--label", f.nameroot]))
     bams = tin.bams.repeat("--bam", slot(lambda b: b.nameroot))
-    tool = Tool("named", inputs=tin, outputs=T.Outputs(out=T.Output(T.String, T.text(T.stdout))),
+    tool = Tool("named", inputs=tin, outputs=Outputs(out=text(stdout)),
                 command=["echo", label, bams])
     cells = Step("cells", tool).each(row=wf_in.grid).each(msg=slot(lambda r: r))
     scored = Step("scored", tool).each(row=wf_in.rows).bind(msg=slot(lambda r: r.id), k=slot(lambda r: r.k))
     scored = scored.when(slot(lambda r: r.k > wf_in.floor))
-    by_id = T.group_by("by_id", wf_in.rows, key=slot(lambda r: r.id))
-    pairs = T.join("pairs", wf_in.rows, wf_in.samples, on=slot(lambda a, b: (a.id, b.sample)))
-    return [Workflow("w", steps=[step]).write_wic() for step in (cells, scored, by_id, pairs)]
+    by_id = Step.group_by("by_id", wf_in.rows, key=slot(lambda r: r.id))
+    pairs = Step.join("pairs", wf_in.rows, wf_in.samples, on=slot(lambda a, b: (a.id, b.sample)))
+    return [Workflow("w", steps=[step]).write() for step in (cells, scored, by_id, pairs)]
 
 
 @pytest.mark.fast
@@ -517,7 +516,7 @@ _PAYLOAD_VALUES: dict[str, abt.Val] = {"Int": abt.IntVal(0), "String": abt.Strin
 def test_a_match_on_a_declared_sum_is_keyed_by_its_cases(cases: dict[str, str], data: st.DataObject) -> None:
     """Every case of a declared `Sum` is a key (`Shape.circle`), and the match gives that case's branch."""
     shape = T.Sum({label: _PAYLOAD_TYPES[payload] for label, payload in cases.items()})
-    wf_in = T.Inputs(shape=shape)
+    wf_in = Inputs(shape=shape)
     picked = Step.match("picked", wf_in.shape, {getattr(shape, label): label for label in cases})
     chosen = data.draw(st.sampled_from(sorted(cases)))
     value = abt.InjVal(chosen, _PAYLOAD_VALUES[cases[chosen]])
@@ -538,10 +537,43 @@ _WORD_VALUES: dict[str, abt.Val] = {
 def test_a_match_on_a_union_is_keyed_by_its_type_words(words: list[str], data: st.DataObject) -> None:
     """A union is keyed by its type words (`T.File`); the union's own attributes are the same keys."""
     union = functools.reduce(operator.or_, [getattr(T, word) for word in words])
-    wf_in = T.Inputs(value=union)
+    wf_in = Inputs(value=union)
     by_word = Step.match("picked", wf_in.value, {getattr(T, word): word for word in words})
     by_case = Step.match("picked", wf_in.value, {getattr(union, word): word for word in words})
     chosen = data.draw(st.sampled_from(words))
     for picked in (by_word, by_case):
         result = _run(Workflow("w", steps=[picked]), value=abt.InjVal(chosen, _WORD_VALUES[chosen]))
         assert result == abt.RecordVal((("picked", abt.StringVal(chosen)),))
+
+
+@pytest.mark.fast
+def test_tool_emit_and_uniform_write_with_handle_captures(tmp_path: Path) -> None:
+    """`Tool.emit()`, `Artifact.write()`, `CompileResult.write()`, and handle-based captures round-trip cleanly."""
+    inputs = Inputs(reads=T.File, out_dir=T.Dir)
+    outputs = Outputs(
+        counts=stdout(inputs.reads.nameroot, ".counts.txt"),
+        masks=path(inputs.out_dir, T.Dir),
+        logs=glob(inputs.reads.nameroot, "*.log", T.List(T.File)),
+    )
+    tool = Tool("align", inputs=inputs, outputs=outputs, command=["echo", inputs.reads, inputs.out_dir])
+
+    wic_path = tmp_path / "align.wic"
+    assert tool.write(wic_path) == wic_path.read_text(encoding="utf-8")
+    assert Tool.from_wic(wic_path).to_kernel() == tool.to_kernel()
+
+    cwl_root = tool.emit("cwl").write(tmp_path / "cwl_tool")
+    assert cwl_root.name == "align.cwl" and cwl_root.is_file()
+    assert Tool.load(cwl_root).to_kernel().name == "align"
+
+    nf_root = tool.emit("nextflow").write(tmp_path / "nf_tool")
+    assert nf_root.is_file() and (tmp_path / "nf_tool" / "nextflow.config").is_file()
+
+    wf_in = Inputs(reads=T.File, out_dir=T.Dir)
+    step = Step("align", tool).bind(reads=wf_in.reads, out_dir=wf_in.out_dir)
+    wf = Workflow("align_wf", inputs=wf_in, steps=[step], outputs=Outputs(counts=step.outputs.counts))
+    wf_path = tmp_path / "align_wf.wic"
+    wf.write(wf_path)
+    assert abt.alpha_equiv(Workflow.from_wic(wf_path).to_kernel(), wf.to_kernel())
+    compiled_root = wf.compile(target="cwl").write(tmp_path / "wf_cwl")
+    assert compiled_root.is_file()
+    assert not hasattr(T, "Inputs") and not hasattr(T, "Label") and not hasattr(T, "Labels")

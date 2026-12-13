@@ -51,7 +51,7 @@ Four invariants hold uniformly across `.wic`, the Python SDK, and both execution
    In Python, `Step.match` accepts `Mode.Fast` for an `Enum`, `types.Some`/`types.Null` for `Opt`, `types.File`/`types.Dir` for a union, and `MySum.arm` for a declared `Sum`. Any missing or invalid case fails statically with `E205`.
 
 3. **Everything Sophios reads either lifts losslessly to `0.2.0` `.wic` or refuses loudly with `E301`.**
-   Any portable `.wic` (0.2.0 or 0.0.1), `.cwl` tool, or `.nf` process round-trips through `write_wic()` / `sophios import` into a `0.2.0` `.wic` file that elaborates back to the alpha-equivalent Kernel workflow. Anything that relies on engine-specific opaque semantics refuses with `E301` naming the exact construct rather than silently approximating it.
+   Any portable `.wic` (0.2.0 or 0.0.1), `.cwl` tool, or `.nf` process round-trips through `.write()` / `sophios import` into a `0.2.0` `.wic` file that elaborates back to the alpha-equivalent Kernel workflow. Anything that relies on engine-specific opaque semantics refuses with `E301` naming the exact construct rather than silently approximating it.
 
 4. **A value lives in one place.**
    An in-place literal bound to a tool's output directory (such as `outDir: results`) stays a literal on the step in the workflow. Only when running on `cwltool` or `Toil` does Sophios mirror it in the runner's job file — because those runners require a job entry to create an empty directory — while Nextflow creates the directory inside the task workdir automatically.

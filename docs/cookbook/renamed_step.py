@@ -1,7 +1,7 @@
 """Renamed steps: one tool used twice, each step under its own name."""
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Outputs, Step, Tool, Workflow
 
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
@@ -14,7 +14,7 @@ def workflow() -> Workflow:
     return Workflow(
         'renamed_step',
         steps=[hello, goodbye],
-        outputs=types.Outputs(hello=hello.outputs.stdout, goodbye=goodbye.outputs.stdout),
+        outputs=Outputs(hello=hello.outputs.stdout, goodbye=goodbye.outputs.stdout),
     )
 
 

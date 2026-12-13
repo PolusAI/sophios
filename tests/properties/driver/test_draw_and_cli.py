@@ -10,7 +10,7 @@ import yaml
 
 from sophios import diagnostics, driver
 from sophios.doors.nextflow import has_nextflow_jvm
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, text, types
 from sophios.api.python.legacy import (
     CommandLineTool,
     Input as LegacyInput,
@@ -39,11 +39,11 @@ class _InferredOrigin:
 
 
 def _echo_task(name: str) -> abt.Task:
-    t_in = types.Inputs(msg=types.String)
+    t_in = Inputs(msg=types.String)
     return Tool(
         name,
         inputs=t_in,
-        outputs=types.Outputs(out=types.Output(types.String, types.text(types.stdout))),
+        outputs=Outputs(out=text(stdout)),
         command=["echo", t_in.msg],
     ).to_kernel()
 
@@ -162,10 +162,10 @@ def test_cli_graphviz_writes_artifacts_and_emits_e402_note_without_dot(
     """`--graphviz` writes `.wic.gv`/`.png`/`.svg` when `dot` is available, and an `E402` note when `dot` is absent."""
     wf_path = tmp_path / "hello.wic"
     search_config(tmp_path, [ADAPTERS])
-    inp = types.Inputs(msg=types.String(default="hi"))
+    inp = Inputs(msg=types.String(default="hi"))
     echo = Step("echo", Tool.load(ADAPTERS / "echo.cwl")).bind(message=inp.msg)
-    wf = Workflow("hello", inputs=inp, steps=[echo], outputs=types.Outputs(out=echo.outputs.stdout))
-    wf_path.write_text(wf.write_wic(), encoding="utf-8")
+    wf = Workflow("hello", inputs=inp, steps=[echo], outputs=Outputs(out=echo.outputs.stdout))
+    wf.write(wf_path)
 
     if shutil.which("dot"):
         out_with_dot = tmp_path / "with_dot"
@@ -231,7 +231,7 @@ def test_sophios_import_roundtrips_emitted_cwl_tools(
     parsed, pdiags = wic.parse_wic(out_wic.read_text(encoding="utf-8"), path=str(out_wic))
     assert not pdiags and isinstance(parsed, wic.ToolWicDoc)
     reloaded = Tool.load(out_wic)
-    wf_in = types.Inputs(msg=types.String(default="hello"))
+    wf_in = Inputs(msg=types.String(default="hello"))
     check_wf = Workflow("check", inputs=wf_in, steps=[Step("s1", reloaded).bind(msg=wf_in.msg)])
     assert check_wf.compile(target="cwl").ok
 
@@ -302,7 +302,7 @@ def test_a_real_time_analysis_is_refused_rather_than_dropped_when_written_as_wic
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """`sophios import` and `write_wic(convert=True)` refuse an old file's real-time analysis with `E301`."""
+    """`sophios import` and `write(convert=True)` refuse an old file's real-time analysis with `E301`."""
     watched = REPO_ROOT / "docs" / "cookbook" / "watched.wic"
     capsys.readouterr()
     rc = run_cli(monkeypatch, "import", watched, "-o", tmp_path / "watched.wic", "--diagnostics", "json")
@@ -311,7 +311,7 @@ def test_a_real_time_analysis_is_refused_rather_than_dropped_when_written_as_wic
     assert refused_cli == [(diagnostics.Code.E301.name, "cwl_subinterpreter")]
     assert not (tmp_path / "watched.wic").exists()
     with pytest.raises(diagnostics.SophiosError) as refused:
-        Workflow.load(watched, search_dirs=[ADAPTERS]).write_wic(convert=True)
+        Workflow.load(watched, search_dirs=[ADAPTERS]).write(convert=True)
     refused_api = [(d.code, d.locator.step_id if d.locator else None) for d in refused.value.diagnostics]
     assert refused_api == [(diagnostics.Code.E301, "cwl_subinterpreter")]
 

@@ -30,7 +30,7 @@ def test_cookbook_pair_compiles_consistently(stem: str, tmp_path: Path) -> None:
         loaded_tool = Tool.load(wic_path, search_dirs=(COOKBOOK, ADAPTERS))
         assert built_tool.to_kernel() == loaded_tool.to_kernel()
         roundtrip_path = tmp_path / f"{stem}.wic"
-        roundtrip_path.write_text(built_tool.write_wic(), encoding="utf-8")
+        built_tool.write(roundtrip_path)
         assert Tool.load(roundtrip_path, search_dirs=(COOKBOOK, ADAPTERS)).to_kernel() == built_tool.to_kernel()
         return
 
@@ -50,7 +50,7 @@ def test_cookbook_pair_compiles_consistently(stem: str, tmp_path: Path) -> None:
     if legacy.peek_wic_dialect(wic_text, path=str(wic_path)) != "0.0.1":
         assert abt.alpha_equiv(py_wf.to_kernel(), wic_res.workflow), stem
         written_root = tmp_path / f"{stem}.wic"
-        written_root.write_text(py_wf.write_wic(), encoding="utf-8")
+        py_wf.write(written_root)
         roundtrip_wf = Workflow.from_wic(written_root, search_dirs=(COOKBOOK, ADAPTERS))
         assert abt.alpha_equiv(py_wf.to_kernel(), roundtrip_wf.to_kernel()), stem
     elif stem == "watched":

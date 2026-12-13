@@ -76,13 +76,14 @@ sophios --yaml hybrid_portable_rnaseq.wic --target nextflow --run_local
 In Python, loading the exact same files with `Tool.load(...)` builds the identical workflow:
 
 ```python
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Step, Tool, Workflow
+from sophios.api.python.types import File
 
 trim_tool = Tool.load("./bio_cwl_tools/cutadapt-paired.cwl")
 align_tool = Tool.load("./seqera_training/hisat2_align_pe.nf#HISAT2_ALIGN")
 qc_tool = Tool.load("./bio_cwl_tools/fastqc_2.cwl")
 
-wf_in = types.Inputs(reads_1=types.File, reads_2=types.File, index_zip=types.File)
+wf_in = Inputs(reads_1=File, reads_2=File, index_zip=File)
 trim = Step("trim", trim_tool).bind(reads_1=wf_in.reads_1, reads_2=wf_in.reads_2, minimum_length=20)
 align = Step("align", align_tool).bind(
     read1=trim.outputs.trimmed_reads_1,

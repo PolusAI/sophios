@@ -1,7 +1,7 @@
 """Run a multistep Sophios workflow with an explicitly configured CWL runner."""
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Outputs, Step, Tool, Workflow
 from sophios.runners import Cwltool, RunConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -19,7 +19,7 @@ def workflow() -> Workflow:
     return Workflow(
         "multistep_runner_pyapi",
         steps=[touch, append, cat],
-        outputs=types.Outputs(result=cat.outputs.output),
+        outputs=Outputs(result=cat.outputs.output),
     )
 
 

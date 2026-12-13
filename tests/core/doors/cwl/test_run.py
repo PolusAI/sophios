@@ -22,8 +22,8 @@ from properties.doors.harness import (
     validate_cwl,
 )
 from sophios import diagnostics, driver
-from sophios.api.python import Step, Tool, Workflow
-from sophios.api.python.types import Inputs, Outputs, String
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow
+from sophios.api.python.types import String
 from sophios.doors.cwl import CwlBackdoor, CwlImporter
 from sophios.kernel import abt, dynamics, types
 

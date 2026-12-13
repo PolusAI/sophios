@@ -3,8 +3,16 @@ import json
 from pathlib import Path
 import sys
 
-from sophios.api.python import Step, Tool, Workflow, types
-from sophios.api.python.legacy import CommandLineTool, Input, Inputs, Output, Outputs, cwl
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow
+from sophios.api.python.legacy import (
+    CommandLineTool,
+    Input as LegacyInput,
+    Inputs as LegacyInputs,
+    Output as LegacyOutput,
+    Outputs as LegacyOutputs,
+    cwl,
+)
+from sophios.api.python.types import Dir
 from sophios.compute import RunConfig, Service, SlurmSettings, build_request
 from sophios.runtime.status import RunState
 
@@ -14,19 +22,19 @@ ROOT = '/projects/collabs/mock_common'
 
 def build_autoseg_CLT() -> CommandLineTool:
     """Create the SAM2.1 autosegmentation CLT using the legacy CLT builder."""
-    inputs = Inputs(
-        input=Input(cwl.directory, flag="--inpDir", position=1)
+    inputs = LegacyInputs(
+        input=LegacyInput(cwl.directory, flag="--inpDir", position=1)
         .label("Input OME-Zarr")
         .doc("The OME-Zarr volume: its root, which holds .zattrs"),
-        output=Input(cwl.directory, flag="--outDir", position=2)
+        output=LegacyInput(cwl.directory, flag="--outDir", position=2)
         .label("Output segmentation OME-Zarr")
         .doc("An empty folder; filled with a copy of the input whose level 0 holds the labels"),
-        model=Input(cwl.directory)
+        model=LegacyInput(cwl.directory)
         .label("Models folder")
         .doc("Staged as ./models, from which the plugin loads sam2.1_hiera_small.pt"),
     )
-    outputs = Outputs(
-        output=Output(cwl.directory, glob="$(inputs.output.basename)").label("Output segmentation OME-Zarr")
+    outputs = LegacyOutputs(
+        output=LegacyOutput(cwl.directory, glob="$(inputs.output.basename)").label("Output segmentation OME-Zarr")
     )
     return (
         CommandLineTool("ichnaea_segmentation", inputs, outputs)
@@ -48,10 +56,10 @@ def workflow(workflow_name: str = "autoseg_workflow") -> Workflow:
     autoseg_clt = build_autoseg_CLT()
     autoseg_clt.write_cwl(Path(__file__).with_name('built-ichnaea-autosegmentation.cwl'), validate=True)
     autoseg_tool = Tool.from_clt(autoseg_clt)
-    wf_in = types.Inputs(
-        autoseg_input=types.Dir,
-        autoseg_output=types.Dir,
-        autoseg_model=types.Dir,
+    wf_in = Inputs(
+        autoseg_input=Dir,
+        autoseg_output=Dir,
+        autoseg_model=Dir,
     )
     autoseg = Step("autoseg", autoseg_tool).bind(
         input=wf_in.autoseg_input, output=wf_in.autoseg_output, model=wf_in.autoseg_model
@@ -60,7 +68,7 @@ def workflow(workflow_name: str = "autoseg_workflow") -> Workflow:
         workflow_name,
         inputs=wf_in,
         steps=[autoseg],
-        outputs=types.Outputs(autoseg_output=autoseg.outputs.output),
+        outputs=Outputs(autoseg_output=autoseg.outputs.output),
     )
 
 

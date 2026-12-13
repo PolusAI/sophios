@@ -1,7 +1,7 @@
 """One tool used twice: two appends, each a step under its own name."""
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Outputs, Step, Tool, Workflow
 
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
@@ -13,7 +13,7 @@ def workflow() -> Workflow:
     hello = Step('hello', append_tool).bind(file=touch.outputs.file, str='Hello, Sophios')
     goodbye = Step('goodbye', append_tool).bind(file=hello.outputs.file, str='Goodbye for now')
     cat = Step('cat', Tool.load(ADAPTERS / 'cat.cwl')).bind(file=goodbye.outputs.file)
-    return Workflow('two_lines', steps=[touch, hello, goodbye, cat], outputs=types.Outputs(message=cat.outputs.output))
+    return Workflow('two_lines', steps=[touch, hello, goodbye, cat], outputs=Outputs(message=cat.outputs.output))
 
 
 if __name__ == '__main__':

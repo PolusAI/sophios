@@ -15,7 +15,7 @@ if __package__ in (None, ""):
 from core.test_setup import load_test_registry, workflow_paths
 
 from sophios import driver
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, text, types
 from sophios.doors import legacy
 from sophios.doors.legacy.parse import parse_legacy_wic
 from sophios.kernel import abt
@@ -47,19 +47,19 @@ def _compile_corpus_file(path: Path) -> None:
 
 
 def _build_deep_nesting(depth: int) -> Workflow:
-    inp = types.Inputs(msg=types.String(default="hello"))
+    inp = Inputs(msg=types.String(default="hello"))
     echo = Tool(
         "echo_leaf",
-        inputs=types.Inputs(text=types.String),
-        outputs=types.Outputs(out=types.Output(types.String, types.text(types.stdout))),
+        inputs=Inputs(text=types.String),
+        outputs=Outputs(out=text(stdout)),
         command=["echo", "{text}"],
     )
     leaf = Step("leaf", echo).bind(text=inp.msg)
-    curr = Workflow("level_0", inputs=inp, steps=[leaf], outputs=types.Outputs(out=leaf.outputs.out))
+    curr = Workflow("level_0", inputs=inp, steps=[leaf], outputs=Outputs(out=leaf.outputs.out))
     for level in range(1, depth + 1):
-        outer_in = types.Inputs(msg=types.String(default="hello"))
+        outer_in = Inputs(msg=types.String(default="hello"))
         call = Step(f"call_{level}", curr).bind(msg=outer_in.msg)
-        curr = Workflow(f"level_{level}", inputs=outer_in, steps=[call], outputs=types.Outputs(out=call.outputs.out))
+        curr = Workflow(f"level_{level}", inputs=outer_in, steps=[call], outputs=Outputs(out=call.outputs.out))
     return curr
 
 

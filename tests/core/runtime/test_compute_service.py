@@ -23,7 +23,7 @@ from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
 from sophios import compute, runners, settings
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, types
 from sophios.compute import RunConfig
 from sophios.runtime.status import RunState, RunStatus
 from sophios.sites._runners import nextflow_on_slurm
@@ -181,7 +181,7 @@ def _workflow(cluster: Cluster, location: str | None = None, name: str = 'svc') 
     (cluster.shared / 'data').mkdir(exist_ok=True)
     (cluster.shared / 'data' / 'a.txt').write_text('a\n', encoding='utf-8')
     loc = location or str(cluster.shared / 'data' / 'a.txt')
-    inp = types.Inputs(show_file=types.File)
+    inp = Inputs(show_file=types.File)
     step = Step('show', _reader()).bind(file=inp.show_file)
     return Workflow(name, inputs=inp, steps=[step]), {'show_file': loc}
 
@@ -448,9 +448,9 @@ def _writes(directory: Path, out: str) -> tuple[Workflow, dict[str, Any]]:
     tool_path = directory / 'writer.cwl'
     tool_path.write_text(_WRITER, encoding='utf-8')
     tool = Tool.load(tool_path)
-    inp = types.Inputs(write_out=types.Dir)
+    inp = Inputs(write_out=types.Dir)
     step = Step('write', tool).bind(out=inp.write_out)
-    wf = Workflow('writes', inputs=inp, steps=[step], outputs=types.Outputs(write_out=step.outputs.out))
+    wf = Workflow('writes', inputs=inp, steps=[step], outputs=Outputs(write_out=step.outputs.out))
     return wf, {'write_out': out}
 
 
@@ -567,27 +567,27 @@ def _segments(root: str, scatter: bool, container: bool) -> tuple[Workflow, dict
     """Build segmentation workflow shape for CWL/Nextflow service cluster verification."""
     tool = load_core_tool('segment_gpu' if container else 'segment')
     if scatter:
-        inp = types.Inputs(
+        inp = Inputs(
             autoseg_input=types.Dir,
             autoseg_output=types.List(types.Dir),
             autoseg_model=types.Dir,
         )
         mapped = Step('autoseg_map', tool).bind(input=inp.autoseg_input, model=inp.autoseg_model)
         mapped = mapped.each(output=inp.autoseg_output)
-        wf = Workflow('autoseg', inputs=inp, steps=[mapped], outputs=types.Outputs(segmentation=mapped.outputs.output))
+        wf = Workflow('autoseg', inputs=inp, steps=[mapped], outputs=Outputs(segmentation=mapped.outputs.output))
         job: dict[str, Any] = {
             'autoseg_input': f'{root}/input_directory',
             'autoseg_output': ['segmentation-a', 'segmentation-b'],
             'autoseg_model': f'{root}/model_directory',
         }
         return wf, job
-    inp = types.Inputs(
+    inp = Inputs(
         autoseg_input=types.Dir,
         autoseg_output=types.Dir,
         autoseg_model=types.Dir,
     )
     step = Step('autoseg', tool).bind(input=inp.autoseg_input, output=inp.autoseg_output, model=inp.autoseg_model)
-    wf = Workflow('autoseg', inputs=inp, steps=[step], outputs=types.Outputs(segmentation=step.outputs.output))
+    wf = Workflow('autoseg', inputs=inp, steps=[step], outputs=Outputs(segmentation=step.outputs.output))
     job = {
         'autoseg_input': f'{root}/input_directory',
         'autoseg_output': 'segmentation',
@@ -673,7 +673,7 @@ def test_outputs_of_one_file_name_and_a_folder_staged_writable_agree_on_nextflow
     say = load_core_tool('say')
     count_tool = load_core_tool('count_files')
     keep_tool = load_core_tool('keep')
-    inp = types.Inputs(count_data=types.Dir)
+    inp = Inputs(count_data=types.Dir)
     first = Step('first', say).bind(word='first')
     second = Step('second', say).bind(word='second')
     count = Step('count', count_tool).bind(data=inp.count_data)
@@ -682,7 +682,7 @@ def test_outputs_of_one_file_name_and_a_folder_staged_writable_agree_on_nextflow
         'copies',
         inputs=inp,
         steps=[first, second, count, keep],
-        outputs=types.Outputs(
+        outputs=Outputs(
             z=first.outputs.out,
             a=second.outputs.out,
             m=first.outputs.out,

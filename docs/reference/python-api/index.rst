@@ -6,7 +6,8 @@ and Google-style ``Args`` / ``Returns`` / ``Raises`` docstrings in ``src/sophios
 
 .. code-block:: python
 
-   from sophios.api.python import Step, Tool, Workflow, types
+   from sophios.api.python import Inputs, Needs, Outputs, Step, Tool, Workflow, stdout
+   from sophios.api.python.types import Dir, File, List, Opt, String
    from sophios.runners import Cwltool, Nextflow, RunConfig, SlurmSettings, Toil
    from sophios.diagnostics import Code, Diagnostic, SophiosError
 
@@ -19,10 +20,10 @@ and Google-style ``Args`` / ``Returns`` / ``Raises`` docstrings in ``src/sophios
      - Purpose
    * - :doc:`workflow`
      - Public SDK
-     - ``Workflow``, ``Step``, ``Tool`` — authoring, compiling, drawing, and running
+     - ``Workflow``, ``Step``, ``Tool``, ``Inputs``, ``Outputs``, captures (``stdout``, ``stderr``, ``path``, ``glob``, ``text``), specs (``Needs``, ``Stage``, ``StageText``, ``Runtime``)
    * - :doc:`types`
      - Public SDK
-     - Types (``File``, ``Dir``, ``Record``, ``Sum``, ``Enum``, ``Opt``), ``Inputs``/``Outputs``, ``Needs``, ``Stage``, relational combinators
+     - Pure data types (``Bool``, ``Int``, ``Float``, ``String``, ``File``, ``Dir``, ``List``, ``Map``, ``Opt``, ``Record``, ``Sum``, ``Enum``, ``Unit``, ``Any``, ``symbol``, ``Some``, ``Null``)
    * - :doc:`runners`
      - Public SDK
      - ``Cwltool``, ``Toil``, ``Nextflow``, ``RunConfig``, ``SlurmSettings``, ``RunSettings``

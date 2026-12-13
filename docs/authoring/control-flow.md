@@ -177,7 +177,7 @@ Use `match` to branch on the runtime tag of an **`Enum`**, an **`Opt(T)`**, a **
 
 ### Matching an `Opt(File)` (`Some` / `Null`)
 
-Inside the `Some` arm, the matched variable is automatically **narrowed** from `Opt(File)` to `File` — no unsafe cast needed. Passing `None` (or `null` in `.wic`) in the `Null` arm means "run nothing and return `Null`":
+Inside the `Some` arm, the matched variable is automatically **narrowed** from `Opt(File)` to `File` — no unsafe cast needed. Passing `types.Null` (or `null` in `.wic`) in the `Null` arm means "run nothing and return `Null`":
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -250,13 +250,13 @@ Branches in `choose` can either return values (`then:`) or invoke tools/subworkf
 
 ---
 
-## Relational data shaping (`zip`, `product`, `flatten`, `group_by`, `join`)
+## Relational data shaping (`product`, `flatten`, `group_by`, `join`, and `.wic` `zip`)
 
-Bioinformatics and imaging pipelines frequently need to pair sample metadata with outputs, group replicates by patient ID, or join two cohorts on a sample key without writing ad-hoc Python wrapper containers. Sophios builds these five pure relational steps directly into the Kernel:
+Bioinformatics and imaging pipelines frequently need to pair sample metadata with outputs, group replicates by patient ID, or join two cohorts on a sample key without writing ad-hoc Python wrapper containers. Sophios builds these pure relational steps directly into the Kernel:
 
 | Operation | Input type(s) | Output type | Purpose |
 |---|---|---|---|
-| `zip` | `List(T0)`, `List(T1)`, … | `List(Record(_0: T0, _1: T1, ...))` | Pair lists element-by-element in lockstep |
+| `zip` (`.wic` only) | `List(T0)`, `List(T1)`, … | `List(Record(_0: T0, _1: T1, ...))` | Pair lists in lockstep in `.wic` (in Python, pass multiple lists to lockstep `.each(a=..., b=...)`) |
 | `product` | `List(T0)`, `List(T1)`, … | `List(Record(_0: T0, _1: T1, ...))` | Cartesian product of lists |
 | `flatten` | `List(List(T))` | `List(T)` | Collapse one level of nested scatter output |
 | `group_by` | `List(Record(...))` + `Int`/`String` key | `List(Record(key: K, items: List(Row)))` | Group rows by key, preserving first-seen order |
@@ -267,11 +267,11 @@ Bioinformatics and imaging pipelines frequently need to pair sample metadata wit
 :sync: python
 
 ```python
-from sophios.api.python import types
+from sophios.api.python import Step
 
-by_patient = types.group_by("by_patient", wf_in.samples, key=lambda r: r.patient_id)
-matched = types.join("matched", wf_in.bams, wf_in.clinical, on=lambda a, b: (a.sample_id, b.id))
-flat_reports = types.flatten("flat_reports", nested_qc.outputs.report)
+by_patient = Step.group_by("by_patient", wf_in.samples, key=lambda r: r.patient_id)
+matched = Step.join("matched", wf_in.bams, wf_in.clinical, on=lambda a, b: (a.sample_id, b.id))
+flat_reports = Step.flatten("flat_reports", nested_qc.outputs.report)
 ```
 
 :::

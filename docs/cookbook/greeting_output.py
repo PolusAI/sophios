@@ -1,7 +1,7 @@
 """The greeting file, returned under a name of its own: a workflow output."""
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Outputs, Step, Tool, Workflow
 
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
@@ -14,7 +14,7 @@ def workflow() -> Workflow:
     return Workflow(
         'greeting_output',
         steps=[touch, append, cat],
-        outputs=types.Outputs(greeting=append.outputs.file),
+        outputs=Outputs(greeting=append.outputs.file),
     )
 
 

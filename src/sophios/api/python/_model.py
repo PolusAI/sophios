@@ -5,30 +5,33 @@ import math
 from pathlib import Path
 import re
 import sys
-from typing import Any, Literal, NoReturn, Self, cast
+from typing import Any, NoReturn, Self, cast
 from ruamel.yaml.comments import TaggedScalar
 
 import graphviz
 
 from sophios import diagnostics, driver, runners
 from sophios.doors.cwl import CwlImporter
-from sophios.doors.protocols import sanitize_ident
+from sophios.doors.protocols import Artifact, sanitize_ident
 from sophios.kernel import abt, statics, types as ktypes
 from sophios.runtime import RunHandle, RunResult, backends, local, realtime
 from sophios.surface import lift, schema, syntax, wic
-from .types import (
-    CommandArg,
+from ._specs import (
     Inputs,
-    Label,
     Needs,
-    Null,
-    Output,
     Outputs,
     Stage,
     StageText,
+    _Capture,
+)
+from .types import (
+    CommandArg,
+    Null,
+    TypeLike,
     _SymExpr,
     _TypeSpec,
     _fail,
+    as_type_spec,
     case_keys,
     check_python_constant,
     in_scope,
@@ -196,14 +199,14 @@ class Tool:
         stdin: _SymExpr | None = None,
         stdout: str | None = None,
         stderr: str | None = None,
-        labels: Sequence[Label] = (),
     ) -> None:
         """Build and statically validate a 0.2.0 `Tool`.
 
         Args:
             name: Identifier matching `[A-Za-z_][A-Za-z0-9_]*` and not reserved.
-            inputs: Declared input ports (`types.Inputs(...)`).
-            outputs: Declared output ports mapping names to `types.Output(...)`.
+            inputs: Declared input ports (`Inputs(...)`).
+            outputs: Declared output ports (`Outputs(...)`) mapping port names to
+                captures (`stdout`, `stderr`, `path(...)`, `glob(...)`, or `text(...)`).
             command: Explicit argv sequence overriding the container entrypoint.
                 Mutually exclusive with `entrypoint` and `script`.
             entrypoint: Arguments passed to the container image's `ENTRYPOINT`.
@@ -215,15 +218,14 @@ class Tool:
             container: Container image reference (for example `'debian:bookworm-slim'`).
                 Omit to run directly on the host.
             env: Environment variables mapped to literal/template strings or input handles.
-            needs: Hardware and scheduler requirements (`types.Needs(...)`).
+            needs: Hardware and scheduler requirements (`Needs(...)`).
             stage: Files, directories, or templated text materialized into the task workdir.
             stdin: Tool input port handle (`inp.<file_port>`) connected to standard input.
             stdout: Filename in the workdir capturing standard output.
             stderr: Filename in the workdir capturing standard error.
-            labels: Scheduling or policy labels (`types.Label` / `types.Labels`).
 
         Raises:
-            TypeError: If `inputs`, `outputs`, `needs`, `stage`, `labels`, `command`,
+            TypeError: If `inputs`, `outputs`, `needs`, `stage`, `command`,
                 or `entrypoint` receives a value of the wrong type.
             SophiosError: With `E102`/`E201`–`E206` if the tool declaration fails syntax
                 or static type checking.
@@ -231,11 +233,11 @@ class Tool:
         if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_IDENTS:
             _fail(diagnostics.Code.E102, f"Invalid Tool name {name!r}", "Use a valid identifier for `Tool` name.")
         if inputs is not None and not isinstance(inputs, Inputs):
-            raise TypeError("`inputs` must be a `sophios.api.python.types.Inputs` instance, not a plain dict")
+            raise TypeError("`inputs` must be a `sophios.api.python.Inputs` instance, not a plain dict")
         if outputs is not None and not isinstance(outputs, Outputs):
-            raise TypeError("`outputs` must be a `sophios.api.python.types.Outputs` instance, not a plain dict")
+            raise TypeError("`outputs` must be a `sophios.api.python.Outputs` instance, not a plain dict")
         if needs is not None and not isinstance(needs, Needs):
-            raise TypeError("`needs` must be a `sophios.api.python.types.Needs` instance, not a plain dict")
+            raise TypeError("`needs` must be a `sophios.api.python.Needs` instance, not a plain dict")
 
         modes = [m for m in (command, entrypoint, script) if m is not None]
         if len(modes) != 1:
@@ -263,19 +265,12 @@ class Tool:
                 else:
                     env_d[ek] = str(ev)
             data["env"] = env_d
-        if labels:
-            for lbl in labels:
-                if not isinstance(lbl, Label):
-                    raise TypeError("`labels` items must be `Label` instances (e.g. `Labels.gpu` or `Label('custom')`)")
-            data["labels"] = [l.name for l in labels]
         if stdin is not None:
             if not isinstance(stdin, _SymExpr) or not stdin.is_input_port or stdin.ref_name is None:
                 _fail(diagnostics.Code.E102, "`stdin=` must be a Tool input port handle", "Pass `inp.<file_port>`.")
             data["stdin"] = stdin.ref_name
-        if stdout is not None:
-            data["stdout"] = stdout
-        if stderr is not None:
-            data["stderr"] = stderr
+        eff_stdout = stdout
+        eff_stderr = stderr
         if stage:
             st_list: list[schema.StageDict] = []
             for st_item in stage:
@@ -288,10 +283,32 @@ class Tool:
         if outputs is not None and outputs._items:
             out_d: dict[str, str] = {}
             for oname, spec in outputs._items.items():
-                if not isinstance(spec, Output):
-                    raise TypeError(f"Tool output {oname!r} must be an `Output(...)` instance")
+                if not isinstance(spec, _Capture):
+                    raise TypeError(
+                        f"Tool output {oname!r} must be a capture (`stdout`, `stderr`, `path(...)`, `glob(...)`, or `text(...)`)"
+                    )
                 out_d[oname] = spec.to_wic_decl()
+                if spec.stream_kind == "stdout" and spec.stream_file is not None:
+                    if eff_stdout is not None and eff_stdout != spec.stream_file:
+                        _fail(
+                            diagnostics.Code.E102,
+                            f"Conflicting stdout filenames {eff_stdout!r} and {spec.stream_file!r}",
+                            "Name the stdout file once (for example `stdout('counts.txt')`).",
+                        )
+                    eff_stdout = spec.stream_file
+                elif spec.stream_kind == "stderr" and spec.stream_file is not None:
+                    if eff_stderr is not None and eff_stderr != spec.stream_file:
+                        _fail(
+                            diagnostics.Code.E102,
+                            f"Conflicting stderr filenames {eff_stderr!r} and {spec.stream_file!r}",
+                            "Name the stderr file once (for example `stderr('err.log')`).",
+                        )
+                    eff_stderr = spec.stream_file
             data["outputs"] = out_d
+        if eff_stdout is not None:
+            data["stdout"] = eff_stdout
+        if eff_stderr is not None:
+            data["stderr"] = eff_stderr
 
         if command is not None:
             if isinstance(command, str):
@@ -472,14 +489,21 @@ class Tool:
         """
         return self._compiled
 
-    def write_wic(self, *, convert: bool = False, scaffold: bool = False) -> str:
-        """Serialize this `Tool` to canonical 0.2.0 `.wic` YAML text.
+    def write(
+        self,
+        path: Path | str | None = None,
+        *,
+        convert: bool = False,
+        scaffold: bool = False,
+    ) -> str:
+        """Serialize this `Tool` to canonical 0.2.0 `.wic` YAML text, optionally writing `path`.
 
         Tools constructed in Python or parsed via `Tool.from_wic` already have native
         `.wic` text. Tools loaded from `.cwl` or `.nf` require `convert=True` to
         lift portable definitions into `.wic` (or `scaffold=True` for an editable stub).
 
         Args:
+            path: Optional file path to write the UTF-8 `.wic` text to.
             convert: Convert a foreign-loaded portable tool into `.wic` text.
             scaffold: Emit an editable `.wic` stub when a foreign tool is opaque.
 
@@ -492,12 +516,42 @@ class Tool:
                 `scaffold=True`.
         """
         if scaffold:
-            return wic.write_wic(_to_wic_doc(self._compiled, scaffold=True))
-        if self._doc is not None:
-            return wic.write_wic(self._doc)
-        if not convert:
+            rendered = wic.write_wic(_to_wic_doc(self._compiled, scaffold=True))
+        elif self._doc is not None:
+            rendered = wic.write_wic(self._doc)
+        elif not convert:
             _refuse_unconverted("Tool", self.name, self._run_ref)
-        return wic.write_wic(_convert(self._compiled))
+        else:
+            rendered = wic.write_wic(_convert(self._compiled))
+        if path is not None:
+            dest = Path(path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(rendered, encoding="utf-8")
+        return rendered
+
+    def emit(self, target: str = "cwl") -> Artifact:
+        """Emit a standalone target artifact for this `Tool` through the registered back door.
+
+        On `'cwl'`, returns a standalone CWL v1.2 `CommandLineTool` (`<name>.cwl`).
+        On `'nextflow'`, returns a standalone Nextflow DSL2 bundle. Call `.write(out_dir)`
+        on the returned `Artifact` to save it to disk.
+
+        Args:
+            target: Target backend name: `'cwl'` (default) or `'nextflow'`.
+
+        Returns:
+            A compiled target `Artifact` with `.root_file`, `.files`, and `.write(out_dir)`.
+
+        Raises:
+            ValueError: If `target` is not `'cwl'` or `'nextflow'`.
+            SophiosError: With `E301`–`E303` if the target refuses this tool.
+        """
+        if target not in ("cwl", "nextflow"):
+            raise ValueError(f"unknown target {target!r}; the targets are cwl, nextflow")
+        res = driver.compile_task(self._compiled, target=target)
+        if not res.ok or res.artifact is None:
+            _raise_diags(res.diagnostics)
+        return res.artifact
 
 
 type _CallTarget = Tool | Workflow
@@ -628,22 +682,28 @@ def _arm_value(body: object, expected: ktypes.Type | None) -> tuple[Any, ktypes.
 def _branches(
     arms: Sequence[object],
 ) -> tuple[list[Any], tuple[bool, ...], tuple[_CallTarget, ...], ktypes.Type]:
-    """Each branch written (`{run: ...}`, a value, or null for `None`), which of them run, what runs, and the type."""
+    """Each branch written (`{run: ...}`, a value, or null for `Null`), which of them run, what runs, and the type."""
     bodies: list[Any] = [None] * len(arms)
     runs: list[_CallTarget] = []
     arm_t: ktypes.Type | None = None
     for idx, arm in enumerate(arms):
+        if arm is None:
+            _fail(
+                diagnostics.Code.E203,
+                "`None` is not a valid branch value in `Step.match` / `Step.choose`",
+                "Pass `types.Null` for an absent/no-op branch.",
+            )
         if isinstance(arm, (Tool, Workflow)):
             bodies[idx] = {"run": _run_value(arm)}
             runs.append(arm)
             arm_t = arm_t or _target_type(arm)
     for idx, arm in enumerate(arms):
-        if arm is not None and not isinstance(arm, (Tool, Workflow)):
+        if arm is not Null and not isinstance(arm, (Tool, Workflow)):
             bodies[idx], val_t = _arm_value(arm, arm_t)
             arm_t = arm_t or val_t
     if arm_t is None:
-        _fail(diagnostics.Code.E203, "Every branch is `None`", "Run a tool or give a value in one branch.")
-    if any(arm is None for arm in arms) and not (isinstance(arm_t, ktypes.SumT) and ktypes.is_opt(arm_t)):
+        _fail(diagnostics.Code.E203, "Every branch is `Null`", "Run a tool or give a value in one branch.")
+    if any(arm is Null for arm in arms) and not (isinstance(arm_t, ktypes.SumT) and ktypes.is_opt(arm_t)):
         arm_t = ktypes.opt_t(arm_t)
     running = tuple(isinstance(arm, (Tool, Workflow)) for arm in arms)
     return bodies, running, tuple(runs), arm_t
@@ -667,9 +727,8 @@ def _meta_spec(
     title: str | None,
     tolerate: Sequence[int] | bool | None,
     after: Sequence["Step"],
-    labels: Sequence[Label],
 ) -> wic.StepDict:
-    """`spec` with the options a step is made with: its title, failure policy, order and labels."""
+    """`spec` with the options a step is made with: its title, failure policy, and order."""
     if title is not None:
         spec["title"] = title
     if tolerate is True:
@@ -685,11 +744,6 @@ def _meta_spec(
             if not isinstance(dep, Step):
                 raise TypeError("`after=` items must be `Step` instances")
         spec["after"] = [s.name for s in after]
-    if labels:
-        for lbl in labels:
-            if not isinstance(lbl, Label):
-                raise TypeError("`labels=` items must be `Label` instances")
-        spec["labels"] = [l.name for l in labels]
     return cast(wic.StepDict, spec)
 
 
@@ -738,7 +792,6 @@ class Step:
         title: str | None = None,
         tolerate: Sequence[int] | bool | None = None,
         after: Sequence[Self] = (),
-        labels: Sequence[Label] = (),
     ) -> None:
         """Create a step that invokes `target`.
 
@@ -753,11 +806,10 @@ class Step:
                 only those specific codes.
             after: Upstream steps that must finish before this step starts, even without a
                 data edge between them.
-            labels: Scheduling or policy labels attached to this step.
 
         Raises:
             TypeError: If `name` is not a string, `target` is not a `Tool`/`Workflow`, or
-                `after`/`labels` contain invalid items.
+                `after` contains invalid items.
             SophiosError: With `E102` if `name` is reserved/invalid or `tolerate` contains
                 non-positive exit codes.
         """
@@ -769,7 +821,7 @@ class Step:
                 f"A step runs a `Tool` or a `Workflow`, not {type(target).__name__} "
                 "(load a file with `Tool.load(...)` or `Workflow.load(...)`)"
             )
-        spec = _meta_spec({"run": _run_value(target)}, title=title, tolerate=tolerate, after=after, labels=labels)
+        spec = _meta_spec({"run": _run_value(target)}, title=title, tolerate=tolerate, after=after)
         self._set(name=name, _target=target, _runs=(target,), _run_cases=(None,), _spec=spec, _loops=(), _items=(),
                   _custom_type=None, _declared=())
 
@@ -1010,24 +1062,22 @@ class Step:
         title: str | None = None,
         tolerate: Sequence[int] | bool | None = None,
         after: Sequence[Self] = (),
-        labels: Sequence[Label] = (),
     ) -> Self:
         """Dispatch exhaustively on the runtime case of an `Enum`, `Opt`, union, or `Sum`.
 
         Every case of `value`'s type must appear in `table`, keyed by the type's own
         case objects (`Mode.Fast`, `types.Some`/`types.Null`, `types.File`/`types.Dir`,
         or `MySum.arm`) — never by raw strings. Branches may run a `Tool` or `Workflow`,
-        return a plain value/handle, or be `None` (no-op producing `Null`). Subsequent
+        return a plain value/handle, or be `types.Null` (no-op producing `Null`). Subsequent
         `.bind()`, `.each()`, and `.when()` calls apply across all running branches.
 
         Args:
             name: Unique step identifier within the enclosing `Workflow`.
             value: Symbolic handle of type `Enum`, `Opt`, union, or `Sum`.
-            table: Exhaustive mapping from case objects to branch targets/values (or `None`).
+            table: Exhaustive mapping from case objects to branch targets/values (or `types.Null`).
             title: Human-readable label shown in `Workflow.draw()`.
             tolerate: Failure-tolerance policy (`True` or sequence of positive exit codes).
             after: Ordering-only upstream step dependencies.
-            labels: Scheduling or policy labels attached to this step.
 
         Returns:
             An immutable `Step` representing the exhaustive case dispatch.
@@ -1048,7 +1098,7 @@ class Step:
         run_cases = tuple(label for label, runs_here in zip(labels_of, running) if runs_here)
         spec = _meta_spec(
             {"match": {"on": _arg_to_wic_val(value), "cases": dict(zip(labels_of, bodies))}},
-            title=title, tolerate=tolerate, after=after, labels=labels,
+            title=title, tolerate=tolerate, after=after,
         )
         return cls._internal(
             name, spec, custom_type=arm_t, runs=runs, run_cases=run_cases, declared=value.declared
@@ -1063,18 +1113,16 @@ class Step:
         title: str | None = None,
         tolerate: Sequence[int] | bool | None = None,
         after: Sequence[Self] = (),
-        labels: Sequence[Label] = (),
     ) -> Self:
         """Select the first branch whose `Bool` predicate holds, or fall back to `default`.
 
         Args:
             name: Unique step identifier within the enclosing `Workflow`.
             *branches: Ordered `(condition, target_or_value)` pairs evaluated top to bottom.
-            default: Fallback `Tool`, `Workflow`, value/handle, or `None` when no branch holds.
+            default: Fallback `Tool`, `Workflow`, value/handle, or `types.Null` when no branch holds.
             title: Human-readable label shown in `Workflow.draw()`.
             tolerate: Failure-tolerance policy (`True` or sequence of positive exit codes).
             after: Ordering-only upstream step dependencies.
-            labels: Scheduling or policy labels attached to this step.
 
         Returns:
             An immutable `Step` representing the multi-branch conditional.
@@ -1082,7 +1130,7 @@ class Step:
         Raises:
             TypeError: If any branch is not a `(Bool_expr, target_or_value)` 2-tuple.
             SophiosError: With `E206` if a branch condition is not `Bool`, or `E203` if
-                every branch is `None` or branch output types disagree.
+                a branch passes `None`, every branch is `types.Null`, or branch output types disagree.
         """
         declared: list[tuple[str, _TypeSpec]] = []
         for branch in branches:
@@ -1097,7 +1145,7 @@ class Step:
             else:
                 choose_arms.append({"when": pred._bool_src(), "then": body})
         choose_arms.append({"else": bodies[-1]})
-        spec = _meta_spec({"choose": choose_arms}, title=title, tolerate=tolerate, after=after, labels=labels)
+        spec = _meta_spec({"choose": choose_arms}, title=title, tolerate=tolerate, after=after)
         no_case = tuple(None for _ in runs)
         return cls._internal(name, spec, custom_type=arm_t, runs=runs, run_cases=no_case, declared=tuple(declared))
 
@@ -1111,115 +1159,199 @@ class Step:
         *,
         title: str | None,
         after: Sequence[Self],
-        labels: Sequence[Label],
     ) -> Self:
-        full = _meta_spec(spec, title=title, tolerate=None, after=after, labels=labels)
+        full = _meta_spec(spec, title=title, tolerate=None, after=after)
         return cls._internal(name, full, custom_type=custom_type, declared=declared)
 
     @classmethod
-    def _make_box(
+    def box(
         cls,
         name: str,
         value: Any,
         *,
-        title: str | None,
-        after: Sequence[Self],
-        labels: Sequence[Label],
+        title: str | None = None,
+        after: Sequence[Self] = (),
     ) -> Self:
+        """Wrap a statically typed handle or literal into dynamic `Any` (`BoxExpr`).
+
+        Args:
+            name: Unique step identifier within the enclosing `Workflow`.
+            value: Symbolic handle or constant value to box.
+            title: Optional display label for `Workflow.draw()`.
+            after: Ordering-only upstream step dependencies.
+
+        Returns:
+            A `Step` whose `.output` has type `Any`.
+        """
         spec = {"box": _arg_to_wic_val(value, None)}
-        return cls._value_step(name, spec, ktypes.ANY, _declared_in(value), title=title, after=after, labels=labels)
+        return cls._value_step(name, spec, ktypes.ANY, _declared_in(value), title=title, after=after)
 
     @classmethod
-    def _make_unbox(
+    def unbox(
         cls,
         name: str,
         value: _SymExpr,
-        as_t: ktypes.Type,
+        as_type: TypeLike,
         *,
-        title: str | None,
-        after: Sequence[Self],
-        labels: Sequence[Label],
+        title: str | None = None,
+        after: Sequence[Self] = (),
     ) -> Self:
+        """Narrow a dynamic `Any` handle to `as_type`, checked at runtime (`E504` on mismatch).
+
+        Args:
+            name: Unique step identifier within the enclosing `Workflow`.
+            value: Symbolic handle of type `Any` (for example from an opaque task or `Step.box`).
+            as_type: Target type specification to assert and recover statically.
+            title: Optional display label for `Workflow.draw()`.
+            after: Ordering-only upstream step dependencies.
+
+        Returns:
+            A `Step` whose `.output` has type `as_type`.
+
+        Raises:
+            SophiosError: With `E203` if `value` does not have type `Any`.
+        """
         if not isinstance(value, _SymExpr) or not isinstance(value.typ, ktypes.AnyT):
             got = wic.format_type(value.typ) if isinstance(value, _SymExpr) else type(value).__name__
             _fail(diagnostics.Code.E203,
-                  f"`unbox` requires an `Any` handle, got {got}", "Pass an `Any` port or `box(...).output`.")
+                  f"`unbox` requires an `Any` handle, got {got}", "Pass an `Any` port or `Step.box(...).output`.")
+        as_t = as_type_spec(as_type).typ
         spec = {"unbox": {"value": _arg_to_wic_val(value), "as": wic.format_type(as_t)}}
-        return cls._value_step(name, spec, as_t, value.declared, title=title, after=after, labels=labels)
+        return cls._value_step(name, spec, as_t, value.declared, title=title, after=after)
 
     @classmethod
-    def _make_flatten(
+    def flatten(
         cls,
         name: str,
         lists: _SymExpr,
         *,
-        title: str | None,
-        after: Sequence[Self],
-        labels: Sequence[Label],
+        title: str | None = None,
+        after: Sequence[Self] = (),
     ) -> Self:
+        """Concatenate one level of nested lists (`List(List(T)) -> List(T)`).
+
+        Args:
+            name: Unique step identifier within the enclosing `Workflow`.
+            lists: Symbolic handle of type `List(List(T))`.
+            title: Optional display label for `Workflow.draw()`.
+            after: Ordering-only upstream step dependencies.
+
+        Returns:
+            A `Step` whose `.output` has type `List(T)`.
+
+        Raises:
+            SophiosError: With `E203` if `lists` is not a `List(List(T))`.
+        """
         if not isinstance(lists, _SymExpr) or not (
             isinstance(lists.typ, ktypes.ListT) and isinstance(lists.typ.elem, ktypes.ListT)
         ):
             got = wic.format_type(lists.typ) if isinstance(lists, _SymExpr) else type(lists).__name__
             _fail(diagnostics.Code.E203, f"`flatten` requires List(List(T)), got {got}", "Pass a nested List handle.")
         spec = {"flatten": _arg_to_wic_val(lists)}
-        return cls._value_step(name, spec, lists.typ.elem, lists.declared, title=title, after=after, labels=labels)
+        return cls._value_step(name, spec, lists.typ.elem, lists.declared, title=title, after=after)
 
     @classmethod
-    def _make_rel_lists(
+    def product(
         cls,
-        op: Literal["zip", "product"],
         name: str,
-        lists: Sequence[_SymExpr],
-        *,
-        title: str | None,
-        after: Sequence[Self],
-        labels: Sequence[Label],
+        *lists: _SymExpr,
+        title: str | None = None,
+        after: Sequence[Self] = (),
     ) -> Self:
+        """Compute the Cartesian product of lists as `List(Record(_0=..., _1=...))`.
+
+        Args:
+            name: Unique step identifier within the enclosing `Workflow`.
+            *lists: One or more symbolic `List` handles.
+            title: Optional display label for `Workflow.draw()`.
+            after: Ordering-only upstream step dependencies.
+
+        Returns:
+            A `Step` whose `.output` has type `List(Record(_0=T0, _1=T1, ...))`.
+
+        Raises:
+            SophiosError: With `E102` if no lists are given or `E203` if any operand is not a `List`.
+        """
         if not lists:
-            _fail(diagnostics.Code.E102, f"`{op}` requires at least one List", "Pass one or more List handles.")
+            _fail(diagnostics.Code.E102, "`product` requires at least one List", "Pass one or more List handles.")
         elem_ts: list[ktypes.Type] = []
         for item in lists:
             if not isinstance(item, _SymExpr) or not isinstance(item.typ, ktypes.ListT):
                 got = wic.format_type(item.typ) if isinstance(item, _SymExpr) else type(item).__name__
-                _fail(diagnostics.Code.E203, f"`{op}` requires List operands, got {got}", "Pass symbolic List handles.")
+                _fail(
+                    diagnostics.Code.E203,
+                    f"`product` requires List operands, got {got}",
+                    "Pass symbolic List handles.",
+                )
             elem_ts.append(item.typ.elem)
         rec_t = ktypes.RecordT({f"_{i}": t for i, t in enumerate(elem_ts)})
-        spec: dict[str, Any] = {op: [_arg_to_wic_val(it) for it in lists]}
+        spec: dict[str, Any] = {"product": [_arg_to_wic_val(it) for it in lists]}
         return cls._value_step(
-            name, spec, ktypes.ListT(rec_t), _declared_in(list(lists)), title=title, after=after, labels=labels
+            name, spec, ktypes.ListT(rec_t), _declared_in(list(lists)), title=title, after=after
         )
 
     @classmethod
-    def _make_group_by(
+    def group_by(
         cls,
         name: str,
         rows: _SymExpr,
-        key: Callable[[_SymExpr], _SymExpr],
         *,
-        title: str | None,
-        after: Sequence[Self],
-        labels: Sequence[Label],
+        key: Callable[[_SymExpr], _SymExpr],
+        title: str | None = None,
+        after: Sequence[Self] = (),
     ) -> Self:
+        """Group rows of a `List(Record)` by an `Int` or `String` key field, preserving order.
+
+        Args:
+            name: Unique step identifier within the enclosing `Workflow`.
+            rows: Symbolic handle of type `List(Record(...))`.
+            key: Function of one row selecting its key field (for example `lambda r: r.patient`).
+            title: Optional display label for `Workflow.draw()`.
+            after: Ordering-only upstream step dependencies.
+
+        Returns:
+            A `Step` whose `.output` has type `List(Record(key=K, items=List(Row)))`.
+
+        Raises:
+            SophiosError: With `E203` if `rows` is not `List(Record)` or the selected field
+                is not `Int` or `String`.
+        """
         rec_t = _record_rows(rows, "group_by")
         (field,) = _row_fields(key, (rec_t,), "group_by")
         kt = _key_field(rec_t, field, "group_by")
         out_t = ktypes.ListT(ktypes.RecordT({"key": kt, "items": ktypes.ListT(rec_t)}))
         spec = {"group_by": {"over": _arg_to_wic_val(rows), "key": field}}
-        return cls._value_step(name, spec, out_t, rows.declared, title=title, after=after, labels=labels)
+        return cls._value_step(name, spec, out_t, rows.declared, title=title, after=after)
 
     @classmethod
-    def _make_join(
+    def join(
         cls,
         name: str,
         left: _SymExpr,
         right: _SymExpr,
-        on: Callable[[_SymExpr, _SymExpr], tuple[_SymExpr, _SymExpr]],
         *,
-        title: str | None,
-        after: Sequence[Self],
-        labels: Sequence[Label],
+        on: Callable[[_SymExpr, _SymExpr], tuple[_SymExpr, _SymExpr]],
+        title: str | None = None,
+        after: Sequence[Self] = (),
     ) -> Self:
+        """Inner-join two `List(Record)` handles on matching `Int` or `String` key fields.
+
+        Args:
+            name: Unique step identifier within the enclosing `Workflow`.
+            left: Left `List(Record)` handle.
+            right: Right `List(Record)` handle.
+            on: Function `(left_row, right_row) -> (left_row.field, right_row.field)`
+                selecting the join key on each side.
+            title: Optional display label for `Workflow.draw()`.
+            after: Ordering-only upstream step dependencies.
+
+        Returns:
+            A `Step` whose `.output` has type `List(Record(key=K, left=LeftRow, right=RightRow))`.
+
+        Raises:
+            SophiosError: With `E203` if either input is not `List(Record)`, key fields are
+                not `Int`/`String`, or left and right key types differ.
+        """
         lrec = _record_rows(left, "join")
         rrec = _record_rows(right, "join")
         lk, rk = _row_fields(on, (lrec, rrec), "join")
@@ -1230,7 +1362,7 @@ class Step:
         on_spec: str | list[str] = lk if lk == rk else [lk, rk]
         spec = {"join": {"left": _arg_to_wic_val(left), "right": _arg_to_wic_val(right), "on": on_spec}}
         declared = left.declared + right.declared
-        return cls._value_step(name, spec, out_t, declared, title=title, after=after, labels=labels)
+        return cls._value_step(name, spec, out_t, declared, title=title, after=after)
 
 
 def _record_rows(rows: _SymExpr, op: str) -> ktypes.RecordT:
@@ -1355,7 +1487,7 @@ class Workflow:
 
     A `Workflow` composes ordered `Step` instances with typed inputs and outputs,
     checks the complete graph at construction time, and exposes `.compile()`,
-    `.check()`, `.draw()`, `.run()`, `.start()`, `.run_async()`, and `.write_wic()`.
+    `.check()`, `.draw()`, `.run()`, `.start()`, `.run_async()`, and `.write()`.
     """
 
     name: str
@@ -1399,10 +1531,10 @@ class Workflow:
         Args:
             name: Unique workflow identifier matching `[A-Za-z_][A-Za-z0-9_]*`.
             title: Human-readable title shown in `draw()` diagrams.
-            inputs: Explicit workflow input table (`types.Inputs(...)`). Omit to derive
+            inputs: Explicit workflow input table (`Inputs(...)`). Omit to derive
                 from handles used by `steps`.
             steps: Ordered sequence of `Step` instances forming the DAG.
-            outputs: Explicit workflow outputs (`types.Outputs(...)`). Omit to expose all
+            outputs: Explicit workflow outputs (`Outputs(...)`). Omit to expose all
                 unread step outputs.
             tool_registry: Optional name-to-`Tool`/`Workflow` map for resolving references.
 
@@ -1413,9 +1545,9 @@ class Workflow:
         if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_IDENTS:
             _fail(diagnostics.Code.E102, f"Invalid Workflow name {name!r}", "Use a non-reserved identifier.")
         if inputs is not None and not isinstance(inputs, Inputs):
-            raise TypeError("`inputs` must be a `sophios.api.python.types.Inputs` instance, not a plain dict")
+            raise TypeError("`inputs` must be a `sophios.api.python.Inputs` instance, not a plain dict")
         if outputs is not None and not isinstance(outputs, Outputs):
-            raise TypeError("`outputs` must be a `sophios.api.python.types.Outputs` instance, not a plain dict")
+            raise TypeError("`outputs` must be a `sophios.api.python.Outputs` instance, not a plain dict")
 
         targets: dict[str, abt.Task | abt.Workflow] = {}
         for reg_name, reg_target in (tool_registry or {}).items():
@@ -1454,8 +1586,8 @@ class Workflow:
         if outputs is not None and outputs._items:
             out_d: dict[str, Any] = {}
             for oname, oval in outputs._items.items():
-                if isinstance(oval, Output):
-                    raise TypeError(f"Workflow output {oname!r} takes a step output/input handle, not `Output(...)`")
+                if isinstance(oval, _Capture):
+                    raise TypeError(f"Workflow output {oname!r} takes a step output/input handle, not a Tool capture")
                 out_d[oname] = _arg_to_wic_val(oval, None)
             data["outputs"] = out_d
         read_names = _read_names(data)
@@ -1622,13 +1754,20 @@ class Workflow:
         """
         return self._compiled
 
-    def write_wic(self, *, convert: bool = False, scaffold: bool = False) -> str:
-        """Serialize this `Workflow` to canonical 0.2.0 `.wic` YAML text.
+    def write(
+        self,
+        path: Path | str | None = None,
+        *,
+        convert: bool = False,
+        scaffold: bool = False,
+    ) -> str:
+        """Serialize this `Workflow` to canonical 0.2.0 `.wic` YAML text, optionally writing `path`.
 
         Tools/subworkflows built in Python are written in place; those loaded from files
         are kept as `run:` references unless `convert=True` lifts them in place.
 
         Args:
+            path: Optional file path to write the UTF-8 `.wic` text to.
             convert: Convert loaded tools/workflows and inline them into the output `.wic`.
                 Required for workflows loaded from legacy 0.0.1 `.wic`, `.cwl`, or `.nf`.
             scaffold: Emit editable `.wic` stubs where an opaque foreign tool cannot be
@@ -1645,21 +1784,27 @@ class Workflow:
         if (convert or scaffold) and self._sidecar:
             _raise_diags(realtime.unwritable(self._sidecar))
         if scaffold:
-            return wic.write_wic(_to_wic_doc(self._compiled, scaffold=True))
-        if self._doc is None:
+            rendered = wic.write_wic(_to_wic_doc(self._compiled, scaffold=True))
+        elif self._doc is None:
             if not convert:
                 _refuse_unconverted("Workflow", self.name, self._run_ref)
-            return wic.write_wic(_convert(self._compiled))
-        if convert:
-            return wic.write_wic(_with_steps_in_place(self._doc.data, self._loaded))
-        for ref, target in self._loaded.items():
-            if isinstance(target, abt.OpaqueTask) and "path" not in cast(Mapping[str, object], target.payload):
-                _fail(
-                    diagnostics.Code.E301,
-                    f"Tool {ref!r} has no `.wic` text and no file, so the text cannot name it",
-                    "Save the tool to a file and load it from there, or write with `scaffold=True`.",
-                )
-        return wic.write_wic(self._doc)
+            rendered = wic.write_wic(_convert(self._compiled))
+        elif convert:
+            rendered = wic.write_wic(_with_steps_in_place(self._doc.data, self._loaded))
+        else:
+            for ref, target in self._loaded.items():
+                if isinstance(target, abt.OpaqueTask) and "path" not in cast(Mapping[str, object], target.payload):
+                    _fail(
+                        diagnostics.Code.E301,
+                        f"Tool {ref!r} has no `.wic` text and no file, so the text cannot name it",
+                        "Save the tool to a file and load it from there, or write with `scaffold=True`.",
+                    )
+            rendered = wic.write_wic(self._doc)
+        if path is not None:
+            dest = Path(path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(rendered, encoding="utf-8")
+        return rendered
 
     def compile(
         self,
@@ -1929,7 +2074,7 @@ def _refuse_unconverted(kind: str, name: str, run_ref: str | None) -> NoReturn:
     _fail(
         diagnostics.Code.E301,
         f"{kind} {name!r} {origin} and has no `.wic` text of its own",
-        "Pass `convert=True` to `write_wic` to convert it to `.wic`.",
+        "Pass `convert=True` to `write` to convert it to `.wic`.",
     )
 
 

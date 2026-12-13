@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 
 from properties.doors.harness import ArgsExec, LocalOracleExec
 from sophios import diagnostics, driver
-from sophios.api.python import Step, Tool, Workflow
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, glob, stderr, stdout, text
 from sophios.api.python import types as T
 from sophios.kernel import abt, dynamics, statics, types
 from sophios.surface import lift, wic
@@ -49,11 +49,11 @@ def test_a_form_gives_the_values_its_runs_say(runs: Path) -> None:
 
 
 def _rows_step() -> Step:
-    return Step("p", tool("pair")).each(row=T.Inputs(rows=T.List(T.Record(k=T.Int, v=T.String))).rows)
+    return Step("p", tool("pair")).each(row=Inputs(rows=T.List(T.Record(k=T.Int, v=T.String))).rows)
 
 
 def _ns() -> Any:
-    return T.Inputs(ns=T.List(T.Int)).ns
+    return Inputs(ns=T.List(T.Int)).ns
 
 
 _REFUSED: dict[str, tuple[diagnostics.Code, Any]] = {
@@ -66,13 +66,18 @@ _REFUSED: dict[str, tuple[diagnostics.Code, Any]] = {
     "one item named twice": (
         diagnostics.Code.E202, lambda: Step("p", tool("pair")).each(n=_ns()).each(n=_ns())),
     "a port no case of a match has": (
-        diagnostics.Code.E203, lambda: Step.match("m", T.Inputs(mode=Mode).mode,
+        diagnostics.Code.E203, lambda: Step.match("m", Inputs(mode=Mode).mode,
                                                   {Mode.Fast: tool("quick"), Mode.Accurate: tool("deep")}).bind(bogus=1)),
     "a string as a match key": (
-        diagnostics.Code.E205, lambda: Step.match("m", T.Inputs(mode=Mode).mode,
+        diagnostics.Code.E205, lambda: Step.match("m", Inputs(mode=Mode).mode,
                                                   {"Fast": tool("deep"), Mode.Accurate: tool("deep")})),
-    "an output source that is not a source word": (
-        diagnostics.Code.E102, lambda: T.Output(T.File, "*.bam")),  # type: ignore[arg-type]
+    "a glob capture without an explicit type": (
+        diagnostics.Code.E102, lambda: glob("*.bam")),
+    "bare None as a match branch": (
+        diagnostics.Code.E203, lambda: Step.match("m", Inputs(x=T.Opt(T.String)).x,
+                                                  {T.Some: tool("shout"), T.Null: None})),
+    "bare None as a choose default": (
+        diagnostics.Code.E203, lambda: Step.choose("c", (Inputs(n=T.Int).n > 0, tool("shout")), default=None)),
     "two steps leaving one port unbound": (
         diagnostics.Code.E202, lambda: Workflow("w", steps=[Step("a", tool("pair")), Step("b", tool("quick"))])),
     "two step outputs with one name": (
@@ -95,7 +100,7 @@ def test_a_form_the_rules_refuse(case: str) -> None:
 @given(first=st.integers(0, 9), last=st.integers(0, 9))
 def test_binding_again_or_guarding_again_keeps_only_the_last(first: int, last: int) -> None:
     """`.bind(p=a).bind(p=b)` writes `.bind(p=b)`, and `.when(c1).when(c2)` writes `.when(c2)`."""
-    wf_in = T.Inputs(floor=T.Int)
+    wf_in = Inputs(floor=T.Int)
     twice = Step("p", tool("pair")).bind(n=first, s="x").when(wf_in.floor > first).bind(n=last).when(wf_in.floor > last)
     once = Step("p", tool("pair")).bind(n=last, s="x").when(wf_in.floor > last)
     assert abt.alpha_equiv(Workflow("w", steps=[twice]).to_kernel(), Workflow("w", steps=[once]).to_kernel())
@@ -106,12 +111,12 @@ def test_binding_again_or_guarding_again_keeps_only_the_last(first: int, last: i
 def test_a_branch_that_gives_a_record_runs_nothing(value_first: bool, present: bool, count: int) -> None:
     """A record value in a match table or a choose is a value wherever it sits; only tools take a binding."""
     shout = tool("shout")
-    wf_in = T.Inputs(msg=T.Opt(T.String), count=T.Int)
+    wf_in = Inputs(msg=T.Opt(T.String), count=T.Int)
     none = {"out": "none"}
     table: dict[Any, Any] = {T.Null: none, T.Some: shout} if value_first else {T.Some: shout, T.Null: none}
     said = Step.match("said", wf_in.msg, table).bind(msg=wf_in.msg)
     picked = Step.choose("picked", (wf_in.count > 1, none), default=shout).bind(msg="x")
-    outputs = T.Outputs(picked=picked.outputs.out, said=said.outputs.out)
+    outputs = Outputs(picked=picked.outputs.out, said=said.outputs.out)
     built = Workflow("values", inputs=wf_in, steps=[said, picked], outputs=outputs).to_kernel()
     msg = abt.InjVal("Some", abt.StringVal("hi")) if present else abt.InjVal("Null", abt.UNIT_VAL)
     res = dynamics.evaluate_workflow(built, {"msg": msg, "count": abt.IntVal(count)}, ArgsExec())
@@ -147,3 +152,30 @@ def test_the_ending_of_a_reference_decides_the_file(ref: str, found: bool) -> No
     assert (target is not None) is found
     if not found:
         assert [diag.code for diag in diags] == [diagnostics.Code.E104]
+
+
+@pytest.mark.fast
+@given(
+    stream=st.sampled_from(("stdout", "stderr")),
+    kw_name=st.sampled_from((None, "a.log", "b.log")),
+    cap1=st.sampled_from((None, "a.log", "b.log")),
+    cap2=st.sampled_from((None, "a.log", "b.log")),
+)
+def test_stream_filename_coherence(
+    stream: str, kw_name: str | None, cap1: str | None, cap2: str | None,
+) -> None:
+    """`Tool` accepts 0 or 1 distinct filename across `stdout`/`stderr` captures & kwargs and refuses conflicts (`E102`)."""
+    cap = stdout if stream == "stdout" else stderr
+    out1 = cap(cap1) if cap1 is not None else cap
+    out2 = text(cap(cap2) if cap2 is not None else cap)
+    names = {n for n in (kw_name, cap1, cap2) if n is not None}
+    kw: dict[str, Any] = {stream: kw_name} if kw_name is not None else {}
+    if len(names) > 1:
+        with pytest.raises(diagnostics.SophiosError) as exc:
+            Tool("t", outputs=Outputs(a=out1, b=out2), command=["true"], **kw)
+        assert [d.code for d in exc.value.diagnostics] == [diagnostics.Code.E102]
+    else:
+        kernel = Tool("t", outputs=Outputs(a=out1, b=out2), command=["true"], **kw).to_kernel()
+        assert isinstance(kernel, abt.ExecTask)
+        expected = (next(iter(names)),) if names else None
+        assert getattr(kernel, stream) == expected

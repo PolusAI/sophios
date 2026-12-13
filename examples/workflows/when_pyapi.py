@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Outputs, Step, Tool, Workflow
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ADAPTERS = REPO_ROOT / "cwl_adapters"
@@ -14,7 +14,7 @@ def workflow() -> Workflow:
     return Workflow(
         "when_pyapi_py",
         steps=[to_string, echo],
-        outputs=types.Outputs(printed=echo.outputs.stdout),
+        outputs=Outputs(printed=echo.outputs.stdout),
     )
 
 
