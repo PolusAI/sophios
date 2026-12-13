@@ -1,0 +1,16 @@
+/* Subtle layout polish for pydata-sphinx-theme */
+.bd-main .bd-content .bd-article-container {
+    max-width: 66rem;
+}
+
+.sd-tab-set > label {
+    font-weight: 600;
+}
+
+table.table {
+    font-size: 0.94rem;
+}
+
+.highlight pre {
+    line-height: 1.48;
+}
