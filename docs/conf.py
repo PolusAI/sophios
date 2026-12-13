@@ -266,7 +266,7 @@ _RENDERED = {
     "reference/error-codes": ("<!-- error-code-table -->", error_code_markdown),
     "reference/cli": ("<!-- cli-flag-tables -->", cli_flag_markdown),
     "reference/wic-language": ("<!-- wic-schema-tables -->", wic_schema_markdown),
-    "reference/configuration": ("<!-- config-schema-table -->", config_schema_markdown),
+    "execution/configuration": ("<!-- config-schema-table -->", config_schema_markdown),
 }
 
 

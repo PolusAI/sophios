@@ -2,20 +2,17 @@
 
 [![doc-build-status](https://readthedocs.org/projects/sophios/badge/?version=latest)](https://sophios.readthedocs.io/en/latest/)
 
-**Turn command-line tools, scripts, and existing pipelines into reproducible programs and workflows that run cleanly on your laptop, a colleague's workstation, or an HPC cluster — with or without containers.**
-
-Sophios lets you define **standalone reproducible tools** (`Tool` / `tool:`) and **multi-step workflows** (`Workflow` / `workflow:`) in **Python** or short **`.wic` YAML**. Every step runs either directly on your machine (using local binaries, Conda environments, or scripts) or inside a container (Docker, Podman, or Singularity) whenever you choose. Before anything executes, Sophios checks every input, output, type, and path, draws a diagram of your graph, and compiles to standalone **CWL v1.2** (`cwltool`, `Toil`) or **Nextflow DSL2** (`nextflow`) with zero runtime lock-in.
+**Sophios** is a statically checked compiler and runner for reproducible tools (`Tool`) and workflows (`Workflow`). Write them in Python or `.wic` YAML, compose existing CWL and Nextflow tools and workflows (including `nf-core`), verify every port and file type before anything executes, and compile to standalone CWL v1.2 or Nextflow DSL2. Steps run directly on your host or inside Docker, Podman, or Singularity containers, from a laptop to a cloud machine to an HPC cluster.
 
 ```text
-AUTHOR OR IMPORT           CHECK ONCE (NO CYCLES)     RUN ANYWHERE
-----------------           ----------------------     ------------
-Python   Tool / Workflow ─┐                         ┌─> CWL v1.2 (cwltool, Toil)
-.wic     tool / workflow ─┼─> Neutral Typed Kernel ─┼─> Nextflow DSL2
-CWL      .cwl files      ─┤   Strict types · File   └─> .wic 0.2.0 + draw()
-Nextflow .nf / nf-core   ─┤   each/when/match/join
-Legacy   0.0.1 .wic      ─┘   tolerate · E101-E504      Host OR Docker/Podman/
-                                                        Singularity · Local,
-                                                        SSH, Slurm, Compute
+AUTHOR / IMPORT           CHECK & INSPECT            COMPILE & RUN
+---------------           ---------------            -------------
+Python   Tool / Workflow ─┐                        ┌─> CWL v1.2      (cwltool, Toil)
+.wic     tool / workflow ─┼─> Typed Kernel (ABT)  ─┴─> Nextflow DSL2 (nextflow)
+CWL      .cwl            ─┤   Types · No cycles
+Nextflow .nf / nf-core   ─┤   E101-E504 · draw()       Host OR Docker / Podman /
+Legacy   0.0.1 .wic      ─┘   .wic 0.2.0 export        Singularity · Local, SSH,
+                                                       Slurm, PolusAI/compute
 ```
 
 ## Choose your starting point
@@ -174,7 +171,7 @@ python greeting.py                         # run the identical workflow from Pyt
 ## Key capabilities
 
 - **Optional, first-class containerization:** Run host commands and Conda scripts directly, or attach Docker, Podman, or Singularity images per tool — mix both freely in the same workflow.
-- **Cross-ecosystem composition:** Wire unmodified `bio-cwl-tools` `.cwl` files, `nextflow-io` processes, `nf-core` modules/subworkflows, and native `.wic`/Python tools together ([Mixing CWL & Nextflow](docs/authoring/mixing-ecosystems.md)).
+- **First-class CWL & Nextflow composition:** Import existing CWL and Nextflow tools and workflows (including `nf-core`) unchanged. Same-ecosystem workflows run natively on their target with zero opacity limitations; portable tools compile to both targets, and cross-compiling an engine-specific step refuses loudly with `E301` ([Mixing CWL & Nextflow](docs/authoring/mixing-ecosystems.md)).
 - **Catch mistakes before launch:** Static checking catches typos, type mismatches, missing inputs, non-exhaustive `match` arms, and file format/encoding/companion mismatches (`E101`–`E504`, `sophios --explain <code>`), with zero possible dependency cycles.
 - **Expressive workflow control flow:** `each` scatter (lockstep, nested, `drop_nulls`), `when` conditions, exhaustive `match` on `Enum`/`Opt`/`Sum`, `choose`, relational `zip`/`product`/`flatten`/`group_by`/`join`, and per-item `on_failure: tolerate`.
 - **Standalone output, zero lock-in:** Emit plain CWL v1.2 or tree-shaken Nextflow DSL2 pipelines that run directly with `cwltool`, `Toil`, or `nextflow` without Sophios installed.

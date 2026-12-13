@@ -73,11 +73,11 @@ flow = Workflow("test_rand_fail", steps=[numbers, fail, echo])
 
 ---
 
-## Restricting to specific exit codes
+## Restricting or expanding tolerated exit codes
 
-Passing `tolerate=True` (`on_failure: tolerate`) absorbs **any** non-zero exit code. That is convenient for exploratory runs, but in production you often want to tolerate *expected* domain failures (for example exit code `2` meaning "insufficient reads") while still failing loudly on infrastructure errors (`137` OOM-kill or `127` missing binary).
+Passing `tolerate=True` (`on_failure: tolerate`) tolerates **exit code `1` only** — infrastructure failures like `127` (missing executable) or `137` (OOM-kill) still abort the run immediately so real environment bugs are never silently swallowed.
 
-Pass an explicit list of positive exit codes:
+To tolerate other expected domain exit codes (for example exit code `2` or `3` meaning "insufficient reads"), pass an explicit list of positive exit codes:
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -109,7 +109,9 @@ Exit codes `2` and `3` produce `Null`; exit code `137` still aborts the run so a
 
 ## Target behavior & current boundaries
 
-| Target | Behavior | Limitations |
+On **both** CWL and Nextflow, `on_failure: tolerate` is supported on direct calls to portable `ExecTask` and `ScriptTask` tools (`src/sophios/doors/protocols.py`). Applying `tolerate` to a whole subworkflow or an opaque foreign task refuses at compile time with **`E303`** — place `tolerate` on the failing tool step *inside* the subworkflow instead.
+
+| Target | How it lowers | Notes |
 |---|---|---|
-| **CWL (`cwltool` / `Toil`)** | Lowers via exit-code wrapper and `Opt` record representation | A single step cannot combine `each` + `when` + `on_failure: tolerate` on CWL (`E303`); split the guarded filter into two steps if you need all three. |
-| **Nextflow (`nextflow`)** | Lowers via Nextflow error handling and typed `Opt` channels | Supported on direct calls to portable `ExecTask`/`ScriptTask` tools. Applying `on_failure: tolerate` to a whole subworkflow refuses with `E303` — place `tolerate` on the failing step *inside* the subworkflow instead. |
+| **CWL (`cwltool` / `Toil`)** | Emits `successCodes: [0, <codes>]` on the tool plus an exit-code check step returning `Opt` | Combines freely with `each:` and `when:`. |
+| **Nextflow (`nextflow`)** | Captures the task exit status and wraps tolerated exits as `Null` in the typed `Opt` channel | Combines freely with `each:` and `when:`. |

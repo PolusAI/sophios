@@ -93,7 +93,9 @@ When a tool declares `needs: { gpus: N }` (`Needs(gpus=N)`), Sophios emits **bot
 
 On Slurm ([Sites](sites.md)), Sophios additionally injects `--gres=gpu:<N>` into `process.clusterOptions` and routes GPU tasks to `gpu_partition`.
 
-:::{note} CUDA version and compute capability strings (`gpu_runtime`, `gpu_capability`)
+:::{admonition} CUDA version and compute capability strings (`gpu_runtime`, `gpu_capability`)
+:class: note
+
 Nextflow has no native directive for minimum CUDA version or compute capability. When a tool specifies `gpu_runtime` or `gpu_capability`, Sophios emits an informational **`note [E303]`**, drops those two strings, and still emits `accelerator <N>` and the container GPU flags.
 :::
 
@@ -124,7 +126,8 @@ The Nextflow target works seamlessly on all three execution backends:
 | Diagnostic / Behavior | Why | What to do |
 |---|---|---|
 | `error [E301]` (`foreign dialect 'cwl'`) | Tool uses CWL-only JavaScript expressions or `ShellCommandRequirement` | Run on `--target cwl`, or write the tool as a portable 0.2.0 `Tool` / `.wic` |
-| `error [E303]` (`Tolerate` on subworkflow) | Nextflow supports `on_failure: tolerate` on direct portable `ExecTask`/`ScriptTask` calls, not whole subworkflows | Place `on_failure: tolerate` on the failing step *inside* the subworkflow |
+| `error [E303]` (`Tolerate` on subworkflow or opaque task) | `on_failure: tolerate` requires a direct portable `ExecTask`/`ScriptTask` call on both CWL and Nextflow | Place `on_failure: tolerate` on the failing step *inside* the subworkflow |
+| `error [E303]` (opaque Nextflow limits) | Single-file service mode cannot bundle multi-file opaque modules; non-order-preserving opaque tasks cannot run inside `each`; 0-input opaque tasks cannot be gated by `when`/`match`/`choose`/`after` | Use standard `compile()` for multi-file bundles, add a trigger input port for gated opaque tasks, or lift to a portable tool |
 | `error [E303]` (colliding workflow inputs) | Nextflow normalizes `max-depth` and `maxDepth` to the same parameter name | Rename one of the colliding workflow inputs |
 | `note [E303]` (`Ignoring GPU runtime or capability`) | Nextflow has no native CUDA version/capability directive | Informational only; `accelerator` and `--gpus all` / `--nv` are still emitted |
 | `NXF_SYNTAX_PARSER=v1` error | Generated pipelines require Nextflow's v2 syntax parser | Unset `NXF_SYNTAX_PARSER` (Sophios sets `v2` automatically on managed runs) |

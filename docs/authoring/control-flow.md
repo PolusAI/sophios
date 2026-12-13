@@ -105,7 +105,7 @@ Passing `drop_nulls=True` on a plain `List(T)` (not `List(Opt(T))`) or on multip
 
 ## Conditional execution (`when`)
 
-`when` guards a step with a pure, terminating `Bool` predicate. When the predicate evaluates to `false`, the step does not launch a container and evaluates to `Null` — so the step's output type is automatically wrapped in `Opt(...)`.
+`when` guards a step with a pure, terminating `Bool` predicate. When the predicate evaluates to `false`, the step does not execute and evaluates to `Null`, so the step's output type is automatically wrapped in `Opt(...)`.
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -140,7 +140,9 @@ Predicates live in the Kernel (`Pred`) so they can be statically type-checked an
 | Boolean logic | `and`, `or`, `not` | `&`, `|`, `~` | `Bool` predicates |
 | Field / index | `r.field`, `xs[0]`, `m["k"]` | `r.field`, `xs[0]`, `m["k"]` | `Record`, `List` (by `Int`), `Map` (by `String`) |
 
-:::{warning} Use `&`, `|`, `~` — never Python `and`, `or`, `not`
+:::{admonition} Use `&`, `|`, `~` — never Python `and`, `or`, `not`
+:class: warning
+
 Python's `and`/`or`/`not` call `bool()` on their operands, which raises `E206` on symbolic handles. Use `(a > 0) & (b != "skip")` and `~flag`.
 :::
 

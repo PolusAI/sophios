@@ -895,13 +895,13 @@ def path(name: str) -> _Source:
 
 
 def text(source: "_Source | str") -> _Source:
-    """Read UTF-8 text from `stdout`, `stderr`, or a relative file path into a scalar output.
+    """Read UTF-8 text from `stdout`, `stderr`, or a relative file path into a `String` output.
 
     Args:
         source: Either `types.stdout`, `types.stderr`, or a non-empty relative filename.
 
     Returns:
-        An output capture source for `Output(String | Int | Float | Bool, text(...))`.
+        An output capture source for `Output(String, text(...))`.
 
     Raises:
         SophiosError: With `E102` if `source` is not `stdout`, `stderr`, or a non-empty string.

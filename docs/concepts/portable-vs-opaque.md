@@ -1,19 +1,19 @@
 # Portable vs. Opaque Tools
 
-When a compiler supports multiple target engines (CWL and Nextflow), there are two ways to handle engine-specific features like CWL JavaScript expressions or `nf-core` Groovy closures:
+Sophios guarantees **native execution within each ecosystem** and **portable dual-target compilation** wherever semantics match:
 
-1. **The fragile approach:** Attempt best-effort regex/AST transpilation from JavaScript to Groovy (or Groovy to JavaScript), silently producing subtly wrong pipelines on edge cases.
-2. **Sophios's approach:** Lift everything with exact target-independent semantics into the **portable Kernel**, keep everything engine-specific as a typed **`OpaqueTask(dialect)`**, and fail loudly at compile time (`E301`) if you try to lower an opaque task to a foreign target.
+- **Within one ecosystem (no opacity limitations):** Any imported Nextflow DSL2 or `nf-core` process/subworkflow mixed with other Nextflow steps, native `.wic`/Python tools, or declarative `.cwl` tools runs natively on `--target nextflow`. Any imported CWL tool or workflow mixed with other CWL steps, native tools, or declarative `.nf` processes runs natively on `--target cwl`.
+- **Across ecosystems (exact lifting, zero silent approximation):** Declarative tools from `.cwl` or `.nf` lift into portable Kernel `ExecTask`/`ScriptTask` values that compile identically to **both** CWL and Nextflow. Engine-specific features (CWL JavaScript expressions, CWL workflows, `nf-core` Groovy closures and channel plumbing) stay typed `OpaqueTask(dialect)` nodes — preserved verbatim on their home target, and refused loudly with `E301` only if you cross-compile them to the opposite target or mix opposite-engine opaque tasks in one workflow.
 
 ```text
-  FOREIGN FILE                      STAGE 1 (IMPORTER)               STAGE 3 (BACK DOOR)
-  ------------                      ------------------               -------------------
-  Declarative .cwl CLT     ───>  ExecTask (portable)     ───>  CWL: YES   | Nextflow: YES
-  Declarative .nf process  ───>  ExecTask / ScriptTask   ───>  CWL: YES   | Nextflow: YES
-  Native 0.2.0 .wic / Tool ───>  ExecTask / ScriptTask   ───>  CWL: YES   | Nextflow: YES
+IMPORTED / AUTHORED STEP          STAGE 1 (IMPORTER)            --target cwl   --target nextflow
+------------------------          ------------------            ------------   -----------------
+Native 0.2.0 .wic / Tool     ──>  ExecTask / ScriptTask    ──>  YES            YES
+Declarative .cwl CLT         ──>  ExecTask (portable)      ──>  YES            YES
+Declarative .nf process      ──>  ExecTask / ScriptTask    ──>  YES            YES
 
-  .cwl with JS / Workflow  ───>  OpaqueTask('cwl')       ───>  CWL: YES   | Nextflow: E301
-  .nf with Groovy / nf-core───>  OpaqueTask('nextflow')  ───>  CWL: E301  | Nextflow: YES
+.cwl with JS / Workflow      ──>  OpaqueTask('cwl')        ──>  YES (native)   E301 (cross)
+.nf with Groovy / nf-core    ──>  OpaqueTask('nextflow')   ──>  E301 (cross)   YES (native)
 ```
 
 ---
@@ -48,7 +48,7 @@ It stays **`OpaqueTask('nextflow')`** when it uses:
 - Groovy `task.ext.args` / `task.ext.prefix` / Groovy expressions inside the process block (typical of `nf-core/modules`)
 - Brace-glob output patterns (such as `*.{bam,bai}`)
 - `nf-core` subworkflows with complex channel operators (`branch`, `mix`, `join`, `map` closures)
-- Helper executables in `bin/` that depend on Nextflow module bundling
+- Non-shell scripts calling helper text files in `bin/` (shell processes calling text scripts in `bin/` are carried and lifted cleanly; compiled non-text binaries in `bin/` are rejected with `E103` — ship those inside the container image)
 
 ---
 

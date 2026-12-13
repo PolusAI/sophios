@@ -196,9 +196,11 @@ Every tool output declares both its **type** and its **capture source** (`Output
 | Standard error file | `Output(File, types.stderr)` | `File = stderr` | Captures `stderr` (name the file with `stderr: err.log`) |
 | Exact path | `Output(File, types.path("out/summary.txt"))` | `File = path("out/summary.txt")` | Exact relative file or `Dir` inside the workdir |
 | Glob match | `Output(List(File), types.glob("*.tsv"))` | `List(File) = glob("*.tsv")` | Matches sorted deterministically in Unicode code-point order |
-| Text read | `Output(String, types.text(types.stdout))` | `String = text(stdout)` | Reads UTF-8 text from `stdout`, `stderr`, or a relative file path into a `String`, `Int`, `Float`, or `Bool` |
+| Text read | `Output(String, types.text(types.stdout))` | `String = text(stdout)` | Reads UTF-8 text from `stdout`, `stderr`, or a relative file path into a `String` output (`E203` for non-`String` types) |
 
-:::{important} Cardinality rules on `glob`
+:::{admonition} Cardinality rules on `glob`
+:class: important
+
 - `File = glob("*.bam")` requires **exactly one** match; zero or multiple matches fail the step at runtime.
 - `Opt(File) = glob("*.bam")` yields `Null` on zero matches and `Some(file)` on one match.
 - `List(File) = glob("*.bam")` collects zero or more matches sorted by code-point order.
@@ -286,6 +288,8 @@ outputs:
 | `gpu_runtime`, `gpu_capability` | `cudaVersionMin`, `cudaComputeCapability` | Emits an informational `E303` note and still requests `gpus` |
 | `network` | `NetworkAccess.networkAccess` | Native container networking |
 
-:::{tip} When do you still need raw CWL?
+:::{admonition} When do you still need raw CWL?
+:class: tip
+
 If a tool genuinely requires inline JavaScript (`$(...)`), custom `outputEval`, or specialized CWL extensions that `.wic` cannot express, use the quarantined CWL builder in `sophios.api.python.legacy.CommandLineTool` and bridge it via `Tool.from_clt(clt)`. See [CWL Escape Hatch](../reference/cwl-escape-hatch.md).
 :::

@@ -25,7 +25,7 @@ Before submitting to a site, three things must be true on the remote machine:
 
 1. **Your data is already there.** Sophios uploads only compiled workflow descriptions, never your data, and outputs stay beside your data. Point `RunConfig(...).relative_to('/data/project')` at the project folder on the site.
 2. **Your runner binaries are in `bin=`.** `bin` names the absolute directory containing `toil-cwl-runner`, `cwltool`, or `nextflow` (plus Java for Nextflow). Sophios puts `bin` first on `PATH` and never guesses.
-3. **Container images are pullable** from a registry the site can reach.
+3. **Container images (if used) are pullable** from a registry the site can reach. Tools that declare no `container` execute directly on the remote host without a container runtime.
 
 ---
 
