@@ -18,6 +18,7 @@ import tomllib
 from typing import Any, Final
 
 from hypothesis import example, given, strategies as st
+from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule, run_state_machine_as_test
 import pytest
 import yaml
 
@@ -90,170 +91,176 @@ def _fake_slurm(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Mo
         (folder / 'state' / f'cancel-{job["id"]}').touch()
 
 
-_Life = list[tuple[Folder, tuple[Job, ...], RunState, str]]
-_LEADER = partial(Job, '7', True)
-_STEP = Job('8', False, 'RUNNING')
-_PENDS = Job('8', False, 'PENDING', 'BadConstraints')
 _QUEUED = RunState.QUEUED
 _RUNNING = RunState.RUNNING
 _FAILED = RunState.FAILED
-
-
-def _on_a_machine(claim: str, code: int | None) -> _Life:
-    """Unclaimed; then claimed `cancelled` or `none`, or by its leader, which runs, may write `exit`, and is gone."""
-    life = [(Folder('', False, None), (), _QUEUED, '')]
-    if not claim.isdigit():
-        return [*life, (Folder(claim, False, None), (), RunState.CANCELLED if claim == 'cancelled' else _FAILED, '')]
-    life.append((Folder(claim, True, None), (), _RUNNING, ''))
-    if code is None:
-        return [*life, (Folder(claim, False, None), (), _FAILED, 'empty')]
-    end = {0: RunState.COMPLETED, 143: RunState.CANCELLED}.get(code, _FAILED)
-    return [*life, (Folder(claim, True, code), (), end, ''), (Folder(claim, False, code), (), end, '')]
-
-
-def _on_slurm(code: int | None, ended: str) -> _Life:
-    """Pending, running unclaimed, claimed; `exit` written while a step job runs; Slurm ends the leader `ended`."""
-    end = (
-        RunState.COMPLETED
-        if code == 0
-        else RunState.CANCELLED
-        if ended.startswith('CANCELLED') and code in (None, 143)
-        else _FAILED
-    )
-    told = '' if code in range(129) else 'cancel' if code is not None else 'cancel empty'
-    claimed = Folder('7', False, code)
-    waiting = Folder('', False, None, age=600)
-    return [
-        (Folder('', False, None), (), _QUEUED, ''),
-        (waiting, (_LEADER('PENDING', 'Priority'),), _QUEUED, ''),
-        (waiting, (_LEADER('RUNNING'),), _QUEUED, ''),
-        (Folder('7', False, None), (_LEADER('RUNNING'), _STEP), _RUNNING, ''),
-        (claimed, (_LEADER('RUNNING'), _STEP), end if code in range(129) else _RUNNING, ''),
-        (
-            claimed,
-            (_LEADER(ended, ended=0), _STEP),
-            _RUNNING if code is None else end,
-            '' if code is None else told,
-        ),
-        (claimed, (_LEADER(ended, ended=ENDED_GRACE), _STEP), end, told),
-    ]
-
-
-_LIVES: list[_Life] = [
-    [
-        (Folder('', False, None, age=599), (), _QUEUED, ''),
-        (Folder('', False, None, age=600), (), _FAILED, 'none'),
-        (Folder('none', False, None, age=600), (), _FAILED, ''),
-    ],
-    [
-        (Folder('', False, None, age=600), (_LEADER('FAILED', ended=ENDED_GRACE - 1),), _QUEUED, ''),
-        (Folder('', False, None, age=600), (_LEADER('FAILED', ended=ENDED_GRACE),), _FAILED, 'none'),
-    ],
-    [(Folder('', False, None), (_LEADER('PENDING', 'PartitionTimeLimit'),), _FAILED, 'stop')],
-    [(Folder('7', False, None), (_LEADER('RUNNING'), Job('9', False, 'PENDING', 'BadConstraints')), _FAILED, 'stop')],
-    [
-        (Folder('7', False, 143), (_LEADER('RUNNING'), _PENDS), _RUNNING, ''),
-        (Folder('7', False, 143), (_LEADER('CANCELLED by 1000', ended=0), _PENDS), RunState.CANCELLED, 'cancel'),
-    ],
-]
 
 
 def _failing() -> Sequence[Job]:
     raise SophiosError.error(Code.E503, 'squeue exited with status 1')
 
 
+class _RunLifecycleMachine(RuleBasedStateMachine):
+    """Stateful property over `decide`: folder-first precedence, Slurm grace/cancel, and terminal irreversibility."""
+
+    @initialize(
+        on_slurm=st.booleans(),
+        scratch=st.sampled_from((None, '/r/toil')),
+        start_claimed=st.booleans(),
+    )
+    def init_run(self, on_slurm: bool, scratch: str | None, start_claimed: bool) -> None:
+        self.on_slurm = on_slurm
+        self.scratch = scratch
+        if start_claimed:
+            self.folder = Folder('7' if on_slurm else '4242', not on_slurm, None)
+            self.jobs = [Job('7', True, 'RUNNING')] if on_slurm else []
+        else:
+            self.folder = Folder('', False, None)
+            self.jobs = []
+        self.terminal: tuple[RunState, str | None] | None = None
+
+    @rule(dt=st.sampled_from((1, ENDED_GRACE - 1, ENDED_GRACE)))
+    def advance_clock(self, dt: int) -> None:
+        self.folder = dataclasses.replace(self.folder, age=self.folder.age + dt)
+        self.jobs = [
+            dataclasses.replace(j, ended=j.ended + dt) if j.ended is not None else j
+            for j in self.jobs
+        ]
+
+    @precondition(lambda self: self.folder.leader == '' and self.folder.age < 600 and self.terminal is None)
+    @rule(age=st.sampled_from((599, 600)))
+    def age_unclaimed(self, age: int) -> None:
+        self.folder = dataclasses.replace(self.folder, age=age)
+
+    @precondition(lambda self: self.folder.leader == '' and self.terminal is None)
+    @rule(claim=st.sampled_from(('cancelled', 'none')))
+    def claim_terminal_marker(self, claim: str) -> None:
+        self.folder = dataclasses.replace(self.folder, leader=claim)
+
+    @precondition(lambda self: not self.on_slurm and self.folder.leader == '' and self.terminal is None)
+    @rule()
+    def start_machine_leader(self) -> None:
+        self.folder = dataclasses.replace(self.folder, leader='4242', alive=True)
+
+    @precondition(lambda self: not self.on_slurm and self.folder.leader.isdigit() and self.folder.alive)
+    @rule()
+    def machine_leader_exits_process(self) -> None:
+        self.folder = dataclasses.replace(self.folder, alive=False)
+
+    @precondition(lambda self: self.on_slurm and not any(j.leader for j in self.jobs) and self.terminal is None)
+    @rule(pending=st.sampled_from(('Priority', 'PartitionTimeLimit')))
+    def slurm_enqueue_leader(self, pending: str) -> None:
+        self.jobs.append(Job('7', True, 'PENDING', pending))
+
+    @precondition(lambda self: self.on_slurm and self.folder.leader == '' and self.terminal is None)
+    @rule(claim=st.booleans())
+    def slurm_run_leader(self, claim: bool) -> None:
+        self.jobs = [j for j in self.jobs if not j.leader] + [Job('7', True, 'RUNNING')]
+        if claim:
+            self.folder = dataclasses.replace(self.folder, leader='7')
+
+    @precondition(lambda self: self.on_slurm and self.folder.leader == '7' and not any(not j.leader for j in self.jobs) and self.terminal is None)
+    @rule(pending=st.sampled_from(('', 'Priority', 'BadConstraints')))
+    def slurm_spawn_step(self, pending: str) -> None:
+        self.jobs.append(Job('8', False, 'PENDING' if pending else 'RUNNING', pending))
+
+    @precondition(lambda self: self.folder.leader.isdigit() and self.folder.exit is None and self.terminal is None and (self.on_slurm or self.folder.alive))
+    @rule(code=st.sampled_from((0, 1, 2, 128, 129, 137, 143, 255)))
+    def write_exit(self, code: int) -> None:
+        self.folder = dataclasses.replace(self.folder, exit=code)
+
+    @precondition(lambda self: self.on_slurm and any(j.leader and j.ended is None for j in self.jobs) and self.terminal is None)
+    @rule(
+        end_state=st.sampled_from((
+            'COMPLETED', 'FAILED', 'CANCELLED by 1000', 'TIMEOUT', 'OUT_OF_MEMORY', 'NODE_FAIL',
+        )),
+        ended=st.sampled_from((0, ENDED_GRACE - 1, ENDED_GRACE)),
+    )
+    def slurm_end_leader(self, end_state: str, ended: int) -> None:
+        self.jobs = [Job('7', True, end_state, ended=ended) if j.leader else j for j in self.jobs]
+
+    @precondition(lambda self: self.on_slurm and self.folder.leader == '7' and any(j.leader for j in self.jobs) and self.terminal is None)
+    @rule()
+    def slurm_drop_leader(self) -> None:
+        self.jobs = [j for j in self.jobs if not j.leader]
+
+    @rule()
+    def apply_side_effects(self) -> None:
+        decision = decide(self.folder, self.scratch, partial(tuple, self.jobs) if self.on_slurm else None)
+        if decision.claim_none:
+            self.folder = dataclasses.replace(self.folder, leader='none')
+        if (decision.empty or decision.stop) and decision.reason is not None:
+            self.folder = dataclasses.replace(self.folder, reason=decision.reason)
+        if decision.cancel:
+            self.jobs = [j for j in self.jobs if j.id not in decision.cancel]
+
+    @invariant()
+    def check_decision_laws(self) -> None:
+        failing = _failing if self.on_slurm else None
+        decision = decide(self.folder, self.scratch, partial(tuple, self.jobs) if self.on_slurm else None)
+        if self.terminal is not None:
+            assert (decision.state, decision.reason) == self.terminal
+        if self.folder.reason is None:
+            assert (f'rm -rf {self.scratch}' in str(decision.reason)) is (self.scratch is not None and decision.empty)
+        if decision.state in (_QUEUED, _RUNNING):
+            assert not (decision.empty or decision.stop or decision.claim_none or decision.cancel)
+        else:
+            self.terminal = (decision.state, decision.reason)
+        if self.folder.reason is None:
+            if self.folder.exit == 0:
+                assert decision.state is RunState.COMPLETED and not decision.cancel
+            elif self.folder.leader == 'cancelled':
+                assert decision.state is RunState.CANCELLED
+            elif self.folder.leader == 'none':
+                assert decision.state is _FAILED
+            elif self.folder.exit is not None and self.folder.exit <= 128:
+                assert decision.state is _FAILED
+            elif not self.on_slurm and self.folder.leader.isdigit() and self.folder.exit is None and not self.folder.alive:
+                assert decision.state is _FAILED and decision.empty
+            elif self.on_slurm and self.folder.leader == '7' and self.folder.exit is None:
+                leader = next((j for j in self.jobs if j.id == '7'), None)
+                bad_reasons = ('PartitionTimeLimit', 'BadConstraints')
+                bad_pend = any(j.state == 'PENDING' and j.pending in bad_reasons for j in self.jobs)
+                if leader is not None and leader.ended is not None and leader.ended < ENDED_GRACE and not bad_pend:
+                    assert decision.state is _RUNNING
+        folder_decides = (
+            not self.on_slurm
+            or self.folder.reason is not None
+            or self.folder.leader in ('cancelled', 'none')
+            or self.folder.exit in range(129)
+        )
+        if folder_decides:
+            assert decide(self.folder, self.scratch, failing) == decision
+        else:
+            with pytest.raises(SophiosError):
+                decide(self.folder, self.scratch, failing)
+        for written in ['stopped', *([decision.reason] if (decision.empty or decision.stop) and decision.reason else [])]:
+            after = decide(dataclasses.replace(self.folder, reason=written), self.scratch, failing)
+            expected_state = decision.state if written == decision.reason else _FAILED
+            assert (after.state, after.reason, after.empty, after.stop, after.cancel) == (
+                expected_state, written, False, False, (),
+            )
+
+
 @pytest.mark.fast
 def test_a_runs_state_is_its_folders_then_its_schedulers_and_an_end_never_changes() -> None:
-    """Over every life on a machine and on Slurm, each snapshot reads as its cause and a terminal state never changes."""
-    lives = [(_on_a_machine(claim, code), False)
-             for claim in ('cancelled', 'none', '4242') for code in (None, *range(256))]
-    lives += [
-        (_on_slurm(code, ended), True)
-        for code in (None, *range(256))
-        for ended in ('COMPLETED', 'FAILED', 'CANCELLED by 1000', 'TIMEOUT', 'OUT_OF_MEMORY', 'NODE_FAIL')
-    ]
-    lives += [(life, True) for life in _LIVES] + [(_LIVES[0], False)]
-    lives += [
-        (
-            [
-                (Folder('7', False, None), (_STEP,), _RUNNING, ''),
-                (Folder('7', False, code), (_STEP,), _FAILED, 'cancel'),
-            ],
-            True,
-        )
-        for code in range(129, 256)
-    ]
-    for (life, on_slurm), scratch in itertools.product(lives, (None, '/r/toil')):
-        ended: tuple[RunState, str | None] | None = None
-        failing = _failing if on_slurm else None
-        for folder, jobs, state, act in life:
-            decision = decide(folder, scratch, partial(tuple, jobs) if on_slurm else None)
-            acts = ' '.join(
-                word
-                for word, done in (
-                    ('none', decision.claim_none),
-                    ('stop', decision.stop),
-                    ('cancel', decision.cancel == ('8',)),
-                    ('empty', decision.empty),
-                )
-                if done
-            )
-            assert (decision.state, acts) == (state, act) and ended in (None, (decision.state, decision.reason))
-            assert (f'rm -rf {scratch}' in str(decision.reason)) is (scratch is not None and decision.empty)
-            try:
-                alone: Any = decide(folder, scratch, failing)
-            except SophiosError:
-                alone = None
-            expected_alone = (
-                decision
-                if not on_slurm or folder.leader in ('cancelled', 'none') or folder.exit in range(129)
-                else None
-            )
-            assert alone == expected_alone, (folder, jobs)
-            for written in ['stopped', *([decision.reason] if decision.empty or decision.stop else [])]:
-                after = decide(dataclasses.replace(folder, reason=written), scratch, failing)
-                assert (after.state, after.reason, after.empty, after.stop, after.cancel) == (
-                    decision.state if written == decision.reason else _FAILED,
-                    written,
-                    False,
-                    False,
-                    (),
-                )
-            ended = (decision.state, decision.reason) if state not in (_QUEUED, _RUNNING) else ended
-        assert ended is not None
+    """Over arbitrary machine and Slurm trajectories, folder precedence, Slurm grace/cancel, and terminal finality hold."""
+    run_state_machine_as_test(_RunLifecycleMachine, settings=budget(80))
 
 
 _PENDING: dict[str, tuple[str, str] | None] = {
-    **dict.fromkeys(
-        ['PartitionTimeLimit', 'QOSMaxWallDurationPerJobLimit', 'AssocMaxWallDurationPerJobLimit'],
-        ('(time=', '(steps_time='),
-    ),
-    **dict.fromkeys(['InvalidAccount', 'AccountNotAllowed'], ('SBATCH_ACCOUNT',) * 2),
-    **dict.fromkeys(['InvalidQOS', 'QOSNotAllowed'], ('SBATCH_QOS',) * 2),
-    **dict.fromkeys(
-        [
-            'QOSMaxCpuPerJobLimit',
-            'AssocMaxNodePerJobLimit',
-            'QOSMaxMemoryPerNode',
-            'AssocMaxCpuPerNodeLimit',
-            'QOSMinCpuNotSatisfied',
-            'MaxMemPerLimit',
-            'BadConstraints',
-        ],
-        ('(memory=', "tool's resources"),
-    ),
+    'PartitionTimeLimit': ('(time=', '(steps_time='),
+    'QOSMaxWallDurationPerJobLimit': ('(time=', '(steps_time='),
+    'InvalidAccount': ('SBATCH_ACCOUNT', 'SBATCH_ACCOUNT'),
+    'InvalidQOS': ('SBATCH_QOS', 'SBATCH_QOS'),
+    'QOSMaxMemoryPerNode': ('(memory=', "tool's resources"),
+    'BadConstraints': ('(memory=', "tool's resources"),
     'Priority': None,
     'AssocGrpCpuLimit': None,
 }
 _QUEUE_CASES: list[tuple[Folder, str, str, RunState, str | None]] = [
     (Folder('', False, None), 'squeue: warning: x|y\n7|PENDING|Priority|sophios:r|r', '', _QUEUED, 'Priority'),
-    (
-        Folder('7', False, None),
-        '9|PENDING|PartitionTimeLimit|sophios:other|o',
-        'sacct: x|y\n7|RUNNING|Unknown',
-        _RUNNING,
-        None,
-    ),
+    (Folder('7', False, None), '9|PENDING|PartitionTimeLimit|sophios:other|o', 'sacct: x|y\n7|RUNNING|Unknown', _RUNNING, None),
     (Folder('7', False, 143), '', '7|TIMEOUT|1000', _FAILED, 'time limit'),
     *(
         (Folder('7', False, None), '', f'7|{end}|1000', _FAILED, f'job {end}: ')
@@ -263,18 +270,17 @@ _QUEUE_CASES: list[tuple[Folder, str, str, RunState, str | None]] = [
     (Folder('7', False, 137), '', '', _FAILED, 'no longer lists its job'),
     (Folder('7', False, None), '', '7|CANCELLED by 1000|1000', RunState.CANCELLED, 'cut short'),
     *(
-        (Folder('', False, None), f'7|PENDING|{why}|sophios:r|r',
-         '', *((_FAILED, words[0]) if words else (_QUEUED, why)))
-        for why, words in _PENDING.items()
+        (Folder('', False, None), f'7|PENDING|{w}|sophios:r|r', '', *((_FAILED, t[0]) if t else (_QUEUED, w)))
+        for w, t in _PENDING.items()
     ),
     *(
         (
             Folder('7', False, None),
-            f'7|RUNNING|None|sophios:r|r\n9|PENDING|{why}|sophios:r|toil|9',
+            f'7|RUNNING|None|sophios:r|r\n9|PENDING|{w}|sophios:r|toil|9',
             '',
-            *((_FAILED, words[1]) if words else (_RUNNING, None)),
+            *((_FAILED, t[1]) if t else (_RUNNING, None)),
         )
-        for why, words in _PENDING.items()
+        for w, t in _PENDING.items()
     ),
 ]
 

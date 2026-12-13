@@ -1,5 +1,6 @@
 """PR 3B-2 proof gates: nf-lang v1/v2 importer, portable CWL cross-compilation, and verbatim third-party hybrids."""
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import fields, is_dataclass
 import json
 import os
 from pathlib import Path
@@ -42,54 +43,19 @@ _HAS_NF_CLI = NEXTFLOW_ADAPTER.is_available
 _HAS_DOCKER = shutil.which("docker") is not None
 
 
-def _walk_expr_tasks(expr: abt.Expr, out: list[abt.Task]) -> None:
-    match expr:
+def _leaf_tasks(node: object) -> list[abt.Task]:
+    match node:
         case abt.CallExpr(target, args):
-            if isinstance(target, abt.Workflow):
-                out.extend(_leaf_tasks(target))
-            else:
-                out.append(target)
+            found = _leaf_tasks(target) if isinstance(target, abt.Workflow) else [target]
             for _, arg_e in args:
-                _walk_expr_tasks(arg_e, out)
-        case (
-            abt.TolerateExpr(_, body)
-            | abt.AfterExpr(_, body)
-            | abt.FieldExpr(body, _)
-            | abt.InjExpr(_, body, _)
-            | abt.WidenExpr(body, _)
-            | abt.BoxExpr(body)
-            | abt.UnboxExpr(body, _)
-            | abt.GuardExpr(_, body)
-            | abt.FlattenExpr(body)
-            | abt.GroupByExpr(body, _)
-        ):
-            _walk_expr_tasks(body, out)
-        case abt.ChooseExpr(branches, default):
-            for br in branches:
-                _walk_expr_tasks(br.body, out)
-            _walk_expr_tasks(default, out)
-        case abt.CaseExpr(scrut, arms):
-            _walk_expr_tasks(scrut, out)
-            for arm in arms:
-                _walk_expr_tasks(arm.body, out)
-        case abt.MapExpr(_, body, over) | abt.JoinExpr(over, body, _, _) | abt.LoopExpr(over, _, _, _, body):
-            _walk_expr_tasks(over, out)
-            _walk_expr_tasks(body, out)
-        case abt.RecordExpr(fields):
-            for _, fe in fields:
-                _walk_expr_tasks(fe, out)
-        case abt.ListExpr(items, _) | abt.ZipExpr(items) | abt.ProductExpr(items):
-            for it in items:
-                _walk_expr_tasks(it, out)
-
-
-def _leaf_tasks(wf: abt.Workflow) -> list[abt.Task]:
-    tasks: list[abt.Task] = []
-    for binding in wf.bindings:
-        _walk_expr_tasks(binding.expr, tasks)
-    for _, out_e in wf.outputs:
-        _walk_expr_tasks(out_e, tasks)
-    return tasks
+                found.extend(_leaf_tasks(arg_e))
+            return found
+        case tuple() | list():
+            return [t for item in node for t in _leaf_tasks(item)]
+        case _ if is_dataclass(node) and not isinstance(node, type):
+            return [t for f in fields(node) for t in _leaf_tasks(getattr(node, f.name))]
+        case _:
+            return []
 
 
 def _with_defaults(wf: abt.Workflow, overrides: Mapping[str, abt.Val]) -> dict[str, abt.Val]:
