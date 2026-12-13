@@ -194,7 +194,15 @@ class CompositeResolver:
     def resolve(
         self, ref: str, span: diagnostics.SourceSpan | None = None
     ) -> tuple[abt.Task | abt.Workflow | None, tuple[diagnostics.Diagnostic, ...]]:
-        """Resolve `ref` into a Kernel `Task` or `Workflow`, detecting cross-workflow call cycles."""
+        """Resolve `ref` into a Kernel `Task` or `Workflow` with cycle detection (`E102`).
+
+        Args:
+            ref: File path, stem, built-in `std/` name, or Nextflow `file.nf#PROCESS` ref.
+            span: Optional caller source span attached to `E102`/`E104` diagnostics.
+
+        Returns:
+            A `(target_or_none, diagnostics)` tuple.
+        """
         file_ref, frag = split_nf_ref(ref)
         target_path = self._find_file(file_ref)
         if target_path is None:
@@ -440,7 +448,21 @@ def load(
     namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
     legacy_policy: legacy.InferencePolicy | None = None,
 ) -> LoadedTarget:
-    """Load any `.wic`, `.cwl`, `.nf`, or `std/` target into a Python `CallableTarget` handle."""
+    """Load any `.wic`, `.cwl`, `.nf`, or `std/` tool/workflow into a `LoadedTarget`.
+
+    Args:
+        ref: Path, stem, or Nextflow `path/to/file.nf#PROCESS` reference.
+        base_dir: Base directory for relative resolution (defaults to CWD).
+        search_dirs: Extra search directories checked after `base_dir`.
+        namespace_dirs: Optional namespace-keyed search directories.
+        legacy_policy: Optional inference policy for legacy 0.0.1 `.wic` files.
+
+    Returns:
+        A `LoadedTarget` wrapping the elaborated Kernel `Task` or `Workflow`.
+
+    Raises:
+        SophiosError: If resolution, parsing, or static checking emits any error diagnostic.
+    """
     ref_str = str(ref)
     resolver = CompositeResolver(
         base_dir=base_dir,

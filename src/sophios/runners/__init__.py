@@ -141,15 +141,29 @@ RUNNERS: Final[tuple[type[Runner], ...]] = get_args(Runner)
 
 
 def runners_of(target: str) -> tuple[type[Runner], ...]:
-    """The runners that run `target`, its default first."""
+    """Return the runner classes supported for `target`, with its default first.
+
+    Args:
+        target: Compilation target name (`'cwl'` or `'nextflow'`).
+
+    Returns:
+        Ordered tuple of `Runner` classes (empty if `target` is unknown).
+    """
     return tuple(runner for runner in RUNNERS if runner.target == target)
 
 
 def named(target: str, name: str) -> type[Runner]:
-    """The runner of `target` called `name`.
+    """Look up a `Runner` class for `target` by CLI name.
+
+    Args:
+        target: Compilation target name (`'cwl'` or `'nextflow'`).
+        name: Runner name (`'cwltool'`, `'toil-cwl-runner'`, or `'nextflow'`).
+
+    Returns:
+        The matching `Runner` class.
 
     Raises:
-        ValueError: None of its runners has that name.
+        ValueError: If `target` has no runner with that name.
     """
     for runner in runners_of(target):
         if runner.name == name:
@@ -159,12 +173,22 @@ def named(target: str, name: str) -> type[Runner]:
 
 
 def build(target: str, name: str | None, flags: Iterable[str], **settings: Any) -> Runner:
-    """The runner of `target` called `name`, or its default when `name` is None, with `flags` and each of `settings`
-    it has: the one place a runner is chosen (`cachedir` and `quiet` are `Cwltool`'s alone; `Nextflow` has only
-    `container_engine`).
+    """Instantiate a `Runner` for `target`, keeping only settings that runner understands.
+
+    `cachedir` and `quiet` apply only to `Cwltool`; `Nextflow` accepts only
+    `container_engine`.
+
+    Args:
+        target: Compilation target name (`'cwl'` or `'nextflow'`).
+        name: Explicit runner name, or `None` to use the target's default runner.
+        flags: Passthrough CLI flags forwarded to the runner executable.
+        **settings: Optional keyword settings filtered to fields declared on the runner.
+
+    Returns:
+        A configured `Cwltool`, `Toil`, or `Nextflow` instance.
 
     Raises:
-        ValueError: `target` has no runner called `name`.
+        ValueError: If `target` has no runner called `name`.
     """
     runner = runners_of(target)[0] if name is None else named(target, name)
     own = {field.name for field in fields(runner)}
@@ -242,19 +266,43 @@ class RunConfig:
         self._log_level: LogLevel | None = None
 
     def relative_to(self, path: str) -> Self:
-        """The absolute folder the run's relative paths are read from: the outputs folder's, which it requires, and
-        those of the File and Directory inputs bound in Python, which on a site it must be given for; the compute
-        service's `basepath`."""
+        """Set the absolute base folder from which relative output and input paths are resolved.
+
+        Args:
+            path: Absolute POSIX path on the execution host (maps to `basepath` on the
+                compute service).
+
+        Returns:
+            This `RunConfig` instance for method chaining.
+        """
         self._relative_to = path
         return self
 
     def slurm_settings(self, settings: SlurmSettings) -> Self:
-        """Where the run's Slurm jobs go and how long they may last; not used where the run has no Slurm job."""
+        """Attach Slurm partition, wall-time, and memory settings for cluster runs.
+
+        Ignored on local runs and `sites.Machine` where no Slurm jobs are submitted.
+
+        Args:
+            settings: A `SlurmSettings` instance.
+
+        Returns:
+            This `RunConfig` instance for method chaining.
+        """
         self._slurm = settings
         return self
 
     def log_level(self, level: LogLevel) -> Self:
-        """Toil's `--logLevel`, wherever Toil runs; cwltool and Nextflow do not use it."""
+        """Set Toil's `--logLevel` (`'DEBUG'`, `'INFO'`, `'WARNING'`, or `'ERROR'`).
+
+        Ignored by `cwltool` and `nextflow`.
+
+        Args:
+            level: Logging verbosity level passed to Toil.
+
+        Returns:
+            This `RunConfig` instance for method chaining.
+        """
         self._log_level = level
         return self
 

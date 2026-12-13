@@ -77,7 +77,15 @@ CODE_SLUGS: dict[Code, str] = {code: code.slug for code in Code}
 
 @dataclass(frozen=True, slots=True)
 class SourceSpan:
-    """Line/column span in a source file."""
+    """Line and column span pointing into a source file.
+
+    Attributes:
+        path: File path or virtual source name (such as `'<string>'`).
+        line: 1-based start line number.
+        col: 1-based start column number.
+        end_line: Optional 1-based inclusive end line number.
+        end_col: Optional 1-based end column number.
+    """
 
     path: str
     line: int
@@ -86,26 +94,51 @@ class SourceSpan:
     end_col: int | None = None
 
     def to_dict(self) -> dict[str, str | int]:
-        """Serialize span to a JSON-compatible dict."""
+        """Serialize non-null span fields to a JSON-compatible dictionary.
+
+        Returns:
+            Dictionary containing `path`, `line`, `col`, and optional `end_line`/`end_col`.
+        """
         return {k: v for k, v in asdict(self).items() if v is not None}
 
 
 @dataclass(frozen=True, slots=True)
 class Locator:
-    """Logical workflow/step/port location for a diagnostic."""
+    """Logical workflow, step, and port location for a diagnostic.
+
+    Attributes:
+        workflow: Workflow name where the diagnostic originated.
+        step_id: Optional step identifier within `workflow`.
+        port: Optional input or output port name on `step_id`.
+    """
 
     workflow: str
     step_id: str | None = None
     port: str | None = None
 
     def to_dict(self) -> dict[str, str]:
-        """Serialize locator to a JSON-compatible dict."""
+        """Serialize non-null locator fields to a JSON-compatible dictionary.
+
+        Returns:
+            Dictionary containing `workflow` and optional `step_id`/`port`.
+        """
         return {k: v for k, v in asdict(self).items() if v is not None}
 
 
 @dataclass(frozen=True, slots=True)
 class Diagnostic:
-    """Structured diagnostic emitted at any stage (E1xx-E5xx)."""
+    """Structured diagnostic emitted at any compiler or runtime stage (`E1xx`–`E5xx`).
+
+    Attributes:
+        severity: `Severity.ERROR` (halting) or `Severity.NOTE` (informational).
+        code: Stage-indexed `Code` (`E101`–`E504`).
+        message: Human-readable description of the problem or note.
+        fix: Actionable remediation text (required for `Severity.ERROR`).
+        span: Optional source file line/column span.
+        locator: Optional logical `(workflow, step_id, port)` locator.
+        target: Optional target backend name (`'cwl'` or `'nextflow'`).
+        upstream: Optional underlying error text from an external tool or runner.
+    """
 
     severity: Severity
     code: Code
@@ -182,12 +215,27 @@ _CODE_EXPLANATIONS: dict[Code, tuple[str, str]] = {
 
 
 def explain_code(code: Code) -> tuple[str, str]:
-    """Return `(meaning, default_fix)` for `code`."""
+    """Look up the standard meaning and default fix for a diagnostic code.
+
+    Args:
+        code: One of the 23 `Code` members (`E101`–`E504`).
+
+    Returns:
+        A `(meaning, default_fix)` tuple describing the code.
+    """
     return _CODE_EXPLANATIONS[code]
 
 
 def format_diagnostic(diag: Diagnostic, fmt: str = "text") -> str:
-    """Format `diag` as single-line human text or single-line JSON."""
+    """Format a diagnostic for human terminal output or JSON tooling.
+
+    Args:
+        diag: Diagnostic instance to render.
+        fmt: Output format: `'text'` (default) or `'json'`.
+
+    Returns:
+        Single-line formatted string.
+    """
     if fmt == "json":
         return json.dumps(diag.to_dict())
     prefix = f"{diag.span.path}:{diag.span.line}:{diag.span.col}: " if diag.span is not None else ""
@@ -196,17 +244,34 @@ def format_diagnostic(diag: Diagnostic, fmt: str = "text") -> str:
 
 
 def report(diagnostics_in: Iterable[Diagnostic], fmt: str = "text") -> None:
-    """Write formatted diagnostics to `sys.stderr`."""
+    """Write formatted diagnostics line by line to `sys.stderr`.
+
+    Args:
+        diagnostics_in: Sequence or iterable of `Diagnostic` instances.
+        fmt: Output format passed to `format_diagnostic` (`'text'` or `'json'`).
+    """
     for diag in diagnostics_in:
         print(format_diagnostic(diag, fmt), file=sys.stderr)
 
 
 class SophiosError(Exception):
-    """Structured exception carrying one or more stage-indexed Diagnostics."""
+    """Structured exception carrying one or more stage-indexed `Diagnostic` records.
+
+    Attributes:
+        diagnostics: Non-empty tuple of all diagnostics raised together.
+    """
 
     diagnostics: tuple[Diagnostic, ...]
 
     def __init__(self, diagnostics_in: Diagnostic | Iterable[Diagnostic]) -> None:
+        """Initialize a `SophiosError` from one or more diagnostics.
+
+        Args:
+            diagnostics_in: A single `Diagnostic` or non-empty iterable of diagnostics.
+
+        Raises:
+            ValueError: If `diagnostics_in` is empty.
+        """
         if isinstance(diagnostics_in, Diagnostic):
             items: tuple[Diagnostic, ...] = (diagnostics_in,)
         else:
@@ -227,7 +292,18 @@ class SophiosError(Exception):
         span: SourceSpan | None = None,
         locator: Locator | None = None,
     ) -> Self:
-        """Construct a `SophiosError` carrying a single `ERROR` `Diagnostic`."""
+        """Construct a `SophiosError` carrying a single `ERROR` diagnostic.
+
+        Args:
+            code: Diagnostic code (`E101`–`E504`).
+            message: Human-readable error message.
+            fix: Actionable fix suggestion.
+            span: Optional source file span.
+            locator: Optional `(workflow, step_id, port)` locator.
+
+        Returns:
+            A new `SophiosError` wrapping the constructed `Diagnostic`.
+        """
         return cls(Diagnostic(Severity.ERROR, code, message, fix=fix, span=span, locator=locator))
 
     @property

@@ -509,7 +509,24 @@ class Service:
         inputs: Mapping[str, Any] | None = None,
         target: str = 'cwl',
     ) -> 'Run':
-        """Compile `workflow` for `target`, validate payload, and submit to the compute service."""
+        """Compile `workflow`, validate the service request, and submit it to Slurm.
+
+        Args:
+            workflow: A `Workflow` object or Kernel `abt.Workflow`.
+            config: Output directory, `relative_to`, and `SlurmSettings` (`RunConfig`).
+            inputs: Runtime workflow inputs overriding defaults.
+            target: Backend target (`'cwl'` or `'nextflow'`). Nextflow requires service
+                contract `3.1.0` or newer.
+
+        Returns:
+            A `Run` handle tracking the submitted Slurm job and steps.
+
+        Raises:
+            RequestRefused: If compilation/validation fails or the service refuses the
+                payload (`400`/`403`/`404`/`409`).
+            ServiceUnavailable: If the service cannot be reached or speaks an unsupported
+                contract version.
+        """
         request = build_request(workflow, config, inputs=inputs, target=target)
         self._client.speaks()
         if target == 'nextflow' and self._client.contract == '3.0.0':
@@ -523,11 +540,17 @@ class Service:
         return run
 
     def attach(self, run_id: str) -> 'Run':
-        """The run `run_id`, from any session or machine, having printed its warnings.
+        """Attach to an existing run on this compute service from any session or machine.
+
+        Args:
+            run_id: Run identifier returned by `submit()`.
+
+        Returns:
+            A `Run` handle for polling status, logs, outputs, or cancellation.
 
         Raises:
-            RequestRefused: There is no such run.
-            ServiceUnavailable: As `submit` raises it.
+            RequestRefused: If no run with `run_id` exists on the service.
+            ServiceUnavailable: If the service cannot be reached.
         """
         self._client.speaks()
         run = Run(self._client, self._client.answer(self._client.call('GET', f'/runs/{quote(run_id, safe="")}')))

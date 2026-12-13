@@ -123,7 +123,20 @@ class _EnumMeta(type):
 
 
 class Enum(metaclass=_EnumMeta):
-    """Base class for zero-string Sophios 0.2.0 `Enum` definitions."""
+    """Base class for strongly typed Sophios 0.2.0 `Enum` definitions.
+
+    Subclass `Enum` and declare each member with `symbol()`. Member attributes
+    can then be used as defaults, predicate operands, and `Step.match` keys without
+    raw strings.
+
+    Example::
+
+        class Mode(Enum):
+            Fast = symbol()
+            Careful = symbol()
+
+        wf_in = Inputs(mode=Mode(default=Mode.Careful))
+    """
 
     _SYMBOL = object()
     _enum_type: ktypes.SumT
@@ -144,7 +157,11 @@ class Enum(metaclass=_EnumMeta):
 
 
 def symbol() -> TypingAny:
-    """Declare a member symbol inside a `class Mode(Enum):` definition."""
+    """Declare a member symbol inside a `class MyEnum(Enum):` body.
+
+    Returns:
+        Internal sentinel converted into a typed enum case on class creation.
+    """
     return Enum._SYMBOL
 
 
@@ -309,7 +326,18 @@ Dir = _DirType(ktypes.DirT())
 
 
 def List(elem: TypeLike, *, default: Sequence[TypingAny] = _UNSET) -> _TypeSpec:
-    """Ordered homogeneous `List(elem)` type specification."""
+    """Construct an ordered homogeneous `List(elem)` type specification.
+
+    Args:
+        elem: Element type specification (for example `String`, `File`, or `Record(...)`).
+        default: Optional static default sequence validated against `List(elem)`.
+
+    Returns:
+        A `_TypeSpec` representing `List(elem)`.
+
+    Raises:
+        SophiosError: With `E203` if `default` does not match `List(elem)`.
+    """
     lt = ktypes.ListT(as_type_spec(elem).typ)
     if default is _UNSET:
         return _TypeSpec(lt)
@@ -317,7 +345,18 @@ def List(elem: TypeLike, *, default: Sequence[TypingAny] = _UNSET) -> _TypeSpec:
 
 
 def Map(value: TypeLike, *, default: Mapping[str, TypingAny] = _UNSET) -> _TypeSpec:
-    """String-keyed homogeneous `Map(value)` type specification."""
+    """Construct a string-keyed homogeneous `Map(value)` type specification.
+
+    Args:
+        value: Value type specification for map entries.
+        default: Optional static default mapping validated against `Map(value)`.
+
+    Returns:
+        A `_TypeSpec` representing `Map(value)`.
+
+    Raises:
+        SophiosError: With `E203` if `default` does not match `Map(value)`.
+    """
     mt = ktypes.MapT(as_type_spec(value).typ)
     if default is _UNSET:
         return _TypeSpec(mt)
@@ -325,7 +364,19 @@ def Map(value: TypeLike, *, default: Mapping[str, TypingAny] = _UNSET) -> _TypeS
 
 
 def Opt(inner: TypeLike, *, default: TypingAny = _UNSET) -> _TypeSpec:
-    """Nullable `Opt(inner)` (`Sum({Null: Unit, Some: inner})`) type specification."""
+    """Construct an optional `Opt(inner)` (`Sum(Null=Unit, Some=inner)`) type specification.
+
+    Args:
+        inner: Wrapped payload type specification.
+        default: Optional static default (`types.Null` or a value matching `inner`).
+
+    Returns:
+        A `_TypeSpec` representing `Opt(inner)`.
+
+    Raises:
+        SophiosError: With `E203` if `default` is Python `None` (use `types.Null`) or
+            does not match `inner`.
+    """
     ot = ktypes.opt_t(as_type_spec(inner).typ)
     if default is _UNSET:
         return _TypeSpec(ot)
@@ -339,7 +390,23 @@ def Record(
     default: Mapping[str, TypingAny] = _UNSET,
     **kw_fields: TypeLike,
 ) -> _TypeSpec:
-    """Closed labeled product `Record` (`Record(a=Int, b=String)` or `Record({...}, default=...)`)."""
+    """Construct a closed labeled product `Record` type specification.
+
+    Pass fields either as keyword arguments (`Record(id=String, reads=File)`) or as a
+    single positional mapping (`Record({'id': String}, default={'id': 's1'})`).
+
+    Args:
+        fields_map: Optional positional mapping of field names to type specs.
+        default: Optional static default dict matching every declared field.
+        **kw_fields: Keyword mapping of field names to type specs.
+
+    Returns:
+        A `_TypeSpec` representing the closed `Record` type.
+
+    Raises:
+        SophiosError: With `E102` if both forms are passed or field names are invalid,
+            or `E203` if `default` does not match the declared fields.
+    """
     if fields_map is not None and kw_fields:
         _fail(diagnostics.Code.E102, "Pass Record fields either as a mapping or keywords", "Use one Record form.")
     raw_fields = dict(fields_map) if fields_map is not None else kw_fields
@@ -359,7 +426,23 @@ def Sum(
     default: Mapping[str, TypingAny] = _UNSET,
     **kw_arms: TypeLike,
 ) -> _TypeSpec:
-    """Closed labeled `Sum` (`Sum(Left=Int, Right=String)` or `Sum({...}, default=...)`)."""
+    """Construct a closed labeled tagged-union `Sum` type specification.
+
+    Access individual case keys as attributes on the returned spec (for example
+    `shape = Sum(circle=Float, square=Float); Step.match(..., {shape.circle: ..., shape.square: ...})`).
+
+    Args:
+        arms_map: Optional positional mapping of arm labels to payload type specs.
+        default: Optional single-entry mapping `{label: payload}` used as default.
+        **kw_arms: Keyword mapping of arm labels to payload type specs.
+
+    Returns:
+        A `_TypeSpec` representing the closed `Sum` type.
+
+    Raises:
+        SophiosError: With `E102` if empty or both forms are passed, or `E203` if
+            `default` does not match any arm.
+    """
     if arms_map is not None and kw_arms:
         _fail(diagnostics.Code.E102, "Pass Sum arms either as a mapping or keywords", "Use one Sum form.")
     raw_arms = dict(arms_map) if arms_map is not None else kw_arms
@@ -775,21 +858,54 @@ stderr = _Source("stderr")
 
 
 def glob(pattern: str) -> _Source:
-    """The file or files in the working folder that match `pattern`."""
+    """Capture output file(s) in the task workdir matching `pattern`.
+
+    Matches are sorted deterministically in Unicode code-point order.
+
+    Args:
+        pattern: Non-empty glob pattern relative to the task working directory
+            (for example `'*.bam'` or `'results/*.csv'`).
+
+    Returns:
+        An output capture source for `Output(typ, glob(pattern))`.
+
+    Raises:
+        SophiosError: With `E102` if `pattern` is empty or not a string.
+    """
     if not isinstance(pattern, str) or not pattern:
         _fail(diagnostics.Code.E102, f"`glob` takes a non-empty pattern, got {pattern!r}", "Pass e.g. `glob('*.bam')`.")
     return _Source("glob", pattern)
 
 
 def path(name: str) -> _Source:
-    """The file or folder at `name` in the working folder."""
+    """Capture an exact file or directory at `name` inside the task working directory.
+
+    Args:
+        name: Non-empty relative path (for example `'counts.tsv'` or `'out_dir'`).
+
+    Returns:
+        An output capture source for `Output(typ, path(name))`.
+
+    Raises:
+        SophiosError: With `E102` if `name` is empty or not a string.
+    """
     if not isinstance(name, str) or not name:
         _fail(diagnostics.Code.E102, f"`path` takes a non-empty path, got {name!r}", "Pass e.g. `path('cfg.json')`.")
     return _Source("path", name)
 
 
 def text(source: "_Source | str") -> _Source:
-    """The text of `stdout`, `stderr` or the file at a path."""
+    """Read UTF-8 text from `stdout`, `stderr`, or a relative file path into a scalar output.
+
+    Args:
+        source: Either `types.stdout`, `types.stderr`, or a non-empty relative filename.
+
+    Returns:
+        An output capture source for `Output(String | Int | Float | Bool, text(...))`.
+
+    Raises:
+        SophiosError: With `E102` if `source` is not `stdout`, `stderr`, or a non-empty string.
+    """
     if source is stdout or source is stderr or (isinstance(source, str) and source):
         return _Source("text", source)
     _fail(diagnostics.Code.E102, f"`text` reads `stdout`, `stderr` or a path, got {source!r}",
@@ -798,7 +914,12 @@ def text(source: "_Source | str") -> _Source:
 
 @dataclass(frozen=True, slots=True)
 class Output:
-    """A `Tool` output port: one type and one source, as in `Output(File, glob('*.bam'))`."""
+    """Output port declaration for a `Tool` pairing a type with a capture source.
+
+    Attributes:
+        typ: Output type specification (defaults are forbidden on outputs).
+        source: Capture source: `stdout`, `stderr`, `glob(...)`, `path(...)`, or `text(...)`.
+    """
 
     typ: TypeLike
     source: _Source
@@ -820,9 +941,24 @@ class Output:
 
 
 class Inputs:
-    """Named input port table exposing zero-string attribute handles (`inp.reads`)."""
+    """Named input port schema exposing typed attribute handles (for example `inp.reads`).
+
+    Used both for `Tool(..., inputs=Inputs(...))` and `Workflow(..., inputs=Inputs(...))`.
+    Accessing `inp.<name>` returns a typed symbolic handle that validates attribute
+    access, predicates, and port bindings before compilation.
+    """
 
     def __init__(self, **ports: TypeLike) -> None:
+        """Declare named input ports.
+
+        Args:
+            **ports: Mapping from valid port identifiers to type specifications
+                (such as `File`, `String(default='hi')`, `Opt(Int)`, or an `Enum` subclass).
+
+        Raises:
+            SophiosError: With `E102` if any port name is invalid or reserved.
+            TypeError: If any port value is not a valid `sophios.api.python.types` spec.
+        """
         specs: dict[str, _TypeSpec] = {}
         handles: dict[str, _SymExpr] = {}
         for name, raw in ports.items():
@@ -848,9 +984,22 @@ class Inputs:
 
 
 class Outputs:
-    """Named output declarations for `Tool` (`Output(...)`) or `Workflow` (`SymExpr` / literals)."""
+    """Named output port table for a `Tool` or `Workflow`.
+
+    Pass `Output(type, source)` values when declaring a `Tool`, or step output handles
+    / constants when declaring a `Workflow`.
+    """
 
     def __init__(self, **outputs: TypingAny) -> None:
+        """Declare named output ports.
+
+        Args:
+            **outputs: Mapping from valid output identifiers to `Output(...)` specs (for
+                `Tool`) or step output handles / typed constants (for `Workflow`).
+
+        Raises:
+            SophiosError: With `E102` if any output name is invalid or reserved.
+        """
         for name in outputs:
             if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_IDENTS:
                 _fail(diagnostics.Code.E102, f"Invalid output port name {name!r}", "Use a non-reserved identifier.")
@@ -859,7 +1008,22 @@ class Outputs:
 
 @dataclass(frozen=True, slots=True)
 class Needs:
-    """Hardware and scheduler resource needs for a `Tool` (`env=` is top-level on `Tool`)."""
+    """Hardware and scheduler resource requirements for a `Tool`.
+
+    Environment variables are declared separately via `Tool(..., env=...)`.
+
+    Attributes:
+        cores: Minimum CPU cores (`>= 1`).
+        memory: RAM quantity string (for example `'4 GiB'` or `'512 MiB'`).
+        disk: Scratch/output disk space quantity string (for example `'20 GiB'`).
+        gpus: Number of GPUs requested (`>= 0`).
+        time: Wall-clock limit string (for example `'30 m'`, `'2 h'`, or `'1 d'`).
+        network: Whether the container requires outbound network access.
+        gpu_runtime: Optional CUDA runtime minimum (for example `'12.6'`). Lowered on CWL;
+            emits an informational `E303` note on Nextflow while still requesting `gpus`.
+        gpu_capability: Optional GPU compute capability string (for example `'8.0'`).
+            Lowered on CWL; emits an informational `E303` note on Nextflow.
+    """
 
     cores: int | None = None
     memory: str | None = None
@@ -923,7 +1087,14 @@ class Needs:
 
 @dataclass(frozen=True, slots=True)
 class Stage:
-    """Stage an input `File`/`Dir` port into the task workdir (`{input: port, as: ..., writable?: ...}`)."""
+    """Stage an input `File` or `Dir` port into a chosen path in the task workdir.
+
+    Attributes:
+        port: Top-level `Tool` input port handle (`inp.<port>`).
+        as_path: Relative destination path inside the task working directory
+            (may interpolate `{port}` references).
+        writable: When `True`, stage a writable copy instead of a read-only mount.
+    """
 
     port: _SymExpr
     as_path: str
@@ -946,7 +1117,12 @@ class Stage:
 
 @dataclass(frozen=True, slots=True)
 class StageText:
-    """Materialize a templated text file in the task workdir (`{text: ..., as: ...}`)."""
+    """Materialize a templated UTF-8 text file inside the task working directory.
+
+    Attributes:
+        text: File contents (may contain `{port}` template placeholders).
+        as_path: Relative destination path inside the task working directory.
+    """
 
     text: str
     as_path: str
@@ -970,7 +1146,18 @@ def box(
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
-    """Explicitly box a typed symbolic handle or literal into `Any` (`BoxExpr`)."""
+    """Wrap a statically typed handle or literal into dynamic `Any` (`BoxExpr`).
+
+    Args:
+        name: Unique step identifier within the enclosing `Workflow`.
+        value: Symbolic handle or constant value to box.
+        title: Optional display label for `Workflow.draw()`.
+        after: Ordering-only upstream step dependencies.
+        labels: Optional scheduling/policy labels.
+
+    Returns:
+        A `Step` whose `.output` has type `Any`.
+    """
     return _step_cls()._make_box(name, value, title=title, after=after, labels=labels)
 
 
@@ -983,7 +1170,22 @@ def unbox(
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
-    """Explicitly unbox an `Any` symbolic handle to `as_type` (`UnboxExpr`, checked in dynamics)."""
+    """Narrow a dynamic `Any` handle to `as_type`, checked at runtime (`E504` on mismatch).
+
+    Args:
+        name: Unique step identifier within the enclosing `Workflow`.
+        value: Symbolic handle of type `Any` (for example from an opaque task or `box()`).
+        as_type: Target type specification to assert and recover statically.
+        title: Optional display label for `Workflow.draw()`.
+        after: Ordering-only upstream step dependencies.
+        labels: Optional scheduling/policy labels.
+
+    Returns:
+        A `Step` whose `.output` has type `as_type`.
+
+    Raises:
+        SophiosError: With `E203` if `value` does not have type `Any`.
+    """
     return _step_cls()._make_unbox(name, value, as_type_spec(as_type).typ, title=title, after=after, labels=labels)
 
 
@@ -995,7 +1197,21 @@ def flatten(
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
-    """Flatten a `List(List(T))` handle into `List(T)` (`FlattenExpr`)."""
+    """Concatenate one level of nested lists (`List(List(T)) -> List(T)`).
+
+    Args:
+        name: Unique step identifier within the enclosing `Workflow`.
+        lists: Symbolic handle of type `List(List(T))`.
+        title: Optional display label for `Workflow.draw()`.
+        after: Ordering-only upstream step dependencies.
+        labels: Optional scheduling/policy labels.
+
+    Returns:
+        A `Step` whose `.output` has type `List(T)`.
+
+    Raises:
+        SophiosError: With `E203` if `lists` is not a `List(List(T))`.
+    """
     return _step_cls()._make_flatten(name, lists, title=title, after=after, labels=labels)
 
 
@@ -1006,7 +1222,21 @@ def zip(
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
-    """Lockstep zip one or more `List` handles into `List(Record(_0=..., _1=...))` (`ZipExpr`)."""
+    """Combine lists element-by-element into `List(Record(_0=..., _1=...))`.
+
+    Args:
+        name: Unique step identifier within the enclosing `Workflow`.
+        *lists: One or more symbolic `List` handles walked in lockstep.
+        title: Optional display label for `Workflow.draw()`.
+        after: Ordering-only upstream step dependencies.
+        labels: Optional scheduling/policy labels.
+
+    Returns:
+        A `Step` whose `.output` has type `List(Record(_0=T0, _1=T1, ...))`.
+
+    Raises:
+        SophiosError: With `E102` if no lists are given or `E203` if any operand is not a `List`.
+    """
     return _step_cls()._make_rel_lists("zip", name, lists, title=title, after=after, labels=labels)
 
 
@@ -1017,7 +1247,21 @@ def product(
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
-    """Cartesian product one or more `List` handles into `List(Record(_0=..., _1=...))` (`ProductExpr`)."""
+    """Compute the Cartesian product of lists as `List(Record(_0=..., _1=...))`.
+
+    Args:
+        name: Unique step identifier within the enclosing `Workflow`.
+        *lists: One or more symbolic `List` handles.
+        title: Optional display label for `Workflow.draw()`.
+        after: Ordering-only upstream step dependencies.
+        labels: Optional scheduling/policy labels.
+
+    Returns:
+        A `Step` whose `.output` has type `List(Record(_0=T0, _1=T1, ...))`.
+
+    Raises:
+        SophiosError: With `E102` if no lists are given or `E203` if any operand is not a `List`.
+    """
     return _step_cls()._make_rel_lists("product", name, lists, title=title, after=after, labels=labels)
 
 
@@ -1030,9 +1274,22 @@ def group_by(
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
-    """Group the rows of a `List(Record)`, in order, by the `Int` or `String` field that `key` returns.
+    """Group rows of a `List(Record)` by an `Int` or `String` key field, preserving order.
 
-    `key` is a function of one row: `key=lambda r: r.id` writes `key: id`.
+    Args:
+        name: Unique step identifier within the enclosing `Workflow`.
+        rows: Symbolic handle of type `List(Record(...))`.
+        key: Function of one row selecting its key field (for example `lambda r: r.patient`).
+        title: Optional display label for `Workflow.draw()`.
+        after: Ordering-only upstream step dependencies.
+        labels: Optional scheduling/policy labels.
+
+    Returns:
+        A `Step` whose `.output` has type `List(Record(key=K, items=List(Row)))`.
+
+    Raises:
+        SophiosError: With `E203` if `rows` is not `List(Record)` or the selected field
+            is not `Int` or `String`.
     """
     return _step_cls()._make_group_by(name, rows, key, title=title, after=after, labels=labels)
 
@@ -1047,8 +1304,23 @@ def join(
     after: Sequence["Step"] = (),
     labels: Sequence[Label] = (),
 ) -> "Step":
-    """Inner join two `List(Record)` handles on the field of each row that `on` returns.
+    """Inner-join two `List(Record)` handles on matching `Int` or `String` key fields.
 
-    `on` is a function of a left and a right row: `on=lambda a, b: (a.id, b.sample)` writes `on: [id, sample]`.
+    Args:
+        name: Unique step identifier within the enclosing `Workflow`.
+        left: Left `List(Record)` handle.
+        right: Right `List(Record)` handle.
+        on: Function `(left_row, right_row) -> (left_row.field, right_row.field)`
+            selecting the join key on each side.
+        title: Optional display label for `Workflow.draw()`.
+        after: Ordering-only upstream step dependencies.
+        labels: Optional scheduling/policy labels.
+
+    Returns:
+        A `Step` whose `.output` has type `List(Record(key=K, left=LeftRow, right=RightRow))`.
+
+    Raises:
+        SophiosError: With `E203` if either input is not `List(Record)`, key fields are
+            not `Int`/`String`, or left and right key types differ.
     """
     return _step_cls()._make_join(name, left, right, on, title=title, after=after, labels=labels)
