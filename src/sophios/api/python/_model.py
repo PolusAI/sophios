@@ -500,7 +500,7 @@ class Tool:
         return wic.write_wic(_convert(self._compiled))
 
 
-type _CallTarget = Tool | "Workflow"
+type _CallTarget = Tool | Workflow
 
 
 class _OutputProxy:

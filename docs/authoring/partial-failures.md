@@ -1,0 +1,115 @@
+# Partial Failures (`on_failure: tolerate`)
+
+When a workflow fans out across 500 samples and sample #317 has corrupt input or hits a convergence failure, the default behavior of every workflow engine is to abort the entire run and discard or stall the other 499 results.
+
+Sophios makes partial-failure handling **explicit and type-safe** through `on_failure: tolerate` (in Python, `tolerate=True` or `tolerate=[codes]`).
+
+---
+
+## How `tolerate` works
+
+Marking a step with `tolerate` changes both its runtime behavior and its **static type**:
+
+```text
+  WITHOUT tolerate:
+    step output type:  Record(bam: File)           (inside each: List(File))
+    non-zero exit:     aborts the workflow (E501)
+
+  WITH tolerate:
+    step output type:  Opt(Record(bam: File))      (inside each: List(Opt(File)))
+    tolerated exit:    step yields Null; remaining items continue uninterrupted
+    untolerated exit:  still aborts the workflow immediately
+```
+
+Because the output becomes `Opt(...)`, the type checker **forces** every downstream consumer to acknowledge that an item might be missing — either by:
+
+1. Passing **`drop_nulls=True`** (`drop_nulls: true`) on a downstream `.each(...)` loop to skip failed items and narrow `Opt(T)` back to `T`, or
+2. Using **`match`** on `Some` / `Null` to run a fallback step for failed items.
+
+You can never accidentally pass a failed sample's missing file to a downstream tool that expects a real `File`.
+
+---
+
+## Example: tolerating failing items in a loop
+
+This workflow generates a list of failure probabilities, runs a tool that intentionally fails with each probability under `tolerate`, and echoes only the items that succeeded:
+
+::::{tab-set}
+:::{tab-item} Python
+:sync: python
+
+```python
+from pathlib import Path
+
+from sophios.api.python import Step, Tool, Workflow
+
+ADAPTERS = Path("cwl_adapters")
+TUTORIALS = Path("docs/tutorials")
+
+numbers = Step("array_float", Tool.load(ADAPTERS / "array_float.cwl")).bind(
+    minval=0.9, maxval=1.0, step=0.01, decimal_places=2
+)
+fail = Step("fail", Tool.load(TUTORIALS / "fail.wic"), tolerate=True).each(
+    with_probability=numbers.outputs.array
+)
+echo = Step("echo", Tool.load(ADAPTERS / "echo.cwl")).each(
+    message=fail.outputs.failout,
+    drop_nulls=True,
+)
+flow = Workflow("test_rand_fail", steps=[numbers, fail, echo])
+```
+
+:::
+:::{tab-item} .wic
+:sync: wic
+
+```{literalinclude} ../tutorials/test_rand_fail.wic
+:language: yaml
+:caption: docs/tutorials/test_rand_fail.wic
+```
+
+:::
+::::
+
+---
+
+## Restricting to specific exit codes
+
+Passing `tolerate=True` (`on_failure: tolerate`) absorbs **any** non-zero exit code. That is convenient for exploratory runs, but in production you often want to tolerate *expected* domain failures (for example exit code `2` meaning "insufficient reads") while still failing loudly on infrastructure errors (`137` OOM-kill or `127` missing binary).
+
+Pass an explicit list of positive exit codes:
+
+::::{tab-set}
+:::{tab-item} Python
+:sync: python
+
+```python
+align = Step("align", align_tool, tolerate=[2, 3]).each(sample=wf_in.samples)
+```
+
+:::
+:::{tab-item} .wic
+:sync: wic
+
+```yaml
+align:
+  run: align_tool
+  on_failure:
+    tolerate: [2, 3]
+  each:
+    sample: !* samples
+```
+
+:::
+::::
+
+Exit codes `2` and `3` produce `Null`; exit code `137` still aborts the run so an out-of-memory bug is never silently swallowed.
+
+---
+
+## Target behavior & current boundaries
+
+| Target | Behavior | Limitations |
+|---|---|---|
+| **CWL (`cwltool` / `Toil`)** | Lowers via exit-code wrapper and `Opt` record representation | A single step cannot combine `each` + `when` + `on_failure: tolerate` on CWL (`E303`); split the guarded filter into two steps if you need all three. |
+| **Nextflow (`nextflow`)** | Lowers via Nextflow error handling and typed `Opt` channels | Supported on direct calls to portable `ExecTask`/`ScriptTask` tools. Applying `on_failure: tolerate` to a whole subworkflow refuses with `E303` — place `tolerate` on the failing step *inside* the subworkflow instead. |

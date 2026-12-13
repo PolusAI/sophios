@@ -491,7 +491,7 @@ def test_a_run_makes_of_the_services_answers_what_its_contract_says(
     ]
     assert not issubclass(compute.ComputeError, SophiosError)
     assert not {error.code for error in errors} & {code.value for code in Code}
-    documented = set(re.findall(r"\bcmp\d{3}\b", (DOCS / "compute.md").read_text("utf-8")))
+    documented = set(re.findall(r"\bcmp\d{3}\b", (DOCS / "execution" / "compute-service.md").read_text("utf-8")))
     assert documented == {error.code for error in errors}
     refused = compute.RequestRefused("one", "two")
     assert (refused.messages, str(refused)) == (("one", "two"), "[cmp001] one\n[cmp001] two")

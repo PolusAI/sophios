@@ -8,7 +8,7 @@ A workflow can use the tools you already have (CWL tools, Nextflow processes) an
 
 ## Documentation
 
-The documentation is on [Read the Docs](https://sophios.readthedocs.io/en/latest/). Start with [Install](docs/install.md), then [Your first workflow](docs/first-workflow.md). [Words used in these pages](docs/words.md) defines every word the pages use. A workflow runs on this machine ([Running workflows](docs/running.md)), on another computer of your own or a Slurm cluster over ssh ([Sites](docs/sites.md)), or on a cluster's compute service ([The compute service](docs/compute.md)).
+The documentation is on [Read the Docs](https://sophios.readthedocs.io/en/latest/). Start with [Install](docs/get-started/install.md), then [Quickstart](docs/get-started/quickstart.md) and the [Guided Pipeline](docs/get-started/guided-pipeline.md). [Architecture & Mental Model](docs/concepts/architecture-and-model.md) explains the neutral kernel and core rules. A workflow runs locally ([Running Locally](docs/execution/running-locally.md)), over plain SSH or Slurm ([Sites](docs/execution/sites.md)), or on a cluster's compute service ([The Compute Service](docs/execution/compute-service.md)).
 
 ## Install
 
@@ -36,7 +36,7 @@ The documentation is on [Read the Docs](https://sophios.readthedocs.io/en/latest
 
    The last line starts with `Success! Runner outputs are under`.
 
-The [install guide](docs/install.md) explains each step and what to do when one fails. To work on Sophios itself, start with the [developer guide](docs/dev/devguide.md).
+The [install guide](docs/get-started/install.md) explains each step and what to do when one fails. To work on Sophios itself, start with the [contributing guide](docs/dev/contributing.md).
 
 ## A first workflow
 
@@ -139,7 +139,7 @@ if __name__ == '__main__':
     workflow().run()
 ```
 
-The run writes `word_count.wic`, a tool file any `.wic` workflow can use, and leaves `counts.txt` in the output folder. [Writing tools in Python](docs/tool-builder.md) takes `Tool` one part at a time.
+The run writes `word_count.wic`, a tool file any `.wic` workflow can use, and leaves `counts.txt` in the output folder. [Writing Tools](docs/authoring/writing-tools.md) covers `Tool` in full depth.
 
 ## Four rules
 
@@ -148,7 +148,7 @@ The run writes `word_count.wic`, a tool file any `.wic` workflow can use, and le
 - Whatever workflow Sophios reads (a `.wic` file in either format, a CWL file, a Nextflow process), it writes as a current `.wic` file that reads back to the same workflow, or refuses with `E301` and names the part the current format cannot say.
 - A value lives in one place. A folder written in place on an input a tool writes into, such as `outDir: results`, stays a folder in the workflow; only a run on cwltool or Toil also puts it in the job, because those runners make an output folder only when the job names it.
 
-[Words used in these pages](docs/words.md) explains each one with an example.
+[Architecture & Mental Model](docs/concepts/architecture-and-model.md) explains each rule in depth with worked examples.
 
 ## License
 
