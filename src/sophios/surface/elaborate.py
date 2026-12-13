@@ -9,7 +9,7 @@ from ruamel.yaml.comments import TaggedScalar
 from sophios import diagnostics
 from sophios.kernel import abt, statics, types
 from sophios.kernel.step_outputs import bind_step_outputs
-from . import syntax, values
+from . import infer, syntax, values
 from .schema import (
     ChooseWhenDict,
     EachDict,
@@ -34,7 +34,11 @@ def _err(
 
 def static_error_to_diagnostic(err: statics.StaticError) -> diagnostics.Diagnostic:
     """Map a pure Kernel StaticError 6-for-6 to its Stage 2 Diagnostic (E201-E206)."""
-    span = err.origin if isinstance(err.origin, diagnostics.SourceSpan) else None
+    if isinstance(err.origin, diagnostics.SourceSpan):
+        span: diagnostics.SourceSpan | None = err.origin
+    else:
+        raw_span = getattr(err.origin, "span", None)
+        span = raw_span if isinstance(raw_span, diagnostics.SourceSpan) else None
     match err:
         case statics.UnboundName(name):
             return syntax.diag_err(diagnostics.Code.E201, f"Unbound name {name!r}", f"Declare {name!r} first.", span)
@@ -574,6 +578,181 @@ def _result_type(target: abt.Task | abt.Workflow) -> types.RecordT:
     return types.RecordT({o.name: o.typ for o in target.outputs})
 
 
+@dataclass
+class _InferState:
+    """Mutable elaboration scope shared by edge inference, converter synthesis, and input promotion."""
+
+    workflow_name: str
+    policy: infer.InferencePolicy
+    promote_unbound: bool
+    inputs: list[abt.PortDecl]
+    env: dict[str, types.Type]
+    used: set[str]
+    bindings: list[abt.Binding]
+    step_producers: list[infer.Producer]
+    input_producers: list[infer.Producer]
+    alias_origin: dict[str, tuple[tuple[str, str], types.Type, str]]
+    step_types: dict[str, types.Type]
+    counter: list[int]
+    conv_counter: int = 0
+
+
+def _coerce_for_infer(expr: abt.Expr, actual: types.Type, expected: types.Type) -> abt.Expr | None:
+    coerced, diags = coerce_expr(expr, actual, expected)
+    return coerced if not diags else None
+
+
+def _canonical_key(
+    expr: abt.Expr,
+    alias_origin: Mapping[str, tuple[tuple[str, str], types.Type, str]],
+) -> tuple[str, str] | None:
+    """Resolve an expression through wrappers and whole-step aliases to `(producer_var, port_name)`."""
+    match expr:
+        case abt.WidenExpr(inner, _) | abt.BoxExpr(inner) | abt.UnboxExpr(inner, _):
+            return _canonical_key(inner, alias_origin)
+        case abt.InjExpr("Some", inner, _):
+            return _canonical_key(inner, alias_origin)
+        case abt.Var(name):
+            if name in alias_origin:
+                return alias_origin[name][0]
+            return (name, "") if name.startswith("_step_") else None
+        case abt.FieldExpr(inner, fname):
+            base = _canonical_key(inner, alias_origin)
+            if base is not None and base[1] == "":
+                return (base[0], fname)
+            return None
+        case _:
+            return None
+
+
+def _expr_canonical_origin(
+    expr: abt.Expr,
+    alias_origin: Mapping[str, tuple[tuple[str, str], types.Type, str]],
+    step_types: Mapping[str, types.Type],
+) -> tuple[tuple[str, str], types.Type, str] | None:
+    key = _canonical_key(expr, alias_origin)
+    if key is None:
+        return None
+    sbind, fname = key
+    if not fname:
+        if isinstance(expr, abt.Var) and expr.name in alias_origin:
+            return alias_origin[expr.name]
+        if sbind in step_types:
+            return key, step_types[sbind], sbind.removeprefix("_step_")
+        return None
+    if sbind in step_types:
+        ft = project_output_type(step_types[sbind], fname)
+        if ft is not None:
+            return key, ft, f"{sbind.removeprefix('_step_')}.{fname}"
+    return None
+
+
+def _projected_expr_pure(target: abt.Expr, step_t: types.Type, port: str, tag: str) -> tuple[abt.Expr, types.Type]:
+    match step_t:
+        case types.RecordT() as rec:
+            return abt.FieldExpr(target, port), rec.fields[port]
+        case types.ListT(inner):
+            binder = f"_i_{tag}"
+            sub_e, sub_t = _projected_expr_pure(abt.Var(binder), inner, port, f"{tag}_l")
+            return abt.MapExpr(binder, sub_e, target), types.ListT(sub_t)
+        case types.SumT() as opt if types.is_opt(opt):
+            binder = f"_s_{tag}"
+            sub_e, sub_t = _projected_expr_pure(abt.Var(binder), opt.arms["Some"], port, f"{tag}_o")
+            res_t = types.opt_t(sub_t)
+            arms = (
+                abt.CaseArm("Some", binder, abt.InjExpr("Some", sub_e, res_t)),
+                abt.CaseArm("Null", "_", abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL), res_t)),
+            )
+            return abt.CaseExpr(target, arms), res_t
+        case _:
+            raise AssertionError(f"Unreachable projection type: {step_t}")
+
+
+def _unwrap_record_fields(step_t: types.Type) -> tuple[str, ...] | None:
+    cur = step_t
+    while True:
+        if isinstance(cur, types.RecordT):
+            return tuple(k for k, _ in cur.items)
+        if isinstance(cur, types.ListT):
+            cur = cur.elem
+        elif isinstance(cur, types.SumT) and types.is_opt(cur):
+            cur = cur.arms["Some"]
+        else:
+            return None
+
+
+def _build_step_producer(
+    sname: str,
+    sbind: str,
+    bt: types.Type,
+    out_aliases: Mapping[str, str],
+    *,
+    synthesized: bool = False,
+) -> infer.Producer:
+    fields = _unwrap_record_fields(bt)
+    outs: list[infer.OutputPort] = []
+    if fields:
+        for fname in fields:
+            pt = project_output_type(bt, fname)
+            if pt is None:
+                continue
+            if fname in out_aliases:
+                expr: abt.Expr = abt.Var(out_aliases[fname])
+            else:
+                expr, _ = _projected_expr_pure(abt.Var(sbind), bt, fname, f"{sname}_{fname}")
+            outs.append(infer.OutputPort(fname, pt, expr, (sbind, fname), f"{sname}.{fname}"))
+    else:
+        expr = abt.Var(out_aliases[""]) if "" in out_aliases else abt.Var(sbind)
+        outs.append(infer.OutputPort(sname, bt, expr, (sbind, ""), sname))
+    return infer.Producer(sbind, tuple(outs), synthesized=synthesized)
+
+
+def _synthesize_converter(
+    conv: infer.ConverterMatch,
+    state: _InferState,
+    span: diagnostics.SourceSpan,
+    diags: list[diagnostics.Diagnostic],
+) -> tuple[str, abt.Expr, types.Type, str]:
+    """Emit a synthesized depth-1 converter binding immediately before the current step."""
+    state.conv_counter += 1
+    cname = f"_conv_{state.conv_counter}_{conv.target.name}"
+    cbind = f"_step_{cname}"
+    matched_by_name = {port.name: match for port, match in conv.input_matches}
+    cargs: list[tuple[str, abt.Expr]] = []
+    inferred_conv_ports: set[str] = set()
+    for port in conv.target.inputs:
+        if port.name in matched_by_name:
+            cmatch = matched_by_name[port.name]
+            cargs.append((port.name, cmatch.expr))
+            inferred_conv_ports.add(port.name)
+            diag = infer.make_guess_diagnostic(
+                state.workflow_name,
+                cname,
+                port.name,
+                cmatch.port.label,
+                others=len(cmatch.alternatives),
+                bare_scalar_fallback=cmatch.bare_scalar_fallback,
+                strict=state.policy.strict,
+                span=span,
+            )
+            if diag is not None:
+                diags.append(diag)
+        elif port.default is not None:
+            cargs.append((port.name, abt.Lit(port.default, port.typ)))
+        elif isinstance(port.typ, types.SumT) and types.is_opt(port.typ):
+            cargs.append((port.name, abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL), port.typ)))
+
+    c_expr = abt.CallExpr(conv.target, tuple(cargs))
+    c_type = _result_type(conv.target)
+    c_origin = infer.StepOrigin(span, frozenset(inferred_conv_ports), synthesized=True)
+    state.bindings.append(abt.Binding(cbind, c_expr, abt.StepMeta(cname, origin=c_origin)))
+    state.env[cbind] = c_type
+    state.step_types[cbind] = c_type
+    state.step_producers.append(_build_step_producer(cname, cbind, c_type, {}, synthesized=True))
+    out_expr = abt.FieldExpr(abt.Var(cbind), conv.output_port)
+    return cbind, out_expr, conv.output_type, f"{cname}.{conv.output_port}"
+
+
 def _call(
     target: abt.Task | abt.Workflow,
     ref: str,
@@ -583,11 +762,26 @@ def _call(
     path: str,
     span: diagnostics.SourceSpan,
     diags: list[diagnostics.Diagnostic],
+    *,
+    step_name: str = "",
+    infer_state: _InferState | None = None,
+    inferred_ports: set[str] | None = None,
 ) -> tuple[abt.Expr | None, types.Type | None]:
-    """Call `target` with the step's `in:`, an item into the port of its name, else the port's default."""
-    start = len(diags)
+    """Call `target` with `in:`, `each:` items, edge inference, defaults, or promoted workflow inputs."""
+    err_start = sum(1 for d in diags if d.severity is diagnostics.Severity.ERROR)
     bargs: list[tuple[str, abt.Expr]] = []
     writes_into = abt.writable_output_dir_ports(target)
+    edge_records: list[infer.EdgeRecord] = []
+
+    item_producers: list[infer.Producer] = [
+        infer.Producer(
+            item_name,
+            (infer.OutputPort(item_name, env[item_name], abt.Var(item_name), (item_name, ""), item_name),),
+        )
+        for item_name in sorted(items)
+        if item_name in env
+    ]
+
     for p in target.inputs:
         if p.name in in_map and p.name in items:
             _err(diags, diagnostics.Code.E202, f"Port {p.name!r} gets an item and an `in:` value",
@@ -597,21 +791,105 @@ def _call(
         ):
             bargs.append((p.name, abt.Lit(abt.DirVal(folder, (), p.typ.fmt), p.typ)))
         elif p.name in in_map:
-            ae, _ = _elab_val(in_map[p.name], p.typ, syntax.span_of(in_map, path, p.name), env, diags)
+            pspan = syntax.span_of(in_map, path, p.name)
+            ae, _ = _elab_val(in_map[p.name], p.typ, pspan, env, diags)
             if ae is not None:
                 bargs.append((p.name, ae))
+                if infer_state is not None:
+                    origin_info = _expr_canonical_origin(ae, infer_state.alias_origin, infer_state.step_types)
+                    if origin_info is not None:
+                        edge_records.append(
+                            infer.EdgeRecord(p.name, p.typ, origin_info[0],
+                                             origin_info[1], origin_info[2], False, pspan)
+                        )
         elif p.name in items:
             coerced, cd = coerce_expr(abt.Var(p.name), env[p.name], p.typ, span)
             diags.extend(cd)
             if coerced is not None:
                 bargs.append((p.name, coerced))
+                edge_records.append(
+                    infer.EdgeRecord(p.name, p.typ, (p.name, ""), env[p.name], p.name, False, span)
+                )
         elif p.default is not None:
             bargs.append((p.name, abt.Lit(p.default, p.typ)))
         elif types.is_opt(p.typ) and isinstance(p.typ, types.SumT):
             bargs.append((p.name, abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL), p.typ)))
         else:
-            _err(diags, diagnostics.Code.E204, f"Missing input {p.name!r} for {ref!r}", f"Pass `{p.name}`.", span)
-    if len(diags) != start:
+            wired = False
+            if infer_state is not None and not infer_state.policy.disabled:
+                outer_producers = [*reversed(infer_state.step_producers), *infer_state.input_producers]
+                all_producers = [*item_producers, *outer_producers]
+                cand = infer.find_candidate(all_producers, p.name, p.typ, infer_state.policy, _coerce_for_infer)
+                if cand is not None:
+                    bargs.append((p.name, cand.expr))
+                    if inferred_ports is not None:
+                        inferred_ports.add(p.name)
+                    edge_records.append(
+                        infer.EdgeRecord(p.name, p.typ, cand.port.canonical_key,
+                                         cand.port.typ, cand.port.label, True, span)
+                    )
+                    guess = infer.make_guess_diagnostic(
+                        infer_state.workflow_name,
+                        step_name or ref,
+                        p.name,
+                        cand.port.label,
+                        others=len(cand.alternatives),
+                        bare_scalar_fallback=cand.bare_scalar_fallback,
+                        strict=infer_state.policy.strict,
+                        span=span,
+                    )
+                    if guess is not None:
+                        diags.append(guess)
+                    wired = True
+                elif (
+                    conv := infer.find_converter(outer_producers, p.name, p.typ, infer_state.policy, _coerce_for_infer)
+                ) is not None:
+                    cbind, out_e, out_t, out_label = _synthesize_converter(conv, infer_state, span, diags)
+                    coerced_out = _coerce_for_infer(out_e, out_t, p.typ)
+                    if coerced_out is not None:
+                        bargs.append((p.name, coerced_out))
+                        if inferred_ports is not None:
+                            inferred_ports.add(p.name)
+                        edge_records.append(
+                            infer.EdgeRecord(p.name, p.typ, (cbind, conv.output_port), out_t, out_label, True, span)
+                        )
+                        guess = infer.make_guess_diagnostic(
+                            infer_state.workflow_name,
+                            step_name or ref,
+                            p.name,
+                            out_label,
+                            others=conv.extra_converters,
+                            bare_scalar_fallback=False,
+                            strict=infer_state.policy.strict,
+                            span=span,
+                        )
+                        if guess is not None:
+                            diags.append(guess)
+                        wired = True
+            if not wired:
+                if infer_state is not None and infer_state.promote_unbound:
+                    if p.name in infer_state.used:
+                        _err(
+                            diags,
+                            diagnostics.Code.E202,
+                            f"Workflow {infer_state.workflow_name!r} has two inputs named {p.name!r} "
+                            "(a port two steps leave unbound, or one a declared input already has)",
+                            "Say which with `inputs=`, or bind the port on one of the steps.",
+                            span,
+                        )
+                    else:
+                        infer_state.inputs.append(abt.PortDecl(p.name, p.typ))
+                        infer_state.env[p.name] = p.typ
+                        infer_state.used.add(p.name)
+                        infer_state.alias_origin[p.name] = ((p.name, ""), p.typ, p.name)
+                        bargs.append((p.name, abt.Var(p.name)))
+                else:
+                    _err(diags, diagnostics.Code.E204,
+                         f"Missing input {p.name!r} for {ref!r}", f"Pass `{p.name}`.", span)
+
+    if infer_state is not None and edge_records:
+        infer.check_duplicate_sinks(infer_state.workflow_name, step_name or ref, edge_records, span, diags)
+    if sum(1 for d in diags if d.severity is diagnostics.Severity.ERROR) != err_start:
         return None, None
     return abt.CallExpr(target, tuple(bargs)), _result_type(target)
 
@@ -653,9 +931,13 @@ def _elab_branches(
     path: str,
     resolver: syntax.ToolResolver,
     diags: list[diagnostics.Diagnostic],
+    *,
+    step_name: str = "",
+    infer_state: _InferState | None = None,
+    inferred_ports: set[str] | None = None,
 ) -> tuple[list[abt.Expr], types.Type] | None:
     """Every branch at one type: the runs first, then the values; a null branch makes the result optional."""
-    start = len(diags)
+    err_start = sum(1 for d in diags if d.severity is diagnostics.Severity.ERROR)
     exprs: list[abt.Expr | None] = [None] * len(branches)
     arm_t: types.Type | None = None
     targets: list[abt.Task | abt.Workflow] = []
@@ -666,7 +948,19 @@ def _elab_branches(
         if target is None:
             continue
         targets.append(target)
-        exprs[idx], call_t = _call(target, ref, in_map, items, br.env, path, br.span, diags)
+        exprs[idx], call_t = _call(
+            target,
+            ref,
+            in_map,
+            items,
+            br.env,
+            path,
+            br.span,
+            diags,
+            step_name=step_name,
+            infer_state=infer_state,
+            inferred_ports=inferred_ports,
+        )
         arm_t = arm_t or call_t
     if targets or in_map:
         _check_in_keys(in_map, targets, path, diags)
@@ -674,7 +968,7 @@ def _elab_branches(
         if br.run is None and br.value is not None:
             exprs[idx], val_t = _elab_val(br.value, arm_t, br.span, br.env, diags)
             arm_t = arm_t or val_t
-    if len(diags) != start:
+    if sum(1 for d in diags if d.severity is diagnostics.Severity.ERROR) != err_start:
         return None
     if arm_t is None:
         _err(diags, diagnostics.Code.E203, "Every branch is null", "Run a tool or give a value in one branch.",
@@ -704,6 +998,10 @@ def _elab_match(
     items: frozenset[str],
     resolver: syntax.ToolResolver,
     diags: list[diagnostics.Diagnostic],
+    *,
+    step_name: str = "",
+    infer_state: _InferState | None = None,
+    inferred_ports: set[str] | None = None,
 ) -> tuple[abt.Expr | None, types.Type | None]:
     """In each case that carries a value the matched name means that value; in a bare case it keeps its meaning."""
     mt = step["match"]
@@ -730,7 +1028,17 @@ def _elab_match(
         labels.append(lbl)
         binders.append(arm_binder)
         branches.append(_branch(body, syntax.span_of(cases, path, raw_lbl), arm_env))
-    elab = _elab_branches(branches, step.get("in") or {}, items, path, resolver, diags)
+    elab = _elab_branches(
+        branches,
+        step.get("in") or {},
+        items,
+        path,
+        resolver,
+        diags,
+        step_name=step_name,
+        infer_state=infer_state,
+        inferred_ports=inferred_ports,
+    )
     if elab is None:
         return None, None
     exprs, arm_t = elab
@@ -745,6 +1053,10 @@ def _elab_choose(
     items: frozenset[str],
     resolver: syntax.ToolResolver,
     diags: list[diagnostics.Diagnostic],
+    *,
+    step_name: str = "",
+    infer_state: _InferState | None = None,
+    inferred_ports: set[str] | None = None,
 ) -> tuple[abt.Expr | None, types.Type | None]:
     ch = step["choose"]
     preds: list[abt.Pred | None] = []
@@ -760,7 +1072,17 @@ def _elab_choose(
             branches.append(_Branch(None, arm.get("then"), syntax.span_of(arm, path, "then"), env))
     default_arm = ch[-1]
     branches.append(_branch(default_arm.get("else"), syntax.span_of(default_arm, path, "else"), env))
-    elab = _elab_branches(branches, step.get("in") or {}, items, path, resolver, diags)
+    elab = _elab_branches(
+        branches,
+        step.get("in") or {},
+        items,
+        path,
+        resolver,
+        diags,
+        step_name=step_name,
+        infer_state=infer_state,
+        inferred_ports=inferred_ports,
+    )
     if elab is None or any(pred is None for pred in preds):
         return None, None
     exprs, arm_t = elab
@@ -776,6 +1098,10 @@ def _elab_step_body(
     resolver: syntax.ToolResolver,
     diags: list[diagnostics.Diagnostic],
     span: diagnostics.SourceSpan | None = None,
+    *,
+    step_name: str = "",
+    infer_state: _InferState | None = None,
+    inferred_ports: set[str] | None = None,
 ) -> tuple[abt.Expr | None, types.Type | None]:
     sspan = span if span is not None and getattr(step, "lc", None) is None else syntax.span_of(step, path)
     if "run" in step:
@@ -784,11 +1110,29 @@ def _elab_step_body(
             return None, None
         in_map = step.get("in") or {}
         _check_in_keys(in_map, [target], path, diags)
-        return _call(target, ref, in_map, items, env, path, sspan, diags)
+        return _call(
+            target,
+            ref,
+            in_map,
+            items,
+            env,
+            path,
+            sspan,
+            diags,
+            step_name=step_name,
+            infer_state=infer_state,
+            inferred_ports=inferred_ports,
+        )
     if "match" in step:
-        return _elab_match(step, path, env, items, resolver, diags)
+        return _elab_match(
+            step, path, env, items, resolver, diags,
+            step_name=step_name, infer_state=infer_state, inferred_ports=inferred_ports,
+        )
     if "choose" in step:
-        return _elab_choose(step, path, env, items, resolver, diags)
+        return _elab_choose(
+            step, path, env, items, resolver, diags,
+            step_name=step_name, infer_state=infer_state, inferred_ports=inferred_ports,
+        )
     return _elab_collection_or_dyn_step(step, path, env, sspan, diags)
 
 
@@ -1097,13 +1441,27 @@ def _elab_step_expr(
     diags: list[diagnostics.Diagnostic],
     *,
     span: diagnostics.SourceSpan | None = None,
+    step_name: str = "",
+    infer_state: _InferState | None = None,
+    inferred_ports: set[str] | None = None,
 ) -> tuple[abt.Expr | None, types.Type | None]:
     senv = dict(env)
     each = _elab_each(step.get("each"), path, senv, counter, diags)
     if each is None:
         return None, None
     loops, items = each
-    be, bt = _elab_step_body(step, path, senv, items, resolver, diags, span)
+    be, bt = _elab_step_body(
+        step,
+        path,
+        senv,
+        items,
+        resolver,
+        diags,
+        span,
+        step_name=step_name,
+        infer_state=infer_state,
+        inferred_ports=inferred_ports,
+    )
     if be is None or bt is None:
         return None, None
     wp, pd = (
@@ -1119,13 +1477,115 @@ def _elab_step_expr(
     return be, bt
 
 
+def _collect_read_keys(
+    bindings: Sequence[abt.Binding],
+    alias_origin: Mapping[str, tuple[tuple[str, str], types.Type, str]],
+) -> tuple[set[str], set[tuple[str, str]]]:
+    """Collect step vars read whole and `(step_var, field)` pairs read by downstream expressions."""
+    read_whole: set[str] = set()
+    read_fields: set[tuple[str, str]] = set()
+    alias_vars = {b.var for b in bindings if not b.var.startswith("_step_")}
+
+    def walk(node: Any) -> None:
+        if isinstance(node, (abt.FieldExpr, abt.Var)):
+            key = _canonical_key(node, alias_origin)
+            if key is not None:
+                if key[1]:
+                    read_fields.add(key)
+                else:
+                    read_whole.add(key[0])
+                return
+            if isinstance(node, abt.Var):
+                read_whole.add(node.name)
+                return
+
+        def _visit(child: Any) -> Any:
+            walk(child)
+            return child
+
+        abt.map_children(node, _visit)
+
+    for b in bindings:
+        if b.var in alias_vars:
+            continue
+        walk(b.expr)
+    return read_whole, read_fields
+
+
+def _derive_unread_outputs(
+    workflow_name: str,
+    step_producers: Sequence[infer.Producer],
+    bindings: list[abt.Binding],
+    alias_origin: Mapping[str, tuple[tuple[str, str], types.Type, str]],
+    used: set[str],
+    span: diagnostics.SourceSpan | None,
+    diags: list[diagnostics.Diagnostic],
+) -> list[tuple[str, abt.Expr]]:
+    read_whole, read_fields = _collect_read_keys(bindings, alias_origin)
+    wf_outs: list[tuple[str, abt.Expr]] = []
+    seen: set[str] = set()
+    for producer in step_producers:
+        if producer.synthesized or producer.producer_id in read_whole:
+            continue
+        step_name = producer.producer_id.removeprefix("_step_")
+        for out in producer.outputs:
+            if out.canonical_key in read_fields or (out.canonical_key[1] == "" and out.canonical_key[0] in read_whole):
+                continue
+            if out.port_name in seen:
+                _err(
+                    diags,
+                    diagnostics.Code.E202,
+                    f"Workflow {workflow_name!r} has two outputs named {out.port_name!r}",
+                    "Say which with `outputs=`.",
+                    span,
+                )
+                continue
+            seen.add(out.port_name)
+            if isinstance(out.expr, abt.Var) and not out.expr.name.startswith("_step_"):
+                wf_outs.append((out.port_name, out.expr))
+                continue
+            base = f"{step_name}_out" if out.canonical_key[1] == "" else f"{step_name}_{out.port_name}"
+            bname = base
+            suffix = 2
+            while bname in used:
+                bname = f"{base}_{suffix}"
+                suffix += 1
+            used.add(bname)
+            label = f"{step_name}.out" if out.canonical_key[1] == "" else f"{step_name}.{out.port_name}"
+            bindings.append(abt.Binding(bname, out.expr, abt.StepMeta(label, origin=span)))
+            wf_outs.append((out.port_name, abt.Var(bname)))
+    return wf_outs
+
+
 def elaborate_workflow(
-    doc: WorkflowWicDoc, resolver: syntax.ToolResolver
+    doc: WorkflowWicDoc,
+    resolver: syntax.ToolResolver,
+    *,
+    policy: infer.InferencePolicy | None = None,
+    promote_unbound: bool = False,
+    derive_outputs: bool = False,
 ) -> tuple[abt.Workflow | None, tuple[diagnostics.Diagnostic, ...]]:
     """Elaborate a Stage-1 validated WorkflowWicDoc into a verified Kernel `abt.Workflow`."""
     data = doc.data
     path = doc.path
+    wf_name = data["workflow"]
     diags: list[diagnostics.Diagnostic] = []
+
+    base_policy = policy if policy is not None else infer.InferencePolicy()
+    raw_convs = data.get("converters") or ()
+    extra_convs: list[abt.Task | abt.Workflow] = []
+    for idx, cref in enumerate(raw_convs):
+        cspan = syntax.span_of(raw_convs, path, idx)
+        ctarget, cds = resolver.resolve(cref, cspan)
+        diags.extend(cds)
+        if ctarget is not None:
+            extra_convs.append(ctarget)
+    if extra_convs:
+        merged_convs = tuple(dict.fromkeys((*base_policy.converters, *extra_convs)))
+        eff_policy = replace(base_policy, insert_steps_automatically=True, converters=merged_convs)
+    else:
+        eff_policy = base_policy
+
     in_map = data.get("inputs") or {}
     inputs = [
         p for n, d in in_map.items() if (p := _parse_port(n, d, syntax.span_of(in_map, path, n), diags)) is not None
@@ -1136,18 +1596,60 @@ def elaborate_workflow(
     step_var: dict[str, str] = {}
     counter = [0]
 
+    input_producers: list[infer.Producer] = [
+        infer.Producer(
+            p.name,
+            (infer.OutputPort(p.name, p.typ, abt.Var(p.name), (p.name, ""), p.name),),
+            is_input=True,
+        )
+        for p in inputs
+    ]
+    alias_origin: dict[str, tuple[tuple[str, str], types.Type, str]] = {
+        p.name: ((p.name, ""), p.typ, p.name) for p in inputs
+    }
+    state = _InferState(
+        workflow_name=wf_name,
+        policy=eff_policy,
+        promote_unbound=promote_unbound,
+        inputs=inputs,
+        env=env,
+        used=used,
+        bindings=bindings,
+        step_producers=[],
+        input_producers=input_producers,
+        alias_origin=alias_origin,
+        step_types={},
+        counter=counter,
+    )
+
     for sname, step in (data.get("steps") or {}).items():
         sspan = syntax.span_of(step, path)
-        be, bt = _elab_step_expr(step, path, env, counter, step_var, resolver, diags, span=sspan)
+        inferred_ports: set[str] = set()
+        be, bt = _elab_step_expr(
+            step,
+            path,
+            env,
+            counter,
+            step_var,
+            resolver,
+            diags,
+            span=sspan,
+            step_name=sname,
+            infer_state=state,
+            inferred_ports=inferred_ports,
+        )
         if be is None or bt is None:
             continue
 
         sbind = f"_step_{sname}"
-        meta = abt.StepMeta(sname, frozenset(step.get("labels") or ()), sspan, step.get("title"))
+        origin: object = infer.StepOrigin(sspan, frozenset(inferred_ports)) if inferred_ports else sspan
+        meta = abt.StepMeta(sname, frozenset(step.get("labels") or ()), origin, step.get("title"))
         bindings.append(abt.Binding(sbind, be, meta))
         step_var[sname] = sbind
         env[sbind] = bt
+        state.step_types[sbind] = bt
 
+        out_aliases: dict[str, str] = {}
         raw_outs = step.get("out")
         if isinstance(raw_outs, TaggedScalar):
             bname = str(raw_outs.value)
@@ -1155,6 +1657,8 @@ def elaborate_workflow(
             if _claim_binder(bname, used, bspan, diags):
                 bindings.append(abt.Binding(bname, abt.Var(sbind), abt.StepMeta(f"{sname}.out", origin=bspan)))
                 env[bname] = bt
+                out_aliases[""] = bname
+                alias_origin[bname] = ((sbind, ""), bt, sname)
         elif isinstance(raw_outs, dict):
             for pname, btag in raw_outs.items():
                 bname = str(btag.value)
@@ -1165,17 +1669,24 @@ def elaborate_workflow(
                 if pe is not None and pt is not None:
                     bindings.append(abt.Binding(bname, pe, abt.StepMeta(f"{sname}.{pname}", origin=bspan)))
                     env[bname] = pt
+                    out_aliases[pname] = bname
+                    alias_origin[bname] = ((sbind, pname), pt, f"{sname}.{pname}")
+
+        state.step_producers.append(_build_step_producer(sname, sbind, bt, out_aliases))
 
     out_map = data.get("outputs") or {}
     wf_outs: list[tuple[str, abt.Expr]] = []
-    for on, ov in out_map.items():
-        oe, _ = _elab_val(ov, None, syntax.span_of(out_map, path, on), env, diags)
-        if oe is not None:
-            wf_outs.append((on, oe))
+    if out_map:
+        for on, ov in out_map.items():
+            oe, _ = _elab_val(ov, None, syntax.span_of(out_map, path, on), env, diags)
+            if oe is not None:
+                wf_outs.append((on, oe))
+    elif derive_outputs:
+        wf_outs = _derive_unread_outputs(wf_name, state.step_producers, bindings, alias_origin, used, doc.span, diags)
     if any(d.severity is diagnostics.Severity.ERROR for d in diags):
         return None, tuple(diags)
     wf = bind_step_outputs(
-        abt.Workflow(data["workflow"], tuple(inputs), tuple(bindings), tuple(wf_outs), title=data.get("title"))
+        abt.Workflow(wf_name, tuple(inputs), tuple(bindings), tuple(wf_outs), title=data.get("title"))
     )
     checked = statics.check_workflow(wf)
     return (wf, tuple(diags)) if checked.ok else (None, tuple(static_error_to_diagnostic(e) for e in checked.errors))

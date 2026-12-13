@@ -4,7 +4,7 @@ from ruamel.yaml.comments import TaggedScalar
 
 from sophios import diagnostics
 from sophios.kernel import abt, types
-from . import schema, syntax
+from . import infer, schema, syntax
 from .elaborate import (
     check_yaml_literal,
     coerce_expr,
@@ -222,7 +222,11 @@ def write_wic(doc: WicDoc | ToolDict | WorkflowDict) -> str:
 
 
 def from_wic(
-    text: str, resolver: syntax.ToolResolver | None = None, path: str = "<string>"
+    text: str,
+    resolver: syntax.ToolResolver | None = None,
+    path: str = "<string>",
+    *,
+    policy: infer.InferencePolicy | None = None,
 ) -> tuple[abt.Task | abt.Workflow | None, tuple[diagnostics.Diagnostic, ...]]:
     """Parse and elaborate a 0.2.0 `.wic` document into a verified Kernel Task or Workflow."""
     doc, pdiags = parse_wic(text, path)
@@ -230,4 +234,4 @@ def from_wic(
         return None, pdiags
     if isinstance(doc, ToolWicDoc):
         return elaborate_tool(doc)
-    return elaborate_workflow(doc, resolver or syntax.DictResolver({}))
+    return elaborate_workflow(doc, resolver or syntax.DictResolver({}), policy=policy)
