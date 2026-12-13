@@ -233,3 +233,37 @@ section {
     orphans: 3;
     widows: 3;
 }
+
+/* Hide interactive copy buttons and stack all Python / .wic tabs in PDF output */
+button.copybtn {
+    display: none !important;
+}
+
+.sd-tab-set {
+    display: block !important;
+}
+
+.sd-tab-set > input {
+    display: none !important;
+}
+
+.sd-tab-set > label.sd-tab-label {
+    background: #edf2f7;
+    border: 1px solid #d8e0e8;
+    border-bottom: 0;
+    border-radius: 4px 4px 0 0;
+    color: #101820;
+    display: inline-block !important;
+    font-size: 9pt;
+    font-weight: 700;
+    margin: 0.12in 0 0 !important;
+    padding: 0.04in 0.1in;
+}
+
+.sd-tab-set > .sd-tab-content {
+    border: 1px solid #d8e0e8;
+    border-radius: 0 4px 4px 4px;
+    display: block !important;
+    margin: 0 0 0.14in !important;
+    padding: 0.08in 0.12in;
+}
