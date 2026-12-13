@@ -100,16 +100,15 @@ Pred p ::=                                   -- pure, terminating; used in guard
 ### 2.3 Tasks (`t`) & Execution Needs (`Needs`)
 
 `container` is a first-class field on `Exec`/`Script`/`Tool` (never `image`, which collides with imaging workflows).
-`Needs` stores hardware/scheduler requirements (`Bytes` and `Seconds` internally) together with task `env` bindings
-(authored as top-level `env:` on `tool:` in `.wic`, keeping `needs:` purely hardware/scheduler).
+`Needs` stores hardware/scheduler requirements only (`Bytes` and `Seconds` internally); task `env` bindings live
+directly on `Exec` and `Script` alongside `stage`.
 `gpu_runtime` and `gpu_capability` are optional uninterpreted scheduler strings (a blank is not a value) that
 dynamics does not read: a door with a native spelling lowers them, and a door without one emits a NOTE and still
 lowers `gpus`.
 
 ```text
 Needs ::= { cores: Int?, memory: Bytes?, disk: Bytes?, gpus: Int?, time: Seconds?,
-            network: Bool?, env: Map[str, Template],
-            gpu_runtime: String?, gpu_capability: String? }
+            network: Bool?, gpu_runtime: String?, gpu_capability: String? }
 
 PortRef ::= (port: Name, field: Name?)       -- port or enclosing word binder; Record field, runtime.{cores,memory},
                                              -- File/Dir .basename (POSIX), or File .{nameroot,nameext} (splitext of basename)
@@ -127,10 +126,10 @@ ExecCmd ::= Command(program: Word, args: [Word], container: ContainerRef?)
 Task t ::=
   | Exec(name, inputs: [(kᵢ, τᵢ, defᵢ?)], outputs: [(oⱼ, τⱼ, Captureⱼ)],
          cmd: ExecCmd, stdin: PortRef?, stdout: Template?, stderr: Template?,
-         stage: [Stage], needs: Needs, labels: frozenset[Label])
+         env: [(str, Template)], stage: [Stage], needs: Needs, labels: frozenset[Label])
          -- direct argv execution (no shell)
   | Script(name, inputs, outputs, interp: [str], body: str, container: ContainerRef?,
-           stage: [Stage], needs: Needs, labels)
+           env: [(str, Template)], stage: [Stage], needs: Needs, labels)
          -- raw script text (no template interpolation; pass values via env/stage); default interp ["bash", "-euo", "pipefail"]
   | Opaque(name, dialect: str, payload: Any, inputs, outputs: [(oⱼ, τⱼ)], container: ContainerRef?, needs, labels)
          -- foreign payload opaque to the Kernel; typed boundary so DAG still checks

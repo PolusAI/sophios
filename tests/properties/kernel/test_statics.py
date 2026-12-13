@@ -47,7 +47,7 @@ def _st_bad_task(draw: st.DrawFn) -> tuple[abt.ExecTask, type]:
     """Generate ill-formed ExecTask bodies paired with the exact StaticError class they must trigger."""
     kinds = (
         "hole_miss", "dir_nameroot", "file_path", "flag_miss", "flag_type",
-        "opt_type", "rep_type", "word_shadow", "stdout_type", "text_type", "glob_type",
+        "opt_type", "rep_type", "word_shadow", "stdout_type", "text_type", "glob_type", "env_miss",
     )
     kind = draw(st.sampled_from(kinds))
     p_int = abt.PortDecl("n", types.INT)
@@ -85,6 +85,9 @@ def _st_bad_task(draw: st.DrawFn) -> tuple[abt.ExecTask, type]:
             bad_t = draw(st_type(0).filter(lambda t: t != types.STRING))
             out = abt.OutputDecl("o", bad_t, abt.TextOfCapture(abt.StdoutCapture()))
             return abt.ExecTask("t", (), (out,), abt.Command(abt.LitWord("t"))), statics.TypeMismatch
+        case "env_miss":
+            cmd = abt.Command(abt.LitWord("t"))
+            return abt.ExecTask("t", (), (), cmd, env=(("K", (abt.PortRef("ghost"),)),)), statics.UnboundName
         case _:
             bad_t = draw(st_type(0).filter(lambda t: not isinstance(t, (types.FileT, types.DirT))))
             out = abt.OutputDecl("o", bad_t, abt.GlobCapture(("*.txt",)))

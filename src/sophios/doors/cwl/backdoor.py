@@ -279,7 +279,7 @@ class _CwlLowering:
 
     @classmethod
     def _needs_reqs(
-        cls, needs: abt.Needs, port_types: Mapping[str, types.Type]
+        cls, needs: abt.Needs
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
         reqs: list[dict[str, Any]] = []
         hints: list[dict[str, Any]] = []
@@ -307,14 +307,6 @@ class _CwlLowering:
         if cuda:
             namespaces["cwltool"] = "http://commonwl.org/cwltool#"
             hints.append({"class": "cwltool:CUDARequirement", **cuda})
-        if needs.env:
-            reqs.append({
-                "class": "EnvVarRequirement",
-                "envDef": [
-                    {"envName": k, "envValue": f"$({cls._tmpl_js(v, port_types)})"}
-                    for k, v in needs.env
-                ],
-            })
         return reqs, hints, namespaces
 
     @staticmethod
@@ -491,8 +483,16 @@ class _CwlLowering:
     ) -> str:
         port_types = {p.name: p.typ for p in task.inputs}
         reqs: list[dict[str, Any]] = []
-        nreqs, hints, ns = self._needs_reqs(task.needs, port_types)
+        nreqs, hints, ns = self._needs_reqs(task.needs)
         reqs.extend(nreqs)
+        if task.env:
+            reqs.append({
+                "class": "EnvVarRequirement",
+                "envDef": [
+                    {"envName": k, "envValue": f"$({self._tmpl_js(v, port_types)})"}
+                    for k, v in task.env
+                ],
+            })
 
         container = task.cmd.container if isinstance(task, abt.ExecTask) else task.container
         if container is not None:

@@ -389,7 +389,7 @@ def _whole_list_task(task: abt.ScriptTask, script: abt.Template | None, port: st
     body, env_bindings = _template_to_env_script(script, port_types, args_port=port)
     if task.body.startswith(_BIN_ON_PATH):
         body = _BIN_ON_PATH + body
-    kept_env = tuple(binding for binding in task.needs.env if not binding[0].startswith("__SOPHIOS_NF_"))
+    kept_env = tuple(binding for binding in task.env if not binding[0].startswith("__SOPHIOS_NF_"))
     shell_words = tuple(abt.LitWord(word) for word in task.interp)
     files = abt.RepeatWord(abt.PortRef(port), f"{port}_item", (abt.HoleWord(abt.PortRef(f"{port}_item")),))
     lifted = abt.ExecTask(
@@ -403,8 +403,9 @@ def _whole_list_task(task: abt.ScriptTask, script: abt.Template | None, port: st
             (*shell_words[1:], abt.LitWord("-c"), abt.LitWord(body), shell_words[0], files),
             task.container,
         ),
+        env=(*kept_env, *env_bindings),
         stage=task.stage,
-        needs=replace(task.needs, env=(*kept_env, *env_bindings)),
+        needs=task.needs,
         labels=task.labels,
     )
     return None if statics.check_task(lifted) else lifted
@@ -579,8 +580,8 @@ def _lower_process(
         cores=_pick(named_needs.cores, needs.cores, every_needs.cores),
         memory_bytes=_pick(named_needs.memory_bytes, needs.memory_bytes, every_needs.memory_bytes),
         time_seconds=_pick(named_needs.time_seconds, needs.time_seconds, every_needs.time_seconds),
-        env=(*((name, (value,)) for name, value in config.env), *needs.env),
     )
+    base_env: tuple[tuple[str, abt.Template], ...] = tuple((name, (value,)) for name, value in config.env)
     when_ast = proc.get("when")
     has_dynamic_when = not is_always_true_when(when_ast)
     if when_ast is not None or proc.get("type") not in (None, "script"):
@@ -945,6 +946,7 @@ def _lower_process(
             inputs=tuple(portable_inputs),
             outputs=tuple(portable_outputs),
             cmd=abt.Command(abt.LitWord(run_words[0]), tuple(abt.LitWord(word) for word in run_words[1:]), container),
+            env=base_env,
             stage=(*stages, *bin_stage, abt.StageText((_PASTED_SCRIPT,), script_file)),
             needs=needs,
             labels=labels,
@@ -957,7 +959,6 @@ def _lower_process(
         shebang = _shebang_argv(body_str)
         if bin_stage:
             body_str = _BIN_ON_PATH + body_str
-        script_needs = replace(needs, env=(*needs.env, *env_bindings)) if env_bindings else needs
         cand = abt.ScriptTask(
             name=pname,
             inputs=tuple(portable_inputs),
@@ -965,8 +966,9 @@ def _lower_process(
             body=body_str,
             interp=shebang or config.shell or ("bash", "-ue"),
             container=container,
+            env=(*base_env, *env_bindings),
             stage=(*stages, *bin_stage),
-            needs=script_needs,
+            needs=needs,
             labels=labels,
         )
         if not statics.check_task(cand):
