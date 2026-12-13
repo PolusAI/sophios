@@ -649,10 +649,9 @@ def _check_task(ctx: _CheckCtx, task: abt.Task, origin: object | None) -> None:
             case abt.PathCapture(path):
                 _check_template(ctx, ports, path, task.name, origin)
 
-    for _, env_tmpl in task.needs.env:
-        _check_template(ctx, ports, env_tmpl, task.name, origin)
-
     if isinstance(task, (abt.ExecTask, abt.ScriptTask)):
+        for _, env_tmpl in task.env:
+            _check_template(ctx, ports, env_tmpl, task.name, origin)
         for stg in task.stage:
             match stg:
                 case abt.StageInput(port, as_name):

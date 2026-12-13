@@ -285,8 +285,8 @@ def _fmt_seconds(sec: int) -> str:
     return f"{sec} s"
 
 
-def format_needs(needs: abt.Needs) -> tuple[NeedsDict, dict[str, str]]:
-    """Split a Kernel `Needs` into `(NeedsDict, env_dict)`."""
+def format_needs(needs: abt.Needs) -> NeedsDict:
+    """Format a Kernel `Needs` into a 0.2.0 `NeedsDict`."""
     nd: NeedsDict = {}
     if needs.cores is not None:
         nd["cores"] = needs.cores
@@ -304,8 +304,7 @@ def format_needs(needs: abt.Needs) -> tuple[NeedsDict, dict[str, str]]:
         nd["gpu_runtime"] = needs.gpu_runtime
     if needs.gpu_capability is not None:
         nd["gpu_capability"] = needs.gpu_capability
-    env_d = {k: format_template(v) for k, v in needs.env}
-    return nd, env_d
+    return nd
 
 
 def _format_stages(stages: Sequence[abt.Stage]) -> list[StageDict]:
@@ -353,11 +352,8 @@ def _lift_task(
         data: ToolDict = {"tool": task.name}
         if task.container is not None:
             data["container"] = task.container
-        nd, env_d = format_needs(task.needs)
-        if nd:
+        if (nd := format_needs(task.needs)):
             data["needs"] = nd
-        if env_d:
-            data["env"] = env_d
         if task.labels:
             data["labels"] = sorted(task.labels)
         if task.inputs:
@@ -373,11 +369,10 @@ def _lift_task(
     container = task.cmd.container if isinstance(task, abt.ExecTask) else task.container
     if container is not None:
         data["container"] = container
-    nd, env_d = format_needs(task.needs)
-    if nd:
+    if (nd := format_needs(task.needs)):
         data["needs"] = nd
-    if env_d:
-        data["env"] = env_d
+    if task.env:
+        data["env"] = {k: format_template(v) for k, v in task.env}
     if task.labels:
         data["labels"] = sorted(task.labels)
     if task.inputs:

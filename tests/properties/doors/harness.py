@@ -280,7 +280,7 @@ class LocalOracleExec:
                 dst = wd / self._tmpl(st.name, local_env)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_text(self._tmpl(st.content, local_env), encoding="utf-8")
-        proc_env = os.environ | {k: self._tmpl(v, local_env) for k, v in task.needs.env}
+        proc_env = os.environ | {k: self._tmpl(v, local_env) for k, v in task.env}
         if isinstance(task, abt.ExecTask):
             assert isinstance(task.cmd, abt.Command)
             argv = [a for w in (task.cmd.program, *task.cmd.args) for a in self._words(w, local_env)]

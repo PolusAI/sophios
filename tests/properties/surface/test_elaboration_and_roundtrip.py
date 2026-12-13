@@ -678,7 +678,7 @@ def test_lockstep_map_roundtrip_and_eval() -> None:
         )
         assert not sdiags and isinstance(stask, abt.ScriptTask)
         assert stask.interp == exp_interp and stask.body == raw_body
-        assert stask.needs.env == (("F", (abt.PortRef("f"),)),)
+        assert stask.env == (("F", (abt.PortRef("f"),)),)
 
     flat_choose_wic = (
         "workflow: ch\ninputs: { x: Int }\nsteps:\n  pick:\n    choose:\n"

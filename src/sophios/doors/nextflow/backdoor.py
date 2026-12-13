@@ -356,7 +356,7 @@ class _NfEmitter:
 
         stage_specs = self._stage_specs(task.stage)
         out_specs, needs_out, needs_err = self._out_specs(task)
-        env_specs = [[k, _tmpl_spec(v)] for k, v in task.needs.env]
+        env_specs = [[k, _tmpl_spec(v)] for k, v in task.env]
         container = task.cmd.container if isinstance(task, abt.ExecTask) else task.container
         self.process_names[pname] = self._cur_step_label or task.name
         if container is not None:

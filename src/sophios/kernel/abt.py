@@ -403,7 +403,7 @@ type Template = tuple[str | PortRef, ...]
 
 @dataclass(frozen=True, slots=True)
 class Needs:
-    """Task hardware and environment requirements (stored in Bytes and Seconds).
+    """Task hardware and scheduler resource requirements (stored in Bytes and Seconds).
 
     `gpu_runtime` and `gpu_capability` are uninterpreted scheduler strings.
     """
@@ -414,7 +414,6 @@ class Needs:
     gpus: int | None = None
     time_seconds: int | None = None
     network: bool | None = None
-    env: tuple[tuple[str, Template], ...] = ()
     gpu_runtime: str | None = None
     gpu_capability: str | None = None
 
@@ -581,6 +580,7 @@ class ExecTask:
     stdin: PortRef | None = None
     stdout: Template | None = None
     stderr: Template | None = None
+    env: tuple[tuple[str, Template], ...] = ()
     stage: tuple[Stage, ...] = ()
     needs: Needs = Needs()
     labels: frozenset[str] = frozenset()
@@ -596,6 +596,7 @@ class ScriptTask:
     body: str
     interp: tuple[str, ...] = ("bash", "-euo", "pipefail")
     container: str | None = None
+    env: tuple[tuple[str, Template], ...] = ()
     stage: tuple[Stage, ...] = ()
     needs: Needs = Needs()
     labels: frozenset[str] = frozenset()

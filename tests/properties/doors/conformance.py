@@ -23,7 +23,7 @@ def _std_task(name: str, tmp_dir: Path) -> abt.Task:
 
 
 def build_std_and_staging_wf(tmp_dir: Path) -> tuple[abt.Workflow, dict[str, abt.Val]]:
-    """All 6 std tools (including shell-metacharacter `append`, `list_files`, `locate`), `StageText`, `Needs.env`, and 0-output `after:`."""
+    """All 6 std tools (including shell-metacharacter `append`, `list_files`, `locate`), `StageText`, task `env`, and 0-output `after:`."""
     t_touch, t_append, t_cat, t_echo, t_list, t_loc = (
         _std_task(n, tmp_dir) for n in ("touch", "append", "cat", "echo", "list_files", "locate")
     )
@@ -38,7 +38,7 @@ def build_std_and_staging_wf(tmp_dir: Path) -> tuple[abt.Workflow, dict[str, abt
         outputs=(abt.OutputDecl("note", types.STRING, abt.TextOfCapture(("staged/msg.txt",))),),
         body='printf \'%s:%s\' "${SOPHIOS_TAG:-fallback}" "$(cat staged/in.txt)" > staged/msg.txt\n',
         stage=(abt.StageText(("staged/in.txt",), (abt.PortRef("greeting"),)),),
-        needs=abt.Needs(env=(("SOPHIOS_TAG", ("TAG_", abt.PortRef("greeting"))),)),
+        env=(("SOPHIOS_TAG", ("TAG_", abt.PortRef("greeting"))),),
     )
     wf = abt.Workflow(
         "std_and_stage",
@@ -144,14 +144,14 @@ _FMT_INT = abt.ScriptTask(
     inputs=(abt.PortDecl("n", types.INT),),
     outputs=(abt.OutputDecl("txt", types.STRING, abt.TextOfCapture(abt.StdoutCapture())),),
     body='printf \'%s\' "$N"\n',
-    needs=abt.Needs(env=(("N", (abt.PortRef("n"),)),)),
+    env=(("N", (abt.PortRef("n"),)),),
 )
 _MAY_FAIL = abt.ScriptTask(
     name="may_fail",
     inputs=(abt.PortDecl("rc", types.INT),),
     outputs=(abt.OutputDecl("ok", types.STRING, abt.TextOfCapture(abt.StdoutCapture())),),
     body='printf \'ok\'; exit "$RC"\n',
-    needs=abt.Needs(env=(("RC", (abt.PortRef("rc"),)),)),
+    env=(("RC", (abt.PortRef("rc"),)),),
 )
 _MODE_T = types.enum_t("Fast", "Full")
 _ROW_L = types.RecordT({"k": types.STRING, "v": types.INT})
@@ -166,7 +166,7 @@ def build_abt_edge_cases_wf(tmp_dir: Path) -> tuple[abt.Workflow, dict[str, abt.
         inputs=(abt.PortDecl("n", types.INT), abt.PortDecl("bias", types.INT)),
         outputs=(abt.OutputDecl("txt", types.STRING, abt.TextOfCapture(abt.StdoutCapture())),),
         body='if [ "$N" = "1" ]; then sleep 0.15; fi\nprintf \'%s:%s\' "$N" "$BIAS"\n',
-        needs=abt.Needs(env=(("N", (abt.PortRef("n"),)), ("BIAS", (abt.PortRef("bias"),)))),
+        env=(("N", (abt.PortRef("n"),)), ("BIAS", (abt.PortRef("bias"),))),
     )
     globber = abt.ScriptTask(
         name="globber",

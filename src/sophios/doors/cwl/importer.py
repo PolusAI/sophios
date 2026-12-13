@@ -152,10 +152,10 @@ class CwlImporter:
         null_defaults = self._raw_null_default_ports(raw_text)
         inputs, in_opaque = self._extract_inputs(getattr(doc, "inputs", None) or (), null_defaults, anchor_dir)
         outputs, out_opaque = self._extract_outputs(getattr(doc, "outputs", None) or ())
-        container, needs, req_opaque = self._extract_requirements(doc)
+        container, needs, env, req_opaque = self._extract_requirements(doc)
         if cls_name != "CommandLineTool" or in_opaque or out_opaque or req_opaque:
             return self._opaque(clean_name, payload, inputs, outputs, container, needs), ()
-        task = self._try_exec_task(clean_name, doc, inputs, outputs, container, needs)
+        task = self._try_exec_task(clean_name, doc, inputs, outputs, container, env, needs)
         if task is None or statics.check_task(task):
             return self._opaque(clean_name, payload, inputs, outputs, container, needs), ()
         return task, ()
@@ -514,7 +514,9 @@ class CwlImporter:
         return None, True
 
     @classmethod
-    def _extract_requirements(cls, doc: Any) -> tuple[str | None, abt.Needs, bool]:
+    def _extract_requirements(
+        cls, doc: Any
+    ) -> tuple[str | None, abt.Needs, tuple[tuple[str, abt.Template], ...], bool]:
         raw_hints = list(getattr(doc, "hints", None) or ())
         raw_reqs = list(getattr(doc, "requirements", None) or ())
         # Hints first so a requirement overrides a hint. ResourceRequirement and
@@ -644,11 +646,10 @@ class CwlImporter:
             gpus=gpus,
             time_seconds=time_s,
             network=network,
-            env=tuple(env_pairs),
             gpu_runtime=gpu_runtime,
             gpu_capability=gpu_capability,
         )
-        return container, needs, opaque
+        return container, needs, tuple(env_pairs), opaque
 
     @classmethod
     def _opaque(
@@ -834,6 +835,7 @@ class CwlImporter:
         inputs: tuple[abt.PortDecl, ...],
         outputs: tuple[tuple[str, types.Type, Any], ...],
         container: str | None,
+        env: tuple[tuple[str, abt.Template], ...],
         needs: abt.Needs,
     ) -> abt.ExecTask | None:
         if not cls._only_allowed_attrs(doc, cls._ALLOWED_TOOL_ATTRS):
@@ -952,6 +954,7 @@ class CwlImporter:
             stdin=stdin_ref,
             stdout=stdout_t,
             stderr=stderr_t,
+            env=env,
             stage=stages,
             needs=needs,
         )

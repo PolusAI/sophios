@@ -260,12 +260,11 @@ def _scheduler_string(
     return None
 
 
-def _elab_needs(
-    raw: NeedsDict | None,
+def _elab_env(
     raw_env: Mapping[str, str] | None,
     path: str,
     diags: list[diagnostics.Diagnostic],
-) -> abt.Needs:
+) -> tuple[tuple[str, abt.Template], ...]:
     env_pairs: list[tuple[str, abt.Template]] = []
     if raw_env:
         for k, v in raw_env.items():
@@ -273,8 +272,16 @@ def _elab_needs(
             diags.extend(td)
             if tmpl is not None:
                 env_pairs.append((k, tmpl))
+    return tuple(env_pairs)
+
+
+def _elab_needs(
+    raw: NeedsDict | None,
+    path: str,
+    diags: list[diagnostics.Diagnostic],
+) -> abt.Needs:
     if not raw:
-        return abt.Needs(env=tuple(env_pairs))
+        return abt.Needs()
     mem = (
         syntax.parse_quantity(raw["memory"], "bytes", syntax.span_of(raw, path, "memory"))
         if "memory" in raw
@@ -298,7 +305,6 @@ def _elab_needs(
         raw.get("gpus"),
         time_s[0],
         raw.get("network"),
-        tuple(env_pairs),
         _scheduler_string(raw, "gpu_runtime", path, diags),
         _scheduler_string(raw, "gpu_capability", path, diags),
     )
@@ -323,7 +329,8 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
     outs = [
         o for n, d in out_map.items() if (o := _parse_output(n, d, syntax.span_of(out_map, path, n), diags)) is not None
     ]
-    needs = _elab_needs(data.get("needs"), data.get("env"), path, diags)
+    env = _elab_env(data.get("env"), path, diags)
+    needs = _elab_needs(data.get("needs"), path, diags)
     stages: list[abt.Stage] = []
     for stg in data.get("stage") or ():
         sspan = syntax.span_of(stg, path)
@@ -361,7 +368,7 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
             else:
                 interp = tuple(raw_interp)
         task_s = abt.ScriptTask(
-            data["tool"], tuple(ports), tuple(outs), body_s, interp, container, tuple(stages), needs, labels
+            data["tool"], tuple(ports), tuple(outs), body_s, interp, container, env, tuple(stages), needs, labels
         )
         return _check_task_result(task_s, doc.span)
 
@@ -389,7 +396,17 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
         exec_cmd = abt.Command(words[0], words[1:], container)
     stdin_ref = abt.PortRef(data["stdin"]) if "stdin" in data else None
     task = abt.ExecTask(
-        data["tool"], tuple(ports), tuple(outs), exec_cmd, stdin_ref, stdout_t, stderr_t, tuple(stages), needs, labels
+        data["tool"],
+        tuple(ports),
+        tuple(outs),
+        exec_cmd,
+        stdin_ref,
+        stdout_t,
+        stderr_t,
+        env,
+        tuple(stages),
+        needs,
+        labels,
     )
     return _check_task_result(task, doc.span)
 
