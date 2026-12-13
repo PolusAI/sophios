@@ -17,7 +17,7 @@ import pytest
 import yaml
 
 import sophios
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, types
 from sophios.main import main
 from sophios.runtime import preflight
 from sophios.runtime._bundle import lower_for_runtime, write_cwl_bundle
@@ -247,7 +247,7 @@ def autoseg(
 
     del on_workflow
     if isinstance(folder, list):
-        inp = types.Inputs(
+        inp = Inputs(
             input=types.Dir,
             output=types.List(types.Dir),
             model=types.Dir,
@@ -258,10 +258,10 @@ def autoseg(
             "autoseg",
             inputs=inp,
             steps=[mapped],
-            outputs=types.Outputs(segmentation=mapped.outputs.output),
+            outputs=Outputs(segmentation=mapped.outputs.output),
         )
     else:
-        inp = types.Inputs(
+        inp = Inputs(
             input=types.Dir,
             output=types.Dir,
             model=types.Dir,
@@ -272,6 +272,6 @@ def autoseg(
             "autoseg",
             inputs=inp,
             steps=[step],
-            outputs=types.Outputs(segmentation=step.outputs.output),
+            outputs=Outputs(segmentation=step.outputs.output),
         )
     return wf, job

@@ -109,7 +109,7 @@ Every step must contain **exactly one** of these 10 operational keys:
 | `match:` | Exhaustive case dispatch on `Enum`, `Opt`, union, or `Sum` (`on:` + `cases:`) | Common branch type (or `Opt(...)` if any arm is `null`) |
 | `choose:` | Ordered predicate branches (`- when: <pred>` + `then:`/`run:`, ending with `- else:`) | Common branch type |
 | `flatten:` | `List(List(T)) -> List(T)` | `List(T)` |
-| `zip:` | Lockstep zip of 1+ lists | `List(Record(_0: T0, ...))` |
+| `zip:` | Lockstep zip of 1+ lists (`.wic` only; Python uses lockstep `.each(...)`) | `List(Record(_0: T0, ...))` |
 | `product:` | Cartesian product of 1+ lists | `List(Record(_0: T0, ...))` |
 | `group_by:` | `{over: !* rows, key: field}` on `List(Record)` (`Int`/`String` key) | `List(Record(key: K, items: List(Row)))` |
 | `join:` | `{left: !* a, right: !* b, on: key \| [lk, rk]}` inner join | `List(Record(key: K, left: L, right: R))` |

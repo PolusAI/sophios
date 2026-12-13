@@ -9,18 +9,11 @@ steps:
       filename: !* filenames
     out:
       file: !& empty_files
-  paired:
-    zip:
-    - !* empty_files
-    - !* lines
-    out: !& file_and_line
   append:
     run: append.cwl
     each:
-      row: !* file_and_line
-    in:
-      file: !* row._0
-      str: !* row._1
+      file: !* empty_files
+      str: !* lines
     out:
       file: !& greeting_files
   cat:

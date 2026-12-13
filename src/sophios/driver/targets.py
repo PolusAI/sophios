@@ -40,14 +40,7 @@ def write_artifact(artifact: Artifact, out_dir: Path, *, pack: bool = False) -> 
     Raises:
         subprocess.CalledProcessError: If `pack=True` and `cwltool --pack` fails.
     """
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for rel, text in artifact.files.items():
-        dest = out_dir / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(text, encoding="utf-8")
-        if artifact.target == "nextflow" and rel.startswith("bin/"):
-            dest.chmod(0o755)
-    root_path = out_dir / artifact.root_file
+    root_path = artifact.write(out_dir)
     if pack and artifact.target == "cwl":
         packed = subprocess.run(
             ["cwltool", "--pack", str(root_path)],

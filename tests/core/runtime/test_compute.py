@@ -20,7 +20,7 @@ import pytest
 import requests
 
 from sophios import compute, settings
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, types
 from sophios.compute import RunConfig, SlurmSettings
 from sophios.diagnostics import Code, SophiosError
 from sophios.doors.nextflow import NextflowBackdoor, ServiceBundle
@@ -42,14 +42,14 @@ def _workflow(
     model: str = "models/sam3.pt",
     name: str = "segment",
 ) -> tuple[Workflow, dict[str, typing.Any]]:
-    inp = types.Inputs(out=types.Dir, model=types.File)
+    inp = Inputs(out=types.Dir, model=types.File)
     tool = _writer_tool()
     step = Step("write", tool).bind(out=inp.out, model=inp.model)
     wf = Workflow(
         name,
         inputs=inp,
         steps=[step],
-        outputs=types.Outputs(out=step.outputs.out),
+        outputs=Outputs(out=step.outputs.out),
     )
     return wf, {"out": out, "model": model}
 
@@ -226,9 +226,9 @@ def test_an_output_folder_is_a_folder_its_tool_stages_writable_and_returns_by_a_
 ) -> None:
     """Writable staged Directory inputs captured as a Directory output are treated as Nextflow output folders."""
     tool = load_core_tool(_OUT_FOLDER[(kind, glob, writable)])
-    inp = types.Inputs(count_data=types.Dir)
+    inp = Inputs(count_data=types.Dir)
     step = Step("count", tool).bind(data=inp.count_data)
-    workflow = Workflow("count", inputs=inp, steps=[step], outputs=types.Outputs(out=step.outputs.out))
+    workflow = Workflow("count", inputs=inp, steps=[step], outputs=Outputs(out=step.outputs.out))
     inputs = {"count_data": folder}
     assert compute.build_request(workflow, inputs=inputs)["inputs"] == {
         "count_data": {"class": "Directory", "location": folder}
@@ -247,22 +247,21 @@ def test_an_output_folder_is_a_folder_its_tool_stages_writable_and_returns_by_a_
 @pytest.mark.fast
 def test_a_nextflow_request_sends_an_input_only_a_steps_when_reads() -> None:
     """Workflow inputs referenced only by a `.when(...)` guard are included in Nextflow service params."""
-    word = types.Inputs(word=types.String)
+    word = Inputs(word=types.String)
     echo = Tool(
         "echo",
         inputs=word,
-        outputs=types.Outputs(out=types.Output(types.File, types.glob("out.txt"))),
+        outputs=Outputs(out=stdout("out.txt")),
         command=["echo", word.word],
-        stdout="out.txt",
     )
-    inp = types.Inputs(go=types.String, gated_word=types.String)
+    inp = Inputs(go=types.String, gated_word=types.String)
     gated = Step("gated", echo).bind(word=inp.gated_word).when(inp.go == "yes")
     told = Step("told", echo).bind(word=inp.go)
     workflow = Workflow(
         "gated",
         inputs=inp,
         steps=[gated, told],
-        outputs=types.Outputs(told=told.outputs.out),
+        outputs=Outputs(told=told.outputs.out),
     )
     req = compute.build_request(workflow, inputs={"go": "yes", "gated_word": "hi"}, target="nextflow")
     assert req["inputs"] == {"go": "yes", "gated_word": "hi"}
@@ -497,9 +496,9 @@ def test_a_run_makes_of_the_services_answers_what_its_contract_says(
     assert (refused.messages, str(refused)) == (("one", "two"), "[cmp001] one\n[cmp001] two")
 
     calls = _serving(monkeypatch, {})
-    n = types.Inputs(n=types.Int)
+    n = Inputs(n=types.Int)
     count_tool = Tool("count", inputs=n, command=["echo", n.n])
-    inp = types.Inputs(n=types.Int)
+    inp = Inputs(n=types.Int)
     wf = Workflow("count", inputs=inp, steps=[Step("count", count_tool).bind(n=inp.n)])
     with pytest.raises(SophiosError) as raised:
         compute.Service("unix:///api.sock").submit(wf, inputs={"n": "not an int"})

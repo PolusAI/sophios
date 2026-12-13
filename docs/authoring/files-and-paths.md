@@ -99,7 +99,8 @@ A bare `File` accepts any file. When correctness depends on file format, compres
 :sync: python
 
 ```python
-from sophios.api.python.types import Dir, File, Inputs
+from sophios.api.python import Inputs
+from sophios.api.python.types import Dir, File
 
 wf_in = Inputs(
     aligned=File("bio/bam", companions=[".bai"]),
@@ -161,17 +162,19 @@ Two consequences follow immediately:
 :sync: python
 
 ```python
-from sophios.api.python import Tool
-from sophios.api.python.types import File, Inputs, Output, Outputs, Stage, StageText, String, path
+from sophios.api.python import Inputs, Outputs, Stage, StageText, Tool, path
+from sophios.api.python.types import File, String
 
-inp = Inputs(table=File, threshold=String)
+inputs = Inputs(table=File, threshold=String)
+outputs = Outputs(cleaned=path("input.csv"))
+
 tool = Tool(
     "filter_table",
-    inputs=inp,
-    outputs=Outputs(cleaned=Output(File, path("input.csv"))),
+    inputs=inputs,
+    outputs=outputs,
     container="debian:bookworm-slim",
     stage=[
-        Stage(inp.table, as_path="input.csv", writable=True),
+        Stage(inputs.table, as_path="input.csv", writable=True),
         StageText("threshold={threshold}\n", as_path="config.ini"),
     ],
     script="cat config.ini >> input.csv\n",

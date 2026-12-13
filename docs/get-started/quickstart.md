@@ -21,20 +21,22 @@ Here is that exact command as a self-contained Sophios **tool**. Notice there is
 
 ```python
 from pathlib import Path
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout
+from sophios.api.python.types import File
 
-# 1. Describe the program once (no container needed — runs host `wc` directly)
-inp = types.Inputs(text=types.File)
+# 1. Declare inputs and outputs, then wire the command (no container needed — runs host `wc`)
+inputs = Inputs(text=File)
+outputs = Outputs(counts=stdout("counts.txt"))
+
 count_words = Tool(
     "count_words",
-    inputs=inp,
-    outputs=types.Outputs(counts=types.Output(types.File, types.stdout)),
-    command=["wc", "-w", inp.text],
-    stdout="counts.txt",
+    inputs=inputs,
+    outputs=outputs,
+    command=["wc", "-w", inputs.text],
 )
 
-# Optional: save it as a shareable .wic tool file anyone can reuse
-Path("count_words.wic").write_text(count_words.write_wic(), encoding="utf-8")
+# Optional: save as a shareable .wic tool (or emit standalone .cwl / .nf via count_words.emit("cwl").write("dist"))
+count_words.write("count_words.wic")
 
 # 2. Wrap it in a one-step workflow and run it on a local file
 Path("notes.txt").write_text("Hello from a host-native Sophios tool\n", encoding="utf-8")
@@ -140,7 +142,7 @@ Reading it line by line:
 :::
 ::::
 
-Python and `.wic` are two spellings of the **exact same workflow**: calling `workflow().write_wic()` produces the `.wic` file, and `Workflow.from_wic("greeting.wic")` loads it back into Python.
+Python and `.wic` are two spellings of the **exact same workflow**: calling `workflow().write()` produces the `.wic` file, and `Workflow.from_wic("greeting.wic")` loads it back into Python.
 
 ---
 

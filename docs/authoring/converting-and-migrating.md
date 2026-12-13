@@ -8,16 +8,15 @@ Sophios treats `.wic` and Python as two spellings of the same workflow, can impo
 
 ### Export a Python workflow or tool to `.wic`
 
-Call `.write_wic()` on any `Workflow` or `Tool`:
+Call `.write()` on any `Workflow` or `Tool` (pass a file path to write directly to disk, or omit it to get the UTF-8 `.wic` string):
 
 ```python
-from pathlib import Path
 from greeting import workflow
 
-Path("greeting_out.wic").write_text(workflow().write_wic(), encoding="utf-8")
+workflow().write("greeting_out.wic")
 ```
 
-How `.write_wic()` handles steps and tools:
+How `.write()` handles steps and tools:
 
 - Tools or subworkflows **built in Python** are serialized in full in place under `run:`.
 - Tools or subworkflows **loaded from disk** (`Tool.load(...)`) stay as `run: <path>` references so you don't duplicate external definitions.

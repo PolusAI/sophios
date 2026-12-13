@@ -6,7 +6,7 @@ A Sophios workflow is a statically checked, lexically scoped dataflow graph: eve
 
 ## Workflow inputs and defaults
 
-Declare workflow-level parameters in `inputs:` (or `types.Inputs(...)` in Python). Inputs without a default are required at runtime; inputs with `= value` (or `default=value`) can be overridden when you run the workflow.
+Declare workflow-level parameters in `inputs:` (or `Inputs(...)` in Python). Inputs without a default are required at runtime; inputs with `= value` (or `default=value`) can be overridden when you run the workflow.
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -36,7 +36,7 @@ In Python, `inputs=` and `outputs=` on `Workflow(...)` are optional:
 - If you omit `inputs=`, Sophios collects every `Inputs` handle referenced by your steps, plus any required tool port left unbound on a step (promoting it to a workflow input of the same name). If two steps leave the same required port unbound, Sophios refuses with **`E202`** so you disambiguate explicitly.
 - If you omit `outputs=`, every step output that no downstream step consumes becomes a workflow output under its port name (refusing with **`E202`** if two unread outputs collide).
 
-When you serialize a Python workflow with `write_wic()`, derived inputs and outputs are always written out explicitly so the `.wic` file is completely self-documenting.
+When you serialize a Python workflow with `.write()`, derived inputs and outputs are always written out explicitly so the `.wic` file is completely self-documenting.
 
 ---
 

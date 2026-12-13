@@ -1,7 +1,7 @@
 """A graph: the greeting feeds two steps, and a third joins what they made."""
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Outputs, Step, Tool, Workflow
 
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 HERE = Path(__file__).resolve().parent
@@ -18,7 +18,7 @@ def workflow() -> Workflow:
     return Workflow(
         'greeting_graph',
         steps=[touch, append, shout, word_count, combine],
-        outputs=types.Outputs(report=combine.outputs.report),
+        outputs=Outputs(report=combine.outputs.report),
     )
 
 

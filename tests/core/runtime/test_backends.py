@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from sophios import driver
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, types
 from sophios.diagnostics import Code, Diagnostic, Severity, SophiosError
 from sophios.runners import RUNNERS, Cwltool, Nextflow, PolicyAnswer, Runner, RunPolicy, RunSettings, Toil, answer_policy, build
 from sophios.runtime import backends, local, preflight, setup
@@ -409,16 +409,16 @@ _WRITE_IN_PLACE_V2 = DATA / "backends" / "write_in_place_v2.wic"
 
 def _write_into(source_path: str = "source.txt") -> tuple[Workflow, dict[str, Any]]:
     tool = Tool.load(_WRITE_INTO)
-    inp = types.Inputs(write_into_outDir=types.Dir, write_into_source=types.File)
+    inp = Inputs(write_into_outDir=types.Dir, write_into_source=types.File)
     step = Step("write_into", tool).bind(outDir=inp.write_into_outDir, source=inp.write_into_source)
-    wf = Workflow("wf", inputs=inp, steps=[step], outputs=types.Outputs(write_into_outDir=step.outputs.outDir))
+    wf = Workflow("wf", inputs=inp, steps=[step], outputs=Outputs(write_into_outDir=step.outputs.outDir))
     return wf, {"write_into_outDir": "made", "write_into_source": source_path}
 
 
 def _write_in_place(source_path: str = "source.txt") -> tuple[Workflow, dict[str, Any]]:
     """`_write_into` with the folder `made` written in place, in an old-format sub-workflow."""
     inner = Workflow.load(_WRITE_IN_PLACE, search_dirs=(_WRITE_IN_PLACE.parent,))
-    inp = types.Inputs(write_into_source=types.File)
+    inp = Inputs(write_into_source=types.File)
     step = Step("write", inner).bind(source=inp.write_into_source)
     return Workflow("wf", inputs=inp, steps=[step]), {"write_into_source": source_path}
 

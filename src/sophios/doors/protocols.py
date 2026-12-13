@@ -382,6 +382,27 @@ class Artifact:
     root_file: str
     files: Mapping[str, str]
 
+    def write(self, out_dir: Path | str) -> Path:
+        """Write all files in this artifact under `out_dir`, returning the root path.
+
+        Executable bits are preserved on Nextflow `bin/` helper scripts.
+
+        Args:
+            out_dir: Destination directory (created if missing).
+
+        Returns:
+            Path to the written root artifact file inside `out_dir`.
+        """
+        dest_root = Path(out_dir)
+        dest_root.mkdir(parents=True, exist_ok=True)
+        for rel, text in self.files.items():
+            dest = dest_root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(text, encoding="utf-8")
+            if self.target == "nextflow" and rel.startswith("bin/"):
+                dest.chmod(0o755)
+        return dest_root / self.root_file
+
 
 @dataclass(frozen=True, slots=True)
 class Lowered:

@@ -1,7 +1,7 @@
 """A step that runs a tool written in .wic: tally_words.wic, beside the workflow."""
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Outputs, Step, Tool, Workflow
 
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
@@ -14,7 +14,7 @@ def workflow() -> Workflow:
     return Workflow(
         'tool_document',
         steps=[touch, append, tally],
-        outputs=types.Outputs(counts=tally.outputs.counts),
+        outputs=Outputs(counts=tally.outputs.counts),
     )
 
 

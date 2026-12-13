@@ -17,7 +17,7 @@ import warnings
 
 import pytest
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Outputs, Step, Tool, Workflow
 from sophios.diagnostics import Code, Diagnostic, Severity, SophiosError
 from sophios.runners import Cwltool, Nextflow, RunConfig, Runner, SlurmSettings, Toil
 from sophios.runtime import local, preflight
@@ -645,7 +645,7 @@ _ECHO_OUTPUTS = {
 
 def _echo_wf_with_out() -> Workflow:
     step = adapter_step("echo", message="hello")
-    return Workflow("wf", steps=[step], outputs=types.Outputs(echo_stdout=step.outputs.stdout))
+    return Workflow("wf", steps=[step], outputs=Outputs(echo_stdout=step.outputs.stdout))
 
 
 def _nextflow_argv(base: Path, *passthrough: str, name: str = "wf") -> list[str]:

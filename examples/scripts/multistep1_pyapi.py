@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Outputs, Step, Tool, Workflow
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ADAPTERS = REPO_ROOT / "cwl_adapters"
@@ -16,7 +16,7 @@ def workflow() -> Workflow:
     return Workflow(
         "multistep1_pyapi_py",
         steps=[touch, hello, world, cat],
-        outputs=types.Outputs(result=cat.outputs.output),
+        outputs=Outputs(result=cat.outputs.output),
     )
 
 

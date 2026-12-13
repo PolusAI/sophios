@@ -20,7 +20,7 @@ import pytest
 
 import sophios
 from sophios import sites
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, types
 from sophios.diagnostics import Code, Severity, SophiosError
 from sophios.runners import Cwltool, Nextflow, RunConfig, Runner, SlurmSettings, Toil
 from sophios.runtime import backends
@@ -47,14 +47,14 @@ def _wf_step(
     built = load_core_tool(which)
     if source is not None:
         port_t = types.File if kind == 'File' else types.Dir
-        wf_in = types.Inputs(**{f'{name}_source': port_t})
+        wf_in = Inputs(**{f'{name}_source': port_t})
         step = Step(name, built).bind(source=getattr(wf_in, f'{name}_source'))
         inputs: dict[str, Any] = {f'{name}_source': source}
     else:
-        wf_in = types.Inputs()
+        wf_in = Inputs()
         step = Step(name, built)
         inputs = {}
-    return Workflow('site', inputs=wf_in, steps=[step], outputs=types.Outputs(out=step.outputs.out)), inputs
+    return Workflow('site', inputs=wf_in, steps=[step], outputs=Outputs(out=step.outputs.out)), inputs
 
 
 def _shell_at(script: str, outdir: Path) -> _WfInputs:
@@ -62,11 +62,10 @@ def _shell_at(script: str, outdir: Path) -> _WfInputs:
     tool = Tool(
         'step',
         command=['sh', '-c', script, str(outdir)],
-        stdout='out.txt',
-        outputs=types.Outputs(out=types.Output(types.File, types.glob('out.txt'))),
+        outputs=Outputs(out=stdout('out.txt')),
     )
     step = Step('step', tool)
-    return Workflow('site', steps=[step], outputs=types.Outputs(out=step.outputs.out)), {}
+    return Workflow('site', steps=[step], outputs=Outputs(out=step.outputs.out)), {}
 
 
 _COPY = partial(_wf_step, 'copy', 'copy', source='data/in.txt')
@@ -79,23 +78,23 @@ def _fill_tool() -> Tool:
 def _filled(folder: str = 'masks') -> _WfInputs:
     copy_t = load_core_tool('copy')
     fill_t = _fill_tool()
-    wf_in = types.Inputs(copy_source=types.File, fill_output=types.Dir)
+    wf_in = Inputs(copy_source=types.File, fill_output=types.Dir)
     s_copy = Step('copy', copy_t).bind(source=wf_in.copy_source)
     s_fill = Step('fill', fill_t).bind(output=wf_in.fill_output)
     wf = Workflow(
         'site',
         inputs=wf_in,
         steps=[s_copy, s_fill],
-        outputs=types.Outputs(out=s_copy.outputs.out, masks=s_fill.outputs.output),
+        outputs=Outputs(out=s_copy.outputs.out, masks=s_fill.outputs.output),
     )
     return wf, {'copy_source': 'data/in.txt', 'fill_output': folder}
 
 
 def _scattered(folders: list[str]) -> _WfInputs:
     fill_t = _fill_tool()
-    wf_in = types.Inputs(fill_output=types.List(types.Dir))
+    wf_in = Inputs(fill_output=types.List(types.Dir))
     mapped = Step('fill_map', fill_t).each(output=wf_in.fill_output)
-    wf = Workflow('site', inputs=wf_in, steps=[mapped], outputs=types.Outputs(masks=mapped.outputs.output))
+    wf = Workflow('site', inputs=wf_in, steps=[mapped], outputs=Outputs(masks=mapped.outputs.output))
     return wf, {'fill_output': folders}
 
 

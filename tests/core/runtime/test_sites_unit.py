@@ -22,7 +22,7 @@ import pytest
 import yaml
 
 from sophios import runners, sites
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, types
 from sophios.diagnostics import Code, SophiosError
 from sophios.doors.cwl import CwlImporter
 from sophios.runners import Cwltool, Nextflow, RunConfig, Runner, RunSettings, SlurmSettings, Toil
@@ -71,12 +71,12 @@ def _step(
     built = load_core_tool(which)
     if source is not None:
         port_t = types.File if kind == 'File' else types.Dir
-        wf_in = types.Inputs(**{f'{name}_source': port_t})
+        wf_in = Inputs(**{f'{name}_source': port_t})
         step = Step(name, built).bind(source=getattr(wf_in, f'{name}_source'))
     else:
-        wf_in = types.Inputs()
+        wf_in = Inputs()
         step = Step(name, built)
-    return Workflow('site', inputs=wf_in, steps=[step], outputs=types.Outputs(out=step.outputs.out))
+    return Workflow('site', inputs=wf_in, steps=[step], outputs=Outputs(out=step.outputs.out))
 
 
 @pytest.fixture(name='slurm')
@@ -925,12 +925,12 @@ def test_a_runs_one_job_asks_for_the_most_any_step_states(
     needs: tuple[int, int, int],
 ) -> None:
     """`workflow_resource_summary` aggregates peak cores (>=1), memory MiB, and GPUs across steps."""
-    wf_in = types.Inputs(**{f's{at}_source': types.File for at in range(len(tools))})
+    wf_in = Inputs(**{f's{at}_source': types.File for at in range(len(tools))})
     steps = [
         Step(f's{at}', load_core_tool(name)).bind(source=getattr(wf_in, f's{at}_source'))
         for at, name in enumerate(tools)
     ]
-    workflow = Workflow('site', inputs=wf_in, steps=steps, outputs=types.Outputs(out=steps[-1].outputs.out))
+    workflow = Workflow('site', inputs=wf_in, steps=steps, outputs=Outputs(out=steps[-1].outputs.out))
     assert workflow_resource_summary(workflow.to_kernel())[0] == needs
 
 

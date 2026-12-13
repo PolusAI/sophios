@@ -46,17 +46,8 @@ Why this design works so well:
 ```python
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow
-from sophios.api.python.types import (
-    Enum,
-    File,
-    Inputs,
-    List,
-    Outputs,
-    Record,
-    String,
-    symbol,
-)
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow
+from sophios.api.python.types import Enum, File, List, Record, String, symbol
 
 
 # Define the allowed run modes as a closed choice (no typo-prone strings)
@@ -94,13 +85,8 @@ check = (
     .each(reads=clean.outputs.trimmed, drop_nulls=True)
 )
 
-qc = Workflow(
-    "cohort_qc",
-    title="Cohort Read QC",
-    inputs=wf_in,
-    steps=[clean, check],
-    outputs=Outputs(reports=check.outputs.report),
-)
+outputs = Outputs(reports=check.outputs.report)
+qc = Workflow("cohort_qc", title="Cohort Read QC", inputs=wf_in, steps=[clean, check], outputs=outputs)
 ```
 
 :::
@@ -150,7 +136,7 @@ outputs:
 
 If you read `.when(lambda s: s.id != "blank")` and wondered whether Sophios pickles Python code into your cluster jobs — it doesn't!
 
-When Python builds `clean`, Sophios calls your lambda **once** right on your machine with a typed placeholder for `sample`. `s.id != "blank"` records the pure rule `sample.id != "blank"`, and `s.reads` records `!* sample.reads`. Calling `qc.write_wic()` produces the exact `.wic` YAML in the second tab, and compiling to CWL or Nextflow emits standalone target files with zero Python dependency at runtime.
+When Python builds `clean`, Sophios calls your lambda **once** right on your machine with a typed placeholder for `sample`. `s.id != "blank"` records the pure rule `sample.id != "blank"`, and `s.reads` records `!* sample.reads`. Calling `qc.write()` produces the exact `.wic` YAML in the second tab, and compiling to CWL or Nextflow emits standalone target files with zero Python dependency at runtime.
 
 :::{admonition} Don't write Python `if` on a workflow value
 :class: warning

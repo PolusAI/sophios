@@ -16,7 +16,7 @@ examples/workflows/scatter_single_pyapi.py:
       array_ind: {out: [output_array]}
       echo_map: {scatter: message}
 examples/workflows/scatter_pyapi.py:
-  why: types.product + .each(...) scatters over the Cartesian product of two lists
+  why: Step.product + .each(...) scatters over the Cartesian product of two lists
   call: workflow
   compiled:
     steps:

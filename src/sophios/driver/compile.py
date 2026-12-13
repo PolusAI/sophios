@@ -11,7 +11,7 @@ from sophios.surface import wic
 from .frontdoor import CompositeResolver
 from .targets import get_backdoor, write_artifact
 
-__all__ = ["CompileResult", "compile_workflow"]
+__all__ = ["CompileResult", "compile_task", "compile_workflow"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,10 +38,28 @@ class CompileResult:
             d.severity is diagnostics.Severity.ERROR for d in self.diagnostics
         )
 
+    def write(self, out_dir: Path | str, *, pack: bool = False) -> Path:
+        """Write the compiled target artifact to `out_dir`, returning the root path.
 
-def _workflow_of_foreign(task: abt.OpaqueTask) -> abt.Workflow:
-    """A root CWL workflow is one step that calls the document the door loaded, named so no input or output shares its
-    CWL id."""
+        Args:
+            out_dir: Destination directory (created if missing).
+            pack: When `True` and `artifact.target == 'cwl'`, invoke `cwltool --pack`
+                and return the packed `.cwl` file path.
+
+        Returns:
+            Path to the written root artifact file.
+
+        Raises:
+            SophiosError: If compilation did not produce a valid artifact.
+        """
+        if self.artifact is None:
+            errors = [d for d in self.diagnostics if d.severity is diagnostics.Severity.ERROR]
+            raise diagnostics.SophiosError(errors or self.diagnostics)
+        return write_artifact(self.artifact, Path(out_dir), pack=pack)
+
+
+def _workflow_of_task(task: abt.Task) -> abt.Workflow:
+    """Wrap a standalone Kernel task in a 1-step workflow whose step id avoids port collisions."""
     taken = {port.name for port in task.inputs} | {out.name for out in task.outputs}
     binder = "main"
     suffix = 0
@@ -55,6 +73,35 @@ def _workflow_of_foreign(task: abt.OpaqueTask) -> abt.Workflow:
         (abt.Binding(binder, call, abt.StepMeta(binder)),),
         tuple((port.name, abt.FieldExpr(abt.Var(binder), port.name)) for port in task.outputs),
     )
+
+
+def compile_task(task: abt.Task, *, target: str = "cwl") -> CompileResult:
+    """Emit a standalone target artifact for a single Kernel `Task`.
+
+    On `'cwl'`, extracts the standalone CWL v1.2 `CommandLineTool` document as
+    `<task.name>.cwl`. On `'nextflow'`, emits the self-contained Nextflow DSL2
+    bundle produced by the Nextflow back door.
+
+    Args:
+        task: Statically checked Kernel `Task`.
+        target: Registered back-door target name (`'cwl'` or `'nextflow'`).
+
+    Returns:
+        A `CompileResult` whose `.artifact` holds the standalone target file(s).
+    """
+    res = compile_workflow(_workflow_of_task(task), target=target)
+    if not res.ok or res.artifact is None:
+        return res
+    if target == "cwl":
+        tool_files = [
+            rel for rel in res.artifact.files
+            if rel != res.artifact.root_file and rel.startswith("_tools/") and rel.endswith(".cwl")
+        ]
+        if len(tool_files) == 1:
+            root_name = f"{task.name}.cwl"
+            standalone = Artifact("cwl", root_name, {root_name: res.artifact.files[tool_files[0]]})
+            return CompileResult(res.workflow, standalone, res.diagnostics)
+    return res
 
 
 def compile_workflow(
@@ -110,7 +157,7 @@ def compile_workflow(
             and isinstance(obj.payload, dict)
             and obj.payload.get("is_workflow") is True
         ):
-            obj = _workflow_of_foreign(obj)
+            obj = _workflow_of_task(obj)
         if not isinstance(obj, abt.Workflow):
             return CompileResult(
                 None,

@@ -94,7 +94,7 @@ run = service.submit(workflow, config, target="nextflow")
 Key differences from CWL on the compute service:
 
 - **Single-file pipeline:** Sophios sends one self-contained Singularity `main.nf` (`{'files': {'main.nf': ...}}`).
-- **Explicit output names:** Declare workflow outputs explicitly with valid Nextflow identifiers (`outputs=types.Outputs(masks=...)`); undeclared or incompatible names are refused with `E303`.
+- **Explicit output names:** Declare workflow outputs explicitly with valid Nextflow identifiers (`outputs=Outputs(masks=...)`); undeclared or incompatible names are refused with `E303`.
 - **No absolute in-place output folders:** Give output folders a plain name (for example `'masks'`); they are filled in the run and published into `workflowOutDir`.
 - **Containers & GPUs:** Every step runs under Singularity/Apptainer with GPU binding (`--nv`) when `Needs(gpus=...)` is declared, and task `HOME` is isolated to the task workdir.
 

@@ -126,6 +126,8 @@ def _print_pdf(html_path: Path) -> Path:
         raise
 
     if process.returncode != 0:
+        if PDF_PATH.exists() and PDF_PATH.stat().st_size > 0 and "bytes written to file" in stderr:
+            return PDF_PATH
         sys.stdout.write(stdout)
         sys.stderr.write(stderr)
         raise subprocess.CalledProcessError(process.returncode, command)

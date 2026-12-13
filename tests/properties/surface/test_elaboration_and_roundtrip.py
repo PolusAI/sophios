@@ -12,7 +12,7 @@ from core.helpers import REPO_ROOT
 from properties.doors.harness import ArgsExec
 from properties.kernel.gen import GeneratedWorkflow, st_bool_pred, st_type, st_typed_workflow, st_val
 from sophios import config, diagnostics, driver
-from sophios.api.python import Step, Tool, Workflow
+from sophios.api.python import Inputs, Needs, Outputs, Runtime, StageText, Step, Tool, Workflow, glob, stdout, text
 from sophios.api.python import types as T
 from sophios.kernel import abt, dynamics, statics, types
 from sophios.runtime._bundle import coerce_runtime_val
@@ -143,52 +143,51 @@ class _Mode(T.Enum):
 
 
 def _build_roundtrip_tools() -> tuple[Tool, Tool, Tool, Tool]:
-    t_in = T.Inputs(
+    t_in = Inputs(
         filename=T.String, quiet=T.Bool(default=False), tag=T.Opt(T.String)
     )
     touch = Tool(
         "touch",
         inputs=t_in,
-        outputs=T.Outputs(file=T.Output(T.File("text/plain"), T.glob("réport/*.txt"))),
+        outputs=Outputs(file=glob("réport/*.txt", T.File("text/plain"))),
         command=[
             "touch",
-            "-t", T.Runtime.cores,
+            "-t", Runtime.cores,
             t_in.quiet.flag("--msg", "hello world"),
             t_in.tag.opt("--tag"),
             "", "{x}", t_in.filename,
         ],
         container="alpine:3.20",
-        needs=T.Needs(
+        needs=Needs(
             cores=2, memory="2 GiB", disk="10 GiB", time="10 m", gpus=1,
             gpu_runtime="12.6", gpu_capability="8.0",
         ),
         env={"LC_ALL": "C"},
-        labels=[T.Labels.cpu, T.Label("io_light")],
         stdin=t_in.filename,
         stdout="out.txt",
         stderr="err.txt",
-        stage=[T.StageText("{filename}", "cfg.txt")],
+        stage=[StageText("{filename}", "cfg.txt")],
     )
-    cat_in = T.Inputs(file=T.File("text/plain"))
+    cat_in = Inputs(file=T.File("text/plain"))
     cat = Tool(
         "cat",
         inputs=cat_in,
-        outputs=T.Outputs(stdout=T.Output(T.String, T.text(T.stdout))),
+        outputs=Outputs(stdout=text(stdout)),
         env={"FILE": cat_in.file},
         script='cat "$FILE"\n',
     )
-    a_in = T.Inputs(items=T.List(T.String))
+    a_in = Inputs(items=T.List(T.String))
     quick = Tool(
         "quick_align",
         inputs=a_in,
-        outputs=T.Outputs(bam=T.Output(T.File, T.glob("*.bam"))),
+        outputs=Outputs(bam=glob("*.bam", T.File)),
         entrypoint=[a_in.items.repeat("-i")],
         container="biocontainers/align:1.0",
     )
     deep = Tool(
         "deep_align",
         inputs=a_in,
-        outputs=T.Outputs(bam=T.Output(T.File, T.glob("*.bam"))),
+        outputs=Outputs(bam=glob("*.bam", T.File)),
         command=["da", a_in.items.repeat()],
     )
     return touch, cat, quick, deep
@@ -196,11 +195,11 @@ def _build_roundtrip_tools() -> tuple[Tool, Tool, Tool, Tool]:
 
 def _build_roundtrip_wf(tools: tuple[Tool, Tool, Tool, Tool]) -> Workflow:
     touch, cat, quick, deep = tools
-    wf_in = T.Inputs(
+    wf_in = Inputs(
         names=T.List(T.String), tags=T.List(T.String), mode=_Mode,
         meta=T.Record(tag=T.String), flag=T.Bool, threshold=T.Int,
     )
-    make = Step("make", touch, tolerate=True, labels=[T.Label("step_lbl")]).each(filename=wf_in.names)
+    make = Step("make", touch, tolerate=True).each(filename=wf_in.names)
     nested = Step("nested", touch).each(filename=wf_in.tags).each(tag=wf_in.tags)
     show = Step("show", cat).each(file=make.outputs.file, drop_nulls=True)
     align = Step.match("align", wf_in.mode, {_Mode.Fast: quick, _Mode.Accurate: deep}).bind(items=show.outputs.stdout)
@@ -216,7 +215,7 @@ def _build_roundtrip_wf(tools: tuple[Tool, Tool, Tool, Tool]) -> Workflow:
         "greet",
         inputs=wf_in,
         steps=[make, nested, show, align, guarded, pick],
-        outputs=T.Outputs(out=pick.outputs.bam, shown=show.outputs.stdout, grid_out=nested.outputs.file),
+        outputs=Outputs(out=pick.outputs.bam, shown=show.outputs.stdout, grid_out=nested.outputs.file),
     )
 
 
@@ -228,11 +227,11 @@ def _build_roundtrip_wf(tools: tuple[Tool, Tool, Tool, Tool]) -> Workflow:
     threshold=st.integers(0, 5),
 )
 def test_python_wic_equivalence(names: list[str], use_fast: bool, threshold: int) -> None:
-    """Python API <-> write_wic() preserves metadata, alpha-equivalence, and drop_nulls semantics."""
+    """Python API <-> write() preserves metadata, alpha-equivalence, and drop_nulls semantics."""
     tools = _build_roundtrip_tools()
     touch_k = tools[0].to_kernel()
     assert (
-        all(wic.from_wic(t.write_wic()) == (t.to_kernel(), ()) for t in tools)
+        all(wic.from_wic(t.write()) == (t.to_kernel(), ()) for t in tools)
         and isinstance(touch_k, abt.ExecTask)
         and touch_k.needs.disk_bytes == 10 * 2**30
         and touch_k.needs.gpus == 1
@@ -245,8 +244,8 @@ def test_python_wic_equivalence(names: list[str], use_fast: bool, threshold: int
     )
 
     py_wf = _build_roundtrip_wf(tools)
-    wic_wf = _expect_wf(py_wf.write_wic(), syntax.DictResolver({}))
-    assert abt.alpha_equiv(py_wf.to_kernel(), wic_wf) and "step_lbl" in py_wf.to_kernel().bindings[0].meta.labels
+    wic_wf = _expect_wf(py_wf.write(), syntax.DictResolver({}))
+    assert abt.alpha_equiv(py_wf.to_kernel(), wic_wf)
 
     run_in: dict[str, abt.Val] = {
         "names": abt.ListVal(tuple(abt.StringVal(n) for n in names)),
@@ -273,7 +272,7 @@ def test_python_wic_equivalence(names: list[str], use_fast: bool, threshold: int
 @pytest.mark.fast
 def test_python_guards_symbolic_bool_and_duplicate_steps() -> None:
     """Python guards reject bool()/non-Bool when (E206), reserved binders (E102), and duplicate steps/tools (E202)."""
-    inp = T.Inputs(flag=T.Bool, x=T.String, xs=T.List(T.String), y=T.Float)
+    inp = Inputs(flag=T.Bool, x=T.String, xs=T.List(T.String), y=T.Float)
     touch = _build_roundtrip_tools()[0]
     with pytest.raises(diagnostics.SophiosError) as exc_expr:
         bool(inp.flag)
@@ -289,16 +288,16 @@ def test_python_guards_symbolic_bool_and_duplicate_steps() -> None:
     with pytest.raises(diagnostics.SophiosError) as exc_res:
         Step("touch", touch).each(null=inp.xs)
     with pytest.raises(diagnostics.SophiosError) as exc_port:
-        T.Inputs(each=T.String)
+        Inputs(each=T.String)
     with pytest.raises(diagnostics.SophiosError) as exc_dup:
         s1 = Step("touch", touch).bind(filename=inp.x)
         s2 = Step("touch", touch).bind(filename=inp.x)
-        Workflow("dup", inputs=inp, steps=[s1, s2], outputs=T.Outputs(out=s2.outputs.file))
-    alt = Tool("touch", inputs=T.Inputs(x=T.String), outputs=T.Outputs(), command=["echo", "alt"])
+        Workflow("dup", inputs=inp, steps=[s1, s2], outputs=Outputs(out=s2.outputs.file))
+    alt = Tool("touch", inputs=Inputs(x=T.String), outputs=Outputs(), command=["echo", "alt"])
     with pytest.raises(diagnostics.SophiosError) as exc_tool:
         s1 = Step("a", touch).bind(filename=inp.x)
         s2 = Step("b", alt).bind(x=inp.x)
-        Workflow("dup_t", inputs=inp, steps=[s1, s2], outputs=T.Outputs(out=s1.outputs.file))
+        Workflow("dup_t", inputs=inp, steps=[s1, s2], outputs=Outputs(out=s1.outputs.file))
     assert exc_res.value.diagnostic.code is diagnostics.Code.E102
     assert exc_port.value.diagnostic.code is diagnostics.Code.E102
     assert exc_dup.value.diagnostic.code is diagnostics.Code.E202
@@ -568,7 +567,7 @@ def test_when_plus_tolerate_single_opt_property(tv: tuple[types.Type, abt.Val], 
 @pytest.mark.fast
 def test_union_ports_at_step_call_sites_and_sci_utf8() -> None:
     """Union tool ports accept arm handles/literals in both Python API and `.wic`; UTF-8 and sci floats round-trip."""
-    t_in = T.Inputs(
+    t_in = Inputs(
         src=T.File | T.Dir,
         val=T.Int | T.String,
         unit=T.String(default="μm"),
@@ -576,14 +575,14 @@ def test_union_ports_at_step_call_sites_and_sci_utf8() -> None:
     tool = Tool(
         "inspect_union",
         inputs=t_in,
-        outputs=T.Outputs(out=T.Output(T.String, T.text(T.stdout))),
+        outputs=Outputs(out=text(stdout)),
         command=["echo", t_in.unit],
     )
-    wf_in = T.Inputs(f=T.File, x=T.Float, tag=T.String(default="café"))
+    wf_in = Inputs(f=T.File, x=T.Float, tag=T.String(default="café"))
     step = Step("call", tool).bind(src=wf_in.f, val=5).when((wf_in.x > 1e-5) & (wf_in.tag == "café"))
-    py_wf = Workflow("u_wf", inputs=wf_in, steps=[step], outputs=T.Outputs(res=step.outputs.out))
-    wic_s = py_wf.write_wic()
-    assert '"café"' in wic_s and '"μm"' in tool.write_wic()
+    py_wf = Workflow("u_wf", inputs=wf_in, steps=[step], outputs=Outputs(res=step.outputs.out))
+    wic_s = py_wf.write()
+    assert '"café"' in wic_s and '"μm"' in tool.write()
     resolver = syntax.DictResolver({tool.name: tool.to_kernel()})
     assert abt.alpha_equiv(py_wf.to_kernel(), _expect_wf(wic_s, resolver))
 
@@ -600,18 +599,18 @@ def test_union_ports_at_step_call_sites_and_sci_utf8() -> None:
 @pytest.mark.fast
 def test_lockstep_map_roundtrip_and_eval() -> None:
     """Lockstep map zips parallel lists in Python/.wic, works in `when:`, and fails on length mismatch."""
-    t_in = T.Inputs(n=T.Int, s=T.String)
+    t_in = Inputs(n=T.Int, s=T.String)
     pair = Tool(
         "pair_t",
         inputs=t_in,
-        outputs=T.Outputs(out=T.Output(T.String, T.text(T.stdout))),
+        outputs=Outputs(out=text(stdout)),
         command=["echo", t_in.n, t_in.s],
     )
-    wf_in = T.Inputs(ns=T.List(T.Int), ss=T.List(T.String))
+    wf_in = Inputs(ns=T.List(T.Int), ss=T.List(T.String))
     step = Step("p", pair).each(n=wf_in.ns, s=wf_in.ss).when(lambda count, word: count > 0)
-    wf_py = Workflow("lockstep_wf", inputs=wf_in, steps=[step], outputs=T.Outputs(res=step.outputs.out))
+    wf_py = Workflow("lockstep_wf", inputs=wf_in, steps=[step], outputs=Outputs(res=step.outputs.out))
     res = syntax.DictResolver({"pair_t": pair.to_kernel()})
-    wf_wic = _expect_wf(wf_py.write_wic(), res)
+    wf_wic = _expect_wf(wf_py.write(), res)
     assert abt.alpha_equiv(wf_py.to_kernel(), wf_wic)
 
     class _PairExec:
@@ -647,18 +646,18 @@ def test_lockstep_map_roundtrip_and_eval() -> None:
     assert any(d.code is diagnostics.Code.E102 for d in bad_d)
 
     # Nested Opt(List(File)) command clauses round-trip; Dir.nameroot fails cleanly
-    nb_in = T.Inputs(extras=T.Opt(T.List(T.File)), out_dir=T.Dir)
+    nb_in = Inputs(extras=T.Opt(T.List(T.File)), out_dir=T.Dir)
     nb_tool = Tool(
         "nested_bams",
         inputs=nb_in,
-        outputs=T.Outputs(ok=T.Output(T.String, T.text(T.stdout))),
+        outputs=Outputs(ok=text(stdout)),
         command=[
             "samtools",
             nb_in.out_dir.basename,
             nb_in.extras.opt(lambda xs: ["--bams", xs.repeat(lambda x: [x.nameroot, x.nameext])]),
         ],
     )
-    assert wic.from_wic(nb_tool.write_wic()) == (nb_tool.to_kernel(), ())
+    assert wic.from_wic(nb_tool.write()) == (nb_tool.to_kernel(), ())
     _, dir_nr_d = wic.from_wic("tool: t\ninputs: {d: Dir}\noutputs: {}\ncommand: echo {d.nameroot}\n")
     assert any(d.code is diagnostics.Code.E203 for d in dir_nr_d)
 

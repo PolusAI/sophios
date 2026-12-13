@@ -8,7 +8,7 @@ from typing import Any, Final, cast
 import pytest
 import yaml
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Outputs, Step, Tool, Workflow
 from sophios.runners import build
 from sophios.runtime import local
 from sophios.runtime._bundle import inline_cwl_artifact, lower_for_runtime
@@ -74,7 +74,7 @@ def test_quiet_changes_only_what_cwltool_is_told(project: Path, monkeypatch: pyt
                 )
                 is None
             )
-        workflow = Workflow("w", steps=[say, own, inline], outputs=types.Outputs())
+        workflow = Workflow("w", steps=[say, own, inline], outputs=Outputs())
         workflow.run(basepath=f"py_{quiet}", runner=build("cwl", runner, (), quiet=quiet), generate_run_script=True)
         inlined_doc, _ = inline_cwl_artifact(lower_for_runtime(workflow.to_kernel(), target="cwl").artifact)
         assert _read(project / f"py_{quiet}" / "w.cwl") == inlined_doc

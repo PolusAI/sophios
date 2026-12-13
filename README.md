@@ -70,18 +70,19 @@ Wrap any CLI command or script as a typed, self-contained `Tool` — with or wit
 """Build a tool in Python, then run it in a workflow."""
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout
+from sophios.api.python.types import File
 
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
-wc_inputs = types.Inputs(text=types.File)
+wc_inputs = Inputs(text=File)
+wc_outputs = Outputs(counts=stdout('counts.txt'))
 word_count = Tool(
     'word_count',
     inputs=wc_inputs,
-    outputs=types.Outputs(counts=types.Output(types.File, types.stdout)),
+    outputs=wc_outputs,
     container='debian:bookworm-slim',
     command=['wc', '-w', wc_inputs.text],
-    stdout='counts.txt',
 )
 
 
@@ -90,11 +91,12 @@ def workflow() -> Workflow:
     touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
     append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str='Hello, Sophios')
     count = Step('word_count', word_count).bind(text=append.outputs.file)
-    return Workflow('count_words', steps=[touch, append, count], outputs=types.Outputs(counts=count.outputs.counts))
+    outputs = Outputs(counts=count.outputs.counts)
+    return Workflow('count_words', steps=[touch, append, count], outputs=outputs)
 
 
 if __name__ == '__main__':
-    Path('word_count.wic').write_text(word_count.write_wic(), encoding='utf-8')
+    word_count.write('word_count.wic')
     workflow().run()
 ```
 
@@ -104,7 +106,7 @@ Omit `container='debian:bookworm-slim'` and `word_count` runs your host's local 
 
 ## 2. Write a workflow in `.wic` or Python — they are the same language
 
-Both files below live in `docs/cookbook/` and elaborate to the exact same workflow (verified in CI). You can round-trip freely between them with `workflow().write_wic()` and `Workflow.from_wic(...)`:
+Both files below live in `docs/cookbook/` and elaborate to the exact same workflow (verified in CI). You can round-trip freely between them with `workflow().write()` and `Workflow.from_wic(...)`:
 
 ```yaml
 # greeting.wic
@@ -139,7 +141,7 @@ outputs:
 """Create a file, write a greeting into it, and read it back."""
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow, types
+from sophios.api.python import Outputs, Step, Tool, Workflow
 
 ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
@@ -149,7 +151,7 @@ def workflow() -> Workflow:
     touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
     append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str='Hello, Sophios')
     cat = Step('cat', Tool.load(ADAPTERS / 'cat.cwl')).bind(file=append.outputs.file)
-    outputs = types.Outputs(greeting=append.outputs.file, message=cat.outputs.output)
+    outputs = Outputs(greeting=append.outputs.file, message=cat.outputs.output)
     return Workflow('greeting', steps=[touch, append, cat], outputs=outputs)
 
 

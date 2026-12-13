@@ -9,7 +9,7 @@ doors (``sophios.doors.protocols``).
 ------------------
 
 .. automodule:: sophios.driver.compile
-   :members: CompileResult, compile_workflow
+   :members: CompileResult, compile_task, compile_workflow
 
 .. automodule:: sophios.driver.frontdoor
    :members: CompositeResolver, load
