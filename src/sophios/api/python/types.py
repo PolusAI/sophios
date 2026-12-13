@@ -553,7 +553,7 @@ class _CmdClause:
     source: str
 
 
-type CommandArg = str | "_SymExpr" | _RuntimeHole | _CmdClause
+type CommandArg = str | _SymExpr | _RuntimeHole | _CmdClause
 
 
 def render_cmd_arg(arg: CommandArg) -> str:

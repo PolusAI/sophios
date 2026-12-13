@@ -52,6 +52,7 @@ autodoc_default_options = {
 napoleon_google_docstring = True
 napoleon_numpy_docstring = False
 napoleon_use_param = True
+napoleon_use_ivar = True
 napoleon_use_rtype = True
 napoleon_preprocess_types = True
 

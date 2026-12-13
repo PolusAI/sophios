@@ -1,74 +1,71 @@
 .. toctree::
    :maxdepth: 1
-   :caption: Get started
+   :caption: Get Started
 
-   install
-   first-workflow
-   words
-
-
-.. toctree::
-   :maxdepth: 1
-   :caption: Write workflows
-
-   inputs-and-values
-   connecting-steps
-   steps-and-tools
-   scatter-and-conditions
-   types-and-records
-   subworkflows
-   converting
-   old-format
+   get-started/install
+   get-started/quickstart
+   get-started/guided-pipeline
 
 
 .. toctree::
    :maxdepth: 1
-   :caption: Write tools
+   :caption: Authoring Guides
 
-   tool-builder
-   cwl-you-still-need
-
-
-.. toctree::
-   :maxdepth: 1
-   :caption: Run and manage
-
-   running
-   sites
-   compute
-   checks-and-errors
-   partial-failures
-   realtime-analysis
-   drawing
-   configuration
+   authoring/workflows-and-wiring
+   authoring/files-and-paths
+   authoring/control-flow
+   authoring/partial-failures
+   authoring/writing-tools
+   authoring/mixing-ecosystems
+   authoring/converting-and-migrating
 
 
 .. toctree::
    :maxdepth: 1
-   :caption: Targets
+   :caption: Execution & Targets
 
-   compiling-to-cwl
-   nextflow
+   execution/running-locally
+   execution/cwl-target
+   execution/nextflow-target
+   execution/choosing-remote
+   execution/sites
+   execution/compute-service
+   execution/debugging-and-drawing
+   execution/configuration
+
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Concepts
+
+   concepts/architecture-and-model
+   concepts/type-system
+   concepts/portable-vs-opaque
 
 
 .. toctree::
    :maxdepth: 1
    :caption: Reference
 
-   wic-reference
-   python-api-reference
-   cli-reference
-   error_codes
-   cookbook
+   reference/wic-language
+   reference/python-api/index
+   reference/cli
+   reference/error-codes
+   reference/configuration
+   reference/cwl-escape-hatch
+
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Cookbook
+
+   cookbook/index
 
 
 .. toctree::
    :maxdepth: 1
    :caption: Developers
 
-   dev/devguide
    dev/architecture
-   dev/codingstandards
-   dev/gitetiquette
-   dev/page-plan
-   contrib
+   dev/contributing
+   dev/contrib-integrations

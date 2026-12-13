@@ -110,7 +110,7 @@ class ComputeError(Exception):
     """A call to the compute service that could not do what was asked: `code`, which each subclass names, says
     which, and `messages` holds every problem, a line each.
 
-    The codes are this module's own, `cmp001` and `cmp002` (docs/compute.md), and not Sophios's error codes: a
+    The codes are this module's own, `cmp001` and `cmp002` (docs/execution/compute-service.md), and not Sophios's error codes: a
     ComputeError is never a `SophiosError`.
     """
 

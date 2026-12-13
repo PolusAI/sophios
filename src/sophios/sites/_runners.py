@@ -46,7 +46,7 @@ _COUNT: Final = re.compile(r'[1-9][0-9]*')
 #: is cwltool.
 DEFAULT_RUNNER: Final[Mapping[str, str]] = {'cwl': Toil.name, 'nextflow': Nextflow.name}
 #: The oldest version of each runner a site runs: cwltool's is the one Sophios requires (pyproject.toml); Toil's and
-#: Nextflow's supported container engines for site runs (docs/sites.md).
+#: Nextflow's supported container engines for site runs (docs/execution/sites.md).
 OLDEST: Final[Mapping[str, tuple[int, ...]]] = {
     'cwltool': (3, 1, 20241217163858), 'toil-cwl-runner': (9, 5, 0), 'nextflow': (26, 4, 2)}
 
