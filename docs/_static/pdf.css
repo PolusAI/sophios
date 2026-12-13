@@ -1,25 +1,45 @@
+/* Print & PDF stylesheet for Sophios Documentation (headless Chrome singlehtml) */
+
 @page {
     size: Letter;
-    margin: 0.68in 0.72in;
+    margin: 0.72in 0.72in 0.78in 0.72in;
+    @top-left {
+        content: "Sophios Documentation";
+        color: #64748b;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        font-size: 8pt;
+    }
+    @bottom-right {
+        content: "Page " counter(page) " of " counter(pages);
+        color: #64748b;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        font-size: 8pt;
+    }
+}
+
+@page :first {
+    @top-left { content: none; }
+    @bottom-right { content: none; }
 }
 
 html,
 body {
-    background: #fff;
-    color: #17202a;
-}
-
-body {
-    font-family: Aptos, "Helvetica Neue", Arial, sans-serif;
-    font-size: 10.5pt;
-    line-height: 1.45;
+    background: #ffffff !important;
+    color: #1e293b !important;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 9.8pt;
+    line-height: 1.5;
     margin: 0;
     padding: 0;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
 }
 
 div.document,
+div.documentwrapper,
 div.bodywrapper,
 div.body {
+    float: none !important;
     margin: 0 !important;
     max-width: none !important;
     min-width: 0 !important;
@@ -27,64 +47,96 @@ div.body {
     width: auto !important;
 }
 
-div.documentwrapper {
-    float: none;
-}
-
+/* Hide interactive web-only chrome */
 div.related,
 div.footer,
 div.sphinxsidebar,
 .headerlink,
-.viewcode-link {
+.viewcode-link,
+button.copybtn {
     display: none !important;
 }
 
+/* Cover title block */
+#sophios-documentation > h1 {
+    border-bottom: 3px solid #0f172a;
+    break-before: auto;
+    color: #0f172a;
+    font-size: 24pt;
+    letter-spacing: -0.02em;
+    margin: 0 0 0.18in;
+    padding-bottom: 0.1in;
+}
+
+/* Headings */
 h1,
 h2,
 h3,
 h4,
 h5,
 h6 {
-    color: #101820;
+    color: #0f172a;
     font-weight: 700;
-    line-height: 1.18;
+    line-height: 1.22;
+    break-after: avoid;
     page-break-after: avoid;
 }
 
 h1 {
-    border-bottom: 2px solid #22313f;
-    break-before: page;
-    font-size: 22pt;
-    letter-spacing: -0.02em;
-    margin: 0 0 0.24in;
-    padding-bottom: 0.12in;
-}
-
-h1:first-of-type {
-    break-before: auto;
+    border-bottom: 2px solid #1e3a5f;
+    font-size: 19pt;
+    margin: 0.28in 0 0.14in;
+    padding-bottom: 0.08in;
 }
 
 h2 {
-    border-bottom: 1px solid #d5dde5;
-    font-size: 15pt;
-    margin: 0.32in 0 0.14in;
-    padding-bottom: 0.06in;
+    border-bottom: 1px solid #cbd5e1;
+    font-size: 14pt;
+    margin: 0.26in 0 0.1in;
+    padding-bottom: 0.05in;
 }
 
 h3 {
-    font-size: 12.5pt;
-    margin: 0.22in 0 0.08in;
+    color: #1e3a5f;
+    font-size: 11.5pt;
+    margin: 0.2in 0 0.07in;
 }
 
 h4,
 h5,
 h6 {
-    font-size: 10.5pt;
-    margin: 0.18in 0 0.06in;
+    color: #334155;
+    font-size: 10pt;
+    margin: 0.15in 0 0.05in;
+}
+
+/* Clean page breaks only at major chapter boundaries, never leaving blank covers */
+span[id^="document-"] + section {
+    break-before: page;
+}
+
+span[id="document-landing"] + section {
+    break-before: auto;
+}
+
+span[id="document-landing"] + section > h2 {
+    display: none !important;
+}
+
+span[id^="document-"] + section > h2,
+span[id^="document-"] + section > h3 {
+    border-bottom: 2px solid #0284c7;
+    color: #0f172a;
+    font-size: 18pt;
+    letter-spacing: -0.015em;
+    margin: 0 0 0.16in;
+    padding-bottom: 0.07in;
 }
 
 p {
-    margin: 0 0 0.12in;
+    margin: 0 0 0.1in;
+    orphans: 3;
+    widows: 3;
 }
 
 div.body p,
@@ -92,55 +144,120 @@ div.body dd,
 div.body li,
 div.body blockquote {
     hyphens: none !important;
-    overflow-wrap: normal;
     text-align: left;
 }
 
 a {
-    color: #075985;
+    color: #0369a1;
     text-decoration: none;
 }
 
 ul,
 ol {
-    margin: 0 0 0.14in 0.24in;
+    margin: 0 0 0.12in 0.24in;
     padding: 0;
+}
+
+ul {
+    list-style-type: disc;
+}
+
+ul ul {
+    list-style-type: circle;
+}
+
+ol {
+    list-style-type: decimal;
 }
 
 li {
     margin: 0.03in 0;
 }
 
+hr {
+    border: 0;
+    border-top: 1px solid #e2e8f0;
+    margin: 0.18in 0;
+}
+
 blockquote {
-    border-left: 3px solid #d5dde5;
-    color: #34495e;
-    margin: 0.14in 0;
+    border-left: 3px solid #94a3b8;
+    color: #475569;
+    margin: 0.12in 0;
     padding: 0.02in 0 0.02in 0.14in;
 }
 
+/* Inline code */
 code,
 tt {
-    background: #f3f6f8;
-    border: 1px solid #e3e8ee;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
     border-radius: 3px;
-    color: #1f2933;
-    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-    font-size: 8.7pt;
+    color: #0f172a;
+    font-family: "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    font-size: 8.4pt;
     padding: 0.01in 0.035in;
 }
 
+/* Syntax-highlighted code blocks: preserve Pygments span colors! */
+div[class^="highlight-"],
+div[class*=" highlight-"] {
+    margin: 0.1in 0 0.15in;
+}
+
+.literal-block-wrapper {
+    margin: 0.1in 0 0.15in;
+}
+
+.code-block-caption {
+    background: #e2e8f0;
+    border: 1px solid #cbd5e1;
+    border-bottom: 0;
+    border-radius: 5px 5px 0 0;
+    color: #334155;
+    font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 8pt;
+    font-weight: 600;
+    padding: 0.04in 0.1in;
+    break-after: avoid;
+    page-break-after: avoid;
+}
+
+.code-block-caption + div[class^="highlight-"] {
+    margin-top: 0;
+}
+
+.code-block-caption + div[class^="highlight-"] pre {
+    border-radius: 0 0 5px 5px;
+    margin-top: 0;
+}
+
+.highlight {
+    background: transparent !important;
+}
+
+.highlight pre,
 pre {
-    background: #f7f9fb;
-    border: 1px solid #d8e0e8;
+    background: #f8fafc !important;
+    border: 1px solid #cbd5e1;
+    border-left: 3px solid #0284c7;
     border-radius: 5px;
-    color: #16212b;
-    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-    font-size: 8.3pt;
-    line-height: 1.36;
-    margin: 0.12in 0 0.18in;
+    color: #1e293b;
+    font-family: "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    font-size: 8pt;
+    line-height: 1.42;
+    margin: 0.08in 0 0.14in;
     overflow-wrap: anywhere;
-    padding: 0.12in;
+    padding: 0.1in 0.12in;
     white-space: pre-wrap;
+    break-inside: auto;
+}
+
+.highlight-text pre {
+    background: #f8fafc !important;
+    border-left: 3px solid #64748b;
+    font-size: 7.4pt;
+    line-height: 1.32;
 }
 
 pre code {
@@ -149,98 +266,98 @@ pre code {
     padding: 0;
 }
 
+/* Flowing tables with repeated headers — never giant blank gaps */
 table {
     border-collapse: collapse;
-    font-size: 8.8pt;
-    margin: 0.14in 0 0.18in;
-    page-break-inside: avoid;
+    font-size: 8.5pt;
+    margin: 0.12in 0 0.16in;
     width: 100%;
+    table-layout: auto;
+    break-inside: auto;
+    page-break-inside: auto;
+}
+
+thead {
+    display: table-header-group;
+}
+
+tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
 }
 
 th,
 td {
-    border: 1px solid #d8e0e8;
-    padding: 0.055in 0.07in;
+    border: 1px solid #cbd5e1;
+    overflow-wrap: break-word;
+    padding: 0.055in 0.075in;
     text-align: left;
     vertical-align: top;
 }
 
+td code,
+th code {
+    font-size: 8pt;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
 th {
-    background: #edf2f7;
-    color: #101820;
+    background: #f1f5f9;
+    color: #0f172a;
     font-weight: 700;
 }
 
+tbody tr:nth-child(even) td {
+    background: #fafcff;
+}
+
+/* Images & Admonitions */
 img,
 figure,
-table,
-pre,
 .admonition {
     break-inside: avoid;
+    page-break-inside: avoid;
 }
 
 img {
+    display: block;
+    margin: 0.12in auto;
     max-width: 100%;
 }
 
 .admonition {
-    border: 1px solid #d8e0e8;
-    border-left: 4px solid #2c7da0;
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    border-left: 4px solid #0284c7;
     border-radius: 5px;
-    margin: 0.16in 0;
-    padding: 0.1in 0.14in;
+    margin: 0.14in 0;
+    padding: 0.09in 0.13in;
+}
+
+.admonition.warning,
+.admonition.important {
+    background: #fffbeb;
+    border-color: #fde68a;
+    border-left-color: #d97706;
+}
+
+.admonition.tip {
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+    border-left-color: #16a34a;
 }
 
 .admonition-title {
-    color: #123047;
+    color: #0f172a;
     font-weight: 700;
-    margin: 0 0 0.06in;
+    margin: 0 0 0.05in;
 }
 
-.contents {
-    background: #f8fafc;
-    border: 1px solid #e3e8ee;
-    border-radius: 6px;
-    margin: 0.14in 0 0.22in;
-    padding: 0.12in 0.16in;
-}
-
-.toctree-wrapper {
-    margin: 0;
-    padding: 0;
-}
-
-span[id^="document-"] + section {
-    break-before: page;
-}
-
-span[id="document-overview"] + section {
-    break-before: auto;
-}
-
-span[id^="document-"] + section > h2,
-span[id^="document-"] + section > h3 {
-    border-bottom: 2px solid #22313f;
-    color: #101820;
-    font-size: 20pt;
-    letter-spacing: -0.02em;
-    margin: 0 0 0.22in;
-    padding-bottom: 0.1in;
-}
-
-.section,
-section {
-    orphans: 3;
-    widows: 3;
-}
-
-/* Hide interactive copy buttons and stack all Python / .wic tabs in PDF output */
-button.copybtn {
-    display: none !important;
-}
-
+/* Stack sphinx-design Python / .wic tabs cleanly in print */
 .sd-tab-set {
     display: block !important;
+    margin: 0.12in 0 0.16in !important;
 }
 
 .sd-tab-set > input {
@@ -248,22 +365,137 @@ button.copybtn {
 }
 
 .sd-tab-set > label.sd-tab-label {
-    background: #edf2f7;
-    border: 1px solid #d8e0e8;
-    border-bottom: 0;
-    border-radius: 4px 4px 0 0;
-    color: #101820;
+    background: #e0f2fe !important;
+    border: 1px solid #7dd3fc !important;
+    border-bottom: 0 !important;
+    border-radius: 4px 4px 0 0 !important;
+    box-shadow: none !important;
+    color: #0c4a6e !important;
     display: inline-block !important;
-    font-size: 9pt;
-    font-weight: 700;
-    margin: 0.12in 0 0 !important;
-    padding: 0.04in 0.1in;
+    flex: none !important;
+    font-size: 8.5pt !important;
+    font-weight: 700 !important;
+    margin: 0.1in 0 0 !important;
+    order: unset !important;
+    padding: 0.035in 0.11in !important;
+    width: auto !important;
+    break-after: avoid !important;
+    page-break-after: avoid !important;
 }
 
 .sd-tab-set > .sd-tab-content {
-    border: 1px solid #d8e0e8;
-    border-radius: 0 4px 4px 4px;
+    background: #ffffff !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 0 5px 5px 5px !important;
+    box-shadow: none !important;
     display: block !important;
-    margin: 0 0 0.14in !important;
-    padding: 0.08in 0.12in;
+    flex: none !important;
+    margin: 0 0 0.12in !important;
+    order: unset !important;
+    padding: 0.08in 0.12in !important;
+    width: auto !important;
+}
+
+/* Style sphinx-design grid cards cleanly for print */
+.sd-container-fluid {
+    margin: 0.12in 0 !important;
+    padding: 0 !important;
+}
+
+.sd-row {
+    display: grid !important;
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 0.1in !important;
+    margin: 0 !important;
+}
+
+.sd-col {
+    max-width: none !important;
+    padding: 0 !important;
+    width: auto !important;
+}
+
+.sd-card {
+    background: #f8fafc !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 5px !important;
+    box-shadow: none !important;
+    break-inside: avoid !important;
+    margin: 0 !important;
+    padding: 0.08in 0.1in !important;
+}
+
+.sd-card-body {
+    padding: 0 !important;
+}
+
+.sd-card-title {
+    color: #0369a1 !important;
+    font-size: 10pt !important;
+    font-weight: 700 !important;
+    margin: 0 0 0.04in !important;
+}
+
+/* Python API Reference (autodoc) styling */
+dl.py {
+    margin: 0.14in 0 0.2in;
+}
+
+dl.py > dt.sig {
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    border-left: 3.5px solid #0369a1;
+    border-radius: 4px;
+    color: #0f172a;
+    font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 8.4pt;
+    line-height: 1.4;
+    margin: 0.12in 0 0.06in;
+    overflow-wrap: anywhere;
+    padding: 0.06in 0.1in;
+    break-after: avoid;
+    page-break-after: avoid;
+}
+
+dl.py > dt.sig .sig-name {
+    color: #0369a1;
+    font-weight: 700;
+}
+
+dl.py > dd {
+    margin: 0.04in 0 0.12in 0.16in;
+    padding: 0;
+}
+
+dl.field-list {
+    display: grid;
+    grid-template-columns: 1.15in 1fr;
+    gap: 0.04in 0.1in;
+    margin: 0.08in 0;
+}
+
+dl.field-list > dt {
+    color: #334155;
+    font-weight: 700;
+    margin: 0;
+}
+
+dl.field-list > dd {
+    margin: 0;
+}
+
+dl.field-list > dd > ul {
+    margin: 0 0 0.04in 0.16in;
+}
+
+/* TOC wrapper */
+.toctree-wrapper {
+    margin: 0;
+    padding: 0;
+}
+
+.section,
+section {
+    orphans: 3;
+    widows: 3;
 }

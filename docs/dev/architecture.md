@@ -9,13 +9,13 @@ This page maps the normative [kernel specification](https://github.com/PolusAI/s
 Every workflow passes through strict stage barriers orchestrated by `src/sophios/driver/compile.py`:
 
 ```text
-  STAGE 1: LOAD & ELABORATE       STAGE 2: CHECK               STAGE 3: LOWER
-  -------------------------       --------------               --------------
-  surface/wic.py                  kernel/statics.py            doors/cwl/backdoor.py
-  doors/cwl/importer.py    ───>   check_workflow(wf)   ───>    doors/nextflow/backdoor.py
-  doors/nextflow/importer.py      (names, types,               surface/lift.py (.wic)
-  doors/legacy/ (0.0.1)           exhaustiveness)              driver/draw.py (DOT)
-        E101 - E104                  E201 - E208                  E301 - E303
+STAGE 1: LOAD & ELABORATE     STAGE 2: CHECK            STAGE 3: LOWER
+-------------------------     --------------            --------------
+surface/wic.py                kernel/statics.py         doors/cwl/backdoor.py
+doors/cwl/importer.py    ──>  check_workflow(wf)  ──>   doors/nextflow/backdoor.py
+doors/nextflow/importer       (names, types,            surface/lift.py (.wic)
+doors/legacy/ (0.0.1)         exhaustiveness)           driver/draw.py (DOT)
+      E101 - E104                E201 - E208                E301 - E303
 ```
 
 Nothing in Stage 3 runs if Stage 2 emitted an error. Back doors receive an already statically checked Kernel `abt.Workflow` and either return `Lowered(Artifact, notes)` or `Refused(diagnostics)`.
@@ -45,16 +45,16 @@ Nothing in Stage 3 runs if Stage 2 emitted an error. Back doors receive an alrea
 `lint-imports` verifies four contracts from `[tool.importlinter]` in `pyproject.toml` on every CI run:
 
 ```text
-  TOP    contrib | main                      Graphical-builder integrations; CLI entrypoint
-         api     | cli                       Python SDK; argument parser
-         compute | sites                     Compute service client; SSH & Slurm sites
-         runtime                             Local execution, preflight, bundling, realtime
-         settings                            Shared compile/run settings
-         config  | runners                   sophios.toml; Cwltool / Toil / Nextflow / RunConfig
-         utils                               Small formatting & path helpers
-         driver                              Resolution, compile driver, Graphviz drawing
-         surface | doors | std               0.2.0 .wic; CWL/Nextflow/Legacy doors; std tools
-  BASE   (_version) | diagnostics | kernel   Pure-stdlib leaves (allowlisted stdlib imports only)
+TOP   contrib | main                    Graphical builders; CLI entrypoint
+      api     | cli                     Python SDK; argument parser
+      compute | sites                   Compute client; SSH & Slurm sites
+      runtime                           Local execution, preflight, realtime
+      settings                          Shared compile/run settings
+      config  | runners                 sophios.toml; runner models
+      utils                             Small formatting & path helpers
+      driver                            Resolution, compile driver, Graphviz
+      surface | doors | std             0.2.0 .wic; CWL/NF/Legacy doors; std
+BASE  (_version) | diagnostics | kernel Pure-stdlib leaves (allowlisted only)
 ```
 
 1. **Strict downward layers:** Modules import only from layers strictly below them; siblings separated by `|` never import one another.

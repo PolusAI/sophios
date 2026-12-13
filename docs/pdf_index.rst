@@ -1,4 +1,4 @@
-Sophios documentation
+Sophios Documentation
 =====================
 
 .. toctree::

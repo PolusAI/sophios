@@ -3,10 +3,10 @@
 Every local run — whether launched from `.wic` on the CLI or from Python — passes through the same four-stage pipeline:
 
 ```text
-  [1. Compile]       ──>  [2. Pre-flight]       ──>  [3. Fetch images]    ──>  [4. Execute]
-  Syntax + types +        Engine daemon, runner,     Pull declared images      Run cwltool, Toil,
-  target lowering         input files, writable      upfront so bad tags       or Nextflow; record
-  into basepath           basepath & outdir          fail before step 1        outputs & logs
+[1. Compile]     ──> [2. Pre-flight]     ──> [3. Fetch images] ──> [4. Execute]
+Syntax + types +     Engine, runner,         Pull declared         Run cwltool, Toil,
+target lowering      inputs, writable        images (if any)       or Nextflow; save
+into basepath        basepath & outdir       before step 1         outputs & logs
 ```
 
 ---
@@ -110,9 +110,9 @@ Pre-flight verifies that both `basepath` and `outdir` are writable before writin
 
 Forward runner-specific flags directly as positional strings on the runner object in Python — `Toil("--batchSystem", "slurm")`, `Nextflow("-resume")` — or on the CLI after `--passthrough_flags yes`.
 
-### Selecting a container engine
+### Selecting a container engine (optional)
 
-Docker is the default. Switch engines with `--container_engine` (CLI) or `container_engine=` on the runner object:
+Containers are completely optional: tools that declare no `container` run directly on your host machine with zero container runtime required. When a workflow includes containerized tools, Docker is the default engine; switch engines with `--container_engine` (CLI) or `container_engine=` on the runner object:
 
 | Engine | CWL (`cwltool` / `Toil`) | Nextflow | Notes |
 |---|---|---|---|

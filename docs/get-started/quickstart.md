@@ -1,10 +1,98 @@
 # Quickstart
 
-In five minutes you will write a three-step containerized workflow in Python or `.wic`, run Sophios's pre-flight check, execute it locally, inspect the generated outputs, and see how the exact same compiler targets Nextflow.
+In five minutes you will do the two fundamental things Sophios is built for:
 
-## The workflow we are building
+1. **Wrap an everyday command into a reproducible tool (program)** — running directly on your machine with **no container required** (and see how adding one line makes it containerized if you want).
+2. **Wire three tools into a workflow**, check it before running, draw a diagram of it, execute it, and see where every output file lands.
 
-We will chain three standard tools:
+No workflow-engine background is assumed — every line is explained in plain English.
+
+---
+
+## Part 1: Turn one command into a reproducible tool (no Docker needed)
+
+Suppose you regularly run `wc -w notes.txt > counts.txt` to count the words in a text file. By itself, a terminal command has no declared inputs, no declared outputs, and no check that the file exists before you run it.
+
+Here is that exact command as a self-contained Sophios **tool**. Notice there is **no `container`** field — it runs your machine's own `wc` directly:
+
+::::{tab-set}
+:::{tab-item} Python
+:sync: python
+
+```python
+from pathlib import Path
+from sophios.api.python import Step, Tool, Workflow, types
+
+# 1. Describe the program once (no container needed — runs host `wc` directly)
+inp = types.Inputs(text=types.File)
+count_words = Tool(
+    "count_words",
+    inputs=inp,
+    outputs=types.Outputs(counts=types.Output(types.File, types.stdout)),
+    command=["wc", "-w", inp.text],
+    stdout="counts.txt",
+)
+
+# Optional: save it as a shareable .wic tool file anyone can reuse
+Path("count_words.wic").write_text(count_words.write_wic(), encoding="utf-8")
+
+# 2. Wrap it in a one-step workflow and run it on a local file
+Path("notes.txt").write_text("Hello from a host-native Sophios tool\n", encoding="utf-8")
+step = Step("count", count_words).bind(text=Path("notes.txt"))
+result = Workflow("run_count", steps=[step]).run()
+print("Saved output to:", result.outdir)
+```
+
+:::
+:::{tab-item} .wic
+:sync: wic
+
+Save the tool itself as `count_words.wic`:
+
+```yaml
+tool: count_words
+inputs:
+  text: File
+outputs:
+  counts: File = stdout
+command: wc -w {text}
+stdout: counts.txt
+```
+
+And a tiny one-step workflow (`run_count.wic`) that runs it on `notes.txt`:
+
+```yaml
+workflow: run_count
+steps:
+  count:
+    run: count_words
+    in:
+      text: notes.txt
+    out:
+      counts: !& counts
+outputs:
+  counts: !* counts
+```
+
+Create `notes.txt` and run it directly on your machine:
+
+```bash
+echo "Hello from a host-native Sophios tool" > notes.txt
+sophios --yaml run_count.wic --run_local --quiet
+```
+
+:::
+::::
+
+### Want that exact tool to run inside a container instead?
+
+Add **one line** — `container='debian:bookworm-slim'` in Python or `container: debian:bookworm-slim` in `.wic` — and nothing else changes. Sophios will automatically pull the image and run `wc` inside Docker, Podman, or Singularity. Mix host-native tools and containerized tools freely in the same workflow.
+
+---
+
+## Part 2: Wire three tools into a workflow
+
+Now let's chain three steps where each step feeds its output into the next:
 
 ```text
   [ touch ] ──(empty_file)──> [ append ] ──(greeting_file)──> [ cat ] ──> message
@@ -12,16 +100,10 @@ We will chain three standard tools:
 ```
 
 1. **`touch`** creates an empty file named `greeting.txt`.
-2. **`append`** writes `"Hello, Sophios"` into that file and produces the updated `File`.
-3. **`cat`** reads the file and returns its contents as a `String`.
+2. **`append`** writes `"Hello, Sophios"` into that file and produces the updated file.
+3. **`cat`** reads the file and returns its contents as text (`message`).
 
-The workflow exposes two named outputs: `greeting` (the file) and `message` (the text).
-
----
-
-## 1. Write the workflow
-
-Create a working folder beside your `sophios` clone (or work directly inside `sophios/docs/cookbook/` where these exact files already live):
+These exact paired files already live in `docs/cookbook/` inside your `sophios` clone:
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -32,11 +114,11 @@ Create a working folder beside your `sophios` clone (or work directly inside `so
 :caption: docs/cookbook/greeting.py
 ```
 
-Key ideas in those 10 lines:
+Reading it line by line:
 
-- **`Tool.load(...)`** loads any `.wic`, `.cwl`, `.nf#PROCESS`, or built-in `std/` tool and checks its input/output signature immediately.
-- **`Step(name, tool).bind(...)`** creates an immutable step. Passing `touch.outputs.file` wires the output port of `touch` directly into the `file` input port of `append` — no string port names, and any typo or type mismatch fails immediately on that line.
-- **`types.Outputs(...)`** declares which values the workflow exposes to callers.
+- **`Tool.load(...)`** reads any tool file — `.wic`, `.cwl`, or `.nf#PROCESS` — and checks its input/output names immediately.
+- **`Step("append", ...).bind(...)`** creates a step and plugs values into its inputs. Passing `touch.outputs.file` connects `touch`'s output directly to `append`'s input. Misspell a port name or pass the wrong kind of value, and Python tells you immediately on that line.
+- **`Workflow("greeting", steps=[...], outputs=...)`** assembles the pipeline and checks the entire graph before anything runs.
 
 :::
 :::{tab-item} .wic
@@ -47,23 +129,26 @@ Key ideas in those 10 lines:
 :caption: docs/cookbook/greeting.wic
 ```
 
-Key ideas in this `.wic` file:
+Reading it line by line:
 
-- **`workflow: greeting`** marks this as a 0.2.0 workflow document.
-- **`!& name`** binds a step output to a lexically scoped variable (define).
-- **`!* name`** reads a previously defined variable (use) in a downstream step's `in:` or the workflow's `outputs:`.
-- **`run: touch.cwl`** resolves `touch.cwl` beside the workflow or via the nearest `sophios.toml` (the checkout's `sophios.toml` points at `cwl_adapters/`).
+- **`workflow: greeting`** names this workflow.
+- **`run: touch.cwl`** names which tool the step runs (found beside the file or through the project's `sophios.toml`).
+- **`!& empty_file`** gives a name to a step's output (think of `&` as *"save under this name"*).
+- **`!* empty_file`** plugs that saved output into a later step's input (think of `*` as *"use that saved value here"*).
+- **`outputs:`** chooses which results the workflow hands back when it finishes.
 
 :::
 ::::
 
-Both forms elaborate to the **exact same Kernel workflow**. You can even convert the Python workflow straight into `.wic` text at any time with `workflow().write_wic()`, or load the `.wic` file back into Python with `Workflow.from_wic("greeting.wic")`.
+Python and `.wic` are two spellings of the **exact same workflow**: calling `workflow().write_wic()` produces the `.wic` file, and `Workflow.from_wic("greeting.wic")` loads it back into Python.
 
 ---
 
-## 2. Check before you run
+## Part 3: Check, draw, and run
 
-Before downloading container images or launching a single job, ask Sophios to check the workflow and your machine:
+### 1. Check for mistakes before running
+
+Before pulling images or starting any job, check the workflow and your machine:
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -72,8 +157,7 @@ Before downloading container images or launching a single job, ask Sophios to ch
 ```python
 from greeting import workflow
 
-notes = workflow().check()
-print("Ready! Notes:", notes)
+workflow().check()
 ```
 
 :::
@@ -88,17 +172,37 @@ sophios --yaml greeting.wic --check
 :::
 ::::
 
-`check` runs **Stages 1–3 of compilation** (syntax, static type checking, target lowering) plus **Stage 4 machine pre-flight** (Docker daemon reachable, runner available, input paths readable, output folders writable) without writing files or pulling images:
-
 ```text
 Checked greeting: nothing in the way of a local run on this machine. Nothing was written, pulled or run.
 ```
 
----
+Try introducing a deliberate typo — change `filename: greeting.txt` to `file_name: greeting.txt` and run `--check` again. Sophios stops immediately with **`E203`**, tells you the exact line and port name that doesn't exist, and lists the valid input ports.
 
-## 3. Run it locally
+### 2. Draw a picture of the workflow
 
-Now execute the workflow:
+::::{tab-set}
+:::{tab-item} Python
+:sync: python
+
+```python
+from greeting import workflow
+
+# Displays inline in Jupyter, or save to PNG with .render("greeting", format="png")
+workflow().draw(label_edges=True)
+```
+
+:::
+:::{tab-item} .wic
+:sync: wic
+
+```bash
+sophios --yaml greeting.wic --graphviz --graph_label_edges
+```
+
+:::
+::::
+
+### 3. Execute it locally
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -108,14 +212,14 @@ Now execute the workflow:
 python greeting.py
 ```
 
-Or capture the structured `RunResult` programmatically:
+Or inspect the returned `RunResult` directly:
 
 ```python
 from greeting import workflow
 
 result = workflow().run()
 print("Message:", result.outputs["message"].strip())
-print("Outputs folder:", result.outdir)
+print("Output folder:", result.outdir)
 ```
 
 :::
@@ -131,30 +235,25 @@ sophios --yaml greeting.wic --run_local
 
 ### What Sophios just did
 
-Every local run moves through four deterministic stages:
+Every local run executes four predictable stages:
 
 ```text
-  [1. Compile] ──> [2. Pre-flight] ──> [3. Pull images] ──> [4. Execute runner]
-  type-check +     check paths,        fetch container      run cwltool / Toil /
-  emit CWL / NF    engine & runner     images upfront       Nextflow & collect outputs
+  [1. Compile]       ──>  [2. Pre-flight]     ──>  [3. Prepare images]  ──>  [4. Run]
+  Verify all types        Check input paths,       Pull images ONLY if       Run cwltool, Toil,
+  and emit CWL / NF       folders & runner         a tool names container    or Nextflow; save
+  into autogenerated/     availability             (skipped for host tools)  outputs & summary JSON
 ```
 
-1. **Compile:** Checked every step binding against its tool's declared types and emitted standalone CWL v1.2 files under `autogenerated/`.
-2. **Pre-flight:** Verified Docker and `cwltool` were ready and `autogenerated/` was writable.
-3. **Pull images:** Fetched `debian:bookworm-slim` up front so a broken image tag fails before step 1 starts.
-4. **Run:** Executed `cwltool`, moved final workflow outputs into a timestamped output folder (`autogenerated/outdir_cwltool_greeting_<timestamp>/`), and wrote every output value to `autogenerated/output_greeting.json`.
-
-Look inside the output folder reported on the final line:
-
-- `greeting.txt` contains `Hello, Sophios`.
-- `autogenerated/output_greeting.json` holds both the `greeting` File object (path, size, SHA-1 checksum) and the `message` string.
+When it finishes:
+- `greeting.txt` is inside the timestamped folder printed on the last line (`autogenerated/outdir_cwltool_greeting_<time>/`).
+- `autogenerated/output_greeting.json` holds every output value in structured JSON.
 - `autogenerated/greeting.cwl` is plain, standalone CWL v1.2 that runs directly with `cwltool` even without Sophios installed.
 
 ---
 
-## 4. Try the Nextflow target
+## Part 4: Run the exact same workflow on Nextflow
 
-Now run a portable workflow (`scatter` from the cookbook) on **both** CWL and Nextflow without changing a single line of workflow code:
+Switch only the `target` flag to compile and run any portable workflow (such as `scatter` from the cookbook) as a standalone Nextflow DSL2 pipeline:
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -165,8 +264,6 @@ from scatter import workflow
 
 cwl_res = workflow().run(target="cwl")
 nf_res = workflow().run(target="nextflow")
-print("CWL outdir:", cwl_res.outdir)
-print("Nextflow outdir:", nf_res.outdir)
 ```
 
 :::
@@ -181,10 +278,8 @@ sophios --yaml scatter.wic --target nextflow --run_local
 :::
 ::::
 
-On `--target nextflow`, Sophios compiles the workflow into a standalone Nextflow DSL2 pipeline (`autogenerated/nextflow_scatter/workflow.nf`, `nextflow.config`, and `nextflow_params.json`), checks Nextflow + Docker, runs the pipeline, and writes the exact same `output_scatter.json` summary.
-
 ---
 
 ## Next step
 
-You now know the edit-check-run loop. Next, build a realistic multi-sample pipeline with records, scatter, conditionals, exhaustive matching, failure tolerance, and Graphviz visualization in the [Guided Pipeline](guided-pipeline.md).
+Ready to handle real lab cohorts — lists of samples, skipping blanks, switching tools by setting, and surviving individual sample failures? Continue to the [Guided Pipeline](guided-pipeline.md).

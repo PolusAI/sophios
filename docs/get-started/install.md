@@ -1,60 +1,33 @@
 # Install
 
-This guide prepares your machine to author, statically check, visualize, and execute Sophios workflows. Each step finishes with a verification command so that any environment issue surfaces immediately at the step that caused it.
+This guide gets Sophios running on your machine in a few minutes. Every step ends with a quick check so that if anything is misconfigured, you catch it immediately.
 
-If you plan to contribute to Sophios itself, follow the [Contributing Guide](../dev/contributing.md) instead — it creates an editable checkout with the full test and lint toolchain.
+**Containers are optional.** You can install Sophios, write reproducible tools and workflows, draw diagrams, check for errors, and run local scripts/programs directly on your machine without installing Docker. Add Docker, Podman, Singularity, or Nextflow only if your tools or workflows need them (Steps 4 and 5 below).
 
-## Prerequisites
+If you plan to contribute to Sophios itself, follow the [Contributing Guide](../dev/contributing.md) instead.
 
-- **Operating system:** macOS, Linux, or **Windows with WSL 2**. On native Windows outside WSL, Sophios can author and compile workflows, but local runners (`cwltool`, `Toil`), remote SSH sites, and the compute client require POSIX paths and Unix sockets; see [Platform notes](#platform-notes).
-- **Conda (recommended via Miniforge):** If you do not already have `conda`, install [Miniforge](https://github.com/conda-forge/miniforge#install) (preconfigured for `conda-forge`), run `conda init` once, and open a fresh terminal so `conda activate` works.
-- **Container engine privileges:** Docker (or Podman/Singularity) runs each tool inside its declared container image.
-- **Network access:** Sophios pulls each tool's container image before execution unless it is already cached locally.
+## Before you begin
 
----
-
-## 1. Install a container engine
-
-Tools in Sophios typically declare a `container` image so that the exact same binary runs on your laptop, a colleague's workstation, and an HPC compute node. Docker is the default engine.
-
-1. Install [Docker Desktop](https://docs.docker.com/get-docker/) on macOS or Windows (with WSL 2 integration enabled), or [Docker Engine](https://docs.docker.com/engine/install/) on Linux.
-2. Start the daemon. On Linux, grant your user permission to talk to the Docker socket without `sudo`:
-
-   ```bash
-   sudo usermod -aG docker $USER
-   ```
-
-   Log out and back in for the new group membership to take effect.
-
-3. Verify that Docker can pull and execute a minimal image:
-
-   ```bash
-   docker run --rm hello-world
-   ```
-
-   You should see `Hello from Docker!` in the output. If not, check [Troubleshooting](#troubleshooting) before continuing.
-
-:::{tip} Using Podman or Singularity / Apptainer instead?
-You do not need Docker if your workstation or cluster uses Podman or Singularity. Skip this step and pass `--container_engine podman` or `--container_engine singularity` (in Python, `Cwltool(container_engine="singularity")` or `Nextflow(container_engine="singularity")`) when running workflows. See [Running Locally](../execution/running-locally.md).
-:::
+- **Operating system:** macOS, Linux, or **Windows with WSL 2**. On native Windows outside WSL, Sophios can write, check, draw, and compile workflows, while running workflows locally or remotely requires WSL 2 ([Platform notes](#platform-notes)).
+- **Conda (recommended via Miniforge):** If you do not already have `conda`, install [Miniforge](https://github.com/conda-forge/miniforge#install), run `conda init` once, and open a new terminal so `conda activate` works.
 
 ---
 
-## 2. Create a Conda environment
+## 1. Create a Conda environment
 
-Sophios itself is a pure Python package, but executing CWL workflows and drawing DAG diagrams rely on two system binaries that `pip` cannot install:
+Sophios is a Python 3.12+ package, and two helper programs that `pip` cannot install make the experience complete:
 
-- **Node.js** — used by `cwltool` to evaluate JavaScript expressions inside CWL tool descriptions.
-- **Graphviz (`dot`)** — used by `Workflow.draw()` and `--graphviz` to render workflow graphs (optional if you never generate drawings).
+- **Node.js** — used by `cwltool` when a CWL tool contains JavaScript expressions.
+- **Graphviz (`dot`)** — optional, used by `Workflow.draw()` and `--graphviz` to render workflow pictures.
 
-Create an isolated Conda environment containing Python 3.12+, Node.js 26.x, and Graphviz:
+Create and activate an isolated environment:
 
 ```bash
 conda create --name sophios --channel conda-forge python=3.12 nodejs=26 graphviz
 conda activate sophios
 ```
 
-Verify all three binaries are active:
+Check all three programs:
 
 ```bash
 python --version
@@ -62,21 +35,19 @@ node --version
 dot -V
 ```
 
-Expect `Python 3.12.x` (or newer), a Node.js 26 release such as `v26.12.1`, and `dot - graphviz version ...`. Remember to run `conda activate sophios` in every new terminal session.
+Expect `Python 3.12.x` (or newer), a Node.js 26 release, and `dot - graphviz version ...`. Remember to run `conda activate sophios` in every new terminal session.
 
 ---
 
-## 3. Install Sophios
-
-Install Sophios into the active Conda environment:
+## 2. Install Sophios
 
 ```bash
 python -m pip install sophios
 ```
 
-This installs the `sophios` CLI, the Python SDK (`sophios.api.python`), and the two CWL runners (`cwltool` and `toil-cwl-runner`). Installation does **not** write global state under your home directory — projects declare their tool search paths explicitly in a local `sophios.toml` ([Configuration](../execution/configuration.md)).
+This installs the `sophios` command, the Python SDK (`sophios.api.python`), and both CWL runners (`cwltool` and `toil-cwl-runner`). Nothing is written into your home directory — each project configures its own tool folders cleanly via `sophios.toml` ([Configuration](../execution/configuration.md)).
 
-Verify the CLI entry point:
+Verify the CLI:
 
 ```bash
 sophios --version
@@ -84,79 +55,101 @@ sophios --version
 
 ---
 
-## 4. Verify with a live containerized workflow
+## 3. Verify with a zero-Docker host run
 
-Clone the Sophios repository to get the example cookbook workflows and sample CWL adapters (referenced by the repository's `sophios.toml`):
+You can verify Sophios immediately without installing Docker or downloading any container image. Save this tiny 10-line host-native workflow as `hello_host.wic`:
+
+```yaml
+workflow: hello_host
+steps:
+  greet:
+    run:
+      tool: say_hello
+      inputs:
+        who: String = Sophios
+      command: echo Hello, {who}
+      stdout: message.txt
+      outputs:
+        msg: String = text(stdout)
+    out:
+      msg: !& msg
+outputs:
+  msg: !* msg
+```
+
+Check it and run it directly on your machine:
+
+```bash
+sophios --yaml hello_host.wic --check
+sophios --yaml hello_host.wic --run_local --quiet
+```
+
+Because `say_hello` names no `container:`, it runs your machine's `echo` directly and finishes in under a second with `Success! Runner outputs are under ...`.
+
+---
+
+## 4. Optional: install a container engine (Docker, Podman, or Singularity)
+
+When you want a tool to run inside a pinned software environment — or when you run third-party bioinformatics/imaging tools from `bio-cwl-tools` or `nf-core` — install a container engine. Docker is the default on laptops; Singularity/Apptainer is standard on HPC clusters.
+
+### Docker (macOS / Linux / Windows WSL 2)
+
+1. Install [Docker Desktop](https://docs.docker.com/get-docker/) on macOS/Windows (enable **WSL 2 integration** on Windows), or [Docker Engine](https://docs.docker.com/engine/install/) on Linux.
+2. On Linux, allow your account to run Docker without `sudo`, then log out and back in:
+
+   ```bash
+   sudo usermod -aG docker $USER
+   ```
+
+3. Verify Docker works:
+
+   ```bash
+   docker run --rm hello-world
+   ```
+
+### Podman or Singularity / Apptainer
+
+If your machine or cluster already has Podman or Singularity, skip Docker and pass `--container_engine podman` or `--container_engine singularity` (in Python: `Cwltool(container_engine="singularity")` or `Nextflow(container_engine="singularity")`).
+
+### Verify with a containerized cookbook workflow
+
+Clone the Sophios repository for its example workflows and sample tools:
 
 ```bash
 git clone https://github.com/PolusAI/sophios.git
-```
-
-Create a clean scratch directory beside the checkout and run the three-step `greeting.wic` workflow:
-
-```bash
-mkdir sophios-check
-cd sophios-check
+mkdir sophios-check && cd sophios-check
 sophios --yaml ../sophios/docs/cookbook/greeting.wic --run_local --quiet
 ```
 
-The first run takes a few seconds while Docker pulls `debian:bookworm-slim`. When it finishes, the final line reports the timestamped output folder:
-
-```text
-Success! Runner outputs are under /path/to/sophios-check/autogenerated/outdir_cwltool_greeting_2026_12_11_10.55.45/
-```
-
-Inspect `greeting.txt` inside that directory — it contains `Hello, Sophios`. Return to the parent folder (`cd ..`) and keep the `sophios/` clone for the [Quickstart](quickstart.md).
+The first run pulls `debian:bookworm-slim`, runs three steps, and ends with `Success! Runner outputs are under ...` pointing to a folder containing `greeting.txt` (`Hello, Sophios`). Return to the parent folder (`cd ..`) and keep the `sophios/` clone for the [Quickstart](quickstart.md).
 
 ---
 
 ## 5. Optional: install Nextflow
 
-If you plan to compile and execute workflows on the **Nextflow target** (`--target nextflow` / `target="nextflow"`) or import `.nf` modules (`sophios import` / `run: module.nf#PROCESS`), install Nextflow and OpenJDK into the same Conda environment:
+Install Nextflow and OpenJDK into the same Conda environment if you want to compile and run workflows with `--target nextflow` or import `.nf` / `nf-core` modules:
 
 ```bash
 conda install --channel conda-forge --channel bioconda nextflow=26.10.5 openjdk=17
 conda activate sophios
 ```
 
-Reactivating the environment ensures `JAVA_HOME` points at the Conda JDK rather than an incompatible system Java.
-
-Verify the Nextflow pipeline end-to-end with a portable cookbook workflow:
+Reactivating ensures `JAVA_HOME` points at the Conda JDK. Verify with a portable cookbook workflow:
 
 ```bash
-mkdir sophios-nextflow-check
-cd sophios-nextflow-check
+mkdir sophios-nextflow-check && cd sophios-nextflow-check
 sophios --yaml ../sophios/docs/cookbook/named_output.wic --target nextflow --run_local
 ```
 
-Expect `Success! Runner outputs are under ...` pointing to the published Nextflow outputs directory.
-
-:::{note} Why `named_output.wic` instead of `greeting.wic`?
-`greeting.wic` calls `append.cwl`, which uses a CWL expression that stays specific to the CWL target. If you run `greeting.wic` with `--target nextflow`, Sophios catches that before launching anything and exits cleanly with `E301`. See [Portable vs. Opaque Tools](../concepts/portable-vs-opaque.md) to learn how Sophios draws that boundary.
-:::
+Expect `Success! Runner outputs are under ...`. (Note: `greeting.wic` calls `append.cwl`, which uses a CWL expression specific to the CWL target, so running it on Nextflow refuses cleanly with `E301` — see [Portable vs. Opaque Tools](../concepts/portable-vs-opaque.md).)
 
 ---
 
 ## Platform notes
 
-### macOS
-
-Ensure Docker Desktop is running (whale icon active in the menu bar) before running workflows. Both Apple Silicon (`arm64`) and Intel Macs work; Docker Desktop handles x86_64 bioinformatics images transparently via Rosetta/QEMU when an image has no `arm64` manifest.
-
-### Linux
-
-If `docker run` requires `sudo`, add your user to the `docker` group (`sudo usermod -aG docker $USER`) and start a fresh login session. On shared HPC clusters where Docker is unavailable, use Singularity/Apptainer (`--container_engine singularity`).
-
-### Windows (WSL 2)
-
-`cwltool`, `Toil`, `sophios.sites`, and `sophios.compute` require a POSIX filesystem and Unix sockets. Install [WSL 2](https://learn.microsoft.com/windows/wsl/install) with Ubuntu, enable Docker Desktop's **WSL 2 integration** for that distro, and run steps 2–5 inside your WSL terminal.
-
-On native Windows outside WSL:
-
-- Authoring, static checking, `draw()`, and compilation (`--generate_cwl_workflow` / `workflow.compile()`) work.
-- Local runs stop during pre-flight with `E402` pointing you to WSL.
-- `sophios.sites.Machine` / `Slurm` raise `E503`, and `sophios.compute.Service` raises `cmp002`.
-- CWL tool validation (`CommandLineTool.validate()`) validates schema syntax only because full `cwltool` construction requires POSIX modules.
+- **macOS:** Make sure Docker Desktop is running if your workflow uses containerized tools; Apple Silicon (`arm64`) handles x86_64 bioinformatics images transparently via Docker Desktop.
+- **Linux:** Add your user to the `docker` group for local Docker runs, or use Singularity/Apptainer on shared HPC nodes.
+- **Windows:** Install [WSL 2](https://learn.microsoft.com/windows/wsl/install) with Ubuntu, enable Docker Desktop's WSL 2 integration (if using containers), and run Sophios inside WSL. On native Windows outside WSL, authoring, checking, drawing, and compiling work, while local runs (`E402`), SSH sites (`E503`), and `sophios.compute` (`cmp002`) require WSL.
 
 ---
 
@@ -164,10 +157,10 @@ On native Windows outside WSL:
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `conda activate` asks for `conda init` | Conda shell hook is not initialized | Run `conda init`, open a new terminal, then `conda activate sophios` |
-| `sophios: command not found` | Environment not active or installed into another Python | Run `conda activate sophios` and reinstall via `python -m pip install sophios` |
-| `error [E402] docker is installed, but docker info exited with status 1` | Docker daemon is stopped | Start Docker Desktop (macOS/Windows) or `sudo systemctl start docker` (Linux) |
-| `error [E402] ... may not use its socket` | Linux user not in `docker` group | Run `sudo usermod -aG docker $USER`, log out and back in |
-| `error [E402] docker could not pull ...` | Offline, bad image tag, or private registry auth missing | Verify network, image spelling, and `docker login` |
-| `error [E402] cwltool cannot run here` | Running on native Windows outside WSL | Run inside WSL 2 with Docker Desktop integration enabled |
-| `I'm sorry, I couldn't load this CWL file` | Pre-release Node.js 26 build (e.g. `v26.8.0-alpha`) | Pin below the pre-release: `conda install -c conda-forge "nodejs=26,<26.8.0"` |
+| `conda activate` asks for `conda init` | Conda shell hook not configured | Run `conda init`, open a new terminal, then `conda activate sophios` |
+| `sophios: command not found` | Environment not active or wrong Python | Run `conda activate sophios` and install via `python -m pip install sophios` |
+| `error [E402] docker info exited with status 1` | Docker daemon stopped (when running a containerized tool) | Start Docker Desktop or `sudo systemctl start docker` |
+| `error [E402] ... may not use its socket` | Linux user not in `docker` group | `sudo usermod -aG docker $USER`, then log out and back in |
+| `error [E402] docker could not pull ...` | Offline, typo in image tag, or private registry | Check image name, network, and `docker login` |
+| `error [E402] cwltool cannot run here` | Running on native Windows outside WSL | Run inside WSL 2 |
+| `I'm sorry, I couldn't load this CWL file` | Pre-release Node.js 26 build (e.g. `v26.8.0-alpha`) | Pin below it: `conda install -c conda-forge "nodejs=26,<26.8.0"` |
