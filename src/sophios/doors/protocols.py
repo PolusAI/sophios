@@ -362,6 +362,7 @@ class LoadedTarget:
     ref: str
     kernel: abt.Task | abt.Workflow
     declarations: tuple[object, ...] = ()
+    notes: tuple[diagnostics.Diagnostic, ...] = ()
 
     def to_kernel(self) -> abt.Task | abt.Workflow:
         """Return the underlying Kernel Task or Workflow."""
