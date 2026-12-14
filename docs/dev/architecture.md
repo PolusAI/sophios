@@ -32,8 +32,8 @@ Nothing in Stage 3 runs if Stage 2 emitted an error. Back doors receive an alrea
 | `doors/` | Independent language doors (`doors/protocols.py` defines `Importer`, `Backdoor`, `Artifact`, and shared Stage-3 capability auditing): `doors/cwl/`, `doors/nextflow/`, `doors/legacy/` (read-only 0.0.1 quarantine). |
 | `std/` | Built-in portable `.wic` tools (`touch`, `append`, `cat`, `echo`, `list_files`, `locate`). |
 | `driver/` | `frontdoor.py` (`CompositeResolver` + `load`), `compile.py`, `targets.py`, `draw.py`. |
-| `config.py`, `runners/`, `settings.py` | `sophios.toml` loader, runner models (`Cwltool`, `Toil`, `Nextflow`, `RunConfig`, `SlurmSettings`), shared validation. |
-| `runtime/` | Local execution: `preflight.py`, `backends.py`, `_bundle.py`, `_job_folders.py`, `local.py`, `status.py`, `realtime.py`. |
+| `config.py`, `runners/`, `settings.py` | `sophios.toml` loader, runner models (`Cwltool`, `Toil`, `Nextflow`, `RunConfig`, `SlurmSettings`, `Watch`), shared validation. |
+| `runtime/` | Local execution: `preflight.py`, `backends.py`, `_bundle.py`, `_job_folders.py`, `local.py`, `status.py`, `watch.py`, `_watch_agent.py`. |
 | `sites/`, `compute.py` | Zero-install SSH/Slurm sites (`Machine`, `Slurm`) and `PolusAI/compute` Unix-socket client. |
 | `api/python/`, `cli.py`, `main.py` | Public Python SDK (`Workflow`, `Step`, `Tool`, `types`, `legacy`), CLI parser, entry point. |
 | `contrib/` | Isolated optional integrations (FastAPI `/compile`, ICT converter, WFB payload helpers). |
@@ -48,7 +48,7 @@ Nothing in Stage 3 runs if Stage 2 emitted an error. Back doors receive an alrea
 TOP   contrib | main                    Graphical builders; CLI entrypoint
       api     | cli                     Python SDK; argument parser
       compute | sites                   Compute client; SSH & Slurm sites
-      runtime                           Local execution, preflight, realtime
+      runtime                           Local execution, preflight, watch
       settings                          Shared compile/run settings
       config  | runners                 sophios.toml; runner models
       utils                             Small formatting & path helpers
