@@ -315,7 +315,7 @@ class LocalOracleExec:
                         assert isinstance(out.typ, types.FileT)
                         if any(not (p.parent / f"{p.name}{sfx}").is_file() for sfx in out.typ.companions):
                             return dynamics.Fail(dynamics.CaptureFailed(step_id, out.name, "MISSING_COMPANION"))
-                        fields[out.name] = file_val(p, out.typ.fmt, out.typ.enc, out.typ.companions)
+                        fields[out.name] = file_val(p, out.typ.default_fmt, out.typ.enc, out.typ.companions)
                 case abt.GlobCapture(gt):
                     pat = self._tmpl(gt, local_env).rstrip("/") or "."
                     rels = dynamics.sort_glob_paths([

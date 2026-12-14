@@ -12,11 +12,13 @@ from .gen import FAST, st_type
 
 @st.composite
 def _st_file_t(draw: st.DrawFn) -> types.FileT:
-    segs = draw(st.lists(st.sampled_from(("image", "tif", "tiff", "ome", "bio", "bam")), min_size=0, max_size=3))
-    fmt = "/".join(segs) if segs else None
+    fmt_st = st.lists(
+        st.sampled_from(("image", "tif", "tiff", "ome", "bio", "bam")), min_size=1, max_size=3
+    ).map("/".join)
+    fmts = draw(st.frozensets(fmt_st, min_size=0, max_size=3))
     enc: types.Encoding | None = draw(st.sampled_from((None, "gzip", "bgzip", "zstd")))
     comps = draw(st.frozensets(st.sampled_from((".bai", ".csi", ".tbi")), max_size=3))
-    return types.FileT(fmt, enc, comps)
+    return types.FileT(fmts, enc, comps)
 
 
 @st.composite
@@ -196,12 +198,15 @@ def test_diagnostics_codes_and_error_fix_contract() -> None:
 @FAST
 @given(f1=_st_file_t(), f2=_st_file_t())
 def test_refines_matches_structural_oracle(f1: types.FileT, f2: types.FileT) -> None:
-    """refines() matches exact segment-prefix/enc/companions rules and lifts covariantly into DirT(of)."""
-    s1 = f1.fmt.split("/") if f1.fmt is not None else None
-    s2 = f2.fmt.split("/") if f2.fmt is not None else None
-    fmt_ok = s2 is None or (s1 is not None and s1[:len(s2)] == s2)
+    """refines() is a partial order matching format-set/enc/companions rules and lifts into DirT(of)."""
+    def _prefix(a: str, b: str) -> bool:
+        sa, sb = a.split("/"), b.split("/")
+        return sa[:len(sb)] == sb
+
+    fmt_ok = not f2.fmts or (bool(f1.fmts) and all(any(_prefix(a, b) for b in f2.fmts) for a in f1.fmts))
     expected = fmt_ok and (f2.enc is None or f1.enc == f2.enc) and f2.companions <= f1.companions
     assert types.refines(f1, f1) and types.refines(f1, f2) is expected
+    assert not (types.refines(f1, f2) and types.refines(f2, f1)) or f1 == f2
     assert types.refines(types.DirT(of=f1), types.DirT(of=f2)) is expected
 
 
