@@ -29,7 +29,7 @@ from sophios.sites import _run, _site, _ssh, _states
 from sophios.sites._states import Decision
 
 from .. import fake_slurm
-from ..helpers import ADAPTERS, adapter_step, live_workflow_wic, load_core_tool, observed
+from ..helpers import ADAPTERS, adapter_step, load_core_tool, observed
 from .test_sites_unit import _HOSTILE, _HOSTILE_FOLDER, _fake_slurm, _local  # noqa: F401
 
 _RUNS = 'Runs.of_a-site+0/runs'
@@ -100,12 +100,6 @@ def _scattered(folders: list[str]) -> _WfInputs:
 
 def _touch() -> _WfInputs:
     return Workflow('site', steps=[adapter_step('touch', filename='empty.txt')]), {}
-
-
-def _live() -> _WfInputs:
-    with tempfile.TemporaryDirectory(prefix='sophios-site-live-') as scratch:
-        wic_path = live_workflow_wic(Path(scratch), 'site')
-        return Workflow.load(wic_path, search_dirs=(ADAPTERS,)), {}
 
 
 def _end(folder: Path) -> None:
@@ -347,15 +341,6 @@ _PROBLEMS: list[Any] = [
         for path, codes in [('~/in.txt', [Code.E401]), ('$HOME/in.txt', [Code.E401]), ('data/../data/in.txt', [])]
     ),
     (_COPY, 'cwl', None, {}, None, [Code.E401], 'relative_to'),
-    (
-        _live,
-        'cwl',
-        None,
-        {'container_engine': 'no-such-engine'},
-        None,
-        [Code.E404, Code.E402],
-        '',
-    ),
     *(
         (
             builder,

@@ -53,8 +53,6 @@ def test_cookbook_pair_compiles_consistently(stem: str, tmp_path: Path) -> None:
         py_wf.write(written_root)
         roundtrip_wf = Workflow.from_wic(written_root, search_dirs=(COOKBOOK, ADAPTERS))
         assert abt.alpha_equiv(py_wf.to_kernel(), roundtrip_wf.to_kernel()), stem
-    elif stem == "watched":
-        assert abt.alpha_equiv(py_wf.to_kernel(), wic_res.workflow), stem
 
 
 @pytest.mark.fast

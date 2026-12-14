@@ -15,7 +15,7 @@ from sophios.doors import legacy
 from sophios.doors.cwl.codec import load_cwl_yaml
 from sophios.doors.protocols import Artifact
 from sophios.runners import RunSettings
-from sophios.runtime import backends, local, realtime, setup
+from sophios.runtime import backends, local, setup
 from sophios.runtime._bundle import inline_cwl_artifact, lower_for_runtime, write_cwl_bundle
 from sophios.surface import syntax
 
@@ -111,22 +111,20 @@ def _compile_corpus_workflow(
     yml_path: Path,
     registry: CorpusRegistry,
     args: argparse.Namespace | None = None,
-) -> tuple[driver.CompileResult, tuple[object, ...]]:
+) -> driver.CompileResult:
     is_legacy = legacy.peek_wic_dialect(yml_path.read_text(encoding="utf-8"), str(yml_path)) == "0.0.1"
-    sidecar: list[object] = []
     result = driver.compile_workflow(
         yml_path,
         target="cwl",
         search_dirs=registry.search_dirs,
         namespace_dirs=registry.namespace_dirs,
         legacy_policy=_policy_for(args or cli.get_args(str(yml_path)), registry) if is_legacy else None,
-        sidecar=sidecar,
     )
     if not result.ok:
         if is_legacy and _is_includer_fragment(result.diagnostics):
             pytest.skip(f"{yml_path_str} consumes unbound inputs/edges from an includer")
         raise diagnostics.SophiosError(result.diagnostics)
-    return result, tuple(sidecar)
+    return result
 
 
 def run_workflows(
@@ -141,7 +139,7 @@ def run_workflows(
 ) -> None:
     """Compile, stage, and locally execute one corpus workflow under `cwl_runner`."""
     Path(basepath).mkdir(parents=True, exist_ok=True)
-    result, _sidecar = _compile_corpus_workflow(yml_path_str, yml_path, registry, args=args)
+    result = _compile_corpus_workflow(yml_path_str, yml_path, registry, args=args)
     assert result.workflow is not None
     run = cli.run_settings_from_args(argparse.Namespace(**vars(args) | {"cwl_runner": cwl_runner}), [])
     backend = backends.backend(run.runner)
@@ -332,19 +330,10 @@ def test_corpus_compiles_clean_in_every_form(
     tmp_path: Path,
     cwltool_available: bool,
 ) -> None:
-    """Check the compiled corpus artifact and sidecars, then validate flat and embedded bundles on POSIX."""
-    result, sidecar = _compile_corpus_workflow(yml_path_str, yml_path, corpus_registry)
+    """Check the compiled corpus artifact, then validate flat and embedded bundles on POSIX."""
+    result = _compile_corpus_workflow(yml_path_str, yml_path, corpus_registry)
     assert result.artifact is not None and result.workflow is not None
     _check_residue(result.artifact)
-    for analysis in realtime.compile_analyses(
-        sidecar,
-        search_dirs=corpus_registry.search_dirs,
-        namespace_dirs=corpus_registry.namespace_dirs,
-        legacy_policy=corpus_registry.legacy_policy,
-    ):
-        root_doc = analysis.lowered.artifact.files[analysis.lowered.artifact.root_file]
-        parsed_doc = load_cwl_yaml(root_doc)
-        assert parsed_doc.get("steps"), analysis.declaration.analysis
 
     if not cwltool_available:
         return

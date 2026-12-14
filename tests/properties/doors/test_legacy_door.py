@@ -254,19 +254,16 @@ def test_legacy_inference_benchmark_suite(tmp_path: Path) -> None:
 
 
 @pytest.mark.fast
-def test_a_sidecar_stays_on_the_legacy_load_and_a_non_cwltool_run_refuses_it(tmp_path: Path) -> None:
-    """A `cwl_subinterpreter` step loads onto the legacy load result and a non-cwltool run is E404."""
+def test_removed_legacy_cwl_subinterpreter_emits_e301(tmp_path: Path) -> None:
+    """A removed legacy `cwl_subinterpreter` step fails with `E301` pointing to `Watch`."""
     path = _write(
         tmp_path / "watch.wic",
         "steps:\n  - id: cwl_subinterpreter\n    in: {cachedir: !ii /tmp/cache}\n",
     )
-    loaded = driver.load(path)
-    assert isinstance(loaded.kernel, abt.Workflow)
-    assert len(loaded.declarations) == 1
-    assert getattr(loaded.declarations[0], "step_id") == "cwl_subinterpreter"
     with pytest.raises(diagnostics.SophiosError) as raised:
-        asyncio.run(Workflow.load(path).run_async(runner=Toil()))
-    assert [d.code for d in raised.value.diagnostics] == [diagnostics.Code.E404]
+        driver.load(path)
+    assert [d.code for d in raised.value.diagnostics] == [diagnostics.Code.E301]
+    assert "Watch" in (raised.value.diagnostics[0].fix or "")
 
 
 def _write(path: Path, text: str) -> Path:
@@ -435,20 +432,6 @@ def test_v02_no_recursive_shadow_and_legacy_diagnostics(tmp_path: Path) -> None:
     )
     v02_res = driver.compile_workflow(v02, search_dirs=[tmp_path])
     assert v02_res.ok and v02_res.workflow is not None, v02_res.diagnostics
-
-    _write(
-        tmp_path / "rt_child.wic",
-        "steps:\n  - id: cwl_subinterpreter\n    in: {cachedir: !ii /tmp/cache}\n  - id: cat\n",
-    )
-    rt_root = _write(
-        tmp_path / "rt_root.wic",
-        "steps:\n  - id: cwl_subinterpreter\n    in: {root_flag: !ii true}\n  - id: rt_child\n",
-    )
-    rt_res = driver.compile_workflow(rt_root, search_dirs=[tmp_path, _LEG_FIX / "unix_tools"])
-    assert rt_res.ok and rt_res.workflow is not None, rt_res.diagnostics
-    loaded = driver.load(rt_root, search_dirs=[tmp_path, _LEG_FIX / "unix_tools"])
-    assert len(loaded.declarations) == 2
-    assert {getattr(d, "workflow") for d in loaded.declarations} == {"rt_root", "rt_child"}
 
     err_cases = (
         ("wic011.wic", "steps:\n  - id: cat\n    in: {file: ~undeclared}\n", diagnostics.Code.E201),

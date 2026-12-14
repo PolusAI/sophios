@@ -19,7 +19,7 @@ from jsonschema import Draft202012Validator
 import pytest
 import requests
 
-from sophios import compute, settings
+from sophios import compute, runners, settings
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, types
 from sophios.compute import RunConfig, SlurmSettings
 from sophios.diagnostics import Code, SophiosError
@@ -28,7 +28,7 @@ from sophios.runtime.status import RunState, RunStatus
 
 from ..budgets import budget
 from ..cases import cases, match
-from ..helpers import ADAPTERS, REPO_ROOT, autoseg, live_workflow_wic, load_core_tool, python_process
+from ..helpers import ADAPTERS, REPO_ROOT, autoseg, load_core_tool, python_process
 
 DOCS = REPO_ROOT / "docs"
 
@@ -357,10 +357,11 @@ def test_a_request_is_refused_or_sent_as_the_vendored_schema_says(tmp_path: Path
         ((line,),) = [refused.value.messages]
         assert line.startswith(said), line
 
-    live_wic = live_workflow_wic(tmp_path, "live")
-    live_wf = Workflow.load(live_wic, search_dirs=(ADAPTERS,))
-    with pytest.raises(compute.RequestRefused, match="cwl_subinterpreter"):
-        compute.build_request(live_wf)
+    watch_cfg = RunConfig("results").relative_to("/shared").watch(
+        runners.Watch(ADAPTERS / "cat.cwl", live={"file": "out.txt"})
+    )
+    with pytest.raises(compute.RequestRefused, match="Watch"):
+        compute.build_request(wf, watch_cfg, inputs=inputs)
 
     properties = compute.SCHEMA["properties"]
     defs = compute.SCHEMA["$defs"]

@@ -31,7 +31,6 @@ from ..helpers import (
     REPO_ROOT,
     adapter_step,
     echo_workflow,
-    live_workflow_wic,
     no_preflight,
     python_process,
     run_cli,
@@ -727,12 +726,6 @@ def test_each_door_runs_the_nextflow_target_and_reports_its_recorded_outputs(
     )
     env = fake.record()["env"]
     assert (env["SOPHIOS_TEST_TOKEN"], env["SOPHIOS_TEST_KEPT"], env["NXF_SYNTAX_PARSER"]) == ("x", "kept", "v2")
-
-    (tmp_path / "live").mkdir()
-    install(monkeypatch, tmp_path / "live")
-    live_wic = live_workflow_wic(tmp_path / "live", "live")
-    Workflow.load(live_wic, search_dirs=(ADAPTERS,)).run(target="nextflow")
-    assert "Real-time analysis needs cwltool; nextflow runs the workflow without it." in capsys.readouterr().err
 
     missing = Diagnostic(Severity.ERROR, Code.E401, "nextflow is not here.", fix="Install Nextflow.")
     monkeypatch.setattr(preflight, "nextflow_problems", lambda _settings: [missing])

@@ -93,31 +93,6 @@ def echo_workflow(name: str = "wf") -> Workflow:
     return Workflow(name, steps=[adapter_step("echo", message="hello")])
 
 
-def live_workflow_wic(
-    directory: Path,
-    name: str,
-    cwl_tool: str = "touch",
-    config: Any = None,
-) -> Path:
-    """Write a legacy `.wic` workflow with `touch` and a `cwl_subinterpreter` real-time analysis declaration."""
-    cfg = config if config is not None else {"in": {"filename": "again.txt"}}
-    lines = [
-        "steps:",
-        "  - id: touch",
-        "    in:",
-        "      filename: !ii empty.txt",
-        "  - id: cwl_subinterpreter",
-        "    in:",
-        "      file_pattern: !ii empty.txt",
-        f"      cwl_tool: !ii {json.dumps(cwl_tool)}",
-        "      max_times: !ii 2",
-        f"      config: !ii {json.dumps(cfg)}",
-    ]
-    wic_path = directory / f"{name}.wic"
-    wic_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return wic_path
-
-
 def no_preflight(monkeypatch: pytest.MonkeyPatch) -> list[list[Path]]:
     """Replace container-engine preflight pulls with a recorder of the documents requested."""
     prepared: list[list[Path]] = []

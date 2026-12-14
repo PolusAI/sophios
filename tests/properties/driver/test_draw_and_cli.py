@@ -297,21 +297,29 @@ def test_sophios_import_refuses_opaque_cwl_with_e301_unless_scaffold_requested(
 
 
 @pytest.mark.fast
-def test_a_real_time_analysis_is_refused_rather_than_dropped_when_written_as_wic(
+def test_a_legacy_cwl_subinterpreter_step_is_refused_with_e301(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """`sophios import` and `write(convert=True)` refuse an old file's real-time analysis with `E301`."""
-    watched = REPO_ROOT / "docs" / "cookbook" / "watched.wic"
+    """`sophios import` and `Workflow.load` refuse removed legacy `cwl_subinterpreter` steps with `E301`."""
+    legacy_watched = tmp_path / "legacy_watched.wic"
+    legacy_watched.write_text(
+        "steps:\n"
+        "- id: touch\n"
+        "  in: {filename: !ii greeting.txt}\n"
+        "- id: cwl_subinterpreter\n"
+        "  in: {file_pattern: !ii greeting.txt, cwl_tool: !ii cat, max_times: !ii 3, config: !ii {in: {file: greeting.txt}}}\n",
+        encoding="utf-8",
+    )
     capsys.readouterr()
-    rc = run_cli(monkeypatch, "import", watched, "-o", tmp_path / "watched.wic", "--diagnostics", "json")
+    rc = run_cli(monkeypatch, "import", legacy_watched, "-o", tmp_path / "watched.wic", "--diagnostics", "json")
     assert rc == 1
     refused_cli = [(e["code"], e["locator"]["step_id"]) for e in printed(capsys.readouterr().err)]
     assert refused_cli == [(diagnostics.Code.E301.name, "cwl_subinterpreter")]
     assert not (tmp_path / "watched.wic").exists()
     with pytest.raises(diagnostics.SophiosError) as refused:
-        Workflow.load(watched, search_dirs=[ADAPTERS]).write(convert=True)
+        Workflow.load(legacy_watched, search_dirs=[ADAPTERS])
     refused_api = [(d.code, d.locator.step_id if d.locator else None) for d in refused.value.diagnostics]
     assert refused_api == [(diagnostics.Code.E301, "cwl_subinterpreter")]
 
