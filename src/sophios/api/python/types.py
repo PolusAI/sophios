@@ -455,25 +455,26 @@ def case_keys(sum_t: ktypes.SumT) -> dict[str, object]:
 
 def _fmt_pred_lit(val: object, expected: ktypes.Type) -> str:
     if val is Null:
-        if isinstance(expected, ktypes.SumT) and ktypes.is_opt(expected):
+        if ktypes.is_opt(expected):
             return "null"
         _fail(diagnostics.Code.E206, "`Null` comparison requires an Opt value", "Compare Opt values against `Null`.")
-    if isinstance(expected, ktypes.SumT) and ktypes.is_enum(expected):
+    if ktypes.is_enum(expected):
         _fail(
             diagnostics.Code.E206,
             f"Enum predicate comparison requires a typed Enum symbol, got {val!r}",
             "Compare against `Mode.Fast` rather than a string.",
         )
-    if isinstance(expected, ktypes.BoolT) and isinstance(val, bool):
-        return "true" if val else "false"
-    if isinstance(expected, ktypes.IntT) and isinstance(val, int) and not isinstance(val, bool):
-        return str(val)
-    if isinstance(expected, ktypes.FloatT) and isinstance(val, float):
-        if not math.isfinite(val):
-            _fail(diagnostics.Code.E206, f"Non-finite float {val!r}", "Use a finite float.")
-        return repr(val)
-    if isinstance(expected, ktypes.StringT) and isinstance(val, str):
-        return syntax.format_quoted(val)
+    match (expected, val):
+        case (ktypes.BoolT(), bool()):
+            return "true" if val else "false"
+        case (ktypes.IntT(), int()) if not isinstance(val, bool):
+            return str(val)
+        case (ktypes.FloatT(), float()):
+            if not math.isfinite(val):
+                _fail(diagnostics.Code.E206, f"Non-finite float {val!r}", "Use a finite float.")
+            return repr(val)
+        case (ktypes.StringT(), str()):
+            return syntax.format_quoted(val)
     _fail(
         diagnostics.Code.E206,
         f"Invalid predicate operand {val!r} for {wic.format_type(expected)}",
@@ -515,21 +516,21 @@ type CommandArg = str | _SymExpr | _RuntimeHole | _CmdClause
 
 def render_cmd_arg(arg: CommandArg) -> str:
     """Render one Python `Tool` `command=`/`entrypoint=` element into `0.2.0` `cmd_tpl` syntax."""
-    if isinstance(arg, str):
-        if "{" in arg or "}" in arg:
-            return syntax.format_quoted(arg)
-        return syntax.format_cmd_lit(arg)
-    if isinstance(arg, _RuntimeHole):
-        return f"{{runtime.{arg.field}}}"
-    if isinstance(arg, _CmdClause):
-        return arg.source
-    if isinstance(arg, _SymExpr) and arg.is_input_port and arg.ref_name is not None:
-        return f"{{{arg.ref_name}}}"
-    _fail(
-        diagnostics.Code.E102,
-        f"Invalid command argument {arg!r}",
-        "Use strings, `Runtime.cores`/`Runtime.memory`, input handles, or `port.flag`/`port.opt`/`port.repeat`.",
-    )
+    match arg:
+        case str():
+            return syntax.format_quoted(arg) if ("{" in arg or "}" in arg) else syntax.format_cmd_lit(arg)
+        case _RuntimeHole(field):
+            return f"{{runtime.{field}}}"
+        case _CmdClause(source):
+            return source
+        case _SymExpr(is_input_port=True, ref_name=str(ref_name)):
+            return f"{{{ref_name}}}"
+        case _:
+            _fail(
+                diagnostics.Code.E102,
+                f"Invalid command argument {arg!r}",
+                "Use strings, `Runtime.cores`/`Runtime.memory`, input handles, or `port.flag`/`port.opt`/`port.repeat`.",
+            )
 
 
 def _normalize_cmd_seq(raw: Sequence[CommandArg] | CommandArg) -> list[CommandArg]:
@@ -621,8 +622,7 @@ class _SymExpr:
         """Emit `words` in `Tool(command=...)` when this `Bool` or `Opt(Bool)` input is true."""
         ref = self._require_input_handle("flag")
         is_opt_bool = (
-            isinstance(self.typ, ktypes.SumT)
-            and ktypes.is_opt(self.typ)
+            ktypes.is_opt(self.typ)
             and self.typ.arms["Some"] == ktypes.BOOL
         )
         if self.typ != ktypes.BOOL and not is_opt_bool:
@@ -643,7 +643,7 @@ class _SymExpr:
         A single function of the value instead looks inside it and returns the words.
         """
         ref = self._require_input_handle("opt")
-        if not (isinstance(self.typ, ktypes.SumT) and ktypes.is_opt(self.typ)):
+        if not ktypes.is_opt(self.typ):
             _fail(
                 diagnostics.Code.E203,
                 f"`.opt()` requires Opt(T), got {wic.format_type(self.typ)}",
@@ -719,7 +719,7 @@ class _SymExpr:
                 "Compare `Opt` values against `types.Null` or call `.is_null()`.",
             )
         if other is Null:
-            if not (isinstance(self.typ, ktypes.SumT) and ktypes.is_opt(self.typ)):
+            if not ktypes.is_opt(self.typ):
                 _fail(diagnostics.Code.E206, "`Null` comparison requires an Opt value", "Use `Null` only on `Opt(...)`.")
             return self._predicate(ktypes.BOOL, f"({self._pred_src()} {op} null)", other)
         if isinstance(other, _SymExpr):

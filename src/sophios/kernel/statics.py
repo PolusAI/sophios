@@ -510,17 +510,19 @@ def _resolve_port_ref(
     if (pt := ports.get(ref.port)) is None:
         ctx.errors.append(UnboundName(ref.port, origin))
         return None
-    base = pt.arms["Some"] if (unwrap_opt and isinstance(pt, SumT) and is_opt(pt)) else pt
+    base = pt.arms["Some"] if (unwrap_opt and is_opt(pt)) else pt
     if ref.field is None:
         return base
-    if isinstance(base, FileT) and ref.field in ("basename", "nameroot", "nameext"):
-        return STRING
-    if isinstance(base, DirT) and ref.field == "basename":
-        return STRING
-    if isinstance(base, RecordT) and ref.field in base.fields:
-        return base.fields[ref.field]
-    ctx.errors.append(TypeMismatch(f"valid field {ref.field!r}", pt, f"task.{task_name}.{ref.port}", origin))
-    return None
+    match base:
+        case FileT() if ref.field in ("basename", "nameroot", "nameext"):
+            return STRING
+        case DirT() if ref.field == "basename":
+            return STRING
+        case RecordT() if ref.field in base.fields:
+            return base.fields[ref.field]
+        case _:
+            ctx.errors.append(TypeMismatch(f"valid field {ref.field!r}", pt, f"task.{task_name}.{ref.port}", origin))
+            return None
 
 
 def _check_port_ref(
@@ -573,7 +575,7 @@ def _check_word(
                 _check_word(ctx, ports, used, part, task_name, origin)
         case abt.FlagWord(src, words):
             st = _resolve_port_ref(ctx, ports, src, task_name, origin)
-            is_opt_bool = isinstance(st, SumT) and is_opt(st) and isinstance(st.arms["Some"], BoolT)
+            is_opt_bool = is_opt(st) and isinstance(st.arms["Some"], BoolT)
             if st is not None and not isinstance(st, BoolT) and not is_opt_bool:
                 ctx.errors.append(TypeMismatch("Bool or Opt(Bool)", st, f"task.{task_name}.flag.{src.port}", origin))
             for inner in words:
@@ -582,7 +584,7 @@ def _check_word(
             st = _resolve_port_ref(ctx, ports, src, task_name, origin)
             inner_t: Type | None = None
             if st is not None:
-                if isinstance(st, SumT) and is_opt(st):
+                if is_opt(st):
                     inner_t = st.arms["Some"]
                 else:
                     ctx.errors.append(TypeMismatch("Opt", st, f"task.{task_name}.opt.{src.port}", origin))

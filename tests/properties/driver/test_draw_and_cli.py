@@ -6,7 +6,7 @@ import shutil
 
 from hypothesis import given, strategies as st
 import pytest
-import yaml
+from ruamel.yaml import YAML
 
 from sophios import diagnostics, driver
 from sophios.doors.nextflow import has_nextflow_jvm
@@ -365,7 +365,7 @@ def test_cli_inputs_file_resolves_relative_paths_against_inputs_file_parent(
         out_base,
     )
     assert rc in (0, None)
-    emitted_job = yaml.safe_load((out_base / "file_reader_inputs.yml").read_text(encoding="utf-8"))
+    emitted_job = YAML(typ="safe").load((out_base / "file_reader_inputs.yml").read_text(encoding="utf-8"))
     assert emitted_job["data"]["class"] == "File"
     assert Path(emitted_job["data"]["path"]).resolve() == data_file.resolve()
     assert emitted_job["folder"]["class"] == "Directory"

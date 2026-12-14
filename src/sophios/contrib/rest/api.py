@@ -1,13 +1,14 @@
 """REST API compiling Workflow Builder (WFB) JSON payloads through `sophios.driver`."""
 import copy
+import io
 from pathlib import Path
 import sys
 from typing import Any
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from ruamel.yaml import YAML
 import uvicorn
-import yaml
 
 from sophios import config as sophios_config, diagnostics, driver
 from sophios.contrib import converter
@@ -31,22 +32,25 @@ app.add_middleware(
 
 
 class _Tagged:
+    __slots__ = ("tag", "value")
+
     def __init__(self, tag: str, value: Any) -> None:
         self.tag = tag
         self.value = value
 
 
-class _WicTagDumper(yaml.SafeDumper):
-    pass
+def _dump_wic_tagged(obj: Any) -> str:
+    dumper = YAML()
 
+    def _represent_tagged(representer: Any, item: _Tagged) -> Any:
+        node = representer.represent_data(item.value)
+        node.tag = item.tag
+        return node
 
-def _represent_tagged(dumper: yaml.SafeDumper, item: _Tagged) -> yaml.Node:
-    node = dumper.represent_data(item.value)
-    node.tag = item.tag
-    return node
-
-
-_WicTagDumper.add_representer(_Tagged, _represent_tagged)
+    dumper.representer.add_representer(_Tagged, _represent_tagged)
+    buf = io.StringIO()
+    dumper.dump(obj, buf)
+    return buf.getvalue()
 
 
 def _desugared_to_tagged(obj: Any) -> Any:
@@ -97,15 +101,16 @@ def _authored_step_renames(workflow: abt.Workflow) -> dict[str, str]:
 
 
 def _rewrite_step_source(raw: Any, renames: dict[str, str]) -> Any:
-    if isinstance(raw, str) and "/" in raw:
-        step_id, port = raw.split("/", 1)
-        if step_id in renames:
-            return f"{renames[step_id]}/{port}"
-    elif isinstance(raw, list):
-        return [_rewrite_step_source(it, renames) for it in raw]
-    elif isinstance(raw, dict):
-        return {k: _rewrite_step_source(v, renames) for k, v in raw.items()}
-    return raw
+    match raw:
+        case str() if "/" in raw:
+            step_id, port = raw.split("/", 1)
+            return f"{renames[step_id]}/{port}" if step_id in renames else raw
+        case list():
+            return [_rewrite_step_source(it, renames) for it in raw]
+        case dict():
+            return {k: _rewrite_step_source(v, renames) for k, v in raw.items()}
+        case _:
+            return raw
 
 
 def _apply_step_renames(cwl_tree: Json, renames: dict[str, str]) -> None:
@@ -159,7 +164,7 @@ async def compile_wf(request: Request) -> Json:
         renaming_conventions=tuple(sophios_config.renamings_of(project_config)),
     )
 
-    wic_text = yaml.dump(_desugared_to_tagged(workflow_temp), Dumper=_WicTagDumper, sort_keys=False)
+    wic_text = _dump_wic_tagged(_desugared_to_tagged(workflow_temp))
     resolver = driver.CompositeResolver(
         base_dir=Path.cwd(),
         search_dirs=search_dirs,

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
+from ruamel.yaml import YAML
 
 from sophios.diagnostics import Code, Diagnostic
 
@@ -51,7 +51,7 @@ def cases(name: str, *keys: str) -> list[Any]:
         raise ValueError(f'{path}: no such case file or directory')
     found = []
     for file in sorted(path.glob('*.yaml')) if path.is_dir() else [path]:
-        loaded = yaml.safe_load(file.read_text(encoding='utf-8'))
+        loaded = YAML(typ="safe").load(file.read_text(encoding='utf-8'))
         if not isinstance(loaded, list) or not loaded:
             raise ValueError(f'{file}: holds no case list')
         for index, case in enumerate(loaded):
@@ -76,7 +76,7 @@ def case_dirs(name: str, *keys: str) -> list[Any]:
         file = entry / 'expected.yaml'
         if not entry.is_dir() or not file.is_file():
             raise ValueError(f'{entry}: not a case directory with an expected.yaml')
-        expected = yaml.safe_load(file.read_text(encoding='utf-8'))
+        expected = YAML(typ="safe").load(file.read_text(encoding='utf-8'))
         if not isinstance(expected, dict):
             raise ValueError(f'{file}: holds no mapping')
         found.append((file, {**expected, 'id': entry.name}))
@@ -98,22 +98,25 @@ def printed(err: str) -> list[dict[str, Any]]:
 
 def match(expected: Any, actual: Any) -> bool:
     """Whether `actual` is what `expected` says, in the forms the module docstring lists."""
-    if isinstance(expected, dict) and len(expected) == 1:
-        (form, given), = expected.items()
-        if form == 're':
+    match expected:
+        case {"re": given} if len(expected) == 1:
             return isinstance(actual, str) and re.search(given, actual) is not None
-        if form == 'startswith':
+        case {"startswith": given} if len(expected) == 1:
             return isinstance(actual, str) and actual.startswith(given)
-        if form == 'contains':
-            return bool(given) and all(item in actual if isinstance(actual, str)
-                                       else any(match(item, each) for each in actual) for item in given)
-        if form == 'exact':
+        case {"contains": given} if len(expected) == 1:
+            return bool(given) and all(
+                item in actual if isinstance(actual, str) else any(match(item, each) for each in actual)
+                for item in given
+            )
+        case {"exact": given} if len(expected) == 1:
             return bool(actual == given)
-        if form == 'keys':
+        case {"keys": given} if len(expected) == 1:
             return isinstance(actual, dict) and list(actual) == given
-    if isinstance(expected, dict):
-        return isinstance(actual, dict) and all(key in actual and match(value, actual[key])
-                                                for key, value in expected.items())
-    if isinstance(expected, list):
-        return isinstance(actual, list) and len(actual) == len(expected) and all(map(match, expected, actual))
-    return bool(expected == actual)
+        case dict():
+            return isinstance(actual, dict) and all(
+                key in actual and match(value, actual[key]) for key, value in expected.items()
+            )
+        case list():
+            return isinstance(actual, list) and len(actual) == len(expected) and all(map(match, expected, actual))
+        case _:
+            return bool(expected == actual)

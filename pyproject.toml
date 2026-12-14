@@ -29,7 +29,6 @@ dependencies = [
     "cwltool>=3.1.20241217163858",
     "graphviz",
     "jsonschema",
-    "pyyaml",
     "ruamel.yaml",
     # 2.32.2 gives an adapter its pool through get_connection_with_tls_context,
     # which sophios.compute overrides to make every call over a Unix socket.
@@ -87,7 +86,6 @@ test = [
 mypy-types = [
     "lxml-stubs",
     "types-Pillow",
-    "types-PyYAML",
     "types-Pygments",
     "types-colorama",
     "types-decorator",
@@ -213,9 +211,6 @@ ignore_errors = false
 [[tool.mypy.overrides]]
 module = [
     "graphviz.*",
-    "networkx.*",
-    "matplotlib.*",
-    "scipy.*",
     "ruamel.*",
     "toil.*",
 ]

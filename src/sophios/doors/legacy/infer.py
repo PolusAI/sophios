@@ -114,7 +114,7 @@ class LegacyGraph:
 
 
 def _unwrap_opt(typ: types.Type) -> types.Type:
-    if isinstance(typ, types.SumT) and types.is_opt(typ):
+    if types.is_opt(typ):
         return typ.arms["Some"]
     return typ
 
@@ -151,27 +151,25 @@ def types_compatible(sink_type: types.Type, source_type: types.Type) -> bool:
     """Check whether `source_type` can feed `sink_type` under 0.0.1 inference rules."""
     dst = _unwrap_opt(sink_type)
     src = _unwrap_opt(source_type)
-    if isinstance(dst, types.AnyT) or isinstance(src, types.AnyT):
-        return True
-    if isinstance(dst, types.FileT) and isinstance(src, types.FileT):
-        return True
-    if isinstance(dst, types.DirT) and isinstance(src, types.DirT):
-        return True
-    if isinstance(dst, types.FloatT) and isinstance(src, types.IntT):
-        return True
-    if isinstance(dst, types.ListT) and isinstance(src, types.ListT):
-        return types_compatible(dst.elem, src.elem)
-    if isinstance(dst, types.RecordT) and isinstance(src, types.RecordT):
-        return dst.fields.keys() == src.fields.keys() and all(
-            types_compatible(dst.fields[k], src.fields[k]) for k in dst.fields
-        )
-    if isinstance(dst, types.SumT) and isinstance(src, types.SumT):
-        return dst.arms.keys() == src.arms.keys() and all(
-            types_compatible(dst.arms[k], src.arms[k]) for k in dst.arms
-        )
-    if isinstance(dst, types.SumT):
-        return any(types_compatible(arm, src) for arm in dst.arms.values())
-    return dst == src
+    match (dst, src):
+        case (types.AnyT(), _) | (_, types.AnyT()):
+            return True
+        case (types.FileT(), types.FileT()) | (types.DirT(), types.DirT()) | (types.FloatT(), types.IntT()):
+            return True
+        case (types.ListT(de), types.ListT(se)):
+            return types_compatible(de, se)
+        case (types.RecordT(), types.RecordT()):
+            return dst.fields.keys() == src.fields.keys() and all(
+                types_compatible(dst.fields[k], src.fields[k]) for k in dst.fields
+            )
+        case (types.SumT(), types.SumT()):
+            return dst.arms.keys() == src.arms.keys() and all(
+                types_compatible(dst.arms[k], src.arms[k]) for k in dst.arms
+            )
+        case (types.SumT(), _):
+            return any(types_compatible(arm, src) for arm in dst.arms.values())
+        case _:
+            return dst == src
 
 
 def _formats_match(

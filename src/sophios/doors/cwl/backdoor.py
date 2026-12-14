@@ -52,13 +52,15 @@ class _PredJs:
             case abt.PIsTag(target, lbl):
                 tt = cls._type(target, env)
                 ts = cls.render(target, env, js_vars)
-                if isinstance(tt, types.SumT) and types.is_opt(tt):
-                    return f"({ts} === null)" if lbl == "Null" else f"({ts} !== null)"
-                if isinstance(tt, types.SumT) and types.is_enum(tt):
-                    return f"({ts} === {json.dumps(lbl)})"
-                if isinstance(tt, types.SumT) and lbl in tt.arms:
-                    return wire_test_js(ts, tt.arms[lbl])
-                return "false"
+                match tt:
+                    case types.SumT() if types.is_opt(tt):
+                        return f"({ts} === null)" if lbl == "Null" else f"({ts} !== null)"
+                    case types.SumT() if types.is_enum(tt):
+                        return f"({ts} === {json.dumps(lbl)})"
+                    case types.SumT() if lbl in tt.arms:
+                        return wire_test_js(ts, tt.arms[lbl])
+                    case _:
+                        return "false"
             case abt.PNot(op):
                 return f"(!({cls.render(op, env, js_vars)}))"
             case abt.PAnd(l, r):
@@ -180,7 +182,7 @@ class _CwlLowering:
             return "runtime.cores" if ref.field == "cores" else "runtime.ram"
         base = js_vars[ref.port] if (js_vars is not None and ref.port in js_vars) else f"inputs[{json.dumps(ref.port)}]"
         pt = port_types.get(ref.port)
-        if isinstance(pt, types.SumT) and types.is_opt(pt):
+        if types.is_opt(pt):
             pt = pt.arms["Some"]
         if ref.field is not None:
             return f"{base}[{json.dumps(ref.field)}]"
@@ -197,7 +199,7 @@ class _CwlLowering:
     ) -> str:
         expr = cls._port_js(ref, port_types, js_vars)
         st = cls._src_type(ref, port_types)
-        if isinstance(st, types.SumT) and types.is_opt(st):
+        if types.is_opt(st):
             st = st.arms["Some"]
         if isinstance(st, types.FloatT):
             return f"(function(v){{return Math.abs(v)<1e16&&Number.isInteger(v)?v.toFixed(1):String(v);}})({expr})"
@@ -257,7 +259,7 @@ class _CwlLowering:
             case abt.OptWord(src, binder, words):
                 src_js = cls._ref_obj_js(src, active_vars)
                 st = cls._src_type(src, port_types)
-                inner_t = st.arms["Some"] if (isinstance(st, types.SumT) and types.is_opt(st)) else types.ANY
+                inner_t = st.arms["Some"] if types.is_opt(st) else types.ANY
                 js_var = f"_w_{binder}"
                 sub_types = dict(port_types) | {binder: inner_t}
                 sub_vars = active_vars | {binder: js_var}
@@ -317,7 +319,7 @@ class _CwlLowering:
                 return cur
             if isinstance(cur, types.ListT):
                 cur = cur.elem
-            elif isinstance(cur, types.SumT) and types.is_opt(cur):
+            elif types.is_opt(cur):
                 cur = cur.arms["Some"]
             else:
                 return None
@@ -334,7 +336,7 @@ class _CwlLowering:
     ) -> tuple[dict[str, Any], str | None, str | None]:
         out_type = (
             types.opt_t(out.typ)
-            if nullable_for_tolerate and not (isinstance(out.typ, types.SumT) and types.is_opt(out.typ))
+            if nullable_for_tolerate and not types.is_opt(out.typ)
             else out.typ
         )
         cwl_t = to_cwl_type(out_type, f"out_{out.name}")
@@ -342,7 +344,7 @@ class _CwlLowering:
         stderr_name: str | None = None
         entry: dict[str, Any] = {"type": cwl_t}
         file_t = cls._unwrap_file_type(out.typ)
-        is_nullable = isinstance(out_type, types.SumT) and types.is_opt(out_type)
+        is_nullable = types.is_opt(out_type)
         if file_t is not None and file_t.companions:
             entry["secondaryFiles"] = sorted(file_t.companions)
         edam = EdamCodec.to_edam(file_t.fmt) if file_t is not None else None
@@ -396,7 +398,7 @@ class _CwlLowering:
                         f" return ka < kb ? -1 : (ka > kb ? 1 : 0); }});{stamp_list} return xs; }}"
                     )
                     entry["outputBinding"] = {"glob": gexpr, "outputEval": sort_js}
-                elif isinstance(out.typ, types.SumT) and types.is_opt(out.typ):
+                elif types.is_opt(out.typ):
                     opt_js = (
                         "${ if (self.length === 0) return null;"
                         f" if (self.length === 1) {{ {ret_one} }}"
@@ -588,13 +590,15 @@ class _CwlLowering:
 
     @classmethod
     def _contains_cwl_expr(cls, node: Any) -> bool:
-        if isinstance(node, str):
-            return "$(" in node or "${" in node
-        if isinstance(node, list):
-            return any(cls._contains_cwl_expr(it) for it in node)
-        if isinstance(node, Mapping):
-            return any(cls._contains_cwl_expr(v) for v in node.values())
-        return False
+        match node:
+            case str():
+                return "$(" in node or "${" in node
+            case list():
+                return any(cls._contains_cwl_expr(it) for it in node)
+            case Mapping():
+                return any(cls._contains_cwl_expr(v) for v in node.values())
+            case _:
+                return False
 
     def emit_task(
         self, task: abt.Task, tolerate_codes: frozenset[int] | None = None, *, emit_done: bool = False
@@ -700,7 +704,6 @@ class _CwlLowering:
             and isinstance(aexpr.value, abt.InjVal)
             and aexpr.value.label == "Null"
             and decl is not None
-            and isinstance(decl.typ, types.SumT)
             and types.is_opt(decl.typ)
         )
         if is_lit_null:
@@ -721,14 +724,15 @@ class _CwlLowering:
 
     @classmethod
     def _has_narrow_numeric(cls, raw_type: Any) -> bool:
-        if isinstance(raw_type, str):
-            base = raw_type.rstrip("?[]")
-            return base in {"int", "float"}
-        if isinstance(raw_type, list):
-            return any(cls._has_narrow_numeric(item) for item in raw_type)
-        if isinstance(raw_type, Mapping):
-            return cls._has_narrow_numeric(raw_type.get("type")) or cls._has_narrow_numeric(raw_type.get("items"))
-        return False
+        match raw_type:
+            case str():
+                return raw_type.rstrip("?[]") in {"int", "float"}
+            case list():
+                return any(cls._has_narrow_numeric(item) for item in raw_type)
+            case Mapping():
+                return cls._has_narrow_numeric(raw_type.get("type")) or cls._has_narrow_numeric(raw_type.get("items"))
+            case _:
+                return False
 
     @classmethod
     def _opaque_port_types(cls, payload: object) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1099,7 +1103,7 @@ class _CwlLowering:
                     chk_in_s: dict[str, Any] = {"_exit_code": f"{sid}/_exit_code"}
                     req_checks: list[str] = []
                     for o in target.outputs:
-                        o_is_opt = isinstance(o.typ, types.SumT) and types.is_opt(o.typ)
+                        o_is_opt = types.is_opt(o.typ)
                         chk_in_t[o.name] = o.typ if o_is_opt else types.opt_t(o.typ)
                         chk_in_s[o.name] = f"{sid}/{o.name}"
                         if not o_is_opt:
@@ -1144,7 +1148,6 @@ class _CwlLowering:
                         mat = self._materialize(aref, f"{step_hint}_{aname}_m", steps)
                         if (
                             aname in opaque_in
-                            and isinstance(aref.typ, types.SumT)
                             and types.is_opt(aref.typ)
                             and self._is_non_null_raw_cwl(opaque_in[aname])
                         ):
@@ -1551,7 +1554,7 @@ class _CwlLowering:
             pick_t = self._expr_tool(f"pick_{hint}", {"v": types.ListT(types.ANY)},
                                      types.UNIT, "return {result: null};")
             pick_mode = "all_non_null"
-        elif isinstance(res_t, types.SumT) and types.is_opt(res_t):
+        elif types.is_opt(res_t):
             pick_t = self._expr_tool(
                 f"pick_{hint}",
                 {"v": types.ListT(res_t.arms["Some"])},

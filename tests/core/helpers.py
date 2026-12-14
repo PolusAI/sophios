@@ -14,7 +14,6 @@ from typing import Any, Final
 from urllib.parse import unquote, urlsplit
 
 import pytest
-import yaml
 
 import sophios
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, types

@@ -383,27 +383,31 @@ def _decode_from_spec(raw: Any, spec: Mapping[str, Any]) -> abt.Val:
 
 
 def _decode_untyped_any(raw: Any) -> abt.Val:
-    if isinstance(raw, bool):
-        return abt.BoolVal(raw)
-    if isinstance(raw, int):
-        check_safe_nf_int(raw)
-        return abt.IntVal(raw)
-    if isinstance(raw, float):
-        return abt.FloatVal(raw)
-    if isinstance(raw, str):
-        return abt.StringVal(raw)
-    if isinstance(raw, list):
-        return abt.ListVal(tuple(_decode_untyped_any(x) for x in raw))
-    if isinstance(raw, Mapping):
-        if raw.get("__kind__") == "Dyn":
-            return decode_nextflow(raw, types.ANY)
-        if raw.get("class") == "File" or raw.get("__kind__") == "File":
-            return _decode_file_obj(raw, types.FileT())
-        if raw.get("class") == "Directory" or raw.get("__kind__") == "Directory":
-            return _decode_dir_obj(raw, types.DirT())
-        if raw.get("__kind__") == "Map":
-            return abt.MapVal({str(k): _decode_untyped_any(v) for k, v in raw["entries"].items()})
-        if raw.get("__kind__") == "Record":
-            return abt.RecordVal({str(k): _decode_untyped_any(v) for k, v in raw["fields"].items()})
-        return abt.RecordVal({str(k): _decode_untyped_any(v) for k, v in raw.items()})
-    return abt.UNIT_VAL
+    match raw:
+        case bool():
+            return abt.BoolVal(raw)
+        case int():
+            check_safe_nf_int(raw)
+            return abt.IntVal(raw)
+        case float():
+            return abt.FloatVal(raw)
+        case str():
+            return abt.StringVal(raw)
+        case list():
+            return abt.ListVal(tuple(_decode_untyped_any(x) for x in raw))
+        case Mapping():
+            match raw.get("__kind__") or raw.get("class"):
+                case "Dyn":
+                    return decode_nextflow(raw, types.ANY)
+                case "File":
+                    return _decode_file_obj(raw, types.FileT())
+                case "Directory":
+                    return _decode_dir_obj(raw, types.DirT())
+                case "Map":
+                    return abt.MapVal({str(k): _decode_untyped_any(v) for k, v in raw["entries"].items()})
+                case "Record":
+                    return abt.RecordVal({str(k): _decode_untyped_any(v) for k, v in raw["fields"].items()})
+                case _:
+                    return abt.RecordVal({str(k): _decode_untyped_any(v) for k, v in raw.items()})
+        case _:
+            return abt.UNIT_VAL

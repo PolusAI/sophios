@@ -121,7 +121,7 @@ def _unwrap_list_opt(typ: types.Type) -> types.Type:
     while True:
         if isinstance(cur, types.ListT):
             cur = cur.elem
-        elif isinstance(cur, types.SumT) and types.is_opt(cur):
+        elif types.is_opt(cur):
             cur = cur.arms["Some"]
         else:
             return cur
@@ -162,17 +162,15 @@ def advances_type(src_type: types.Type, out_type: types.Type) -> bool:
     """Return True iff emitting `out_type` after reading `src_type` advances that state."""
     if src_type == out_type:
         return True
-    if isinstance(src_type, types.FileT) and isinstance(out_type, types.FileT):
-        if not src_type.fmts or not out_type.fmts:
+    match (src_type, out_type):
+        case (types.FileT(f1), types.FileT(f2)) if f1 and f2:
+            return types.subformats(f1, f2) or types.subformats(f2, f1)
+        case (types.DirT(f1), types.DirT(f2)) if f1 is not None and f2 is not None:
+            return types.subformat(f1, f2) or types.subformat(f2, f1)
+        case (types.ListT(e1), types.ListT(e2)):
+            return advances_type(e1, e2)
+        case _:
             return False
-        return types.subformats(src_type.fmts, out_type.fmts) or types.subformats(out_type.fmts, src_type.fmts)
-    if isinstance(src_type, types.DirT) and isinstance(out_type, types.DirT):
-        if src_type.fmt is None or out_type.fmt is None:
-            return False
-        return types.subformat(src_type.fmt, out_type.fmt) or types.subformat(out_type.fmt, src_type.fmt)
-    if isinstance(src_type, types.ListT) and isinstance(out_type, types.ListT):
-        return advances_type(src_type.elem, out_type.elem)
-    return False
 
 
 def compat_rank(
@@ -277,7 +275,7 @@ def find_converter(
     qualifying: list[tuple[int, ConverterMatch]] = []
     for conv in policy.converters:
         req_inputs = [
-            port for port in conv.inputs if port.default is None and not (isinstance(port.typ, types.SumT) and types.is_opt(port.typ))
+            port for port in conv.inputs if port.default is None and not types.is_opt(port.typ)
         ]
         if not req_inputs:
             continue

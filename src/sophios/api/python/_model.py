@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import re
 import sys
-from typing import Any, NoReturn, Self, cast
+from typing import Any, NoReturn, Self
 from ruamel.yaml.comments import TaggedScalar
 
 import graphviz
@@ -47,13 +47,15 @@ def _raise_diags(diags: Sequence[diagnostics.Diagnostic]) -> NoReturn:
 
 
 def _has_sym_expr(raw: object) -> bool:
-    if isinstance(raw, _SymExpr):
-        return True
-    if isinstance(raw, (list, tuple)):
-        return any(_has_sym_expr(it) for it in raw)
-    if isinstance(raw, Mapping):
-        return any(_has_sym_expr(v) for v in raw.values())
-    return False
+    match raw:
+        case _SymExpr():
+            return True
+        case list() | tuple():
+            return any(_has_sym_expr(it) for it in raw)
+        case Mapping():
+            return any(_has_sym_expr(v) for v in raw.values())
+        case _:
+            return False
 
 
 def _written_or_none(raw: object, expected: ktypes.Type) -> Any:
@@ -72,67 +74,69 @@ def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
             "`None` is not a valid 0.2.0 port binding or output value",
             "Omit the keyword argument to use default/inference, or pass `types.Null` to bind `null`.",
         )
-    if isinstance(raw, Path) and expected is None:
-        _fail(diagnostics.Code.E203, f"Path {str(raw)!r} needs a File or Dir port", "Bind it to a File or Dir port.")
-    if isinstance(raw, Path) and isinstance(expected, (ktypes.FileT, ktypes.DirT)):
-        check_python_constant(raw, expected)
-        return syntax.tagged("!ii", raw.as_posix())
-    if isinstance(raw, _SymExpr):
-        if raw.pred_source is not None and raw.ref_name is None and raw.enum_label is None:
-            _fail(
-                diagnostics.Code.E206,
-                "Predicate expression can only be used in `.when(...)` or `Step.choose`, not as a data value",
-                "Pass a port handle, step output, or constant value.",
-            )
-        if raw.enum_label is not None:
-            if expected is not None:
-                _, cdiags = wic.coerce_expr(
-                    abt.InjExpr(raw.enum_label, abt.Lit(abt.UNIT_VAL), cast(ktypes.SumT, raw.typ)),
-                    raw.typ,
-                    expected,
+    match raw:
+        case Path() if expected is None:
+            _fail(diagnostics.Code.E203, f"Path {str(raw)!r} needs a File or Dir port", "Bind it to a File or Dir port.")
+        case Path() if isinstance(expected, (ktypes.FileT, ktypes.DirT)):
+            check_python_constant(raw, expected)
+            return syntax.tagged("!ii", raw.as_posix())
+        case _SymExpr():
+            if raw.pred_source is not None and raw.ref_name is None and raw.enum_label is None:
+                _fail(
+                    diagnostics.Code.E206,
+                    "Predicate expression can only be used in `.when(...)` or `Step.choose`, not as a data value",
+                    "Pass a port handle, step output, or constant value.",
                 )
-                if cdiags:
-                    _raise_diags(cdiags)
-            return raw.enum_label
-        if raw.ref_name is not None:
-            if expected is not None:
-                _, cdiags = wic.coerce_expr(abt.Var("_probe"), raw.typ, expected)
-                if cdiags:
-                    _raise_diags(cdiags)
-            return syntax.tagged("!*", raw.ref_name)
+            if raw.enum_label is not None:
+                if expected is not None and isinstance(raw.typ, ktypes.SumT):
+                    _, cdiags = wic.coerce_expr(
+                        abt.InjExpr(raw.enum_label, abt.Lit(abt.UNIT_VAL), raw.typ),
+                        raw.typ,
+                        expected,
+                    )
+                    if cdiags:
+                        _raise_diags(cdiags)
+                return raw.enum_label
+            if raw.ref_name is not None:
+                if expected is not None:
+                    _, cdiags = wic.coerce_expr(abt.Var("_probe"), raw.typ, expected)
+                    if cdiags:
+                        _raise_diags(cdiags)
+                return syntax.tagged("!*", raw.ref_name)
     if expected is not None and _has_sym_expr(raw):
-        if isinstance(expected, ktypes.SumT) and ktypes.is_opt(expected):
-            return _arg_to_wic_val(raw, expected.arms["Some"])
-        if isinstance(expected, ktypes.ListT) and isinstance(raw, (list, tuple)):
-            return [_arg_to_wic_val(it, expected.elem) for it in raw]
-        if isinstance(expected, ktypes.MapT) and isinstance(raw, Mapping):
-            out_map: dict[str, Any] = {}
-            for k, v in raw.items():
-                if not isinstance(k, str):
-                    _fail(diagnostics.Code.E203, f"Map key must be str, got {k!r}", "Use string keys.")
-                out_map[k] = _arg_to_wic_val(v, expected.value)
-            return out_map
-        if isinstance(expected, ktypes.RecordT) and isinstance(raw, Mapping):
-            expected_keys = set(expected.fields)
-            for ek in raw:
-                if ek not in expected_keys:
-                    _fail(diagnostics.Code.E203,
-                          f"Unexpected Record field {ek!r}", f"Allowed: {sorted(expected_keys)}.")
-            out_rec: dict[str, Any] = {}
-            for fn, ft in expected.items:
-                if fn not in raw:
-                    _fail(diagnostics.Code.E203, f"Missing Record field {fn!r}", f"Provide field `{fn}`.")
-                out_rec[fn] = _arg_to_wic_val(raw[fn], ft)
-            return out_rec
-        if isinstance(expected, ktypes.SumT) and syntax.is_union_sum(expected):
-            picked = syntax.union_arm(raw, expected, _written_or_none)
-            if isinstance(picked, diagnostics.Diagnostic):
-                raise diagnostics.SophiosError(picked)
-            return lift.union_yaml(picked[0], picked[1], expected)
-        if isinstance(expected, ktypes.SumT) and isinstance(raw, Mapping) and len(raw) == 1:
-            tag, payload = next(iter(raw.items()))
-            if isinstance(tag, str) and tag in expected.arms:
-                return {tag: _arg_to_wic_val(payload, expected.arms[tag])}
+        match expected:
+            case ktypes.SumT() if ktypes.is_opt(expected):
+                return _arg_to_wic_val(raw, expected.arms["Some"])
+            case ktypes.ListT(elem) if isinstance(raw, (list, tuple)):
+                return [_arg_to_wic_val(it, elem) for it in raw]
+            case ktypes.MapT(val_t) if isinstance(raw, Mapping):
+                out_map: dict[str, Any] = {}
+                for k, v in raw.items():
+                    if not isinstance(k, str):
+                        _fail(diagnostics.Code.E203, f"Map key must be str, got {k!r}", "Use string keys.")
+                    out_map[k] = _arg_to_wic_val(v, val_t)
+                return out_map
+            case ktypes.RecordT(rec_items) if isinstance(raw, Mapping):
+                expected_keys = set(expected.fields)
+                for ek in raw:
+                    if ek not in expected_keys:
+                        _fail(diagnostics.Code.E203,
+                              f"Unexpected Record field {ek!r}", f"Allowed: {sorted(expected_keys)}.")
+                out_rec: dict[str, Any] = {}
+                for fn, ft in rec_items:
+                    if fn not in raw:
+                        _fail(diagnostics.Code.E203, f"Missing Record field {fn!r}", f"Provide field `{fn}`.")
+                    out_rec[fn] = _arg_to_wic_val(raw[fn], ft)
+                return out_rec
+            case ktypes.SumT() if syntax.is_union_sum(expected):
+                picked = syntax.union_arm(raw, expected, _written_or_none)
+                if isinstance(picked, diagnostics.Diagnostic):
+                    raise diagnostics.SophiosError(picked)
+                return lift.union_yaml(picked[0], picked[1], expected)
+            case ktypes.SumT() if isinstance(raw, Mapping) and len(raw) == 1:
+                tag, payload = next(iter(raw.items()))
+                if isinstance(tag, str) and tag in expected.arms:
+                    return {tag: _arg_to_wic_val(payload, expected.arms[tag])}
     if expected is not None:
         checked = check_python_constant(raw, expected)
         return lift.val_to_yaml(checked, expected)
@@ -232,12 +236,9 @@ class Tool:
         """
         if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_IDENTS:
             _fail(diagnostics.Code.E102, f"Invalid Tool name {name!r}", "Use a valid identifier for `Tool` name.")
-        if inputs is not None and not isinstance(inputs, Inputs):
-            raise TypeError("`inputs` must be a `sophios.api.python.Inputs` instance, not a plain dict")
-        if outputs is not None and not isinstance(outputs, Outputs):
-            raise TypeError("`outputs` must be a `sophios.api.python.Outputs` instance, not a plain dict")
-        if needs is not None and not isinstance(needs, Needs):
-            raise TypeError("`needs` must be a `sophios.api.python.Needs` instance, not a plain dict")
+        for param, val, cls_t in (("inputs", inputs, Inputs), ("outputs", outputs, Outputs), ("needs", needs, Needs)):
+            if val is not None and not isinstance(val, cls_t):
+                raise TypeError(f"`{param}` must be a `sophios.api.python.{cls_t.__name__}` instance, not a plain dict")
 
         modes = [m for m in (command, entrypoint, script) if m is not None]
         if len(modes) != 1:
@@ -583,7 +584,7 @@ def _record_fields(typ: ktypes.Type) -> tuple[str, ...]:
     """The output ports of a step's result type, under any `List` or `Opt` its `each` and `when` add."""
     if isinstance(typ, ktypes.ListT):
         return _record_fields(typ.elem)
-    if isinstance(typ, ktypes.SumT) and ktypes.is_opt(typ):
+    if ktypes.is_opt(typ):
         return _record_fields(typ.arms["Some"])
     return tuple(name for name, _ in typ.items) if isinstance(typ, ktypes.RecordT) else ()
 
@@ -591,19 +592,21 @@ def _record_fields(typ: ktypes.Type) -> tuple[str, ...]:
 def _read_refs(node: object) -> frozenset[str]:
     """Every reference a workflow document reads, with its fields (`name.port`): its `!*` references and those in its
     `when:` predicates. A document written in place in a step's `run:` has names of its own and is not read into."""
-    if isinstance(node, TaggedScalar):
-        return frozenset({str(node.value)}) if syntax.tag_of(node) == "!*" else frozenset()
-    if isinstance(node, (list, tuple)):
-        return frozenset().union(*(_read_refs(item) for item in node))
-    if not isinstance(node, dict):
-        return frozenset()
-    refs: set[str] = set()
-    for key, value in node.items():
-        if key == "when" and isinstance(value, str):
-            refs.update(_NAME_IN_PREDICATE.findall(value))
-        elif not (key == "run" and isinstance(value, dict)):
-            refs.update(_read_refs(value))
-    return frozenset(refs)
+    match node:
+        case TaggedScalar():
+            return frozenset({str(node.value)}) if syntax.tag_of(node) == "!*" else frozenset()
+        case list() | tuple():
+            return frozenset().union(*(_read_refs(item) for item in node))
+        case dict():
+            refs: set[str] = set()
+            for key, value in node.items():
+                if key == "when" and isinstance(value, str):
+                    refs.update(_NAME_IN_PREDICATE.findall(value))
+                elif not (key == "run" and isinstance(value, dict)):
+                    refs.update(_read_refs(value))
+            return frozenset(refs)
+        case _:
+            return frozenset()
 
 
 def _read_names(node: object) -> frozenset[str]:
@@ -652,13 +655,15 @@ def _target_type(target: _CallTarget) -> ktypes.Type:
 
 def _declared_in(raw: object) -> tuple[tuple[str, _TypeSpec], ...]:
     """The workflow inputs a bound value reads, each with its own declaration."""
-    if isinstance(raw, _SymExpr):
-        return raw.declared
-    if isinstance(raw, (list, tuple)):
-        return tuple(decl for item in raw for decl in _declared_in(item))
-    if isinstance(raw, Mapping):
-        return tuple(decl for item in raw.values() for decl in _declared_in(item))
-    return ()
+    match raw:
+        case _SymExpr():
+            return raw.declared
+        case list() | tuple():
+            return tuple(decl for item in raw for decl in _declared_in(item))
+        case Mapping():
+            return tuple(decl for item in raw.values() for decl in _declared_in(item))
+        case _:
+            return ()
 
 
 def _arm_value(body: object, expected: ktypes.Type | None) -> tuple[Any, ktypes.Type]:
@@ -670,13 +675,15 @@ def _arm_value(body: object, expected: ktypes.Type | None) -> tuple[Any, ktypes.
     if expected is not None:
         return _arg_to_wic_val(body, expected), expected
     val_yaml = _arg_to_wic_val(body, None)
-    if isinstance(body, bool):
-        return val_yaml, ktypes.BOOL
-    if isinstance(body, int):
-        return val_yaml, ktypes.INT
-    if isinstance(body, float):
-        return val_yaml, ktypes.FLOAT
-    return val_yaml, ktypes.STRING
+    match body:
+        case bool():
+            return val_yaml, ktypes.BOOL
+        case int():
+            return val_yaml, ktypes.INT
+        case float():
+            return val_yaml, ktypes.FLOAT
+        case _:
+            return val_yaml, ktypes.STRING
 
 
 def _branches(
@@ -703,7 +710,7 @@ def _branches(
             arm_t = arm_t or val_t
     if arm_t is None:
         _fail(diagnostics.Code.E203, "Every branch is `Null`", "Run a tool or give a value in one branch.")
-    if any(arm is Null for arm in arms) and not (isinstance(arm_t, ktypes.SumT) and ktypes.is_opt(arm_t)):
+    if any(arm is Null for arm in arms) and not ktypes.is_opt(arm_t):
         arm_t = ktypes.opt_t(arm_t)
     running = tuple(isinstance(arm, (Tool, Workflow)) for arm in arms)
     return bodies, running, tuple(runs), arm_t
@@ -722,7 +729,7 @@ def _case_label(key: object, matched_t: ktypes.SumT) -> str:
 
 
 def _meta_spec(
-    spec: dict[str, Any],
+    spec: wic.StepDict,
     *,
     title: str | None,
     tolerate: Sequence[int] | bool | None,
@@ -744,7 +751,7 @@ def _meta_spec(
             if not isinstance(dep, Step):
                 raise TypeError("`after=` items must be `Step` instances")
         spec["after"] = [s.name for s in after]
-    return cast(wic.StepDict, spec)
+    return spec
 
 
 def _check_step_name(name: object) -> str:
@@ -871,9 +878,15 @@ class Step:
     def _seen_in_case(self, raw: object, label: str | None) -> object:
         """What `raw` means in case `label`: what the case carries when `raw` is the matched name, else `raw`."""
         match = self._spec.get("match")
-        if label is None or match is None or not isinstance(raw, _SymExpr) or raw.ref_name != str(match["on"].value):
+        if (
+            label is None
+            or match is None
+            or not isinstance(raw, _SymExpr)
+            or raw.ref_name != str(match["on"].value)
+            or not isinstance(raw.typ, ktypes.SumT)
+        ):
             return raw
-        payload = cast(ktypes.SumT, raw.typ).arms[label]
+        payload = raw.typ.arms[label]
         if payload == ktypes.UNIT:
             return raw
         return _SymExpr(payload, ref_name=raw.ref_name)
@@ -884,7 +897,8 @@ class Step:
         for target, label in zip(self._runs, self._run_cases):
             if port in _ports(target):
                 written.append(_arg_to_wic_val(self._seen_in_case(raw, label), _ports(target)[port].typ))
-        spec = cast(wic.StepDict, dict(self._spec) | {"in": dict(self._spec.get("in", {})) | {port: written[0]}})
+        spec = self._spec.copy()
+        spec["in"] = {**self._spec.get("in", {}), port: written[0]}
         return self._evolve(spec=spec, declared=_declared_in(raw))
 
     def bind(self, **values: object) -> Self:
@@ -968,10 +982,10 @@ class Step:
                       "Pass a List handle.")
             elem = values.typ.elem
             if drop_nulls:
-                if not (isinstance(elem, ktypes.SumT) and ktypes.is_opt(elem)):
+                if (opt_inner := ktypes.opt_elem(elem)) is None:
                     _fail(diagnostics.Code.E203, f"`drop_nulls` requires List(Opt(T)), got {wic.format_type(values.typ)}",
                           "Use List(Opt(...)).")
-                elem = elem.arms["Some"]
+                elem = opt_inner
             level[item_name] = _arg_to_wic_val(values)
             items.append(_SymExpr(elem, ref_name=item_name))
             declared.extend(values.declared)
@@ -1001,7 +1015,8 @@ class Step:
         holds = in_scope(condition, self._items)
         if not isinstance(holds, _SymExpr):
             raise TypeError("`.when(...)` takes a Bool handle, a comparison, or a function of the loop items")
-        spec = cast(wic.StepDict, dict(self._spec) | {"when": holds._bool_src()})
+        spec = self._spec.copy()
+        spec["when"] = holds._bool_src()
         return self._evolve(spec=spec, declared=holds.declared)
 
     def _binder(self) -> str:
@@ -1044,7 +1059,7 @@ class Step:
                     _register_target(out, ref, loaded_target)
 
     def _to_step_dict(self) -> wic.StepDict:
-        d: wic.StepDict = cast(wic.StepDict, dict(self._spec))
+        d = self._spec.copy()
         block: dict[str, Any] = {}
         for level in reversed(self._loops):
             block = level | ({"each": block} if block else {})
@@ -1192,7 +1207,7 @@ class Step:
     def _value_step(
         cls,
         name: str,
-        spec: dict[str, Any],
+        spec: wic.StepDict,
         custom_type: ktypes.Type,
         declared: tuple[tuple[str, _TypeSpec], ...],
         *,
@@ -1222,7 +1237,7 @@ class Step:
         Returns:
             A `Step` whose `.output` has type `Any`.
         """
-        spec = {"box": _arg_to_wic_val(value, None)}
+        spec: wic.StepDict = {"box": _arg_to_wic_val(value, None)}
         return cls._value_step(name, spec, ktypes.ANY, _declared_in(value), title=title, after=after)
 
     @classmethod
@@ -1255,7 +1270,7 @@ class Step:
             _fail(diagnostics.Code.E203,
                   f"`unbox` requires an `Any` handle, got {got}", "Pass an `Any` port or `Step.box(...).output`.")
         as_t = as_type_spec(as_type).typ
-        spec = {"unbox": {"value": _arg_to_wic_val(value), "as": wic.format_type(as_t)}}
+        spec: wic.StepDict = {"unbox": {"value": _arg_to_wic_val(value), "as": wic.format_type(as_t)}}
         return cls._value_step(name, spec, as_t, value.declared, title=title, after=after)
 
     @classmethod
@@ -1286,7 +1301,7 @@ class Step:
         ):
             got = wic.format_type(lists.typ) if isinstance(lists, _SymExpr) else type(lists).__name__
             _fail(diagnostics.Code.E203, f"`flatten` requires List(List(T)), got {got}", "Pass a nested List handle.")
-        spec = {"flatten": _arg_to_wic_val(lists)}
+        spec: wic.StepDict = {"flatten": _arg_to_wic_val(lists)}
         return cls._value_step(name, spec, lists.typ.elem, lists.declared, title=title, after=after)
 
     @classmethod
@@ -1324,7 +1339,7 @@ class Step:
                 )
             elem_ts.append(item.typ.elem)
         rec_t = ktypes.RecordT({f"_{i}": t for i, t in enumerate(elem_ts)})
-        spec: dict[str, Any] = {"product": [_arg_to_wic_val(it) for it in lists]}
+        spec: wic.StepDict = {"product": [_arg_to_wic_val(it) for it in lists]}
         return cls._value_step(
             name, spec, ktypes.ListT(rec_t), _declared_in(list(lists)), title=title, after=after
         )
@@ -1359,7 +1374,7 @@ class Step:
         (field,) = _row_fields(key, (rec_t,), "group_by")
         kt = _key_field(rec_t, field, "group_by")
         out_t = ktypes.ListT(ktypes.RecordT({"key": kt, "items": ktypes.ListT(rec_t)}))
-        spec = {"group_by": {"over": _arg_to_wic_val(rows), "key": field}}
+        spec: wic.StepDict = {"group_by": {"over": _arg_to_wic_val(rows), "key": field}}
         return cls._value_step(name, spec, out_t, rows.declared, title=title, after=after)
 
     @classmethod
@@ -1399,7 +1414,7 @@ class Step:
             _fail(diagnostics.Code.E203, f"`join` keys ({lk!r}, {rk!r}) must have one type", "Join matching fields.")
         out_t = ktypes.ListT(ktypes.RecordT({"key": lkt, "left": lrec, "right": rrec}))
         on_spec: str | list[str] = lk if lk == rk else [lk, rk]
-        spec = {"join": {"left": _arg_to_wic_val(left), "right": _arg_to_wic_val(right), "on": on_spec}}
+        spec: wic.StepDict = {"join": {"left": _arg_to_wic_val(left), "right": _arg_to_wic_val(right), "on": on_spec}}
         declared = left.declared + right.declared
         return cls._value_step(name, spec, out_t, declared, title=title, after=after)
 
@@ -1420,10 +1435,10 @@ def _row_fields(select: object, row_types: Sequence[ktypes.RecordT], op: str) ->
     selected = in_scope(select, rows)
     picked = selected if isinstance(selected, tuple) else (selected,)
     fields: list[str] = []
-    for handle, row in zip(picked, rows):
+    for handle, row, row_t in zip(picked, rows, row_types):
         if isinstance(handle, _SymExpr) and handle.ref_name is not None:
             row_name, _, field = handle.ref_name.partition(".")
-            if row_name == row.ref_name and field in cast(ktypes.RecordT, row.typ).fields:
+            if row_name == row.ref_name and field in row_t.fields:
                 fields.append(field)
     if len(picked) != len(rows) or len(fields) != len(rows):
         _fail(diagnostics.Code.E203, f"`{op}` takes a function that returns one field of each row",
@@ -1446,7 +1461,7 @@ def _required_unbound(step: Step) -> dict[str, ktypes.Type]:
     needed: dict[str, ktypes.Type] = {}
     for target in step._runs:
         for port in target.to_kernel().inputs:
-            optional = isinstance(port.typ, ktypes.SumT) and ktypes.is_opt(port.typ)
+            optional = ktypes.is_opt(port.typ)
             if port.name in bound or port.default is not None or optional:
                 continue
             needed.setdefault(port.name, port.typ)
@@ -1964,7 +1979,9 @@ class Workflow:
             rendered = wic.write_wic(_with_steps_in_place(self._doc.data, self._loaded))
         else:
             for ref, target in self._loaded.items():
-                if isinstance(target, abt.OpaqueTask) and "path" not in cast(Mapping[str, object], target.payload):
+                if isinstance(target, abt.OpaqueTask) and (
+                    not isinstance(target.payload, Mapping) or "path" not in target.payload
+                ):
                     _fail(
                         diagnostics.Code.E301,
                         f"Tool {ref!r} has no `.wic` text and no file, so the text cannot name it",

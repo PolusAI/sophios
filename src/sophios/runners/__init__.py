@@ -214,7 +214,7 @@ class RunSettings:
     config: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True, kw_only=True)
+@dataclass(frozen=True, kw_only=True, slots=True)
 class SlurmSettings:
     """Where a run's Slurm jobs go and how long they may last, each a string in Slurm's own form, checked where it is
     used. A field about a job the run does not have is not used, never refused: a local run and a `Machine` have no

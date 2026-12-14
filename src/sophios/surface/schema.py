@@ -406,13 +406,15 @@ def generate_schema_0_2_0() -> dict[str, Any]:
 
 
 def _strip_tags(obj: Any) -> Any:
-    if isinstance(obj, TaggedScalar):
-        return str(obj.value)
-    if isinstance(obj, dict):
-        return {("Null" if k is None else k): _strip_tags(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_strip_tags(x) for x in obj]
-    return obj
+    match obj:
+        case TaggedScalar():
+            return str(obj.value)
+        case dict():
+            return {("Null" if k is None else k): _strip_tags(v) for k, v in obj.items()}
+        case list():
+            return [_strip_tags(x) for x in obj]
+        case _:
+            return obj
 
 
 def _span_at(root: Any, err_path: tuple[Any, ...], path: str) -> diagnostics.SourceSpan:

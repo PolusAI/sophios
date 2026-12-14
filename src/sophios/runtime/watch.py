@@ -220,7 +220,7 @@ def _resolve_observer(
 
 def _inspect_live_type(typ: types.Type, target: str) -> tuple[bool, bool, str | None, str | None] | None:
     """Return `(many, optional, wire_fmt, wire_enc)` if `typ` is `File` or `List(File)` (optionally nullable)."""
-    optional = isinstance(typ, types.SumT) and types.is_opt(typ)
+    optional = types.is_opt(typ)
     inner = typ.arms["Some"] if optional and isinstance(typ, types.SumT) else typ
     many = False
     if isinstance(inner, types.ListT):

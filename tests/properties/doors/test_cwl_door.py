@@ -7,7 +7,7 @@ import tempfile
 from typing import Any, Final
 from hypothesis import given, strategies as st
 import pytest
-import yaml
+from ruamel.yaml import YAML
 
 from core.budgets import budget
 from core.helpers import REPO_ROOT
@@ -243,8 +243,8 @@ def test_a_loop_runs_only_the_tool_it_calls_per_item(source: str) -> None:
     res = driver.compile_workflow(path, target="cwl", search_dirs=(path.parent, REPO_ROOT / "cwl_adapters"))
     assert res.ok and res.artifact is not None and res.workflow is not None, res.diagnostics
     files = res.artifact.files
-    scattered = [step for step in yaml.safe_load(files[res.artifact.root_file])["steps"].values() if "scatter" in step]
-    runs = [yaml.safe_load(files.get(step["run"]) or files[f"_tools/{step['run']}"])["class"] for step in scattered]
+    scattered = [step for step in YAML(typ="safe").load(files[res.artifact.root_file])["steps"].values() if "scatter" in step]
+    runs = [YAML(typ="safe").load(files.get(step["run"]) or files[f"_tools/{step['run']}"])["class"] for step in scattered]
     assert runs == ["CommandLineTool"] * _loops_over_tools(res.workflow)
 
 
@@ -290,7 +290,7 @@ _CUDA = DOORS_FIXTURES / "cwl" / "cuda"
 def _cuda_hints(files: Mapping[str, str]) -> list[dict[str, object]]:
     found: list[dict[str, object]] = []
     for text in files.values():
-        loaded = yaml.safe_load(text)
+        loaded = YAML(typ="safe").load(text)
         if not isinstance(loaded, dict):
             continue
         entries = list(loaded.get("hints") or []) + list(loaded.get("requirements") or [])
@@ -383,7 +383,7 @@ def test_cwl_edam_format_compiles_to_the_iri_the_tool_declared(tmp_path: Path) -
     wf = Workflow("edam_wf", inputs=wf_in, steps=[step], outputs=Outputs(file=step.outputs.file))
     res = driver.compile_workflow(wf.to_kernel(), target="cwl", out_dir=tmp_path / "out")
     assert res.ok and res.artifact is not None, res.diagnostics
-    tool = yaml.safe_load(res.artifact.files["_tools/mk_file.cwl"])
+    tool = YAML(typ="safe").load(res.artifact.files["_tools/mk_file.cwl"])
     assert tool["outputs"]["file"]["format"] == "https://edamontology.org/format_2330"
 
     # List(File(fmt)), Opt(File(fmt)), and List(File(companions)) carry format and secondaryFiles cleanly.
@@ -408,7 +408,7 @@ def test_cwl_edam_format_compiles_to_the_iri_the_tool_declared(tmp_path: Path) -
     )
     res_m = driver.compile_workflow(wf_m, target="cwl", out_dir=tmp_path / "out_m")
     assert res_m.ok and res_m.artifact is not None and res_m.root_path is not None, res_m.diagnostics
-    mtool = yaml.safe_load(res_m.artifact.files["_tools/emit_typed.cwl"])
+    mtool = YAML(typ="safe").load(res_m.artifact.files["_tools/emit_typed.cwl"])
     assert mtool["inputs"]["in_bams"]["secondaryFiles"] == [".bai"]
     assert mtool["outputs"]["pdbs"]["format"] == "https://edamontology.org/format_1476"
     assert "format" not in mtool["outputs"]["opt_miss"]
@@ -478,7 +478,7 @@ def test_cwl_pack_handles_schema_dict_and_reports_errors() -> None:
 
 
 _V12 = Path(__file__).resolve().parents[3] / "tests" / "core" / "data" / "cwl-v1.2"
-_V12_CASES = yaml.safe_load((_V12 / "cases.yaml").read_text(encoding="utf-8"))
+_V12_CASES = YAML(typ="safe").load((_V12 / "cases.yaml").read_text(encoding="utf-8"))
 
 
 def _comparable_outputs(value: Any) -> Any:

@@ -3,8 +3,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Self
 
-import yaml
-
 from sophios import diagnostics, std
 from sophios.doors import legacy
 from sophios.doors.cwl import CwlImporter
@@ -14,7 +12,7 @@ from sophios.doors.legacy.wire import OverrideLayer, ResolvedTarget, kernel_port
 from sophios.doors.nextflow import NextflowImporter, split_nf_ref
 from sophios.doors.protocols import Importer, LoadedTarget, sanitize_ident
 from sophios.kernel import abt
-from sophios.surface import infer, wic
+from sophios.surface import infer, syntax, wic
 
 __all__ = ["CompositeResolver", "load"]
 
@@ -393,7 +391,7 @@ class CompositeResolver:
         """Resolve an inline CWL `run:` mapping against `self._base_dir`."""
         cwl_imp = CwlImporter()
         clean_name = sanitize_ident(name)
-        raw_yaml = yaml.safe_dump(dict(raw_cwl), sort_keys=False)
+        raw_yaml = syntax.dump_yaml(dict(raw_cwl))
         obj, ds = cwl_imp.load_string(raw_yaml, clean_name, base_dir=self._base_dir, span=span)
         if obj is None or _has_errors(ds):
             return None, ds

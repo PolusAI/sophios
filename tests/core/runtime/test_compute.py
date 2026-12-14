@@ -608,7 +608,7 @@ def _driver() -> Iterator[Path]:
     if sys.platform == "win32":
         pytest.skip(_WINDOWS)
     with tempfile.TemporaryDirectory() as directory, socketserver.ThreadingUnixStreamServer(
-        os.path.join(directory, "api.sock"), _Driver
+        str(Path(directory) / "api.sock"), _Driver
     ) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         yield Path(directory) / "api.sock"
@@ -617,7 +617,8 @@ def _driver() -> Iterator[Path]:
 
 _SSH = """#!{python}
 import json, os, signal, socket, sys, threading, time
-with open(os.path.join(os.path.dirname(__file__), 'calls'), 'a', encoding='utf-8') as calls:
+from pathlib import Path
+with (Path(__file__).parent / 'calls').open('a', encoding='utf-8') as calls:
     print(json.dumps([os.getpid(), signal.getsignal(signal.SIGINT) == signal.SIG_IGN, *sys.argv[1:]]), file=calls)
 if sys.argv[-1].endswith('nowhere'):
     sys.exit(print('ssh: Could not resolve hostname nowhere: Name or service not known', file=sys.stderr) or 255)

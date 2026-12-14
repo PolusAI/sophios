@@ -172,26 +172,30 @@ class LocalOracleExec:
 
     @classmethod
     def _val_str(cls, val: abt.Val, field: str | None = None) -> str:
-        if isinstance(val, abt.InjVal):
-            if val.label == "Some":
-                return cls._val_str(val.payload, field)
-            return "null" if val.label == "Null" else val.label
-        if isinstance(val, abt.FileVal):
-            if field == "basename":
-                return val.basename
-            if field in ("nameroot", "nameext"):
-                stem, ext = os.path.splitext(val.basename)
-                return stem if field == "nameroot" else ext
-            return val.loc
-        if isinstance(val, abt.DirVal):
-            return PurePosixPath(val.loc.rstrip("/")).name if field == "basename" else val.loc
-        if isinstance(val, abt.FloatVal):
-            return "-0.0" if (val.value == 0.0 and str(val.value).startswith("-")) else str(val.value)
-        if isinstance(val, abt.BoolVal):
-            return "true" if val.value else "false"
-        if isinstance(val, (abt.IntVal, abt.StringVal)):
-            return str(val.value)
-        return ""
+        match val:
+            case abt.InjVal("Some", payload):
+                return cls._val_str(payload, field)
+            case abt.InjVal("Null", _):
+                return "null"
+            case abt.InjVal(label, _):
+                return label
+            case abt.FileVal(loc, basename):
+                if field == "basename":
+                    return basename
+                if field in ("nameroot", "nameext"):
+                    p = PurePosixPath(basename)
+                    return p.stem if field == "nameroot" else p.suffix
+                return loc
+            case abt.DirVal(loc):
+                return PurePosixPath(loc.rstrip("/")).name if field == "basename" else loc
+            case abt.FloatVal(fv):
+                return "-0.0" if (fv == 0.0 and str(fv).startswith("-")) else str(fv)
+            case abt.BoolVal(bv):
+                return "true" if bv else "false"
+            case abt.IntVal(v) | abt.StringVal(v):
+                return str(v)
+            case _:
+                return ""
 
     def _tmpl(self, tmpl: abt.Template, env: Mapping[str, abt.Val]) -> str:
         parts: list[str] = []
@@ -327,7 +331,7 @@ class LocalOracleExec:
                         fields[out.name] = abt.ListVal(
                             tuple(dir_val(m) if elem_is_dir else file_val(m) for m in matched)
                         )
-                    elif isinstance(out.typ, types.SumT) and types.is_opt(out.typ):
+                    elif types.is_opt(out.typ):
                         if len(matched) > 1:
                             return dynamics.Fail(dynamics.CaptureFailed(step_id, out.name, "AMBIGUOUS_OPT_GLOB"))
                         inner_dir = isinstance(out.typ.arms["Some"], types.DirT)

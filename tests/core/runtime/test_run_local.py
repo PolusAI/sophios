@@ -5,6 +5,8 @@ from collections.abc import Callable
 import io
 import json
 import os
+from contextlib import suppress
+import dataclasses
 from pathlib import Path
 import shlex
 import signal
@@ -217,6 +219,8 @@ def test_the_command_line_exits_as_its_run_ended(
 
 _SOPHIOS = """
 import os, signal, sys, threading, time
+from contextlib import suppress
+import dataclasses
 from pathlib import Path
 from sophios.runtime import preflight, local
 from sophios.runtime.backends import RunRequest
@@ -306,6 +310,8 @@ def test_the_runner_does_not_outlive_sophios(
 
 _STARTS_AND_EXITS = """
 import time
+from contextlib import suppress
+import dataclasses
 from pathlib import Path
 from sophios.runtime import preflight
 preflight.ready = lambda *_a, **_k: None
@@ -354,10 +360,8 @@ def test_a_run_nobody_waited_for_ends_with_the_python_process(tmp_path: Path, ru
             assert fake.record().get("signal") == 15
     finally:
         if fake.record_path.exists() and not runner_exits_first:
-            try:
+            with suppress(ProcessLookupError):
                 os.kill(fake.record()["pid"], signal.SIGTERM)
-            except ProcessLookupError:
-                pass
 
 
 _EXITED_127 = [
@@ -524,7 +528,7 @@ def test_each_python_door_returns_a_completed_runs_result_and_raises_a_failed_on
     told = fake.record()
     assert not [
         value
-        for value in vars(_UNUSED).values()
+        for value in dataclasses.asdict(_UNUSED).values()
         for said in (*told["argv"], *told["env"].values())
         if value in said
     ]

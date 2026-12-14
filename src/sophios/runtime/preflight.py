@@ -146,7 +146,7 @@ def _load_and_import(found: Needs, engine: str) -> None:
 
 def _load_archive(engine: str, source: str) -> None:
     """`<engine> load -i <source>`; a `source` that is not a file is an http(s) URL, fetched first (as cwltool does)."""
-    if os.path.exists(source):
+    if Path(source).exists():
         run_engine([engine, 'load', '-i', source], f'load {source}', engine)
     elif urlparse(source).scheme in ('http', 'https'):
         with tempfile.TemporaryDirectory() as directory:

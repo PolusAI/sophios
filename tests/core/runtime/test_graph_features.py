@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import Any, Final
 
 import pytest
-import yaml
+from ruamel.yaml import YAML
 
 from sophios import main
 
@@ -37,7 +37,7 @@ def _clusters(dot: str) -> dict[str, dict[str, str]]:
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize('drawn', yaml.safe_load((DRAWING / 'expected.yaml').read_text(encoding='utf-8')),
+@pytest.mark.parametrize('drawn', YAML(typ="safe").load((DRAWING / 'expected.yaml').read_text(encoding='utf-8')),
                          ids=lambda drawn: ' '.join(drawn['flags']) or 'default')
 def test_the_drawing_is_what_its_example_states(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
                                                 capsys: pytest.CaptureFixture[str], drawn: dict[str, Any]) -> None:

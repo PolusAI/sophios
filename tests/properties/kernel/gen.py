@@ -423,35 +423,83 @@ def st_typed_workflow(draw: st.DrawFn, min_steps: int = 1, max_steps: int = 5) -
     return GeneratedWorkflow(wf, twin, input_vals, MockExecutor(outputs_by_task, {}), tuple(tasks))
 
 
-def _subst_expr(node: abt.Expr, mapping: dict[str, str]) -> abt.Expr:
-    return _subst_obj(node, mapping)  # type: ignore[return-value]
-
-
-def _subst_obj(node: object, mapping: dict[str, str]) -> object:
-    match node:
-        case abt.Var(name):
-            return abt.Var(mapping.get(name, name))
+def _subst_pred(pred: abt.Pred, mapping: dict[str, str]) -> abt.Pred:
+    match pred:
+        case abt.PLit():
+            return pred
         case abt.PVar(name):
             return abt.PVar(mapping.get(name, name))
+        case abt.PField(target, fld):
+            return abt.PField(_subst_pred(target, mapping), fld)
+        case abt.PIndex(target, idx):
+            return abt.PIndex(_subst_pred(target, mapping), _subst_pred(idx, mapping))
+        case abt.PNot(inner):
+            return abt.PNot(_subst_pred(inner, mapping))
+        case abt.PAnd(left, right):
+            return abt.PAnd(_subst_pred(left, mapping), _subst_pred(right, mapping))
+        case abt.POr(left, right):
+            return abt.POr(_subst_pred(left, mapping), _subst_pred(right, mapping))
+        case abt.PCmp(op, left, right):
+            return abt.PCmp(op, _subst_pred(left, mapping), _subst_pred(right, mapping))
+        case abt.PIsTag(target, label):
+            return abt.PIsTag(_subst_pred(target, mapping), label)
+
+
+def _subst_expr(node: abt.Expr, mapping: dict[str, str]) -> abt.Expr:
+    match node:
+        case abt.Lit():
+            return node
+        case abt.Var(name):
+            return abt.Var(mapping.get(name, name))
+        case abt.RecordExpr(items):
+            return abt.RecordExpr(tuple((k, _subst_expr(v, mapping)) for k, v in items))
+        case abt.FieldExpr(target, fld):
+            return abt.FieldExpr(_subst_expr(target, mapping), fld)
+        case abt.ListExpr(items, elem_t):
+            return abt.ListExpr(tuple(_subst_expr(it, mapping) for it in items), elem_t)
+        case abt.InjExpr(label, payload, sum_t):
+            return abt.InjExpr(label, _subst_expr(payload, mapping), sum_t)
+        case abt.WidenExpr(inner, to_t):
+            return abt.WidenExpr(_subst_expr(inner, mapping), to_t)
+        case abt.BoxExpr(inner):
+            return abt.BoxExpr(_subst_expr(inner, mapping))
+        case abt.UnboxExpr(inner, to_t):
+            return abt.UnboxExpr(_subst_expr(inner, mapping), to_t)
+        case abt.CallExpr(target, args):
+            return abt.CallExpr(target, tuple((k, _subst_expr(v, mapping)) for k, v in args))
+        case abt.CaseExpr(scrut, arms):
+            return abt.CaseExpr(
+                _subst_expr(scrut, mapping),
+                tuple(
+                    abt.CaseArm(arm.label, f"{arm.binder}_a", _subst_expr(arm.body, mapping | {arm.binder: f"{arm.binder}_a"}))
+                    for arm in arms
+                ),
+            )
+        case abt.GuardExpr(pred, body):
+            return abt.GuardExpr(_subst_pred(pred, mapping), _subst_expr(body, mapping))
+        case abt.ChooseExpr(branches, default):
+            return abt.ChooseExpr(
+                tuple(abt.ChooseBranch(_subst_pred(br.pred, mapping), _subst_expr(br.body, mapping)) for br in branches),
+                _subst_expr(default, mapping),
+            )
+        case abt.TolerateExpr(codes, body):
+            return abt.TolerateExpr(codes, _subst_expr(body, mapping))
         case abt.AfterExpr(deps, body):
             return abt.AfterExpr(tuple(mapping.get(d, d) for d in deps), _subst_expr(body, mapping))
-        case abt.CaseArm(lbl, binder, body):
-            new_b = f"{binder}_a"
-            return abt.CaseArm(lbl, new_b, _subst_expr(body, mapping | {binder: new_b}))
         case abt.MapExpr(binder, body, over):
             new_b = f"{binder}_a"
             return abt.MapExpr(new_b, _subst_expr(body, mapping | {binder: new_b}), _subst_expr(over, mapping))
+        case abt.ZipExpr(lists):
+            return abt.ZipExpr(tuple(_subst_expr(it, mapping) for it in lists))
+        case abt.ProductExpr(lists):
+            return abt.ProductExpr(tuple(_subst_expr(it, mapping) for it in lists))
+        case abt.FlattenExpr(inner):
+            return abt.FlattenExpr(_subst_expr(inner, mapping))
+        case abt.GroupByExpr(inner, key):
+            return abt.GroupByExpr(_subst_expr(inner, mapping), key)
+        case abt.JoinExpr(left, right, lk, rk):
+            return abt.JoinExpr(_subst_expr(left, mapping), _subst_expr(right, mapping), lk, rk)
         case abt.LoopExpr(init, max_iters, binder, until, body):
             new_b = f"{binder}_a"
             sub = mapping | {binder: new_b}
-            new_until: Any = _subst_obj(until, sub)
-            return abt.LoopExpr(_subst_expr(init, mapping), max_iters, new_b, new_until, _subst_expr(body, sub))
-        case tuple():
-            return tuple(_subst_obj(item, mapping) for item in node)
-        case _ if is_dataclass(node) and not isinstance(node, type) and isinstance(
-            node, (abt.Expr.__value__, abt.Pred.__value__, abt.ChooseBranch)
-        ):
-            cls: Any = type(node)
-            return cls(**{f.name: _subst_obj(getattr(node, f.name), mapping) for f in fields(node)})
-        case _:
-            return node
+            return abt.LoopExpr(_subst_expr(init, mapping), max_iters, new_b, _subst_pred(until, sub), _subst_expr(body, sub))

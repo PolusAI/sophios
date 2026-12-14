@@ -99,24 +99,20 @@ def build_module_bundle(
 
 
 def _collect_param_refs(node: Any, out: list[str]) -> None:
-    if isinstance(node, list):
-        for item in node:
-            _collect_param_refs(item, out)
-        return
-    if not isinstance(node, Mapping):
-        return
-    if (
-        node.get("k") == "Prop"
-        and (node.get("obj") or {}).get("k") == "Var"
-        and (node.get("obj") or {}).get("name") == "params"
-        and isinstance((node.get("prop") or {}).get("v"), str)
-    ):
-        pname = str(node["prop"]["v"])
-        if pname not in out:
-            out.append(pname)
-    for val in node.values():
-        if isinstance(val, (Mapping, list)):
-            _collect_param_refs(val, out)
+    match node:
+        case list():
+            for item in node:
+                _collect_param_refs(item, out)
+        case {"k": "Prop", "obj": {"k": "Var", "name": "params"}, "prop": {"v": str(pname)}}:
+            if pname not in out:
+                out.append(pname)
+            for val in node.values():
+                if isinstance(val, (Mapping, list)):
+                    _collect_param_refs(val, out)
+        case Mapping():
+            for val in node.values():
+                if isinstance(val, (Mapping, list)):
+                    _collect_param_refs(val, out)
 
 
 def _rewrite_entry_module_as_subworkflow(

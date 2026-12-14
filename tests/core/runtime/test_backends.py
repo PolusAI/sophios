@@ -12,7 +12,7 @@ from unittest import mock
 
 from hypothesis import example, given, strategies as st
 import pytest
-import yaml
+from ruamel.yaml import YAML
 
 from sophios import driver
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, types
@@ -57,7 +57,7 @@ _DEFAULTS: dict[str, Any] = {
     "documents": None,
 }
 _PATHS = st.builds(
-    lambda root, parts: os.path.join(root, *parts),
+    lambda root, parts: str(Path(root, *parts)),
     st.sampled_from(["", "/tmp"]),
     st.lists(st.from_regex("[a-z_]{1,6}", fullmatch=True), min_size=1, max_size=2),
 )
@@ -119,17 +119,17 @@ def test_each_cwl_runner_reads_its_command_line_as_the_request_says(
     from toil.cwl.cwltoil import get_options
 
     read = {"cwltool": cwltool.argparser.arg_parser().parse_args, "toil-cwl-runner": get_options}[runner](argv[1:])
-    base = os.path.realpath(basepath)
+    base = str(Path(basepath).resolve())
     is_cwltool = runner == "cwltool"
     assert argv.count("--outdir") == 1
     assert read.outdir == (
-        os.path.realpath(asked["outdir"])
+        str(Path(asked["outdir"]).resolve())
         if asked["outdir"]
         else f"{base}/outdir_{'cwltool' if is_cwltool else 'toil'}_{name}_2026_10_09_12.02.16"
     )
     assert read.quiet is (is_cwltool and asked["quiet"])
     assert getattr(read, "pull_image", True) is not is_cwltool
-    assert (read.cachedir or None) == (os.path.abspath(asked["cachedir"]) if is_cwltool and asked["cachedir"] else None)
+    assert (read.cachedir or None) == (str(Path(asked["cachedir"]).absolute()) if is_cwltool and asked["cachedir"] else None)
     assert read.provenance == (
         f"{base}/provenance/{name}" if asked["provenance"] and "slurm" not in arguments else None)
     docker = read.user_space_docker_cmd or ("podman" if read.podman else "docker")
@@ -462,7 +462,7 @@ def test_a_cwl_run_changes_only_the_job_and_only_as_its_runner_needs(tmp_path: P
     root = tmp_path / "root"
     write_tree(root, {"source.unknownext": ""})
     _, _ = _prepared(form("source.unknownext"), root, tmp_path / "base", RunSettings(Cwltool()), pull=False)
-    job = yaml.safe_load((tmp_path / "base" / "wf_inputs.yml").read_text(encoding="utf-8"))
+    job = YAML(typ="safe").load((tmp_path / "base" / "wf_inputs.yml").read_text(encoding="utf-8"))
     assert _folder(job) == {"class": "Directory", "basename": "made", "listing": []}
     assert job["write_into_source"]["class"] == "File"
     assert Path(job["write_into_source"]["path"]) == (root / "source.unknownext").resolve()
@@ -492,7 +492,7 @@ def test_a_cwl_runner_writes_the_files_it_prepares(tmp_path: Path, runner: Runne
         for side in ("written", "prepared")
     ]
     assert files[0] == files[1]
-    job = yaml.safe_load(files[0]["wf_inputs.yml"])
+    job = YAML(typ="safe").load(files[0]["wf_inputs.yml"])
     assert ("listing" in _folder(job)) is (runner.name == "cwltool")
     assert not any("made" in text for name, text in files[0].items() if name != "wf_inputs.yml")
     raw_src = job["write_into_source"].get("path") or job["write_into_source"].get("location")
@@ -505,7 +505,7 @@ def test_compiling_asks_no_input_for_a_folder_written_in_place() -> None:
     wf, inputs = _write_in_place()
     compiled = wf.compile(target="cwl").artifact
     assert compiled is not None
-    assert set(yaml.safe_load(compiled.files[compiled.root_file])["inputs"]) == set(inputs)
+    assert set(YAML(typ="safe").load(compiled.files[compiled.root_file])["inputs"]) == set(inputs)
 
 
 @pytest.mark.fast

@@ -3,7 +3,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 import math
 from pathlib import Path
-from typing import Any, Literal, assert_never, cast
+from typing import Any, Literal, assert_never
 from ruamel.yaml.comments import TaggedScalar
 
 from sophios import diagnostics
@@ -11,12 +11,9 @@ from sophios.kernel import abt, statics, types
 from sophios.kernel.step_outputs import bind_step_outputs
 from . import infer, syntax, values
 from .schema import (
-    ChooseWhenDict,
     EachDict,
     NeedsDict,
-    StageInputDict,
     StepDict,
-    ToolDict,
     ToolWicDoc,
     WorkflowDict,
     WorkflowWicDoc,
@@ -88,17 +85,19 @@ def _split_default(text: str) -> tuple[str, str | None]:
 
 
 def _scalar_val(val: Any) -> tuple[abt.Val, types.Type] | None:
-    if isinstance(val, bool):
-        return abt.BoolVal(bool(val)), types.BOOL
-    if isinstance(val, int):
-        return abt.IntVal(int(val)), types.INT
-    if isinstance(val, float) and math.isfinite(val):
-        return abt.FloatVal(float(val)), types.FLOAT
-    if isinstance(val, str):
-        return abt.StringVal(str(val)), types.STRING
-    if val is None:
-        return abt.UNIT_VAL, types.UNIT
-    return None
+    match val:
+        case bool():
+            return abt.BoolVal(val), types.BOOL
+        case int():
+            return abt.IntVal(val), types.INT
+        case float() if math.isfinite(val):
+            return abt.FloatVal(val), types.FLOAT
+        case str():
+            return abt.StringVal(val), types.STRING
+        case None:
+            return abt.UNIT_VAL, types.UNIT
+        case _:
+            return None
 
 
 def _located(loc: str, span: diagnostics.SourceSpan | None) -> str:
@@ -159,30 +158,25 @@ def coerce_expr(
         return abt.BoxExpr(expr), ()
     if types.refines(actual, expected):
         return abt.WidenExpr(expr, expected), ()
-    if isinstance(expected, types.SumT) and syntax.is_union_sum(expected):
-        hits: list[tuple[str, abt.Expr]] = []
-        for lbl, arm in expected.items:
-            coerced, cdiags = coerce_expr(expr, actual, arm, span)
-            if not cdiags and coerced is not None:
-                hits.append((lbl, coerced))
-        if len(hits) == 1:
-            return abt.InjExpr(hits[0][0], hits[0][1], expected), ()
-    if isinstance(expected, types.SumT) and types.is_opt(expected):
-        inner, idg = coerce_expr(expr, actual, expected.arms["Some"], span)
-        if not idg and inner is not None:
-            return abt.InjExpr("Some", inner, expected), ()
-    if (
-        isinstance(actual, types.SumT)
-        and isinstance(expected, types.SumT)
-        and types.is_enum(actual)
-        and types.is_enum(expected)
-        and set(actual.arms) <= set(expected.arms)
-    ):
-        arms = tuple(abt.CaseArm(lbl, "_", abt.InjExpr(lbl, abt.Lit(abt.UNIT_VAL), expected)) for lbl in actual.arms)
-        return abt.CaseExpr(expr, arms), ()
-    if isinstance(actual, types.RecordT) and isinstance(expected, types.RecordT):
-        if set(expected.fields) <= set(actual.fields) and all(actual.fields[k] == v for k, v in expected.fields.items()):
-            return abt.RecordExpr(tuple((k, abt.FieldExpr(expr, k)) for k in expected.fields)), ()
+    match expected:
+        case types.SumT() if syntax.is_union_sum(expected):
+            hits: list[tuple[str, abt.Expr]] = []
+            for lbl, arm in expected.items:
+                coerced, cdiags = coerce_expr(expr, actual, arm, span)
+                if not cdiags and coerced is not None:
+                    hits.append((lbl, coerced))
+            if len(hits) == 1:
+                return abt.InjExpr(hits[0][0], hits[0][1], expected), ()
+        case types.SumT() if types.is_opt(expected):
+            inner, idg = coerce_expr(expr, actual, expected.arms["Some"], span)
+            if not idg and inner is not None:
+                return abt.InjExpr("Some", inner, expected), ()
+        case types.SumT() if types.is_enum(expected) and types.is_enum(actual) and set(actual.arms) <= set(expected.arms):
+            arms = tuple(abt.CaseArm(lbl, "_", abt.InjExpr(lbl, abt.Lit(abt.UNIT_VAL), expected)) for lbl in actual.arms)
+            return abt.CaseExpr(expr, arms), ()
+        case types.RecordT() if isinstance(actual, types.RecordT):
+            if set(expected.fields) <= set(actual.fields) and all(actual.fields[k] == v for k, v in expected.fields.items()):
+                return abt.RecordExpr(tuple((k, abt.FieldExpr(expr, k)) for k in expected.fields)), ()
     return None, (
         syntax.diag_err(diagnostics.Code.E203, f"Cannot coerce {actual} to {expected}", "Match expected type.", span),
     )
@@ -339,20 +333,20 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
     stages: list[abt.Stage] = []
     for stg in data.get("stage") or ():
         sspan = syntax.span_of(stg, path)
-        if "input" in stg:
-            in_stg = cast(StageInputDict, stg)
-            at, td = syntax.parse_str_template(in_stg["as"], sspan)
-            diags.extend(td)
-            if at is not None:
-                stages.append(abt.StageInput(in_stg["input"], at, in_stg.get("writable", False)))
-        elif "text" in stg and "as" in stg:
-            nt, nd = syntax.parse_str_template(stg["as"], sspan)
-            ct, cd = syntax.parse_str_template(stg["text"], sspan)
-            diags.extend(nd + cd)
-            if nt is not None and ct is not None:
-                stages.append(abt.StageText(nt, ct))
-        else:
-            _err(diags, diagnostics.Code.E102, "Stage needs `input:`+`as:` or `text:`+`as:`", "Complete stage.", sspan)
+        match stg:
+            case {"input": str(in_port), "as": str(as_tmpl)}:
+                at, td = syntax.parse_str_template(as_tmpl, sspan)
+                diags.extend(td)
+                if at is not None:
+                    stages.append(abt.StageInput(in_port, at, bool(stg.get("writable", False))))
+            case {"text": str(text_tmpl), "as": str(as_tmpl)}:
+                nt, nd = syntax.parse_str_template(as_tmpl, sspan)
+                ct, cd = syntax.parse_str_template(text_tmpl, sspan)
+                diags.extend(nd + cd)
+                if nt is not None and ct is not None:
+                    stages.append(abt.StageText(nt, ct))
+            case _:
+                _err(diags, diagnostics.Code.E102, "Stage needs `input:`+`as:` or `text:`+`as:`", "Complete stage.", sspan)
     if diags:
         return None, tuple(diags)
 
@@ -437,13 +431,15 @@ def _resolve_ref(
 
 
 def _contains_ref_tag(raw: Any) -> bool:
-    if isinstance(raw, TaggedScalar) and syntax.tag_of(raw) == "!*":
-        return True
-    if isinstance(raw, list):
-        return any(_contains_ref_tag(it) for it in raw)
-    if isinstance(raw, dict):
-        return any(_contains_ref_tag(v) for v in raw.values())
-    return False
+    match raw:
+        case TaggedScalar() if syntax.tag_of(raw) == "!*":
+            return True
+        case list():
+            return any(_contains_ref_tag(it) for it in raw)
+        case dict():
+            return any(_contains_ref_tag(v) for v in raw.values())
+        case _:
+            return False
 
 
 def _as_written(raw: Any) -> Any:
@@ -497,52 +493,53 @@ def _elab_compound_val(
     diags: list[diagnostics.Diagnostic],
 ) -> tuple[abt.Expr | None, types.Type | None]:
     start = len(diags)
-    if isinstance(expected, types.SumT) and types.is_opt(expected):
-        ie, _ = _elab_val(raw, expected.arms["Some"], span, env, diags)
-        return (abt.InjExpr("Some", ie, expected), expected) if ie is not None else (None, None)
-    if isinstance(expected, types.ListT) and isinstance(raw, list):
-        items: list[abt.Expr] = []
-        for idx, it in enumerate(raw):
-            ie, _ = _elab_val(it, expected.elem, syntax.span_of(raw, span.path, idx), env, diags)
-            if ie is not None:
-                items.append(ie)
-        return (abt.ListExpr(tuple(items), expected.elem), expected) if len(diags) == start else (None, None)
-    if isinstance(expected, types.RecordT) and isinstance(raw, dict):
-        expected_keys = set(expected.fields)
-        for ek in raw:
-            if ek not in expected_keys:
-                _err(diags, diagnostics.Code.E203, f"Unexpected record field {ek!r}", "Remove unknown field.", span)
-        fields: list[tuple[str, abt.Expr]] = []
-        for fn, ft in expected.items:
-            if fn not in raw:
-                _err(diags, diagnostics.Code.E203, f"Missing field {fn!r}", f"Add `{fn}`.", span)
-            else:
-                f_pair = _elab_val(raw[fn], ft, syntax.span_of(raw, span.path, fn), env, diags)
-                if f_pair[0] is not None:
-                    fields.append((fn, f_pair[0]))
-        return (abt.RecordExpr(tuple(fields)), expected) if len(diags) == start else (None, None)
-    if isinstance(expected, types.SumT) and syntax.is_union_sum(expected):
-        picked: tuple[str, abt.Expr] | diagnostics.Diagnostic = syntax.union_arm(
-            raw, expected, lambda item, arm: _elab_or_none(item, arm, span, env), span
-        )
-        if isinstance(picked, diagnostics.Diagnostic):
-            diags.append(picked)
-            return None, None
-        return abt.InjExpr(picked[0], picked[1], expected), expected
-    if isinstance(expected, types.SumT) and isinstance(raw, dict) and len(raw) == 1:
-        tag, payload = next(iter(raw.items()))
-        if isinstance(tag, str) and tag in expected.arms:
-            pe, _ = _elab_val(payload, expected.arms[tag], syntax.span_of(raw, span.path, tag), env, diags)
-            return (abt.InjExpr(tag, pe, expected), expected) if pe is not None else (None, None)
-    if expected is None and isinstance(raw, dict):
-        inferred_fields: list[tuple[str, abt.Expr, types.Type]] = []
-        for fk, fv in raw.items():
-            field_e, field_t = _elab_val(fv, None, syntax.span_of(raw, span.path, fk), env, diags)
-            if isinstance(fk, str) and field_e is not None and field_t is not None:
-                inferred_fields.append((fk, field_e, field_t))
-        if len(diags) == start:
-            rec_t = types.RecordT({k: t for k, _, t in inferred_fields})
-            return abt.RecordExpr(tuple((k, e) for k, e, _ in inferred_fields)), rec_t
+    match expected:
+        case types.SumT() if types.is_opt(expected):
+            ie, _ = _elab_val(raw, expected.arms["Some"], span, env, diags)
+            return (abt.InjExpr("Some", ie, expected), expected) if ie is not None else (None, None)
+        case types.ListT(elem) if isinstance(raw, list):
+            items: list[abt.Expr] = []
+            for idx, it in enumerate(raw):
+                ie, _ = _elab_val(it, elem, syntax.span_of(raw, span.path, idx), env, diags)
+                if ie is not None:
+                    items.append(ie)
+            return (abt.ListExpr(tuple(items), elem), expected) if len(diags) == start else (None, None)
+        case types.RecordT(rec_items) if isinstance(raw, dict):
+            expected_keys = set(expected.fields)
+            for ek in raw:
+                if ek not in expected_keys:
+                    _err(diags, diagnostics.Code.E203, f"Unexpected record field {ek!r}", "Remove unknown field.", span)
+            fields: list[tuple[str, abt.Expr]] = []
+            for fn, ft in rec_items:
+                if fn not in raw:
+                    _err(diags, diagnostics.Code.E203, f"Missing field {fn!r}", f"Add `{fn}`.", span)
+                else:
+                    f_pair = _elab_val(raw[fn], ft, syntax.span_of(raw, span.path, fn), env, diags)
+                    if f_pair[0] is not None:
+                        fields.append((fn, f_pair[0]))
+            return (abt.RecordExpr(tuple(fields)), expected) if len(diags) == start else (None, None)
+        case types.SumT() if syntax.is_union_sum(expected):
+            picked: tuple[str, abt.Expr] | diagnostics.Diagnostic = syntax.union_arm(
+                raw, expected, lambda item, arm: _elab_or_none(item, arm, span, env), span
+            )
+            if isinstance(picked, diagnostics.Diagnostic):
+                diags.append(picked)
+                return None, None
+            return abt.InjExpr(picked[0], picked[1], expected), expected
+        case types.SumT() if isinstance(raw, dict) and len(raw) == 1:
+            tag, payload = next(iter(raw.items()))
+            if isinstance(tag, str) and tag in expected.arms:
+                pe, _ = _elab_val(payload, expected.arms[tag], syntax.span_of(raw, span.path, tag), env, diags)
+                return (abt.InjExpr(tag, pe, expected), expected) if pe is not None else (None, None)
+        case None if isinstance(raw, dict):
+            inferred_fields: list[tuple[str, abt.Expr, types.Type]] = []
+            for fk, fv in raw.items():
+                field_e, field_t = _elab_val(fv, None, syntax.span_of(raw, span.path, fk), env, diags)
+                if isinstance(fk, str) and field_e is not None and field_t is not None:
+                    inferred_fields.append((fk, field_e, field_t))
+            if len(diags) == start:
+                rec_t = types.RecordT({k: t for k, _, t in inferred_fields})
+                return abt.RecordExpr(tuple((k, e) for k, e, _ in inferred_fields)), rec_t
     _err(diags, diagnostics.Code.E203, f"Compound binding does not match {expected}", "Match expected type.", span)
     return None, None
 
@@ -566,7 +563,7 @@ def _target_of(
         diags.extend(rd)
         return target, run
     if "tool" in run:
-        target, rd = elaborate_tool(ToolWicDoc(cast(ToolDict, run), path, syntax.span_of(run, path)))
+        target, rd = elaborate_tool(ToolWicDoc(run, path, syntax.span_of(run, path)))
     else:
         target, rd = elaborate_workflow(WorkflowWicDoc(run, path, syntax.span_of(run, path)), resolver)
     diags.extend(rd)
@@ -677,7 +674,7 @@ def _unwrap_record_fields(step_t: types.Type) -> tuple[str, ...] | None:
             return tuple(k for k, _ in cur.items)
         if isinstance(cur, types.ListT):
             cur = cur.elem
-        elif isinstance(cur, types.SumT) and types.is_opt(cur):
+        elif types.is_opt(cur):
             cur = cur.arms["Some"]
         else:
             return None
@@ -741,7 +738,7 @@ def _synthesize_converter(
                 diags.append(diag)
         elif port.default is not None:
             cargs.append((port.name, abt.Lit(port.default, port.typ)))
-        elif isinstance(port.typ, types.SumT) and types.is_opt(port.typ):
+        elif types.is_opt(port.typ):
             cargs.append((port.name, abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL), port.typ)))
 
     c_expr = abt.CallExpr(conv.target, tuple(cargs))
@@ -979,12 +976,10 @@ def _elab_branches(
         _err(diags, diagnostics.Code.E203, "Every branch is null", "Run a tool or give a value in one branch.",
              branches[0].span)
         return None
-    if all(expr is not None for expr in exprs):
-        return cast(list[abt.Expr], exprs), arm_t
-    if isinstance(arm_t, types.SumT) and types.is_opt(arm_t):
-        res_t = arm_t
-    else:
-        res_t = types.opt_t(arm_t)
+    solid = [expr for expr in exprs if expr is not None]
+    if len(solid) == len(exprs):
+        return solid, arm_t
+    res_t = arm_t if types.is_opt(arm_t) else types.opt_t(arm_t)
     out: list[abt.Expr] = []
     for expr in exprs:
         if expr is None:
@@ -1064,17 +1059,29 @@ def _elab_choose(
     inferred_ports: set[str] | None = None,
 ) -> tuple[abt.Expr | None, types.Type | None]:
     ch = step["choose"]
-    preds: list[abt.Pred | None] = []
+    preds: list[abt.Pred] = []
+    pred_ok = True
     branches: list[_Branch] = []
     for raw_arm in ch[:-1]:
-        arm = cast(ChooseWhenDict, raw_arm)
-        pred, pd = syntax.parse_pred(arm["when"], env, syntax.span_of(arm, path, "when"))
-        diags.extend(pd)
-        preds.append(pred)
-        if "run" in arm:
-            branches.append(_Branch(arm["run"], None, syntax.span_of(arm, path), env))
-        else:
-            branches.append(_Branch(None, arm.get("then"), syntax.span_of(arm, path, "then"), env))
+        match raw_arm:
+            case {"when": str(when_s), "run": run_target}:
+                pred, pd = syntax.parse_pred(when_s, env, syntax.span_of(raw_arm, path, "when"))
+                diags.extend(pd)
+                if pred is not None:
+                    preds.append(pred)
+                else:
+                    pred_ok = False
+                branches.append(_Branch(run_target, None, syntax.span_of(raw_arm, path), env))
+            case {"when": str(when_s)}:
+                pred, pd = syntax.parse_pred(when_s, env, syntax.span_of(raw_arm, path, "when"))
+                diags.extend(pd)
+                if pred is not None:
+                    preds.append(pred)
+                else:
+                    pred_ok = False
+                branches.append(_Branch(None, raw_arm.get("then"), syntax.span_of(raw_arm, path, "then"), env))
+            case _:
+                pred_ok = False
     default_arm = ch[-1]
     branches.append(_branch(default_arm.get("else"), syntax.span_of(default_arm, path, "else"), env))
     elab = _elab_branches(
@@ -1088,10 +1095,10 @@ def _elab_choose(
         infer_state=infer_state,
         inferred_ports=inferred_ports,
     )
-    if elab is None or any(pred is None for pred in preds):
+    if elab is None or not pred_ok:
         return None, None
     exprs, arm_t = elab
-    taken = tuple(abt.ChooseBranch(cast(abt.Pred, pred), e) for pred, e in zip(preds, exprs))
+    taken = tuple(abt.ChooseBranch(pred, e) for pred, e in zip(preds, exprs))
     return abt.ChooseExpr(taken, exprs[-1]), arm_t
 
 
@@ -1129,11 +1136,8 @@ def _elab_step_body(
             inferred_ports=inferred_ports,
         )
     if "pipe" in step:
-        pipe_doc = WorkflowWicDoc(
-            cast(WorkflowDict, {"workflow": step_name or "pipe", "steps": step["pipe"]}),
-            path,
-            sspan,
-        )
+        pipe_raw: WorkflowDict = {"workflow": step_name or "pipe", "steps": step["pipe"]}
+        pipe_doc = WorkflowWicDoc(pipe_raw, path, sspan)
         sub_policy = infer_state.policy if infer_state is not None else None
         target, rd = elaborate_workflow(
             pipe_doc,
@@ -1352,23 +1356,113 @@ def _project_output(
     return _project_expr(abt.Var(sbind), step_t, port, counter)
 
 
-def _subst_zip(node: Any, aliases: Mapping[str, tuple[str, str]]) -> Any:
+def _subst_zip_pred(pred: abt.Pred, aliases: Mapping[str, tuple[str, str]]) -> abt.Pred:
+    if not aliases:
+        return pred
+    match pred:
+        case abt.PLit():
+            return pred
+        case abt.PVar(name) if name in aliases:
+            zvar, fld = aliases[name]
+            return abt.PField(abt.PVar(zvar), fld)
+        case abt.PVar():
+            return pred
+        case abt.PField(target, fld):
+            return abt.PField(_subst_zip_pred(target, aliases), fld)
+        case abt.PIndex(target, idx):
+            return abt.PIndex(_subst_zip_pred(target, aliases), _subst_zip_pred(idx, aliases))
+        case abt.PNot(inner):
+            return abt.PNot(_subst_zip_pred(inner, aliases))
+        case abt.PAnd(left, right):
+            return abt.PAnd(_subst_zip_pred(left, aliases), _subst_zip_pred(right, aliases))
+        case abt.POr(left, right):
+            return abt.POr(_subst_zip_pred(left, aliases), _subst_zip_pred(right, aliases))
+        case abt.PCmp(op, left, right):
+            return abt.PCmp(op, _subst_zip_pred(left, aliases), _subst_zip_pred(right, aliases))
+        case abt.PIsTag(target, label):
+            return abt.PIsTag(_subst_zip_pred(target, aliases), label)
+        case _:
+            assert_never(pred)
+
+
+def _subst_zip_expr(expr: abt.Expr, aliases: Mapping[str, tuple[str, str]]) -> abt.Expr:
     """Read each side-by-side item as its field of the zipped record, except where a binder shadows it."""
     if not aliases:
-        return node
-    if isinstance(node, abt.Var) and node.name in aliases:
-        zvar, fld = aliases[node.name]
-        return abt.FieldExpr(abt.Var(zvar), fld)
-    if isinstance(node, abt.PVar) and node.name in aliases:
-        zvar, fld = aliases[node.name]
-        return abt.PField(abt.PVar(zvar), fld)
-    if isinstance(node, abt.CaseArm):
-        inner = {k: v for k, v in aliases.items() if k != node.binder}
-        return replace(node, body=_subst_zip(node.body, inner))
-    if isinstance(node, abt.MapExpr):
-        inner = {k: v for k, v in aliases.items() if k != node.binder}
-        return replace(node, body=_subst_zip(node.body, inner), over=_subst_zip(node.over, aliases))
-    return abt.map_children(node, lambda child: _subst_zip(child, aliases))
+        return expr
+    match expr:
+        case abt.Lit():
+            return expr
+        case abt.Var(name) if name in aliases:
+            zvar, fld = aliases[name]
+            return abt.FieldExpr(abt.Var(zvar), fld)
+        case abt.Var():
+            return expr
+        case abt.RecordExpr(items):
+            return abt.RecordExpr(tuple((k, _subst_zip_expr(v, aliases)) for k, v in items))
+        case abt.FieldExpr(target, fld):
+            return abt.FieldExpr(_subst_zip_expr(target, aliases), fld)
+        case abt.ListExpr(items, elem_t):
+            return abt.ListExpr(tuple(_subst_zip_expr(it, aliases) for it in items), elem_t)
+        case abt.InjExpr(label, payload, sum_t):
+            return abt.InjExpr(label, _subst_zip_expr(payload, aliases), sum_t)
+        case abt.WidenExpr(inner, to_t):
+            return abt.WidenExpr(_subst_zip_expr(inner, aliases), to_t)
+        case abt.BoxExpr(inner):
+            return abt.BoxExpr(_subst_zip_expr(inner, aliases))
+        case abt.UnboxExpr(inner, to_t):
+            return abt.UnboxExpr(_subst_zip_expr(inner, aliases), to_t)
+        case abt.CallExpr(target, args):
+            return abt.CallExpr(target, tuple((k, _subst_zip_expr(v, aliases)) for k, v in args))
+        case abt.CaseExpr(scrut, arms):
+            return abt.CaseExpr(
+                _subst_zip_expr(scrut, aliases),
+                tuple(
+                    abt.CaseArm(
+                        arm.label,
+                        arm.binder,
+                        _subst_zip_expr(arm.body, {k: v for k, v in aliases.items() if k != arm.binder}),
+                    )
+                    for arm in arms
+                ),
+            )
+        case abt.GuardExpr(pred, body):
+            return abt.GuardExpr(_subst_zip_pred(pred, aliases), _subst_zip_expr(body, aliases))
+        case abt.ChooseExpr(branches, default):
+            return abt.ChooseExpr(
+                tuple(
+                    abt.ChooseBranch(_subst_zip_pred(br.pred, aliases), _subst_zip_expr(br.body, aliases))
+                    for br in branches
+                ),
+                _subst_zip_expr(default, aliases),
+            )
+        case abt.TolerateExpr(codes, body):
+            return abt.TolerateExpr(codes, _subst_zip_expr(body, aliases))
+        case abt.AfterExpr(deps, body):
+            return abt.AfterExpr(deps, _subst_zip_expr(body, aliases))
+        case abt.MapExpr(binder, body, over):
+            sub_aliases = {k: v for k, v in aliases.items() if k != binder}
+            return abt.MapExpr(binder, _subst_zip_expr(body, sub_aliases), _subst_zip_expr(over, aliases))
+        case abt.ZipExpr(lists):
+            return abt.ZipExpr(tuple(_subst_zip_expr(it, aliases) for it in lists))
+        case abt.ProductExpr(lists):
+            return abt.ProductExpr(tuple(_subst_zip_expr(it, aliases) for it in lists))
+        case abt.FlattenExpr(inner):
+            return abt.FlattenExpr(_subst_zip_expr(inner, aliases))
+        case abt.GroupByExpr(inner, key):
+            return abt.GroupByExpr(_subst_zip_expr(inner, aliases), key)
+        case abt.JoinExpr(left, right, lk, rk):
+            return abt.JoinExpr(_subst_zip_expr(left, aliases), _subst_zip_expr(right, aliases), lk, rk)
+        case abt.LoopExpr(init, max_iters, binder, until, body):
+            sub_aliases = {k: v for k, v in aliases.items() if k != binder}
+            return abt.LoopExpr(
+                _subst_zip_expr(init, aliases),
+                max_iters,
+                binder,
+                _subst_zip_pred(until, sub_aliases),
+                _subst_zip_expr(body, sub_aliases),
+            )
+        case _:
+            assert_never(expr)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1427,11 +1521,11 @@ def _elab_each(
         if block.get("drop_nulls"):
             name = level[0][0]
             elem = elems[name]
-            if not (types.is_opt(elem) and isinstance(elem, types.SumT)):
+            if (opt_inner := types.opt_elem(elem)) is None:
                 _err(diags, diagnostics.Code.E203, f"`drop_nulls` needs List(Opt(T)), got List({elem})",
                      "Use List(Opt(...)).", bspan)
                 return None
-            elems[name] = elem.arms["Some"]
+            elems[name] = opt_inner
             loops.append(_Loop(_drop_nulls(overs[0], elems[name], counter), name, {}))
         elif len(overs) == 1:
             loops.append(_Loop(overs[0], level[0][0], {}))
@@ -1507,7 +1601,7 @@ def _elab_step_expr(
     diags.extend(pd)
     be, bt = _wrap_modifiers(be, bt, wp, step.get("on_failure"))
     for loop in reversed(loops):
-        be = abt.MapExpr(loop.binder, cast(abt.Expr, _subst_zip(be, loop.aliases)), loop.over)
+        be = abt.MapExpr(loop.binder, _subst_zip_expr(be, loop.aliases), loop.over)
         bt = types.ListT(bt)
     if after := step.get("after"):
         be = abt.AfterExpr(tuple(step_var.get(d, d) for d in after), be)

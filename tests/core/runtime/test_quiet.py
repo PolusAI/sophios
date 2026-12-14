@@ -3,10 +3,10 @@ from collections.abc import Iterator
 from pathlib import Path
 import shlex
 import shutil
-from typing import Any, Final, cast
+from typing import Any, Final
 
 import pytest
-import yaml
+from ruamel.yaml import YAML
 
 from sophios.api.python import Outputs, Step, Tool, Workflow
 from sophios.runners import build
@@ -45,7 +45,9 @@ def _tools(document: dict[str, Any], address: str = "") -> Iterator[tuple[str, d
 
 
 def _read(path: Path) -> dict[str, Any]:
-    return cast(dict[str, Any], yaml.safe_load(path.read_text(encoding="utf-8")))
+    loaded = YAML(typ="safe").load(path.read_text(encoding="utf-8"))
+    assert isinstance(loaded, dict)
+    return loaded
 
 
 @pytest.mark.fast
