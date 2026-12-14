@@ -243,7 +243,7 @@ def test_verbatim_nfcore_subworkflow_hybrid_and_rnaseq_nf_execute(tmp_path: Path
     nfc_params = tmp_path / "nfc_params.json"
     nfc_params.write_text(
         dumps_nextflow_params({
-            "ref_fasta": encode_nextflow(file_val(ref_fa, fmt="bio/fasta"), types.FileT(fmt="bio/fasta")),
+            "ref_fasta": encode_nextflow(file_val(ref_fa, fmt="bio/fasta"), types.file_t("bio/fasta")),
             "reads_1": encode_nextflow(file_val(r1), types.FileT()),
             "reads_2": encode_nextflow(file_val(r2), types.FileT()),
             "index_zip": encode_nextflow(file_val(idx_tar), types.FileT()),

@@ -63,13 +63,14 @@ def _st_valid_coercion(draw: st.DrawFn) -> tuple[dict[str, types.Type], abt.Expr
     t = draw(st_type(0))
     t2 = draw(st_type(0))
     wide_r = types.RecordT({"a": t, "b": t2})
-    spec_f = types.FileT("image/tiff/ome", enc="gzip", companions=frozenset({".idx"}))
+    spec_f = types.file_t("image/tiff/ome", enc="gzip", companions=frozenset({".idx"}))
     narrow_e = types.enum_t("A", "B")
     cases: tuple[tuple[dict[str, types.Type], abt.Expr, types.Type, types.Type], ...] = (
         ({"x": t}, abt.Var("x"), t, types.opt_t(t)),
         ({"e": narrow_e}, abt.Var("e"), narrow_e, types.enum_t("A", "B", "C")),
         ({"r": wide_r}, abt.Var("r"), wide_r, types.RecordT({"a": t})),
-        ({"f": spec_f}, abt.Var("f"), spec_f, types.FileT("image/tiff")),
+        ({"f": spec_f}, abt.Var("f"), spec_f, types.file_t("image/tiff")),
+        ({"f": spec_f}, abt.Var("f"), spec_f, types.file_t("image/tiff", "image/png")),
         ({"x": t}, abt.Var("x"), t, types.ANY),
         ({"f": types.FileT()}, abt.Var("f"), types.FileT(), types.SumT({"File": types.FileT(), "Dir": types.DirT()})),
     )

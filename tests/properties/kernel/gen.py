@@ -40,9 +40,18 @@ def free_vars(node: object) -> set[str]:
 
 def st_type(max_depth: int = 2) -> st.SearchStrategy[types.Type]:
     """Generate arbitrary closed Kernel types up to max_depth."""
+    fmts_st = st.sampled_from(
+        (
+            frozenset(),
+            frozenset({"bio/fastq"}),
+            frozenset({"image/tiff"}),
+            frozenset({"image/tiff/ome"}),
+            frozenset({"bio/fastq", "image/tiff"}),
+        )
+    )
     leaf: st.SearchStrategy[types.Type] = st.one_of(
         st.sampled_from(SCALAR_TYPES),
-        st.builds(types.FileT, fmt=st.sampled_from(FORMATS)),
+        st.builds(types.FileT, fmts=fmts_st),
         st.builds(types.DirT, fmt=st.sampled_from(FORMATS)),
         st.just(types.UNIT),
         st.just(types.enum_t("Fast", "Accurate")),
@@ -71,13 +80,14 @@ def st_val(typ: types.Type) -> st.SearchStrategy[abt.Val]:
             return st.floats(-50.0, 50.0, allow_nan=False, allow_infinity=False).map(abt.FloatVal)
         case types.StringT():
             return st.text(alphabet="abcXYZ01", max_size=5).map(abt.StringVal)
-        case types.FileT(fmt, enc, comps):
+        case types.FileT(fmts, enc, comps):
+            picked_fmt = min(fmts) if fmts else None
             return st.text(alphabet="abcdef", min_size=1, max_size=4).map(
                 lambda s: abt.FileVal(
                     f"/work/{s}.dat",
                     f"{s}.dat",
                     f"sha_{s}",
-                    fmt,
+                    picked_fmt,
                     enc,
                     tuple(
                         (suf, abt.FileVal(f"/work/{s}.dat{suf}", f"{s}.dat{suf}", f"sha_{s}{suf}"))
@@ -112,7 +122,8 @@ def st_variant(typ: types.Type) -> st.SearchStrategy[types.Type]:
     match typ:
         case types.FileT():
             companions = st.sampled_from((frozenset(), frozenset({".bai"})))
-            return st.builds(types.FileT, fmt=st.sampled_from(FORMATS), companions=companions)
+            fmts_st = st.sampled_from(tuple(frozenset({f}) if f else frozenset() for f in FORMATS))
+            return st.builds(types.FileT, fmts=fmts_st, companions=companions)
         case types.DirT():
             return st.builds(types.DirT, fmt=st.sampled_from(FORMATS))
         case types.ListT(elem):
@@ -230,7 +241,7 @@ def st_typed_expr(
             options.append("inj")
             if set(styp.arms) == {"Null", "Some"} and styp.arms["Null"] == types.UNIT:
                 options.extend(["guard", "tolerate"])
-        case types.FileT(None, None, comps) if not comps:
+        case types.FileT(fmts, None, comps) if not fmts and not comps:
             options.append("widen")
 
     choice = draw(st.sampled_from(options))
@@ -311,7 +322,7 @@ def st_typed_expr(
             return abt.CaseExpr(abt.Var(sname), arms)
         case ("widen", _):
             return abt.WidenExpr(
-                draw(st_typed_expr(env, types.FileT("image/tiff/ome"), depth - 1, counter, tasks)), types.FileT()
+                draw(st_typed_expr(env, types.file_t("image/tiff/ome"), depth - 1, counter, tasks)), types.FileT()
             )
         case ("box_unbox", _):
             return abt.UnboxExpr(
@@ -355,6 +366,8 @@ def _leaf_expr(draw: st.DrawFn, target_t: types.Type) -> abt.Expr:
         case types.SumT(items) as styp:
             lbl, pt = draw(st.sampled_from(items))
             return abt.InjExpr(lbl, _leaf_expr(draw, pt), styp)
+        case types.FileT(fmts) if len(fmts) > 1:
+            return abt.Lit(draw(st_val(target_t)), target_t)
         case _:
             return abt.Lit(draw(st_val(target_t)))
 

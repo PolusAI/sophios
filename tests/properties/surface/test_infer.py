@@ -5,7 +5,7 @@ import pytest
 
 from properties.doors.harness import ArgsExec
 from sophios import diagnostics, driver
-from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, path, text
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, glob, path, text
 from sophios.api.python import types as T
 from sophios.kernel import abt, dynamics, statics
 from sophios.surface import infer, wic
@@ -131,39 +131,127 @@ def test_recency_notes_and_strict_mode() -> None:
 
 
 @pytest.mark.fast
-def test_naming_conventions_and_untyped_generic_path_guard() -> None:
-    """Specific names silence untyped sibling ties; generic path names (`file`, `dir`) keep E208 notes."""
-    specific_mk = _file_tool("mk_spec", {}, {"output_coords": T.File, "output_log": T.File})
-    specific_use = _file_tool("use_spec", {"input_coords": T.File}, {"done": T.File})
-    wf_spec = Workflow("spec", inputs=Inputs(), steps=[Step("a", specific_mk), Step("b", specific_use)])
-    assert wf_spec.notes == ()
+@given(
+    src_fmts=st.frozensets(st.sampled_from(_FMTS), min_size=1, max_size=3),
+    dst_fmts=st.frozensets(st.sampled_from(_FMTS), min_size=1, max_size=3),
+)
+def test_format_set_lattice_inference_law(src_fmts: frozenset[str], dst_fmts: frozenset[str]) -> None:
+    """`File(A)` feeds `File(B)` via inference iff `A <= B` (and `.wic` round-trips `File(a | b)`)."""
+    wf_in = Inputs(src=T.File(*sorted(src_fmts)))
+    user = _file_tool("use", {"inp": T.File(" | ".join(sorted(dst_fmts)))}, {"done": T.File("chem/pdb")})
+    if src_fmts <= dst_fmts:
+        wf = Workflow("fmt_ok", inputs=wf_in, steps=[Step("b", user)])
+        assert wf.notes == () and statics.check_workflow(wf.to_kernel()).ok
+        reloaded = Workflow.from_wic(wf.write(explicit=True), infer=False)
+        assert abt.alpha_equiv(wf.to_kernel(), reloaded.to_kernel())
+    else:
+        with pytest.raises(diagnostics.SophiosError) as exc:
+            Workflow("fmt_bad", inputs=wf_in, steps=[Step("b", user)])
+        assert exc.value.diagnostic.code is diagnostics.Code.E204
 
-    generic_mk = _file_tool("mk_gen", {}, {"output_file": T.File, "output_log": T.File})
-    generic_use = _file_tool("use_gen", {"input_file": T.File}, {"done": T.File})
-    wf_gen = Workflow("gen", inputs=Inputs(), steps=[Step("a", generic_mk), Step("b", generic_use)])
-    assert [d.code for d in wf_gen.notes] == [diagnostics.Code.E208]
-    assert "a.output_file" in wf_gen.notes[0].message
 
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    "bad_out",
+    [
+        T.File("chem/pdb", "edam/format_2033"),
+        T.Opt(T.File("chem/pdb", "edam/format_2033")),
+        T.List(T.File("chem/pdb", "edam/format_2033")),
+    ],
+)
+def test_tool_output_rejects_multi_format_file(bad_out: T.TypeLike) -> None:
+    """Tool outputs cannot declare multi-format `File(a | b)` because captures mint a concrete `FileVal`."""
     with pytest.raises(diagnostics.SophiosError) as exc:
-        Workflow("gen", inputs=Inputs(), steps=[Step("a", generic_mk), Step("b", generic_use)], strict_inference=True)
+        Tool("bad", inputs=Inputs(), outputs=Outputs(out=glob("*.out", bad_out)), command=["true"])
+    assert exc.value.diagnostic.code is diagnostics.Code.E203
+
+
+@pytest.mark.fast
+def test_state_advancement_shadowing_and_cross_type_preservation() -> None:
+    """Same-type advancement supersedes prior output silently; cross-type read keeps it live."""
+    gro, top, tpr = "edam/format_2033", "edam/format_3987", "edam/format_2333"
+    pdb2gmx = _file_tool("pdb2gmx", {}, {"gro": T.File(gro), "top": T.File(top)})
+    editconf = _file_tool("editconf", {"crd": T.File(gro, "chem/pdb")}, {"gro": T.File(gro)})
+    solvate = _file_tool(
+        "solvate",
+        {"crd": T.File(gro, "chem/pdb"), "top": T.File(top)},
+        {"gro": T.File(gro), "top": T.File(top)},
+    )
+    grompp = _file_tool("grompp", {"crd": T.File(gro, "chem/pdb"), "top": T.File(top)}, {"tpr": T.File(tpr)})
+    grompp2 = _file_tool("grompp2", {"crd": T.File(gro, "chem/pdb"), "top": T.File(top)}, {"tpr2": T.File(tpr)})
+
+    wf = Workflow(
+        "md_chain",
+        inputs=Inputs(),
+        steps=[Step("s1", pdb2gmx), Step("s2", editconf), Step("s3", solvate), Step("s4", grompp), Step("s5", grompp2)],
+        strict_inference=True,
+    )
+    assert wf.notes == ()
+    bmap = {b.var: b.expr for b in wf.to_kernel().bindings}
+    s5 = next(b for b in wf.to_kernel().bindings if b.meta.step_id == "s5")
+    assert isinstance(s5.expr, abt.CallExpr)
+    args = dict(s5.expr.args)
+    assert isinstance(args["crd"], abt.WidenExpr) and isinstance(args["crd"].expr, abt.Var)
+    assert bmap[args["crd"].expr.name] == abt.FieldExpr(abt.Var("_step_s3"), "gro")
+    assert isinstance(args["top"], abt.Var) and bmap[args["top"].name] == abt.FieldExpr(abt.Var("_step_s3"), "top")
+
+
+@pytest.mark.fast
+def test_within_producer_exact_name_and_untyped_sibling_guard() -> None:
+    """Exact port-name settles rich sibling ties; untyped File siblings always keep E208 notes."""
+    fmt = "edam/format_1476"
+    rich_mk = _file_tool("mk_rich", {}, {"train": T.File(fmt), "test": T.File(fmt)})
+    rich_use = _file_tool("use_rich", {"test": T.File(fmt)}, {"done": T.File(fmt)})
+    wf_rich = Workflow("rich", inputs=Inputs(), steps=[Step("a", rich_mk), Step("b", rich_use)])
+    assert wf_rich.notes == ()
+
+    raw_mk = _file_tool("mk_raw", {}, {"train": T.File, "test": T.File})
+    raw_use = _file_tool("use_raw", {"test": T.File}, {"done": T.File})
+    wf_raw = Workflow("raw", inputs=Inputs(), steps=[Step("a", raw_mk), Step("b", raw_use)])
+    assert [d.code for d in wf_raw.notes] == [diagnostics.Code.E208]
+    with pytest.raises(diagnostics.SophiosError) as exc:
+        Workflow("raw", inputs=Inputs(), steps=[Step("a", raw_mk), Step("b", raw_use)], strict_inference=True)
     assert exc.value.diagnostic.code is diagnostics.Code.E208
 
-    rename_mk = _file_tool("mk_edr", {}, {"output_edr_path": T.File, "output_other": T.File})
-    rename_use = _file_tool("use_energy", {"input_energy_path": T.File}, {"done": T.File})
-    wic_src = """
-workflow: rename_wf
-steps:
-  a: { run: mk_edr }
-  b: { run: use_energy }
-outputs:
-  done: !* b_done
-"""
-    reg = {"mk_edr": rename_mk.to_kernel(), "use_energy": rename_use.to_kernel()}
-    doc, pdiags = wic.parse_wic(wic_src.replace("!* b_done", "!* a_unused").split("outputs:")[0])
-    assert doc is not None and not pdiags and isinstance(doc, wic.WorkflowWicDoc)
-    policy = infer.InferencePolicy(renaming_conventions=(("energy_", "edr_"),))
-    wf_ren, rdiags = wic.elaborate_workflow(doc, wic.syntax.DictResolver(reg), policy=policy)
-    assert wf_ren is not None and rdiags == ()
+
+@pytest.mark.fast
+def test_step_pipe_and_wic_pipe_scope_and_golden_rule() -> None:
+    """`Step.pipe` and `.wic` `pipe:` keep intermediates private and reject bare `Tool`s."""
+    pdb, mol2, pdbqt = "chem/pdb", "chem/mol2", "edam/format_3878"
+    t1 = _file_tool("sel", {"raw": T.File(pdb)}, {"clean": T.File(pdb)})
+    t2 = _file_tool("to_mol2", {"inp": T.File(pdb)}, {"mid": T.File(mol2)})
+    t3 = _file_tool("to_pdbqt", {"inp": T.File(mol2)}, {"out": T.File(pdbqt)})
+    dock = _file_tool("dock", {"lig": T.File(pdbqt)}, {"pose": T.File(pdbqt)})
+
+    with pytest.raises(TypeError, match="Step"):
+        Step.pipe("bad", [t1, t2])  # type: ignore[list-item]
+
+    wf_in = Inputs(raw=T.File(pdb))
+    prep = Step.pipe("prep", [Step("s1", t1), Step("s2", t2), Step("s3", t3)])
+    wf_py = Workflow("py_pipe", inputs=wf_in, steps=[prep, Step("dock", dock)], strict_inference=True)
+    assert wf_py.notes == () and statics.check_workflow(wf_py.to_kernel()).ok
+
+    wic_src = (
+        "workflow: wic_pipe\n"
+        "inputs:\n"
+        "  raw: File(chem/pdb)\n"
+        "steps:\n"
+        "  prep:\n"
+        "    pipe:\n"
+        "      s1: { run: sel }\n"
+        "      s2: { run: to_mol2 }\n"
+        "      s3: { run: to_pdbqt }\n"
+        "  dock:\n"
+        "    run: dock\n"
+    )
+    doc, pdiags = wic.parse_wic(wic_src)
+    assert isinstance(doc, wic.WorkflowWicDoc) and not pdiags
+    reg = {"sel": t1.to_kernel(), "to_mol2": t2.to_kernel(), "to_pdbqt": t3.to_kernel(), "dock": dock.to_kernel()}
+    wf_wic, wdiags = wic.elaborate_workflow(
+        doc, wic.syntax.DictResolver(reg), policy=infer.InferencePolicy(strict=True)
+    )
+    assert wf_wic is not None and wdiags == ()
+    assert [b.meta.step_id for b in wf_wic.bindings if isinstance(b.expr, abt.CallExpr)] == ["prep", "dock"]
 
 
 @pytest.mark.fast
@@ -208,8 +296,8 @@ def test_duplicate_sink_guard_refuses_untyped_and_allows_formatted() -> None:
 
 
 @pytest.mark.fast
-def test_depth_1_converters_multi_input_ties_and_breaks() -> None:
-    """Depth-1 converters support multi-input + optional ports, never chain, note ties, and obey breaks."""
+def test_depth_1_converters_multi_input_and_ties() -> None:
+    """Depth-1 converters support multi-input + optional ports, never chain, and note ties."""
     f_a, f_b, f_m, f_c = _FMTS
     mk_a = _file_tool("mk_a", {}, {"a": T.File(f_a)})
     mk_b = _file_tool("mk_b", {}, {"b": T.File(f_b)})
@@ -254,19 +342,6 @@ def test_depth_1_converters_multi_input_ties_and_breaks() -> None:
         )
     assert exc_strict.value.diagnostic.code is diagnostics.Code.E208
 
-    # Configured format break blocks upstream search.
-    break_mk = _file_tool("breaker", {}, {"wall": T.File(f_m)})
-    doc, _ = wic.parse_wic("workflow: brk\nsteps:\n  s1: { run: mk_a }\n  s2: { run: breaker }\n  s3: { run: use_c }\n")
-    assert isinstance(doc, wic.WorkflowWicDoc)
-    reg = {"mk_a": mk_a.to_kernel(), "breaker": break_mk.to_kernel(), "use_c": use_c.to_kernel()}
-    brk_policy = infer.InferencePolicy(
-        insert_steps_automatically=True,
-        format_rules=((f_m, "break"),),
-        converters=(_file_tool("c_ac", {"a": T.File(f_a)}, {"c": T.File(f_c)}).to_kernel(),),
-    )
-    wf_brk, brk_diags = wic.elaborate_workflow(doc, wic.syntax.DictResolver(reg), policy=brk_policy)
-    assert wf_brk is None and any(d.code is diagnostics.Code.E204 for d in brk_diags)
-
 
 @pytest.mark.fast
 def test_each_when_and_draw_inferred_edges() -> None:
@@ -278,8 +353,7 @@ def test_each_when_and_draw_inferred_edges() -> None:
     wf_in = Inputs(ligands=T.List(T.File(fmt)), flag=T.Bool)
     s_map = Step("mapped", t_one).each(lig=wf_in.ligands)
     wf_map = Workflow("map_infer", inputs=wf_in, steps=[s_map, Step("collect", t_gather)])
-    assert [d.code for d in wf_map.notes] == [diagnostics.Code.E208]
-    assert "mapped.out" in wf_map.notes[0].message
+    assert wf_map.notes == ()
     dot_inf = driver.draw_workflow(wf_map.to_kernel()).source
     assert "mapped -> collect [color=black]" in dot_inf
     wf_exp = Workflow("map_exp", inputs=wf_in, steps=[s_map, Step("collect", t_gather).bind(items=s_map.outputs.out)])

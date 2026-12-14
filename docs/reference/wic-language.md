@@ -86,7 +86,7 @@ outputs:
 |---|---|---|
 | Scalars | `Bool`, `Int`, `Float`, `String` | Strict equality; no silent coercion |
 | Unit | `Unit` | Shorthand for `Record()` |
-| File | `File`, `File(bio/bam)`, `File(bio/fastq, enc=gzip)`, `File(bio/bam, companions=[.bai])` | Slash-prefixed format; `enc` ∈ `{gzip, bgzip, zstd}` |
+| File | `File`, `File(bio/bam)`, `File(chem/pdb \| edam/format_2033)`, `File(bio/fastq, enc=gzip)`, `File(bio/bam, companions=[.bai])` | Slash-prefixed format set (`\|` union on inputs/workflows; tool outputs take 0 or 1 format); `enc` ∈ `{gzip, bgzip, zstd}` |
 | Directory | `Dir`, `Dir(bio/zarr)`, `Dir(of=File(image/tiff))` | Either format or `of=`, never both |
 | List / Map | `List(T)`, `Map(T)` | Quote YAML strings containing `: ` |
 | Optional | `Opt(T)` | Shorthand for `Sum(Null: Unit, Some: T)` |
@@ -101,11 +101,12 @@ outputs:
 
 ## Step kinds (`steps.<name>:`)
 
-Every step must contain **exactly one** of these 10 operational keys:
+Every step must contain **exactly one** of these 11 operational keys:
 
 | Key | Purpose | Output shape |
 |---|---|---|
 | `run:` | Invoke a `.wic`, `.cwl`, `.nf#PROC`, `std/` tool, or inline `tool:`/`workflow:` document | Target's output record |
+| `pipe:` | Inline scoped pipeline of named steps (`<step_name>: {run: ...}`) with private intermediates | Unread inner step outputs |
 | `match:` | Exhaustive case dispatch on `Enum`, `Opt`, union, or `Sum` (`on:` + `cases:`) | Common branch type (or `Opt(...)` if any arm is `null`) |
 | `choose:` | Ordered predicate branches (`- when: <pred>` + `then:`/`run:`, ending with `- else:`) | Common branch type |
 | `flatten:` | `List(List(T)) -> List(T)` | `List(T)` |

@@ -387,7 +387,7 @@ def test_cwl_edam_format_compiles_to_the_iri_the_tool_declared(tmp_path: Path) -
     assert tool["outputs"]["file"]["format"] == "https://edamontology.org/format_2330"
 
     # List(File(fmt)), Opt(File(fmt)), and List(File(companions)) carry format and secondaryFiles cleanly.
-    pdb_t = types.FileT(fmt="chem/pdb")
+    pdb_t = types.file_t("chem/pdb")
     bam_t = types.FileT(companions=frozenset({".bai"}))
     multi = abt.ScriptTask(
         "emit_typed",
@@ -419,6 +419,30 @@ def test_cwl_edam_format_compiles_to_the_iri_the_tool_declared(tmp_path: Path) -
         assert [f["format"] for f in out["pdbs"]] == ["https://edamontology.org/format_1476"] * 2
         assert out["opt_hit"]["format"] == "https://edamontology.org/format_1476"
         assert out["opt_miss"] is None
+
+    # Multi-format CWL input imports losslessly as File(f1 | f2) without turning opaque.
+    multi_cwl = tmp_path / "multi_fmt.cwl"
+    multi_cwl.write_text(
+        "cwlVersion: v1.2\n"
+        "class: CommandLineTool\n"
+        "baseCommand: [echo]\n"
+        "$namespaces:\n"
+        "  edam: https://edamontology.org/\n"
+        "inputs:\n"
+        "  crd:\n"
+        "    type: File\n"
+        "    format: [edam:format_1476, edam:format_2033]\n"
+        "    inputBinding: { position: 1 }\n"
+        "outputs:\n"
+        "  out:\n"
+        "    type: File\n"
+        "    format: edam:format_1476\n"
+        "    outputBinding: { glob: '*.pdb' }\n",
+        encoding="utf-8",
+    )
+    loaded = Tool.load(multi_cwl).to_kernel()
+    assert isinstance(loaded, abt.ExecTask)
+    assert loaded.inputs[0].typ == types.file_t("chem/pdb", "edam/format_2033")
 
 
 @pytest.mark.fast

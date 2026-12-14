@@ -33,15 +33,17 @@ Declare workflow-level parameters in `inputs:` (or `Inputs(...)` in Python). Inp
 
 When a step leaves a required input unbound, Sophios can wire it automatically from lexical scope (loop items, then preceding steps newest-first, then workflow `inputs:`):
 
-- **Exact & rich types first:** `File(format, enc, companions)` (requiring a companion superset), `Dir(format)`, `Record`, `Enum`, `Sum`, and `List` outrank untyped `File`/`Dir`, widened `Int -> Float`, or `T -> Opt(T)` matches. An untyped `File` never satisfies a formatted `File(format)` sink.
-- **Name tie-breaking with guardrails:** matching port names (`input_pdb` ↔ `output_pdb`, `coords` ↔ `coords`, plus optional `renaming_conventions`) settle sibling ties silently. Generic untyped path names (`file`, `dir`, `path`, `out`, `data`) still pick the matching port but emit an **`E208`** note so ambiguity is never hidden.
-- **Bare scalar fallback & duplicate-sink guard:** bare scalars (`Int`, `Float`, `Bool`, `String`) wire silently when names match and as a last resort with an **`E208`** note when names differ. Two inputs of one step can never share an inferred untyped output (**`E208`** error).
-- **Depth-1 converters:** pass `converters=[conv_tool]` on `Workflow(...)`, `converters: [...]` in `.wic`, or `[inference].converters` in `sophios.toml` (`--insert_steps_automatically`) to synthesize a single-hop converter step when formats differ.
-- **Inspect or freeze:** disable with `infer=False` (`--inference_disable`), promote `E208` notes to hard errors with `strict_inference=True` (`--inference_strict`), inspect notes via `wf.notes`, or freeze every inferred edge and synthesized converter into explicit `.wic` with `wf.write(explicit=True)`.
+- **Format-set lattice & rich types first:** `File(f1 | f2)` defines a format-set refinement lattice (`File(A) <: File(B)` iff every format in `A` refines some format in `B`, plus matching `enc` and a companion superset). Rich types (`File(fmt, ...)`, `Dir(fmt)`, `Record`, `Enum`, `Sum`, `List`) outrank untyped `File`/`Dir`, widened `Int -> Float`, or `T -> Opt(T)` matches. An untyped `File` never satisfies a formatted `File(...)` sink.
+- **State-advancement shadowing:** When a step reads an upstream output `(A, p)` of type `T` and produces an output advancing `T`, `(A, p)` becomes superseded so downstream steps bind cleanly to the live frontier output without false `E208` ambiguity. Cross-type reads (`B(T) -> U` where `U` does not advance `T`, such as reading a topology to emit a run-input `.tpr`) leave `(A, p)` live.
+- **Scoped pipelines (`Step.pipe` / `pipe:`):** Group sequential `Step`s into a nested subworkflow scope so intermediate outputs stay private and never pollute outer inference. Tools never run directly—every element inside `pipe` is a named `Step` (`run:` in `.wic`).
+- **Exact sibling tie-breaking, bare scalars & duplicate-sink guard:** Within the winning producer, an exact port-name match settles rich sibling ties silently while untyped `File`/`Dir` siblings keep `E208` notes. Bare scalars (`Int`, `Float`, `Bool`, `String`) wire silently on exact name and as a last resort with an **`E208`** note when names differ. Two inputs of one step can never share an inferred untyped output (**`E208`** error).
+- **Depth-1 converters:** Pass `converters=[conv_tool]` on `Workflow(...)`, `converters: [...]` in `.wic`, or `[inference].converters` in `sophios.toml` to synthesize a single-hop converter step when formats differ.
+- **Inspect or freeze:** Disable with `infer=False` (`--inference_disable`), promote `E208` notes to hard errors with `strict_inference=True` (`--inference_strict`), inspect notes via `wf.notes`, or freeze every inferred edge and synthesized converter into explicit `.wic` with `wf.write(explicit=True)`.
 
 ```python
-# Typed steps wire automatically — zero manual .bind() or inputs=/outputs= boilerplate:
-wf = Workflow("pipeline", steps=[Step("prep", prep_tool), Step("dock", dock_tool)])
+# Typed steps wire automatically; Step.pipe keeps intermediate outputs private:
+prep = Step.pipe("prep", [Step("select", select_tool), Step("to_pdbqt", convert_tool)])
+wf = Workflow("pipeline", steps=[prep, Step("dock", dock_tool)], strict_inference=True)
 explicit_wic = wf.write(explicit=True)  # freezes every inferred edge into !& / !*
 ```
 
