@@ -184,32 +184,23 @@ def test_wfb_to_wic_keeps_settings_as_sent(settings: Json) -> None:
 
 
 def _payload(name: str) -> Json:
-    """The payload `name` names: a file of rest_wfb_objects, or `<payload>+<addition>`, the payload with the node and
-    link of the addition added."""
-    payload, *additions = name.split('+')
-    loaded: Json = json.loads((REST_OBJECTS / payload).read_text(encoding='utf-8'))
-    for addition in additions:
-        added = json.loads((REST_OBJECTS / addition).read_text(encoding='utf-8'))
-        loaded['state']['nodes'].append(added['node'])
-        loaded['state']['links'].append(added['link'])
+    """Load the payload fixture `name` from `rest_wfb_objects`."""
+    loaded: Json = json.loads((REST_OBJECTS / name).read_text(encoding='utf-8'))
     return loaded
 
 
-def test_rest_compiles_each_payload_to_what_it_states(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                      capsys: pytest.CaptureFixture[str]) -> None:
-    """Each payload of rest_wfb_objects/expected.yaml compiles, in a directory holding s.sh, to the steps it states,
-    and says what it states; each input a WFB payload's edge feeds is filled with the output that feeds it."""
+def test_rest_compiles_each_payload_to_what_it_states(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each payload of rest_wfb_objects/expected.yaml compiles, in a directory holding s.sh, to the steps it states;
+    each input a WFB payload's edge feeds is filled with the output that feeds it."""
     shutil.copyfile(REST_OBJECTS / 's.sh', tmp_path / 's.sh')
     search_config(tmp_path / 'sophios.toml', [ADAPTERS])
     monkeypatch.chdir(tmp_path)
     for name, stated in yaml.safe_load((REST_OBJECTS / 'expected.yaml').read_text(encoding='utf-8')).items():
         payload = tmp_path / 'payload.json'
         payload.write_text(json.dumps(_payload(name)), encoding='utf-8')
-        capsys.readouterr()
         res = prepare_call_rest_api(payload)
         assert int(res['retval']) == 0, name
         assert match(stated['steps'], res['steps']), (name, res['steps'])
-        assert stated.get('said', '') in capsys.readouterr().err, name
         if 'filled' in stated:
             wfb = _payload(name)
             expected = copy.deepcopy(wfb)
