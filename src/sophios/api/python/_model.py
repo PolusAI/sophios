@@ -1053,6 +1053,45 @@ class Step:
         return d
 
     @classmethod
+    def pipe(
+        cls,
+        name: str,
+        steps: Sequence[Self],
+        *,
+        title: str | None = None,
+        tolerate: Sequence[int] | bool | None = None,
+        after: Sequence[Self] = (),
+        infer: bool = True,
+        strict_inference: bool = False,
+        converters: Sequence[_CallTarget] = (),
+    ) -> Self:
+        """Group an ordered sequence of `Step` instances into a scoped subworkflow step.
+
+        Every item in `steps` must be a `Step` (never a bare `Tool`): tools never
+        run directly in Sophios. Unbound inputs are promoted to the scope's inputs,
+        unread outputs become its outputs, and intermediate step outputs stay private.
+        """
+        _check_step_name(name)
+        step_list = list(steps)
+        if not step_list:
+            _fail(diagnostics.Code.E102, "`Step.pipe` requires at least one Step", "Pass one or more `Step` instances.")
+        for item in step_list:
+            if not isinstance(item, Step):
+                raise TypeError(
+                    f"`Step.pipe` takes `Step` instances, not {type(item).__name__} "
+                    "(wrap a tool as `Step('name', tool)` — tools never run directly)"
+                )
+        sub_wf = Workflow(
+            name,
+            steps=step_list,
+            title=title,
+            infer=infer,
+            strict_inference=strict_inference,
+            converters=converters,
+        )
+        return cls(name, sub_wf, title=title, tolerate=tolerate, after=after)
+
+    @classmethod
     def match(
         cls,
         name: str,
@@ -1552,7 +1591,6 @@ def _inference_policy_from_kwargs(
     return surface_infer.InferencePolicy(
         disabled=not infer,
         strict=strict_inference,
-        insert_steps_automatically=bool(conv_kernels),
         converters=tuple(conv_kernels),
     )
 

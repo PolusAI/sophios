@@ -65,6 +65,7 @@ StepDict = TypedDict(
     {
         "title": str,
         "run": "str | ToolDict | WorkflowDict",
+        "pipe": "dict[str, StepDict]",
         "in": dict[str, Any],
         "out": Any,
         "each": EachDict,
@@ -269,7 +270,7 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
 
     step_kinds: list[dict[str, Any]] = [
         {"required": [k]}
-        for k in ("run", "match", "choose", "flatten", "zip", "product", "group_by", "join", "box", "unbox")
+        for k in ("run", "pipe", "match", "choose", "flatten", "zip", "product", "group_by", "join", "box", "unbox")
     ]
 
     # A mapping that names `run:` runs it and holds nothing else; any other value is given as it is.
@@ -312,11 +313,19 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
         },
     }
 
+    pipe_s: dict[str, Any] = {
+        "type": "object",
+        "minProperties": 1,
+        "propertyNames": ident_str,
+        "additionalProperties": {"$ref": "#/definitions/step"},
+    }
+
     step_s: dict[str, Any] = {
         "type": "object",
         "properties": {
             "title": str_s,
             "run": run_s,
+            "pipe": pipe_s,
             "in": {"type": "object"},
             "out": out_s,
             "when": str_s,
@@ -337,6 +346,7 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
         "oneOf": step_kinds,
         "additionalProperties": False,
     }
+    definitions["step"] = step_s
 
     tool_s: dict[str, Any] = {
         "type": "object",

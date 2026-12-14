@@ -217,7 +217,7 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
         format_rules=format_rules,
     )
     conv_targets: list[Any] = []
-    if policy.insert_steps_automatically and (raw_convs := project_config.get("converters")):
+    if raw_convs := project_config.get("converters"):
         conv_resolver = driver.CompositeResolver(
             base_dir=yaml_file.parent.resolve(),
             search_dirs=search_dirs,
@@ -231,10 +231,6 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
     infer_policy = surface_infer.InferencePolicy(
         disabled=policy.disabled,
         strict=policy.strict,
-        use_naming_conventions=policy.use_naming_conventions,
-        renaming_conventions=policy.renaming_conventions,
-        insert_steps_automatically=policy.insert_steps_automatically,
-        format_rules=policy.format_rules,
         converters=tuple(conv_targets),
     )
 
