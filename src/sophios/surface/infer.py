@@ -2,18 +2,19 @@
 
 Shared across both front doors inside `surface/elaborate.py`:
   1. Direct lexical-scope scan (loop items -> prior steps newest-first -> workflow inputs),
-     stopping after any producer whose output format triggers a configured `break` rule.
-  2. Exact/rich type rank beats untyped/widened rank; within the nearest producer, specific
-     port-name pairing settles ties silently while generic untyped path names keep `E208` notes.
-  3. Bare scalars (`Int`, `Float`, `Bool`, `String`) match silently on name pair and work as
-     a last resort with an `E208` note (hard error under `strict=True`) when names differ.
-  4. Depth-1 converter synthesis over explicit `converters` (multi-input, non-chaining).
-  5. Whole-step duplicate-sink guard refusing to wire two inputs of one step to the same
+     ranking candidates by `(compat_rank, is_superseded)` and breaking ties by recency.
+  2. State-advancement shadowing: when a step consumes `(A, p)` of type `T` and emits an
+     output advancing `T`, `(A, p)` becomes superseded so live frontier outputs win silently.
+  3. Within the winning producer, exact port-name match settles same-type sibling ties for
+     typed/scalar ports while untyped `File`/`Dir` ports keep `E208` notes.
+  4. Bare scalars (`Int`, `Float`, `Bool`, `String`) match silently on exact name and fall
+     back with an `E208` note (hard error under `strict=True`) when names differ.
+  5. Depth-1 converter synthesis over explicit `converters` (multi-input, non-chaining).
+  6. Whole-step duplicate-sink guard refusing to wire two inputs of one step to the same
      output without positive rich-type or format evidence (`E208` error).
 """
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Final
 
 from sophios import diagnostics
 from sophios.kernel import abt, statics, types
@@ -26,6 +27,7 @@ __all__ = [
     "OutputPort",
     "Producer",
     "StepOrigin",
+    "advances_type",
     "check_duplicate_sinks",
     "compat_rank",
     "find_candidate",
@@ -39,22 +41,6 @@ __all__ = [
 
 type CoerceFn = Callable[[abt.Expr, types.Type, types.Type], abt.Expr | None]
 
-_GENERIC_PATH_NAMES: Final[frozenset[str]] = frozenset({
-    "file",
-    "files",
-    "dir",
-    "dirs",
-    "directory",
-    "folder",
-    "path",
-    "paths",
-    "in",
-    "out",
-    "input",
-    "output",
-    "data",
-})
-
 
 @dataclass(frozen=True, slots=True)
 class InferencePolicy:
@@ -62,10 +48,6 @@ class InferencePolicy:
 
     disabled: bool = False
     strict: bool = False
-    use_naming_conventions: bool = True
-    renaming_conventions: tuple[tuple[str, str], ...] = ()
-    insert_steps_automatically: bool = False
-    format_rules: tuple[tuple[str, str], ...] = ()
     converters: tuple[abt.Task | abt.Workflow, ...] = ()
 
 
@@ -155,7 +137,7 @@ def is_untyped_path(typ: types.Type) -> bool:
     """Return True iff `typ` (unwrapping `List`/`Opt`) is an unformatted `File` or `Dir`."""
     base = _unwrap_list_opt(typ)
     if isinstance(base, types.FileT):
-        return base.fmt is None and base.enc is None and not base.companions
+        return not base.fmts and base.enc is None and not base.companions
     if isinstance(base, types.DirT):
         return base.fmt is None and base.of is None
     return False
@@ -165,7 +147,7 @@ def is_rich_type(typ: types.Type) -> bool:
     """Return True iff `typ` carries domain format, companion, record, enum, or sum structure."""
     base = _unwrap_list_opt(typ)
     if isinstance(base, types.FileT):
-        return base.fmt is not None or base.enc is not None or bool(base.companions)
+        return bool(base.fmts) or base.enc is not None or bool(base.companions)
     if isinstance(base, types.DirT):
         return base.fmt is not None or base.of is not None
     return isinstance(base, (types.RecordT, types.SumT, types.MapT))
@@ -176,6 +158,23 @@ def has_positive_type_evidence(src_type: types.Type, dst_type: types.Type) -> bo
     return is_rich_type(src_type) and is_rich_type(dst_type)
 
 
+def advances_type(src_type: types.Type, out_type: types.Type) -> bool:
+    """Return True iff emitting `out_type` after reading `src_type` advances that state."""
+    if src_type == out_type:
+        return True
+    if isinstance(src_type, types.FileT) and isinstance(out_type, types.FileT):
+        if not src_type.fmts or not out_type.fmts:
+            return False
+        return types.subformats(src_type.fmts, out_type.fmts) or types.subformats(out_type.fmts, src_type.fmts)
+    if isinstance(src_type, types.DirT) and isinstance(out_type, types.DirT):
+        if src_type.fmt is None or out_type.fmt is None:
+            return False
+        return types.subformat(src_type.fmt, out_type.fmt) or types.subformat(out_type.fmt, src_type.fmt)
+    if isinstance(src_type, types.ListT) and isinstance(out_type, types.ListT):
+        return advances_type(src_type.elem, out_type.elem)
+    return False
+
+
 def compat_rank(
     src_expr: abt.Expr,
     src_type: types.Type,
@@ -184,18 +183,11 @@ def compat_rank(
 ) -> tuple[int, abt.Expr] | None:
     """Check if `src_type` can feed `dst_type`, returning `(rank, coerced_expr)` or `None`.
 
-    Rank `0` = exact type or rich refinement (e.g. `File(fmt, comps)` -> `File(fmt)`).
+    Rank `0` = exact type or rich refinement (e.g. `File(a) <: File(a | b)`, or `File(fmt, comps) <: File(fmt)`).
     Rank `1` = untyped `File`/`Dir`, widening (`Int -> Float`), `T -> Opt(T)`, or `Any -> Any`.
     """
     if isinstance(dst_type, types.AnyT) != isinstance(src_type, types.AnyT):
         return None
-    if isinstance(dst_type, types.FileT) and isinstance(src_type, types.FileT):
-        if dst_type.fmt is not None and src_type.fmt != dst_type.fmt:
-            return None
-        if dst_type.enc is not None and src_type.enc != dst_type.enc:
-            return None
-        if not dst_type.companions.issubset(src_type.companions):
-            return None
     coerced = coerce_fn(src_expr, src_type, dst_type)
     if coerced is None:
         return None
@@ -208,85 +200,40 @@ def compat_rank(
     return 1, coerced
 
 
-def _strip_io_prefix(name: str, prefix: str) -> str:
-    return name.removeprefix(prefix)
-
-
-def _named_matches(
-    matches: Sequence[tuple[OutputPort, abt.Expr]],
-    sink_name: str,
-    sink_type: types.Type,
-    policy: InferencePolicy,
-) -> tuple[list[tuple[OutputPort, abt.Expr]], bool, bool]:
-    """Match sink/source port names, returning `(hits, matched_by_name, silences_siblings)`."""
-    if not policy.use_naming_conventions:
-        return [], False, False
-    plain = _strip_io_prefix(sink_name, "input_")
-    renamed = plain
-    for before, after in policy.renaming_conventions:
-        renamed = renamed.replace(before, after)
-    targets = (plain,) if renamed == plain else (plain, renamed)
-    for wanted in targets:
-        paired = [item for item in matches if _strip_io_prefix(item[0].port_name, "output_") == wanted]
-        if paired:
-            generic = is_untyped_path(sink_type) and wanted.lower() in _GENERIC_PATH_NAMES
-            silences = len(paired) == 1 and not generic
-            return paired, True, silences
-    return [], False, False
-
-
-def _formats_of(typ: types.Type) -> tuple[str, ...]:
-    base = _unwrap_list_opt(typ)
-    if isinstance(base, (types.FileT, types.DirT)) and base.fmt is not None:
-        return (base.fmt,)
-    return ()
-
-
-def _producer_has_break(producer: Producer, policy: InferencePolicy) -> bool:
-    if not policy.format_rules or producer.is_input:
-        return False
-    rules = dict(policy.format_rules)
-    for out in producer.outputs:
-        for fmt in _formats_of(out.typ):
-            if rules.get(fmt) == "break":
-                return True
-    return False
-
-
 def find_candidate(
     producers: Sequence[Producer],
     sink_name: str,
     sink_type: types.Type,
-    policy: InferencePolicy,
     coerce_fn: CoerceFn,
+    *,
+    superseded: frozenset[tuple[str, str]] = frozenset(),
 ) -> CandidateMatch | None:
     """Scan `producers` newest-first for the winning upstream source of `sink_name`."""
-    per_producer: list[tuple[int, Producer, list[tuple[int, OutputPort, abt.Expr]]]] = []
-    for idx, producer in enumerate(producers):
-        hits: list[tuple[int, OutputPort, abt.Expr]] = []
+    per_producer: list[tuple[Producer, list[tuple[tuple[int, int], OutputPort, abt.Expr]]]] = []
+    for producer in producers:
+        hits: list[tuple[tuple[int, int], OutputPort, abt.Expr]] = []
         for out in producer.outputs:
             ranked = compat_rank(out.expr, out.typ, sink_type, coerce_fn)
             if ranked is not None:
-                hits.append((ranked[0], out, ranked[1]))
+                tier = (ranked[0], 1 if out.canonical_key in superseded else 0)
+                hits.append((tier, out, ranked[1]))
         if hits:
-            per_producer.append((idx, producer, hits))
-        if _producer_has_break(producer, policy):
-            break
+            per_producer.append((producer, hits))
 
     if not per_producer:
         return None
 
-    best_rank = min(rank for _, _, hits in per_producer for rank, _, _ in hits)
+    best_tier = min(tier for _, hits in per_producer for tier, _, _ in hits)
     ranked_producers: list[tuple[Producer, list[tuple[OutputPort, abt.Expr]]]] = []
-    for _, producer, hits in per_producer:
-        best_hits = [(out, expr) for rank, out, expr in hits if rank == best_rank]
+    for producer, hits in per_producer:
+        best_hits = [(out, expr) for tier, out, expr in hits if tier == best_tier]
         if best_hits:
             ranked_producers.append((producer, best_hits))
 
     win_producer, win_hits = ranked_producers[0]
-    named, matched_by_name, silences_siblings = _named_matches(win_hits, sink_name, sink_type, policy)
-    chosen_pool = named or win_hits
-    win_port, win_expr = chosen_pool[0]
+    exact = [(out, expr) for out, expr in win_hits if out.port_name == sink_name]
+    silences_siblings = len(exact) == 1 and not is_untyped_path(sink_type)
+    win_port, win_expr = (exact or win_hits)[0]
 
     alternatives: list[OutputPort] = []
     if not silences_siblings:
@@ -294,7 +241,7 @@ def find_candidate(
     for _, earlier_hits in ranked_producers[1:]:
         alternatives.extend(out for out, _ in earlier_hits)
 
-    bare_fallback = is_bare_scalar(sink_type) and not matched_by_name
+    bare_fallback = is_bare_scalar(sink_type) and win_port.port_name != sink_name
     return CandidateMatch(
         producer=win_producer,
         port=win_port,
@@ -317,9 +264,11 @@ def find_converter(
     sink_type: types.Type,
     policy: InferencePolicy,
     coerce_fn: CoerceFn,
+    *,
+    superseded: frozenset[tuple[str, str]] = frozenset(),
 ) -> ConverterMatch | None:
     """Find a depth-1 converter from `policy.converters` whose inputs bind to non-synthesized producers."""
-    if not policy.insert_steps_automatically or not policy.converters:
+    if not policy.converters:
         return None
     non_synth = [p for p in producers if not p.synthesized]
     if not non_synth:
@@ -335,7 +284,7 @@ def find_converter(
         bound_inputs: list[tuple[abt.PortDecl, CandidateMatch]] = []
         ok = True
         for port in req_inputs:
-            cand = find_candidate(non_synth, port.name, port.typ, policy, coerce_fn)
+            cand = find_candidate(non_synth, port.name, port.typ, coerce_fn, superseded=superseded)
             if cand is None:
                 ok = False
                 break
@@ -354,20 +303,16 @@ def find_converter(
 
         best_rank = min(rank for rank, _, _ in out_hits)
         best_outs = [(oname, otyp) for rank, oname, otyp in out_hits if rank == best_rank]
-        out_ports = [
-            (OutputPort(oname, otyp, abt.Var("_conv"), ("_conv", oname), f"{conv.name}.{oname}"), abt.Var("_conv"))
-            for oname, otyp in best_outs
-        ]
-        named, _, _ = _named_matches(out_ports, sink_name, sink_type, policy)
-        chosen_out = (named or out_ports)[0][0]
+        exact_outs = [pair for pair in best_outs if pair[0] == sink_name]
+        chosen_name, chosen_type = (exact_outs or best_outs)[0]
         qualifying.append(
             (
                 best_rank,
                 ConverterMatch(
                     target=conv,
                     input_matches=tuple(bound_inputs),
-                    output_port=chosen_out.port_name,
-                    output_type=chosen_out.typ,
+                    output_port=chosen_name,
+                    output_type=chosen_type,
                     extra_converters=0,
                 ),
             )

@@ -18,6 +18,7 @@ from .schema import (
     StepDict,
     ToolDict,
     ToolWicDoc,
+    WorkflowDict,
     WorkflowWicDoc,
 )
 
@@ -117,7 +118,7 @@ def file_input(given: abt.FileVal, port: types.FileT) -> abt.FileVal:
         companions = tuple(
             (suffix, abt.FileVal(f"{given.loc}{suffix}", f"{given.basename}{suffix}")) for suffix in sorted(port.companions)
         )
-    fmt = given.fmt if given.fmt is not None else port.fmt
+    fmt = given.fmt if given.fmt is not None else port.default_fmt
     return abt.FileVal(given.loc, given.basename, "", fmt, port.enc, companions)
 
 
@@ -593,6 +594,7 @@ class _InferState:
     input_producers: list[infer.Producer]
     alias_origin: dict[str, tuple[tuple[str, str], types.Type, str]]
     step_types: dict[str, types.Type]
+    superseded: set[tuple[str, str]]
     counter: list[int]
     conv_counter: int = 0
 
@@ -819,7 +821,8 @@ def _call(
             if infer_state is not None and not infer_state.policy.disabled:
                 outer_producers = [*reversed(infer_state.step_producers), *infer_state.input_producers]
                 all_producers = [*item_producers, *outer_producers]
-                cand = infer.find_candidate(all_producers, p.name, p.typ, infer_state.policy, _coerce_for_infer)
+                sup = frozenset(infer_state.superseded)
+                cand = infer.find_candidate(all_producers, p.name, p.typ, _coerce_for_infer, superseded=sup)
                 if cand is not None:
                     bargs.append((p.name, cand.expr))
                     if inferred_ports is not None:
@@ -842,7 +845,9 @@ def _call(
                         diags.append(guess)
                     wired = True
                 elif (
-                    conv := infer.find_converter(outer_producers, p.name, p.typ, infer_state.policy, _coerce_for_infer)
+                    conv := infer.find_converter(
+                        outer_producers, p.name, p.typ, infer_state.policy, _coerce_for_infer, superseded=sup
+                    )
                 ) is not None:
                     cbind, out_e, out_t, out_label = _synthesize_converter(conv, infer_state, span, diags)
                     coerced_out = _coerce_for_infer(out_e, out_t, p.typ)
@@ -1113,6 +1118,38 @@ def _elab_step_body(
         return _call(
             target,
             ref,
+            in_map,
+            items,
+            env,
+            path,
+            sspan,
+            diags,
+            step_name=step_name,
+            infer_state=infer_state,
+            inferred_ports=inferred_ports,
+        )
+    if "pipe" in step:
+        pipe_doc = WorkflowWicDoc(
+            cast(WorkflowDict, {"workflow": step_name or "pipe", "steps": step["pipe"]}),
+            path,
+            sspan,
+        )
+        sub_policy = infer_state.policy if infer_state is not None else None
+        target, rd = elaborate_workflow(
+            pipe_doc,
+            resolver,
+            policy=sub_policy,
+            promote_unbound=True,
+            derive_outputs=True,
+        )
+        diags.extend(rd)
+        if target is None:
+            return None, None
+        in_map = step.get("in") or {}
+        _check_in_keys(in_map, [target], path, diags)
+        return _call(
+            target,
+            target.name,
             in_map,
             items,
             env,
@@ -1582,7 +1619,7 @@ def elaborate_workflow(
             extra_convs.append(ctarget)
     if extra_convs:
         merged_convs = tuple(dict.fromkeys((*base_policy.converters, *extra_convs)))
-        eff_policy = replace(base_policy, insert_steps_automatically=True, converters=merged_convs)
+        eff_policy = replace(base_policy, converters=merged_convs)
     else:
         eff_policy = base_policy
 
@@ -1619,6 +1656,7 @@ def elaborate_workflow(
         input_producers=input_producers,
         alias_origin=alias_origin,
         step_types={},
+        superseded=set(),
         counter=counter,
     )
 
@@ -1672,7 +1710,21 @@ def elaborate_workflow(
                     out_aliases[pname] = bname
                     alias_origin[bname] = ((sbind, pname), pt, f"{sname}.{pname}")
 
-        state.step_producers.append(_build_step_producer(sname, sbind, bt, out_aliases))
+        new_producer = _build_step_producer(sname, sbind, bt, out_aliases)
+        data_expr = be.body if isinstance(be, abt.AfterExpr) else be
+        read_whole, read_fields = _collect_read_keys((abt.Binding(sbind, data_expr, meta),), alias_origin)
+        out_types = tuple(out.typ for out in new_producer.outputs)
+        if out_types and (read_whole or read_fields):
+            for prev in (*state.step_producers, *state.input_producers):
+                for pout in prev.outputs:
+                    was_read = (
+                        pout.canonical_key in read_fields
+                        or (pout.canonical_key[1] == "" and pout.canonical_key[0] in read_whole)
+                        or prev.producer_id in read_whole
+                    )
+                    if was_read and any(infer.advances_type(pout.typ, ot) for ot in out_types):
+                        state.superseded.add(pout.canonical_key)
+        state.step_producers.append(new_producer)
 
     out_map = data.get("outputs") or {}
     wf_outs: list[tuple[str, abt.Expr]] = []

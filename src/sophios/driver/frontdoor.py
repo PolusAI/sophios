@@ -34,14 +34,7 @@ def _effective_inference_policy(
     if inference_policy is not None:
         return inference_policy
     if legacy_policy is not None:
-        return infer.InferencePolicy(
-            disabled=legacy_policy.disabled,
-            strict=legacy_policy.strict,
-            use_naming_conventions=legacy_policy.use_naming_conventions,
-            renaming_conventions=legacy_policy.renaming_conventions,
-            insert_steps_automatically=legacy_policy.insert_steps_automatically,
-            format_rules=legacy_policy.format_rules,
-        )
+        return infer.InferencePolicy(disabled=legacy_policy.disabled, strict=legacy_policy.strict)
     return infer.InferencePolicy()
 
 
