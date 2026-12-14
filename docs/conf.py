@@ -256,7 +256,13 @@ def config_schema_markdown() -> str:
             "`renaming_conventions`",
             "list of `[before, after]` pairs",
             renamings_fmt,
-            "Legacy 0.0.1 filename prefix renamings applied during edge inference.",
+            "Legacy 0.0.1 filename prefix renamings (ignored by 0.2.0 workflows).",
+        ),
+        (
+            "`converters` / `[inference].converters`",
+            "list of paths",
+            f"`{defaults['converters']}`",
+            "Tool or subworkflow paths eligible for depth-1 converter synthesis.",
         ),
     ]
     return "\n".join(_table("Key | Type | Default | Purpose", rows)) + "\n"

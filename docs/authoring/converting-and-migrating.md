@@ -71,8 +71,8 @@ Sophios `v0.7.0` shipped the `0.0.1` `.wic` dialect, which relied on implicit ed
 | Clue | Legacy `0.0.1` | Current `0.2.0` |
 |---|---|---|
 | Top-level header | No `workflow:` or `tool:` key; starts with `steps:` (often a list) | Starts with `workflow: <name>` or `tool: <name>` |
-| Step connections | Implicitly inferred by type/format/name (`wic:` block) | Explicit `!&` / `!*` lexical bindings |
-| Diagnostics | Emits `E208` notes/errors for inferred or ambiguous edges | Zero implicit edge guessing |
+| Step connections | Implicitly inferred by CWL type/format/name (`wic:` block) | Explicit `!&` / `!*` lexical bindings **and** typed Stage-2a edge inference (`E208` notes/errors) |
+| Subworkflow boundary | Auto-bubbles inner outputs across levels | Strict typed `inputs:` / `outputs:` interface (zero auto-bubbling) |
 
 ### Cross-version coexistence rule (`E207`)
 
