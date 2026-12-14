@@ -5,10 +5,10 @@ steps:
     out:
       greeting: !& made
   cat:
-    run: cat.cwl
+    run: std/cat
     in:
       file: !* made
     out:
-      output: !& message
+      stdout: !& message
 outputs:
   message: !* message

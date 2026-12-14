@@ -3,7 +3,7 @@ from importlib import resources
 
 __all__ = ["STD_TOOLS", "read_std_tool"]
 
-STD_TOOLS: frozenset[str] = frozenset(("append", "cat", "echo", "list_files", "locate", "touch"))
+STD_TOOLS: frozenset[str] = frozenset(("append", "cat", "echo", "list_files", "locate", "subdirectory", "touch"))
 
 
 def read_std_tool(name: str) -> str | None:

@@ -4,23 +4,23 @@ inputs:
   lines: List(String) = ["Hello, Alice", "Hello, Bob", "Hello, Carol"]
 steps:
   touch:
-    run: touch.cwl
+    run: std/touch
     each:
       filename: !* filenames
     out:
       file: !& empty_files
   append:
-    run: append.cwl
+    run: std/append
     each:
       file: !* empty_files
       str: !* lines
     out:
       file: !& greeting_files
   cat:
-    run: cat.cwl
+    run: std/cat
     each:
       file: !* greeting_files
     out:
-      output: !& messages
+      stdout: !& messages
 outputs:
   messages: !* messages

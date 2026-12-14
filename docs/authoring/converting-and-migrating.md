@@ -37,7 +37,7 @@ How `.write()` handles steps and tools:
 from pathlib import Path
 from sophios.api.python import Workflow
 
-greeting = Workflow.from_wic("greeting.wic", search_dirs=[Path("../../cwl_adapters")])
+greeting = Workflow.from_wic("greeting.wic", search_dirs=[Path("tools")])
 compiled = greeting.compile()
 ```
 
@@ -55,7 +55,7 @@ sophios import path/to/samtools_faidx.cwl
 sophios import path/to/hisat2_align_pe.nf#HISAT2_ALIGN -o hisat2_align.wic
 
 # Upgrade a legacy 0.0.1 workflow with all inferred edges made explicit
-sophios import docs/tutorials/multistep2.wic -o multistep2_v2.wic
+sophios import path/to/legacy_workflow.wic -o workflow_v2.wic
 ```
 
 If the source file uses an opaque engine-specific construct that 0.2.0 `.wic` cannot express losslessly (such as inline CWL JavaScript, a legacy `cwl_subinterpreter` real-time analysis, or Groovy channel closures), `sophios import` refuses cleanly with **`E301`** and names the exact feature rather than silently dropping semantics.

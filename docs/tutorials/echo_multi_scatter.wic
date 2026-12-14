@@ -1,15 +1,30 @@
-# Demonstrates scattering on a subset of inputs and a non default scattering method
+workflow: echo_multi_scatter
+inputs:
+  items: List(String) = ["hello world", "nothing!"]
 steps:
-- id: array_indices
-  in:
-    input_array: !ii ["hello world", "not hello world", "nothing!"]
-    input_indices: !ii [0,2]
-  out:
-    - output_array: !& filt_message
-- id: echo_3
-  scatter: [message1,message2]
-  scatterMethod: flat_crossproduct
-  in:
-    message1: !* filt_message
-    message2: !* filt_message
-    message3: !ii scalar
+  pairs:
+    product:
+      - !* items
+      - !* items
+    out: !& word_pairs
+  echo_3:
+    run:
+      tool: echo_3
+      inputs:
+        message1: String
+        message2: String
+        message3: String
+      outputs:
+        stdout: File = stdout
+      stdout: stdout
+      command: echo {message1} {message2} {message3}
+    each:
+      pair: !* word_pairs
+    in:
+      message1: !* pair._0
+      message2: !* pair._1
+      message3: scalar
+    out:
+      stdout: !& lines
+outputs:
+  lines: !* lines

@@ -1,30 +1,30 @@
 workflow: two_lines
 steps:
   touch:
-    run: touch.cwl
+    run: std/touch
     in:
       filename: greeting.txt
     out:
       file: !& empty_file
   hello:
-    run: append.cwl
+    run: std/append
     in:
       file: !* empty_file
       str: Hello, Sophios
     out:
       file: !& first_line
   goodbye:
-    run: append.cwl
+    run: std/append
     in:
       file: !* first_line
       str: Goodbye for now
     out:
       file: !& both_lines
   cat:
-    run: cat.cwl
+    run: std/cat
     in:
       file: !* both_lines
     out:
-      output: !& message
+      stdout: !& message
 outputs:
   message: !* message

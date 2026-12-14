@@ -3,14 +3,13 @@ from pathlib import Path
 
 from sophios.api.python import Outputs, Step, Tool, Workflow
 
-ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 HERE = Path(__file__).resolve().parent
 
 
 def workflow() -> Workflow:
     """Shout the greeting and count its words, side by side, then put both in one report."""
-    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
-    append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str='Hello, Sophios')
+    touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
+    append = Step('append', Tool.load('std/append')).bind(file=touch.outputs.file, str='Hello, Sophios')
     shout = Step('shout', Tool.load(HERE / 'shout.cwl')).bind(text=append.outputs.file)
     word_count = Step('word_count', Tool.load(HERE / 'word_count.cwl')).bind(text=append.outputs.file)
     combine = Step('combine', Tool.load(HERE / 'combine.cwl'))

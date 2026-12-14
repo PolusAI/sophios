@@ -240,11 +240,13 @@ def _loops_over_tools(wf: abt.Workflow) -> int:
 def test_a_loop_runs_only_the_tool_it_calls_per_item(source: str) -> None:
     """Per item, the CWL runs only the tools its loops call: one scattered tool step per loop, none for an output."""
     path = REPO_ROOT / source
-    res = driver.compile_workflow(path, target="cwl", search_dirs=(path.parent, REPO_ROOT / "cwl_adapters"))
+    res = driver.compile_workflow(path, target="cwl", search_dirs=(path.parent, REPO_ROOT / "tests/core/data/cwl"))
     assert res.ok and res.artifact is not None and res.workflow is not None, res.diagnostics
     files = res.artifact.files
-    scattered = [step for step in YAML(typ="safe").load(files[res.artifact.root_file])["steps"].values() if "scatter" in step]
-    runs = [YAML(typ="safe").load(files.get(step["run"]) or files[f"_tools/{step['run']}"])["class"] for step in scattered]
+    scattered = [step for step in YAML(typ="safe").load(files[res.artifact.root_file])[
+        "steps"].values() if "scatter" in step]
+    runs = [YAML(typ="safe").load(files.get(step["run"])
+                                  or files[f"_tools/{step['run']}"])["class"] for step in scattered]
     assert runs == ["CommandLineTool"] * _loops_over_tools(res.workflow)
 
 

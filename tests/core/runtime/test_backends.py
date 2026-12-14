@@ -129,7 +129,8 @@ def test_each_cwl_runner_reads_its_command_line_as_the_request_says(
     )
     assert read.quiet is (is_cwltool and asked["quiet"])
     assert getattr(read, "pull_image", True) is not is_cwltool
-    assert (read.cachedir or None) == (str(Path(asked["cachedir"]).absolute()) if is_cwltool and asked["cachedir"] else None)
+    assert (read.cachedir or None) == (
+        str(Path(asked["cachedir"]).absolute()) if is_cwltool and asked["cachedir"] else None)
     assert read.provenance == (
         f"{base}/provenance/{name}" if asked["provenance"] and "slurm" not in arguments else None)
     docker = read.user_space_docker_cmd or ("podman" if read.podman else "docker")

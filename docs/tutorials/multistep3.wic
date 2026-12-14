@@ -1,6 +1,14 @@
+workflow: multistep3
 steps:
-- id: touch
-  in:
-    filename: !ii empty.txt
-- id: append_twice.wic
-- id: cat
+  touch:
+    run: std/touch
+    in:
+      filename: empty.txt
+  append_twice:
+    run: append_twice.wic
+  cat:
+    run: std/cat
+    out:
+      stdout: !& message
+outputs:
+  message: !* message

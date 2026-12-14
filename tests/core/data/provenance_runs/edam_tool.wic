@@ -1,4 +1,5 @@
+workflow: edam_tool
 steps:
-- id: hi
-  run: say_edam.cwl
-  in: {message: !ii hi}
+  hi:
+    run: say_edam.cwl
+    in: {message: hi}

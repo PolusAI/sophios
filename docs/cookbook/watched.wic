@@ -1,12 +1,12 @@
 workflow: watched
 steps:
   touch:
-    run: ../../cwl_adapters/touch.cwl
+    run: std/touch
     in:
       filename: greeting.txt
     out: !& touch
   append:
-    run: ../../cwl_adapters/append.cwl
+    run: std/append
     in:
       file: !* touch.file
       str: "Hello, Sophios"

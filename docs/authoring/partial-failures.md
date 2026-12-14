@@ -41,22 +41,20 @@ This workflow generates a list of failure probabilities, runs a tool that intent
 ```python
 from pathlib import Path
 
-from sophios.api.python import Step, Tool, Workflow
+from sophios.api.python import Inputs, Step, Tool, Workflow
+from sophios.api.python.types import Float, List
 
-ADAPTERS = Path("cwl_adapters")
 TUTORIALS = Path("docs/tutorials")
 
-numbers = Step("array_float", Tool.load(ADAPTERS / "array_float.cwl")).bind(
-    minval=0.9, maxval=1.0, step=0.01, decimal_places=2
-)
+wf_in = Inputs(probabilities=List(Float)(default=[0.9, 0.91, 0.92, 0.93, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.0]))
 fail = Step("fail", Tool.load(TUTORIALS / "fail.wic"), tolerate=True).each(
-    with_probability=numbers.outputs.array
+    with_probability=wf_in.probabilities
 )
-echo = Step("echo", Tool.load(ADAPTERS / "echo.cwl")).each(
+echo = Step("echo", Tool.load("std/echo")).each(
     message=fail.outputs.failout,
     drop_nulls=True,
 )
-flow = Workflow("test_rand_fail", steps=[numbers, fail, echo])
+flow = Workflow("test_rand_fail", inputs=wf_in, steps=[fail, echo])
 ```
 
 :::

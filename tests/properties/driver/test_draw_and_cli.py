@@ -303,6 +303,7 @@ def test_a_legacy_cwl_subinterpreter_step_is_refused_with_e301(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """`sophios import` and `Workflow.load` refuse removed legacy `cwl_subinterpreter` steps with `E301`."""
+    search_config(tmp_path, [ADAPTERS])
     legacy_watched = tmp_path / "legacy_watched.wic"
     legacy_watched.write_text(
         "steps:\n"

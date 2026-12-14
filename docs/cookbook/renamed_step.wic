@@ -1,13 +1,13 @@
 workflow: renamed_step
 steps:
   hello:
-    run: echo.cwl
+    run: std/echo
     in:
       message: Hello
     out:
       stdout: !& hello_out
   goodbye:
-    run: echo.cwl
+    run: std/echo
     in:
       message: Goodbye
     out:

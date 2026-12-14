@@ -1,15 +1,17 @@
 """Map and Cartesian product: run a step once per combination of list elements."""
-from pathlib import Path
-
-from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout
 from sophios.api.python.types import List, String
-
-ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 def workflow() -> Workflow:
     """Echo every pairing of two lists of words."""
-    echo_3 = Tool.load(ADAPTERS / 'echo_3.cwl')
+    echo_in = Inputs(message1=String, message2=String, message3=String)
+    echo_3 = Tool(
+        'echo_3',
+        inputs=echo_in,
+        outputs=Outputs(stdout=stdout('stdout')),
+        command=['echo', echo_in.message1, echo_in.message2, echo_in.message3],
+    )
     inputs = Inputs(
         greetings=List(String, default=['Hello', 'Goodbye']),
         targets=List(String, default=['sun', 'moon']),

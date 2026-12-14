@@ -1,4 +1,4 @@
-"""Every cookbook document compiles. Inference demos that are still 0.0.1 stay in that dialect."""
+"""Every cookbook 0.2.0 `.wic` workflow compiles to valid CWL v1.2; standalone tool documents fail cleanly."""
 from pathlib import Path
 
 from core.helpers import REPO_ROOT
@@ -9,10 +9,10 @@ from sophios.kernel import abt
 _REPO_ROOT = REPO_ROOT
 
 
-def test_cookbook_001_compile_and_validate(tmp_path: Path) -> None:
+def test_cookbook_compile_and_validate(tmp_path: Path) -> None:
     """Every cookbook workflow `.wic` compiles to standard CWL v1.2; a standalone tool fails cleanly."""
     cookbook_dir = _REPO_ROOT / "docs/cookbook"
-    search_dirs = [_REPO_ROOT / "cwl_adapters", cookbook_dir]
+    search_dirs = [cookbook_dir]
     compiled = 0
     for wf in sorted(cookbook_dir.glob("*.wic")):
         res = driver.compile_workflow(wf, search_dirs=search_dirs, out_dir=tmp_path / wf.stem)

@@ -68,12 +68,8 @@ Wrap any CLI command or script as a typed, self-contained `Tool` — with or wit
 ```python
 # count_words.py
 """Build a tool in Python, then run it in a workflow."""
-from pathlib import Path
-
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout
 from sophios.api.python.types import File
-
-ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 wc_inputs = Inputs(text=File)
 wc_outputs = Outputs(counts=stdout('counts.txt'))
@@ -88,8 +84,8 @@ word_count = Tool(
 
 def workflow() -> Workflow:
     """Create a file, write a line into it, and count its words."""
-    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
-    append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str='Hello, Sophios')
+    touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
+    append = Step('append', Tool.load('std/append')).bind(file=touch.outputs.file, str='Hello, Sophios')
     count = Step('word_count', word_count).bind(text=append.outputs.file)
     outputs = Outputs(counts=count.outputs.counts)
     return Workflow('count_words', steps=[touch, append, count], outputs=outputs)
@@ -113,24 +109,24 @@ Both files below live in `docs/cookbook/` and elaborate to the exact same workfl
 workflow: greeting
 steps:
   touch:
-    run: touch.cwl
+    run: std/touch
     in:
       filename: greeting.txt
     out:
       file: !& empty_file
   append:
-    run: append.cwl
+    run: std/append
     in:
       file: !* empty_file
       str: Hello, Sophios
     out:
       file: !& greeting_file
   cat:
-    run: cat.cwl
+    run: std/cat
     in:
       file: !* greeting_file
     out:
-      output: !& message
+      stdout: !& message
 outputs:
   greeting: !* greeting_file
   message: !* message
@@ -139,19 +135,15 @@ outputs:
 ```python
 # greeting.py
 """Create a file, write a greeting into it, and read it back."""
-from pathlib import Path
-
 from sophios.api.python import Outputs, Step, Tool, Workflow
-
-ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 def workflow() -> Workflow:
     """The same three steps as greeting.wic."""
-    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
-    append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str='Hello, Sophios')
-    cat = Step('cat', Tool.load(ADAPTERS / 'cat.cwl')).bind(file=append.outputs.file)
-    outputs = Outputs(greeting=append.outputs.file, message=cat.outputs.output)
+    touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
+    append = Step('append', Tool.load('std/append')).bind(file=touch.outputs.file, str='Hello, Sophios')
+    cat = Step('cat', Tool.load('std/cat')).bind(file=append.outputs.file)
+    outputs = Outputs(greeting=append.outputs.file, message=cat.outputs.stdout)
     return Workflow('greeting', steps=[touch, append, cat], outputs=outputs)
 
 

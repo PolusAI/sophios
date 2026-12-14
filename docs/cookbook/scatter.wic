@@ -9,7 +9,16 @@ steps:
     - !* targets
     out: !& word_pairs
   echo_3:
-    run: echo_3.cwl
+    run:
+      tool: echo_3
+      inputs:
+        message1: String
+        message2: String
+        message3: String
+      outputs:
+        stdout: File = stdout
+      stdout: stdout
+      command: echo {message1} {message2} {message3}
     each:
       pair: !* word_pairs
     in:

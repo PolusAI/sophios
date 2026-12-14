@@ -1,6 +1,7 @@
+workflow: outer
 steps:
-- id: pair
-  run: pair.wic
-- id: b
-  run: say.cwl
-  in: {message: !ii c}
+  pair:
+    run: pair.wic
+  b:
+    run: say.cwl
+    in: {message: c}

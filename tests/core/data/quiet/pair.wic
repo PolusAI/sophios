@@ -1,4 +1,6 @@
+workflow: pair
 steps:
-- id: say
-- id: local
-  run: local/local.cwl
+  say:
+    run: say.cwl
+  local:
+    run: local/local.cwl

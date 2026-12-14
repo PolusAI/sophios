@@ -1,2 +1,4 @@
+workflow: w
 steps:
-- id: noop
+  noop:
+    run: noop.cwl

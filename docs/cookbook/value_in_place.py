@@ -1,14 +1,10 @@
 """A value written in place: the file name is written into the workflow."""
-from pathlib import Path
-
 from sophios.api.python import Outputs, Step, Tool, Workflow
-
-ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 def workflow() -> Workflow:
     """Touch a file whose name is given in the workflow."""
-    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='empty.txt')
+    touch = Step('touch', Tool.load('std/touch')).bind(filename='empty.txt')
     return Workflow('value_in_place', steps=[touch], outputs=Outputs(created=touch.outputs.file))
 
 

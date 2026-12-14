@@ -15,8 +15,9 @@ from .helpers import REPO_ROOT, import_python_file
 
 @pytest.mark.fast
 def test_each_shipped_script_makes_what_it_states(capsys: pytest.CaptureFixture[str]) -> None:
-    """Each shipped Python script builds the compiled CWL, compute request, and CLT documents in `shipped_scripts.yaml`."""
-    for script, stated in YAML(typ="safe").load((DATA / 'shipped_scripts.yaml').read_text(encoding='utf-8')).items():
+    """Each shipped Python script builds the compiled CWL, compute request, and Tool documents in `shipped_scripts.yaml`."""
+    yaml = YAML(typ="safe")
+    for script, stated in yaml.load((DATA / 'shipped_scripts.yaml').read_text(encoding='utf-8')).items():
         path = REPO_ROOT / script
         module = import_python_file(path.stem, path.resolve())
         capsys.readouterr()
@@ -31,20 +32,21 @@ def test_each_shipped_script_makes_what_it_states(capsys: pytest.CaptureFixture[
             request, _ = json.JSONDecoder().raw_decode(printed, printed.index('{'))
             assert match(stated['printed'], request), (script, request)
         for build, tool in stated.get('tools', {}).items():
-            document = getattr(module, build)().to_cwl_document()
-            document.pop('doc', None)
+            art = getattr(module, build)().emit("cwl")
+            document = yaml.load(art.files[art.root_file])
             assert match(tool, document), (script, build, document)
 
 
 @pytest.mark.fast
 @pytest.mark.needs_cwltool
 def test_the_integrated_ichnaea_script_compiles_its_hinted_tool(tmp_path: Path) -> None:
-    """`ichnaea_integrated.py` validates its CLT in-process via `cwltool` and preserves Docker and CUDA hints."""
+    """`ichnaea_integrated.py` writes its `.wic` tool and preserves Docker and CUDA hints in compiled CWL."""
     source = tmp_path / 'ichnaea_integrated.py'
     shutil.copyfile(REPO_ROOT / 'examples' / 'scripts' / source.name, source)
     module = import_python_file(source.stem, source)
     res = module.workflow('autoseg_workflow').compile()
     assert res.artifact is not None
+    assert (tmp_path / 'built-ichnaea-autosegmentation.wic').is_file()
     inlined, _ = inline_cwl_artifact(res.artifact)
     run = inlined['steps']['autoseg']['run']
     assert 'DockerRequirement' in run.get('requirements', {}) or any(

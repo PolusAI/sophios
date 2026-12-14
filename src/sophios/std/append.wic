@@ -3,12 +3,13 @@ inputs:
   file: File
   str: String
 outputs:
-  file: File = glob("out.txt")
+  file: File = glob("{file.basename}")
 stage:
-  - { input: file, as: "out.txt", writable: true }
+  - { input: file, as: "{file.basename}", writable: true }
 env:
   STR: "{str}"
+  TARGET: "{file.basename}"
 script:
   interp: bash
   body: |
-    printf '%s\n' "$STR" >> out.txt
+    printf '%s\n' "$STR" >> "$TARGET"

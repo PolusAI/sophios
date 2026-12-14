@@ -22,7 +22,7 @@ from sophios.runtime import preflight
 from sophios.runtime._bundle import lower_for_runtime, write_cwl_bundle
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
-ADAPTERS: Final = REPO_ROOT / "cwl_adapters"
+ADAPTERS: Final = Path(__file__).resolve().parent / "data" / "cwl"
 CORE_TOOLS: Final = Path(__file__).resolve().parent / "data" / "tools"
 HELLOWORLD: Final = REPO_ROOT / "docs" / "tutorials" / "helloworld.wic"
 EACH_RUNNER: Final = pytest.mark.parametrize("runner", ["cwltool", "toil-cwl-runner"])
@@ -82,7 +82,7 @@ def load_core_tool(name: str) -> Tool:
 
 
 def adapter_step(tool: str, name: str | None = None, **values: Any) -> Step:
-    """Create a 0.2.0 `Step` wrapping shipped `cwl_adapters/<tool>.cwl` with `values` bound on its inputs."""
+    """Create a 0.2.0 `Step` wrapping `tests/core/data/cwl/<tool>.cwl` with `values` bound on its inputs."""
     loaded = Tool.load(ADAPTERS / f"{tool}.cwl")
     return Step(name or tool, loaded).bind(**values)
 

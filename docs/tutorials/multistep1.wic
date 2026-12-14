@@ -1,24 +1,30 @@
-# NOTE: Since we are using append twice, steps cannot be a dictionary.
-# We have to use a list with id: tags
-# (and make sure id: in: and out: all have the same indentation)
+workflow: multistep1
 steps:
-- id: touch
-  in:
-    filename: !ii empty.txt
-  out:
-  - file: !& file_touch
-- id: append
-  in:
-    str: !ii Hello
-    file: !* file_touch
-  out:
-  - file: !& file_append_1
-- id: append
-  in:
-    str: !ii World!
-    file: !* file_append_1
-  out:
-  - file: !& file_append_2
-- id: cat
-  in:
-    file: !* file_append_2
+  touch:
+    run: std/touch
+    in:
+      filename: empty.txt
+    out:
+      file: !& file_touch
+  append_1:
+    run: std/append
+    in:
+      str: Hello
+      file: !* file_touch
+    out:
+      file: !& file_append_1
+  append_2:
+    run: std/append
+    in:
+      str: World!
+      file: !* file_append_1
+    out:
+      file: !& file_append_2
+  cat:
+    run: std/cat
+    in:
+      file: !* file_append_2
+    out:
+      stdout: !& message
+outputs:
+  message: !* message

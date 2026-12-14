@@ -1,7 +1,7 @@
 workflow: named_output
 steps:
   echo:
-    run: echo.cwl
+    run: std/echo
     in:
       message: Hello
     out:
