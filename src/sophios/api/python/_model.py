@@ -76,7 +76,8 @@ def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
         )
     match raw:
         case Path() if expected is None:
-            _fail(diagnostics.Code.E203, f"Path {str(raw)!r} needs a File or Dir port", "Bind it to a File or Dir port.")
+            _fail(diagnostics.Code.E203, f"Path {str(raw)!r} needs a File or Dir port",
+                  "Bind it to a File or Dir port.")
         case Path() if isinstance(expected, (ktypes.FileT, ktypes.DirT)):
             check_python_constant(raw, expected)
             return syntax.tagged("!ii", raw.as_posix())

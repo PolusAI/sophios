@@ -212,6 +212,7 @@ ignore_errors = false
 module = [
     "graphviz.*",
     "ruamel.*",
+    "scipy.*",
     "toil.*",
 ]
 ignore_missing_imports = true

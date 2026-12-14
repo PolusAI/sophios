@@ -1,4 +1,10 @@
+workflow: helloworld
 steps:
   echo:
+    run: std/echo
     in:
-      message: !ii Hello World
+      message: Hello World
+    out:
+      stdout: !& greeting
+outputs:
+  greeting: !* greeting

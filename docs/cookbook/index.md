@@ -6,7 +6,7 @@ Every recipe below is backed by a **CI-verified pair** of files in `docs/cookboo
 
 ## Running any recipe
 
-From `docs/cookbook/` in a checkout of Sophios (which uses the repository's `sophios.toml` to locate `cwl_adapters/`):
+From `docs/cookbook/` in a checkout of Sophios (built-in `std/` tools resolve everywhere automatically):
 
 ::::{tab-set}
 :::{tab-item} Python

@@ -1,7 +1,7 @@
 workflow: value_in_place
 steps:
   touch:
-    run: touch.cwl
+    run: std/touch
     in:
       filename: empty.txt
     out:

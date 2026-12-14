@@ -1,11 +1,20 @@
+workflow: multistep2
 steps:
-- id: touch
-  in:
-    filename: !ii empty.txt
-- id: append
-  in:
-    str: !ii Hello
-- id: append
-  in:
-    str: !ii World!
-- id: cat
+  touch:
+    run: std/touch
+    in:
+      filename: empty.txt
+  append_1:
+    run: std/append
+    in:
+      str: Hello
+  append_2:
+    run: std/append
+    in:
+      str: World!
+  cat:
+    run: std/cat
+    out:
+      stdout: !& message
+outputs:
+  message: !* message

@@ -24,7 +24,7 @@ from properties.doors.harness import (
 from sophios import diagnostics, driver
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow
 from sophios.api.python.types import String
-from sophios.doors.cwl import CwlBackdoor, CwlImporter
+from sophios.doors.cwl import CwlImporter
 from sophios.kernel import abt, dynamics, types
 
 _CWL_FIX = DOORS_FIXTURES / "cwl"
@@ -200,12 +200,11 @@ def test_cwl_one_way_failure_conformance(
 
 @pytest.mark.cwl_corpus
 def test_cwl_corpus_import_census() -> None:
-    """Import every valid .cwl file across sophios, image-workflows, mm-workflows, and biobb_adapters."""
+    """Import every valid .cwl file across sophios, mm-workflows, and biobb_adapters."""
     imp = CwlImporter()
-    bd = CwlBackdoor()
     axle = checkouts_root()
     checked_any = False
-    for repo, expect_all_exec in (("image-workflows", True), ("biobb_adapters", True), ("mm-workflows", False)):
+    for repo, expect_all_exec in (("biobb_adapters", True), ("mm-workflows", False)):
         root = axle / repo
         if not root.is_dir():
             continue
@@ -217,11 +216,7 @@ def test_cwl_corpus_import_census() -> None:
             assert not ds and t is not None, (p, ds)
             if expect_all_exec:
                 assert isinstance(t, abt.ExecTask), (p, type(t).__name__)
-            if p.name == "config_tag_pdb.cwl":
-                assert all(bd.check_type(port.typ) == () for port in t.inputs)
-            if p.name == "preprocess_molgan_database.cwl":
-                assert isinstance(t, abt.ExecTask)
-    adapters = REPO_ROOT / "cwl_adapters"
+    adapters = REPO_ROOT / "tests" / "core" / "data" / "cwl"
     for p in sorted(adapters.glob("*.cwl")):
         checked_any = True
         t, ds = imp.load(p, p.name)

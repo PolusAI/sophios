@@ -3,10 +3,10 @@ inputs:
   data: File
 steps:
   cat:
-    run: cat.cwl
+    run: std/cat
     in:
       file: !* data
     out:
-      output: !& contents
+      stdout: !& contents
 outputs:
   contents: !* contents

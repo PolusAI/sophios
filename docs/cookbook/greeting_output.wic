@@ -1,20 +1,20 @@
 workflow: greeting_output
 steps:
   touch:
-    run: touch.cwl
+    run: std/touch
     in:
       filename: greeting.txt
     out:
       file: !& empty_file
   append:
-    run: append.cwl
+    run: std/append
     in:
       file: !* empty_file
       str: Hello, Sophios
     out:
       file: !& greeting_file
   cat:
-    run: cat.cwl
+    run: std/cat
     in:
       file: !* greeting_file
 outputs:

@@ -1,13 +1,13 @@
 workflow: make_greeting
 steps:
   touch:
-    run: touch.cwl
+    run: std/touch
     in:
       filename: greeting.txt
     out:
       file: !& blank
   append:
-    run: append.cwl
+    run: std/append
     in:
       file: !* blank
       str: Hello

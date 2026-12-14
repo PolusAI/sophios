@@ -1,6 +1,6 @@
 # What each shipped Python script makes, in part. `call` names the function the test calls, with `args`: `compiled`
 # states the CWL the workflow it returns compiles to, and `printed` the compute request it prints; `tools` states the
-# tool documents the functions it names build, each but for its doc.
+# CWL tool documents emitted by `Tool.emit("cwl")` for the functions it names.
 examples/workflows/when_pyapi.py:
   why: .when(...) lowers a typed predicate guard onto the guarded step alone
   call: workflow
@@ -9,22 +9,20 @@ examples/workflows/when_pyapi.py:
       to_string: {out: [output]}
       echo: {when: '$((inputs["_w_1"] !== "27"))'}
 examples/workflows/scatter_single_pyapi.py:
-  why: .each(...) scatters the step over the unboxed list
+  why: .each(...) scatters the step over the list input
   call: workflow
   compiled:
     steps:
-      array_ind: {out: [output_array]}
       echo_map: {scatter: message}
 examples/workflows/scatter_pyapi.py:
   why: Step.product + .each(...) scatters over the Cartesian product of two lists
   call: workflow
   compiled:
     steps:
-      array_ind: {out: [output_array]}
       pairs: {out: [result]}
       echo_map: {scatter: [message1, message2], scatterMethod: dotproduct}
 examples/scripts/helloworld_pyapi.py:
-  why: single-step 0.2.0 workflow calling echo.cwl
+  why: single-step 0.2.0 workflow calling std/echo
   call: workflow
   compiled:
     steps:
@@ -47,7 +45,7 @@ examples/scripts/multistep_runner_pyapi.py:
       append: {in: {file: touch/file}}
       cat: {in: {file: append/file}}
     outputs:
-      result: {type: string, outputSource: cat/output}
+      result: {type: string, outputSource: cat/stdout}
 examples/scripts/reusable_interface_pyapi.py:
   why: typed workflow input relayed to step and named output
   call: workflow
@@ -88,61 +86,41 @@ examples/scripts/ichnaea_compact.py:
     inputs:
       autoseg_output: {class: Directory}
   tools:
-    build_autoseg_CLT: &autoseg
-      exact:
-        class: CommandLineTool
-        id: ichnaea_segmentation
-        label: ichnaea segmentation
-        inputs:
-          input:
-            label: Input OME-Zarr
-            doc: 'The OME-Zarr volume: its root, which holds .zattrs'
-            type: Directory
-            inputBinding:
-              position: 1
-              prefix: --inpDir
-          output:
-            label: Output segmentation OME-Zarr
-            doc: An empty folder; filled with a copy of the input whose level 0 holds the labels
-            type: Directory
-            inputBinding:
-              position: 2
-              prefix: --outDir
-          model:
-            label: Models folder
-            doc: Staged as ./models, from which the plugin loads sam2.1_hiera_small.pt
-            type: Directory
-        outputs:
-          output:
-            label: Output segmentation OME-Zarr
-            type: Directory
-            outputBinding:
-              glob: $(inputs.output.basename)
-        requirements:
-        - class: DockerRequirement
-          dockerPull: vjaganat90/ichnaea-segmentation-plugin:devn
-        - class: InitialWorkDirRequirement
-          listing:
-          - entry: $(inputs.output)
-            writable: true
-          - entry: $(inputs.model)
-            entryname: models
-        - class: ResourceRequirement
-          coresMin: 4
-          ramMin: 64000
-        - class: InlineJavascriptRequirement
-        hints:
-        - class: cwltool:CUDARequirement
-          cudaVersionMin: '12.6'
-          cudaComputeCapability: '3.0'
-          cudaDeviceCountMin: 1
-        cwlVersion: v1.2
-        $namespaces:
-          edam: https://edamontology.org/
-          cwltool: http://commonwl.org/cwltool#
-        $schemas:
-        - https://raw.githubusercontent.com/edamontology/edamontology/master/EDAM_dev.owl
+    build_autoseg_tool: &autoseg
+      cwlVersion: v1.2
+      class: CommandLineTool
+      $namespaces:
+        cwltool: http://commonwl.org/cwltool#
+      hints:
+      - class: cwltool:CUDARequirement
+        cudaVersionMin: '12.6'
+        cudaComputeCapability: '3.0'
+        cudaDeviceCountMin: 1
+      baseCommand: [--inpDir]
+      inputs:
+        input: {type: Directory}
+        output: {type: Directory}
+        model: {type: Directory}
+      outputs:
+        output:
+          type: Directory
+          outputBinding:
+            glob: $(String(inputs["output"]["basename"]))
+      requirements:
+      - class: InlineJavascriptRequirement
+      - class: ResourceRequirement
+        coresMin: 4
+        ramMin: 64000
+      - class: DockerRequirement
+        dockerPull: vjaganat90/ichnaea-segmentation-plugin:devn
+      - class: InitialWorkDirRequirement
+        listing:
+        - entry: $(inputs["output"])
+          entryname: $(String(inputs["output"]["basename"]))
+          writable: true
+        - entry: $(inputs["model"])
+          entryname: models
 examples/scripts/ichnaea_integrated.py:
-  tools: {build_autoseg_CLT: *autoseg}
+  tools: {build_autoseg_tool: *autoseg}
 examples/scripts/ichnaea_tool_builder.py:
   tools: {build_tool: *autoseg}

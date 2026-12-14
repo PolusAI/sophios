@@ -3,7 +3,7 @@ inputs:
   filename: String
 steps:
   touch:
-    run: touch.cwl
+    run: std/touch
     in:
       filename: !* filename
     out:

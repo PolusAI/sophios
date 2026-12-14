@@ -1,13 +1,13 @@
 workflow: explicit_edge
 steps:
   touch:
-    run: touch.cwl
+    run: std/touch
     in:
       filename: hello.txt
     out:
       file: !& touched
   append:
-    run: append.cwl
+    run: std/append
     in:
       file: !* touched
       str: Hello

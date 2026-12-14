@@ -33,7 +33,7 @@ def test_legacy_corpus_gate(tmp_path: Path) -> None:
     if not targets:
         pytest.skip("Sibling image-workflows / mm-workflows repos not checked out")
     search_dirs = [
-        _REPO_ROOT / "cwl_adapters",
+        _REPO_ROOT / "tests/core/data/cwl",
         axle / "image-workflows/cwl_adapters",
         axle / "image-workflows/workflows",
         axle / "biobb_adapters/biobb_adapters",

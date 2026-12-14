@@ -3,7 +3,7 @@ inputs:
   loud: Bool
 steps:
   echo:
-    run: echo.cwl
+    run: std/echo
     when: loud
     in:
       message: Hello

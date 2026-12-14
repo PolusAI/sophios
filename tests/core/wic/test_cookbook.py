@@ -6,10 +6,9 @@ import pytest
 
 from sophios import driver
 from sophios.api.python import Tool, Workflow
-from sophios.doors import legacy
 from sophios.kernel import abt
 
-from ..helpers import ADAPTERS, REPO_ROOT, import_python_file
+from ..helpers import REPO_ROOT, import_python_file
 
 COOKBOOK = REPO_ROOT / "docs" / "cookbook"
 PAIR_STEMS = sorted(path.stem for path in COOKBOOK.glob("*.py"))
@@ -18,7 +17,7 @@ PAIR_STEMS = sorted(path.stem for path in COOKBOOK.glob("*.py"))
 @pytest.mark.fast
 @pytest.mark.parametrize("stem", PAIR_STEMS)
 def test_cookbook_pair_compiles_consistently(stem: str, tmp_path: Path) -> None:
-    """Each `(stem.py, stem.wic)` pair compiles to alpha-equivalent Kernel ABT (or matching `E208` refusal)."""
+    """Each `(stem.py, stem.wic)` pair compiles to alpha-equivalent Kernel ABT and round-trips `.write()`."""
     py_path = COOKBOOK / f"{stem}.py"
     wic_path = COOKBOOK / f"{stem}.wic"
     assert wic_path.is_file(), f"Missing paired .wic file for {py_path.name}"
@@ -27,11 +26,11 @@ def test_cookbook_pair_compiles_consistently(stem: str, tmp_path: Path) -> None:
     if hasattr(module, "tool"):
         built_tool = module.tool()
         assert isinstance(built_tool, Tool)
-        loaded_tool = Tool.load(wic_path, search_dirs=(COOKBOOK, ADAPTERS))
+        loaded_tool = Tool.load(wic_path, search_dirs=(COOKBOOK,))
         assert built_tool.to_kernel() == loaded_tool.to_kernel()
         roundtrip_path = tmp_path / f"{stem}.wic"
         built_tool.write(roundtrip_path)
-        assert Tool.load(roundtrip_path, search_dirs=(COOKBOOK, ADAPTERS)).to_kernel() == built_tool.to_kernel()
+        assert Tool.load(roundtrip_path, search_dirs=(COOKBOOK,)).to_kernel() == built_tool.to_kernel()
         return
 
     py_wf = module.workflow()
@@ -39,20 +38,14 @@ def test_cookbook_pair_compiles_consistently(stem: str, tmp_path: Path) -> None:
     py_compiled = py_wf.compile(target="cwl")
     assert py_compiled.ok
 
-    wic_text = wic_path.read_text(encoding="utf-8")
-    wic_res = driver.compile_workflow(
-        wic_path,
-        target="cwl",
-        search_dirs=(COOKBOOK, ADAPTERS),
-    )
+    wic_res = driver.compile_workflow(wic_path, target="cwl", search_dirs=(COOKBOOK,))
     assert wic_res.ok and wic_res.workflow is not None
+    assert abt.alpha_equiv(py_wf.to_kernel(), wic_res.workflow), stem
 
-    if legacy.peek_wic_dialect(wic_text, path=str(wic_path)) != "0.0.1":
-        assert abt.alpha_equiv(py_wf.to_kernel(), wic_res.workflow), stem
-        written_root = tmp_path / f"{stem}.wic"
-        py_wf.write(written_root)
-        roundtrip_wf = Workflow.from_wic(written_root, search_dirs=(COOKBOOK, ADAPTERS))
-        assert abt.alpha_equiv(py_wf.to_kernel(), roundtrip_wf.to_kernel()), stem
+    written_root = tmp_path / f"{stem}.wic"
+    py_wf.write(written_root)
+    roundtrip_wf = Workflow.from_wic(written_root, search_dirs=(COOKBOOK,))
+    assert abt.alpha_equiv(py_wf.to_kernel(), roundtrip_wf.to_kernel()), stem
 
 
 @pytest.mark.fast

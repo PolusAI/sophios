@@ -471,7 +471,8 @@ def _subst_expr(node: abt.Expr, mapping: dict[str, str]) -> abt.Expr:
             return abt.CaseExpr(
                 _subst_expr(scrut, mapping),
                 tuple(
-                    abt.CaseArm(arm.label, f"{arm.binder}_a", _subst_expr(arm.body, mapping | {arm.binder: f"{arm.binder}_a"}))
+                    abt.CaseArm(arm.label, f"{arm.binder}_a", _subst_expr(
+                        arm.body, mapping | {arm.binder: f"{arm.binder}_a"}))
                     for arm in arms
                 ),
             )

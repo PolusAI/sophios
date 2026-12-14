@@ -1,14 +1,10 @@
 """Renamed steps: one tool used twice, each step under its own name."""
-from pathlib import Path
-
 from sophios.api.python import Outputs, Step, Tool, Workflow
-
-ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
 
 
 def workflow() -> Workflow:
-    """Run `echo.cwl` twice as the steps `hello` and `goodbye`."""
-    echo = Tool.load(ADAPTERS / 'echo.cwl')
+    """Run `echo.wic` twice as the steps `hello` and `goodbye`."""
+    echo = Tool.load('std/echo')
     hello = Step('hello', echo).bind(message='Hello')
     goodbye = Step('goodbye', echo).bind(message='Goodbye')
     return Workflow(

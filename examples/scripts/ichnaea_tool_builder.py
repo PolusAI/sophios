@@ -1,51 +1,39 @@
-"""Build a CWL CommandLineTool for the ichnaea segmentation plugin: SAM2.1 OME Zarr autosegmentation."""
+"""Build a 0.2.0 Tool for the ichnaea segmentation plugin: SAM2.1 OME-Zarr autosegmentation."""
 from pathlib import Path
 
-from sophios.api.python.legacy import CommandLineTool, Input, Inputs, Output, Outputs, cwl
+from sophios.api.python import Inputs, Needs, Outputs, Stage, Tool, glob
+from sophios.api.python.types import Dir
 
-OUTPUT_PATH = Path(__file__).with_name("ichnaea_segmentation.cwl")
-VALIDATE = True
+OUTPUT_PATH = Path(__file__).with_name("ichnaea_segmentation.wic")
+EMIT_CWL_DIR: Path | None = None
 
 
-def build_tool() -> CommandLineTool:
-    """Create the SAM2.1 autosegmentation CLT using the legacy CLT builder."""
-    inputs = Inputs(
-        input=Input(cwl.directory, flag="--inpDir", position=1)
-        .label("Input OME-Zarr")
-        .doc("The OME-Zarr volume: its root, which holds .zattrs"),
-        output=Input(cwl.directory, flag="--outDir", position=2)
-        .label("Output segmentation OME-Zarr")
-        .doc("An empty folder; filled with a copy of the input whose level 0 holds the labels"),
-        model=Input(cwl.directory)
-        .label("Models folder")
-        .doc("Staged as ./models, from which the plugin loads sam2.1_hiera_small.pt"),
-    )
-    outputs = Outputs(
-        output=Output(cwl.directory, glob="$(inputs.output.basename)").label("Output segmentation OME-Zarr")
-    )
-    return (
-        CommandLineTool("ichnaea_segmentation", inputs, outputs)
-        .describe(
-            "ichnaea segmentation",
-            "SAM2.1 autosegmentation of an OME-Zarr volume, one Z slice at a time.\n"
-            "The image loads models/sam2.1_hiera_small.pt from its working directory, "
-            "so the models folder is staged there as models.",
-        )
-        .edam()
-        .gpu(cuda_version_min="12.6", compute_capability="3.0", device_count_min=1)
-        .docker("vjaganat90/ichnaea-segmentation-plugin:devn")
-        .stage(inputs.output, writable=True)
-        .stage(inputs.model, entryname="models")
-        .resources(cores=4, ram=64000)
+def build_tool() -> Tool:
+    """Create the SAM2.1 autosegmentation Tool."""
+    inputs = Inputs(input=Dir, output=Dir, model=Dir)
+    outputs = Outputs(output=glob(inputs.output.basename, Dir))
+    return Tool(
+        "ichnaea_segmentation",
+        inputs=inputs,
+        outputs=outputs,
+        container="vjaganat90/ichnaea-segmentation-plugin:devn",
+        command=["--inpDir", inputs.input, "--outDir", inputs.output],
+        stage=[
+            Stage(inputs.output, "{output.basename}", writable=True),
+            Stage(inputs.model, "models"),
+        ],
+        needs=Needs(cores=4, memory="64000 MiB", gpus=1, gpu_runtime="12.6", gpu_capability="3.0"),
     )
 
 
 def main() -> int:
-    """Write the generated CLT to disk and optionally validate it."""
-    output_path = build_tool().write_cwl(OUTPUT_PATH, validate=VALIDATE)
-    print(f"Wrote {output_path}")
-    if VALIDATE:
-        print("Validation succeeded.")
+    """Write the Tool to disk as `.wic` and optionally emit standalone CWL."""
+    tool = build_tool()
+    tool.write(OUTPUT_PATH)
+    print(f"Wrote {OUTPUT_PATH}")
+    if EMIT_CWL_DIR is not None:
+        tool.emit("cwl").write(EMIT_CWL_DIR)
+        print(f"Emitted CWL under {EMIT_CWL_DIR}")
     return 0
 
 

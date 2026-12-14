@@ -28,7 +28,7 @@ python -c "import sophios; print(sophios.__version__, sophios.__file__)"
 sophios --help
 ```
 
-The repository's own `sophios.toml` configures `cwl_adapters/`, `docs/cookbook/`, `docs/tutorials/`, and `examples/workflows/` automatically — nothing is written under your home directory.
+The repository's own `sophios.toml` configures `docs/cookbook/`, `docs/tutorials/`, and `examples/workflows/` automatically (built-in `std/` tools need no search path) — nothing is written under your home directory.
 
 ---
 

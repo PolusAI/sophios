@@ -1,7 +1,16 @@
+workflow: append_twice
+inputs:
+  file: File
 steps:
-- id: append
-  in:
-    str: !ii Hello
-- id: append
-  in:
-    str: !ii World!
+  append_1:
+    run: std/append
+    in:
+      str: Hello
+  append_2:
+    run: std/append
+    in:
+      str: World!
+    out:
+      file: !& out_file
+outputs:
+  file: !* out_file

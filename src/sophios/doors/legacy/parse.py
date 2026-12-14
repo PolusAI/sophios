@@ -325,7 +325,8 @@ class _LegacyYaml:
                             case list() | CommentedSeq() as raw_fields:
                                 for fitem in raw_fields:
                                     if isinstance(fitem, (dict, CommentedMap)) and "name" in fitem:
-                                        fields[str(fitem["name"])] = cls.parse_cwl_type(fitem.get("type"), (), span, diags)
+                                        fields[str(fitem["name"])] = cls.parse_cwl_type(
+                                            fitem.get("type"), (), span, diags)
                         return types.RecordT(fields)
                     case kind if kind is not None:
                         return cls.parse_cwl_type(kind, formats, span, diags)

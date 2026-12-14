@@ -49,7 +49,7 @@ _CORPUS_WICS = (
 
 def _corpus_search_dirs() -> list[Path]:
     candidates = (
-        Path(__file__).resolve().parents[3] / "cwl_adapters",
+        Path(__file__).resolve().parents[3] / "tests/core/data/cwl",
         _CHECKOUTS / "image-workflows/cwl_adapters",
         _CHECKOUTS / "mm-workflows/cwl_adapters",
     )

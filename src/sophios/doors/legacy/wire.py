@@ -486,7 +486,8 @@ def _coerce(
                     abt.CaseArm(
                         "Some",
                         v_var,
-                        abt.InjExpr("Some", _coerce(abt.Var(v_var), src_inner, dst_inner, span, diags, depth + 1), target),
+                        abt.InjExpr("Some", _coerce(abt.Var(v_var), src_inner,
+                                    dst_inner, span, diags, depth + 1), target),
                     ),
                     abt.CaseArm("Null", u_var, abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL, types.UNIT), target)),
                 ),
@@ -497,7 +498,8 @@ def _coerce(
             return abt.CaseExpr(
                 expr,
                 (
-                    abt.CaseArm("Some", v_var, _coerce(abt.Var(v_var), actual.arms["Some"], target, span, diags, depth + 1)),
+                    abt.CaseArm("Some", v_var, _coerce(abt.Var(v_var),
+                                actual.arms["Some"], target, span, diags, depth + 1)),
                     abt.CaseArm("Null", u_var, abt.UnboxExpr(abt.BoxExpr(abt.Lit(abt.UNIT_VAL, types.UNIT)), target)),
                 ),
             )

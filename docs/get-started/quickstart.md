@@ -134,7 +134,7 @@ Reading it line by line:
 Reading it line by line:
 
 - **`workflow: greeting`** names this workflow.
-- **`run: touch.cwl`** names which tool the step runs (found beside the file or through the project's `sophios.toml`).
+- **`run: std/touch`** names which tool the step runs (built-in `std/` tools, tools beside the file, or paths configured in `sophios.toml`).
 - **`!& empty_file`** gives a name to a step's output (think of `&` as *"save under this name"*).
 - **`!* empty_file`** plugs that saved output into a later step's input (think of `*` as *"use that saved value here"*).
 - **`outputs:`** chooses which results the workflow hands back when it finishes.

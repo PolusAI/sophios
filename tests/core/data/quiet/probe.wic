@@ -1,3 +1,8 @@
+workflow: probe
 steps:
-- id: probe
-  run: probe.cwl
+  probe:
+    run: probe.cwl
+    out:
+      output_pdb_path: !& pdb
+outputs:
+  output_pdb_path: !* pdb

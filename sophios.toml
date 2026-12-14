@@ -5,7 +5,7 @@ renaming_conventions = [
 ]
 
 [search_paths_cwl]
-global = ["cwl_adapters"]
+global = []
 
 [search_paths_wic]
 global = ["docs/tutorials", "docs/cookbook", "examples/workflows"]

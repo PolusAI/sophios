@@ -41,7 +41,7 @@ def test_version_direction_and_dropped_constructs(tmp_path: Path) -> None:
     """0.2.0->0.0.1 succeeds; 0.0.1->0.2.0 is E207 (no std fallback); !cwl/when/requirements/0.1.0 are E102."""
     vdir = _LEG_FIX / "version_dir"
     ok_res = driver.compile_workflow(
-        vdir / "caller_v02.wic", search_dirs=[_REPO_ROOT / "cwl_adapters"], out_dir=tmp_path / "ok_out"
+        vdir / "caller_v02.wic", search_dirs=[_REPO_ROOT / "tests/core/data/cwl"], out_dir=tmp_path / "ok_out"
     )
     assert ok_res.ok and ok_res.root_path is not None and ok_res.artifact is not None
     assert_no_proprietary_keys(ok_res.artifact.files)

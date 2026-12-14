@@ -1,7 +1,8 @@
+workflow: pair
 steps:
-- id: hello
-  run: say.cwl
-  in: {message: !ii a}
-- id: shout
-  run: say.cwl
-  in: {message: !ii b}
+  hello:
+    run: say.cwl
+    in: {message: a}
+  shout:
+    run: say.cwl
+    in: {message: b}

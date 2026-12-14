@@ -17,7 +17,7 @@ from sophios.runners import Cwltool, Nextflow, RunConfig, Toil, Watch
 from sophios.runtime import _watch_agent, preflight, watch
 
 from ..fake_runner import POSIX_ONLY, install
-from ..helpers import ADAPTERS, echo_workflow, no_preflight, run_cli
+from ..helpers import ADAPTERS, REPO_ROOT, echo_workflow, no_preflight, run_cli
 
 pytestmark = POSIX_ONLY
 
@@ -264,7 +264,7 @@ def test_watch_works_with_run_sh_run_async_cli_and_remote_sites(
     # 3. CLI --watch --check succeeds cleanly
     watch_yml = tmp_path / "obs.watch.yml"
     watch_yml.write_text(f"observer: {ADAPTERS / 'cat.cwl'}\nlive: {{file: greeting.txt}}\n", encoding="utf-8")
-    watched_wic = str(ADAPTERS.parent / "docs/cookbook/watched.wic")
+    watched_wic = str(REPO_ROOT / "docs/cookbook/watched.wic")
     assert int(run_cli(monkeypatch, "--yaml", watched_wic, "--watch", str(watch_yml), "--check") or 0) == 0
 
     # 4. Remote sites.Slurm stages watch/ files and runs Toil observer leader-local (`single_machine`)

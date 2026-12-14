@@ -3,24 +3,24 @@ inputs:
   show: Bool
 steps:
   touch:
-    run: touch.cwl
+    run: std/touch
     in:
       filename: greeting.txt
     out:
       file: !& empty_file
   append:
-    run: append.cwl
+    run: std/append
     in:
       file: !* empty_file
       str: Hello, Sophios
     out:
       file: !& greeting_file
   cat:
-    run: cat.cwl
+    run: std/cat
     when: show
     in:
       file: !* greeting_file
     out:
-      output: !& message
+      stdout: !& message
 outputs:
   message: !* message

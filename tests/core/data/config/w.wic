@@ -1,4 +1,6 @@
+workflow: w
 steps:
-  - id: touch
+  touch:
+    run: touch.cwl
     in:
-      filename: !ii empty.txt
+      filename: empty.txt

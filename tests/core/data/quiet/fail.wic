@@ -1,4 +1,5 @@
+workflow: fail
 steps:
-- id: say
-  run: local/local.cwl
-  in: {word: !ii boom, status: !ii 3}
+  say:
+    run: local/local.cwl
+    in: {word: boom, status: 3}

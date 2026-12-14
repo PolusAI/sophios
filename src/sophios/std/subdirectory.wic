@@ -1,0 +1,21 @@
+tool: subdirectory
+inputs:
+  directory: Dir
+  glob_pattern: String = "."
+outputs:
+  subdirectory: Dir = glob("out")
+env:
+  DIR: "{directory}"
+  PATTERN: "{glob_pattern}"
+script:
+  interp: bash
+  body: |
+    base="$(basename "$DIR")"
+    target="$DIR/$PATTERN"
+    if [ ! -d "$target" ]; then
+      rel="${PATTERN#"$base"/}"
+      target="$DIR/$rel"
+    fi
+    [ -d "$target" ] || { echo "subdirectory not found: $PATTERN in $DIR" >&2; exit 1; }
+    mkdir -p out
+    cp -RL "$target"/. out/

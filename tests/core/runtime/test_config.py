@@ -65,7 +65,7 @@ def test_empty_home_and_missing_sophios_toml_work_without_writing_home(
 
     shutil.copy(ADAPTERS / 'echo.cwl', workdir / 'echo.cwl')
     (workdir / 'hello.wic').write_text(
-        'steps:\n- id: echo\n  run: echo.cwl\n  in:\n    message: !ii hi\n',
+        'workflow: hello\nsteps:\n  echo:\n    run: echo.cwl\n    in:\n      message: hi\n',
         encoding='utf-8',
     )
     assert run_cli(monkeypatch, '--yaml', 'hello.wic', '--generate_cwl_workflow') is None

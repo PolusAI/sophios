@@ -1,9 +1,10 @@
 # Calls pair.wic directly and through outer.wic.
+workflow: greeting
 steps:
-- id: hello
-  run: say.cwl
-  in: {message: !ii hi}
-- id: pair
-  run: pair.wic
-- id: outer
-  run: outer.wic
+  hello:
+    run: say.cwl
+    in: {message: hi}
+  pair:
+    run: pair.wic
+  outer:
+    run: outer.wic

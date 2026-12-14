@@ -1,15 +1,18 @@
-from pathlib import Path
-
-from sophios.api.python import Outputs, Step, Tool, Workflow
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-ADAPTERS = REPO_ROOT / "cwl_adapters"
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, text
+from sophios.api.python.types import Int
 
 
 def workflow() -> Workflow:
     """Build a workflow with a predicate-guarded step."""
-    to_string = Step("to_string", Tool.load(ADAPTERS / "toString.cwl")).bind(input=27)
-    echo = Step("echo", Tool.load(ADAPTERS / "echo.cwl")).bind(message=to_string.outputs.output)
+    ts_in = Inputs(input=Int)
+    to_string_tool = Tool(
+        "toString",
+        inputs=ts_in,
+        outputs=Outputs(output=text(stdout)),
+        command=["printf", "%s", ts_in.input],
+    )
+    to_string = Step("to_string", to_string_tool).bind(input=27)
+    echo = Step("echo", Tool.load("std/echo")).bind(message=to_string.outputs.output)
     echo = echo.when(to_string.outputs.output != "27")
     return Workflow(
         "when_pyapi_py",

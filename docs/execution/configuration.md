@@ -47,7 +47,7 @@ Current `0.2.0` workflows check each listed search directory directly (no silent
 
 ## Configuring search paths from Python
 
-In Python, you rarely need `sophios.toml` at all — load tools directly by `Path` (`Tool.load(ADAPTERS / "touch.cwl")`) or pass `search_dirs=[...]` to `Workflow.from_wic(...)` / `Workflow.load(...)`:
+In Python, you rarely need `sophios.toml` at all — load built-in tools directly (`Tool.load("std/touch")`), load project files by `Path` (`Tool.load(TOOLS / "samtools.cwl")`), or pass `search_dirs=[...]` to `Workflow.from_wic(...)` / `Workflow.load(...)`:
 
 ```python
 from pathlib import Path

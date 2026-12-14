@@ -3,13 +3,11 @@ from pathlib import Path
 
 from sophios.api.python import Outputs, Step, Tool, Workflow
 
-ADAPTERS = Path(__file__).resolve().parents[2] / 'cwl_adapters'
-
 
 def workflow() -> Workflow:
     """Create a file, append a line, and count its words with word_count.cwl."""
-    touch = Step('touch', Tool.load(ADAPTERS / 'touch.cwl')).bind(filename='greeting.txt')
-    append = Step('append', Tool.load(ADAPTERS / 'append.cwl')).bind(file=touch.outputs.file, str='Hello, Sophios')
+    touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
+    append = Step('append', Tool.load('std/append')).bind(file=touch.outputs.file, str='Hello, Sophios')
     count = Step('word_count', Tool.load(Path(__file__).with_name('word_count.cwl'))).bind(text=append.outputs.file)
     return Workflow('word_count', steps=[touch, append, count], outputs=Outputs(counts=count.outputs.counts))
 
