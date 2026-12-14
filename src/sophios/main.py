@@ -1,7 +1,9 @@
 """Sophios command-line entry point driving `sophios.driver`, `sophios.surface`, and `sophios.runtime`."""
 import argparse
+from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
+from datetime import datetime
 import json
 from pathlib import Path
 import shutil
@@ -16,7 +18,7 @@ from . import cli, config, diagnostics, driver
 from .diagnostics import Code, Diagnostic, Severity, SophiosError, explain_code, report
 from .doors import legacy
 from .runners import RunSettings
-from .runtime import backends, local, preflight, realtime, setup
+from .runtime import backends, local, preflight, setup, watch
 from .runtime._bundle import lower_for_runtime
 from .surface import infer as surface_infer, schema as surface_schema, wic
 
@@ -66,8 +68,16 @@ def _run(
     workflow_name: str,
     documents: tuple[str, ...] | None = None,
     beside: AbstractContextManager[None] = nullcontext(),
+    script_wrapper: Callable[[str], str] | None = None,
 ) -> None:
-    request = backends.RunRequest(workflow_name, Path(args.basepath), run, documents, beside=beside)
+    request = backends.RunRequest(
+        workflow_name,
+        Path(args.basepath),
+        run,
+        documents,
+        beside=beside,
+        script_wrapper=script_wrapper,
+    )
     try:
         retval = local.run(request)
     except KeyboardInterrupt:
@@ -128,8 +138,6 @@ def _run_import_command(argv: list[str]) -> None:
             search_dirs=search_dirs,
             namespace_dirs=namespace_dirs,
         )
-        if unwritable := realtime.unwritable(loaded.declarations):
-            raise SophiosError(unwritable)
         doc, ds = wic.to_wic_doc(loaded.kernel, scaffold=bool(args.scaffold))
         if ds or doc is None:
             raise SophiosError(ds)
@@ -237,7 +245,6 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
     yaml_stem = yaml_file.stem
     root_dir = yaml_file.parent.resolve()
     print(" starting compilation of", args.yaml)
-    sidecar: list[object] = []
     res = driver.compile_workflow(
         yaml_file.resolve(),
         target=args.target,
@@ -246,25 +253,28 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
         legacy_policy=policy,
         inference_policy=infer_policy,
         exclude_dir=basepath.resolve(),
-        sidecar=sidecar,
     )
     if not res.ok or res.workflow is None:
         print("Failed to compile", args.yaml, file=sys.stderr)
         raise SophiosError(res.diagnostics)
 
-    analyses = realtime.for_run(
-        run,
-        tuple(sidecar),
+    raw_watches = [w for wf_file in (getattr(args, "watch", None) or ()) for w in watch.load_watch_file(Path(wf_file))]
+    compiled_watches = watch.compile_watches(
+        raw_watches,
+        default_runner=run.runner,
+        root_dir=root_dir,
+        resolve_relative=_is_local_run(args),
         search_dirs=[root_dir, *search_dirs],
         namespace_dirs=namespace_dirs,
-        legacy_policy=policy,
-        running=_is_local_run(args) and not args.check,
     )
     print("finishing compilation of", args.yaml)
     dialect = legacy.peek_wic_dialect(yaml_file.read_text(encoding="utf-8"), path=str(yaml_file))
     print("Sophios lang_version:", dialect)
 
-    all_notes = (*res.diagnostics, *(note for analysis in analyses for note in analysis.diagnostics))
+    all_notes = (
+        *res.diagnostics,
+        *(note for cw in compiled_watches for note in cw.notes),
+    )
     report(all_notes, args.diagnostics)
 
     lowered = lower_for_runtime(
@@ -292,18 +302,36 @@ def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
             report(_draw(drawing_graph, str(cwl_root), yaml_stem, basepath), args.diagnostics)
 
     if _is_local_run(args):
-        settings_here = setup.Settings(run, root_dir, lowered.bound_inputs, check=args.check)
-        prepared = backends.backend(run.runner).prepare(lowered, basepath, settings_here)
-        beside = realtime.prepare(analyses, basepath, prepared.name, settings_here, {})
+        eff_run = run
+        if compiled_watches and not eff_run.outdir:
+            date_time = datetime.now().strftime("%Y_%m_%d_%H.%M.%S")
+            eff_outdir = str(
+                basepath.resolve()
+                / f"outdir_{eff_run.runner.name.partition('-')[0]}_{lowered.workflow.name}_{date_time}"
+            )
+            eff_run = replace(eff_run, outdir=eff_outdir)
+        settings_here = setup.Settings(eff_run, root_dir, lowered.bound_inputs, check=args.check)
+        prepared = backends.backend(eff_run.runner).prepare(lowered, basepath, settings_here)
+        watch_prep = watch.prepare_local(
+            compiled_watches,
+            basepath,
+            prepared.name,
+            settings_here,
+            outdir=eff_run.outdir,
+        )
+        script_wrap = (
+            (lambda cmd, wp=watch_prep: watch.run_script_lines(cmd, wp))
+            if eff_run.generate_run_script and watch_prep.manifest_path is not None
+            else None
+        )
         if prepared.documents:
             draw_after_write(prepared.documents[0])
         if args.check:
             _checked(prepared.name)
             return
-        _run(args, beside.run, prepared.name, beside=beside.context)
+        _run(args, watch_prep.run, prepared.name, beside=watch_prep.context, script_wrapper=script_wrap)
     elif args.target == "nextflow" or args.generate_cwl_workflow:
         written_prep = backends.backend(run.runner).write(lowered, basepath, run=run)
-        realtime.write(analyses, basepath, lowered.workflow.name, root_dir)
         if written_prep.documents:
             draw_after_write(written_prep.documents[0])
     else:

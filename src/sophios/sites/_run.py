@@ -77,12 +77,12 @@ class Run:
             'leader=$(readlink leader 2> /dev/null || true)',
             f'echo "$(alive "$leader" {_q(self.id)} && echo yes || echo no) $(date +%s) '
             '$(mtime run.json) $leader"',
-            *site._asked(self.id), 'echo "$(mtime leader) $(mtime exit)"', 'put exit 0', 'put reason 0',
+            *site._asked(self.id), 'put exit 0', 'put reason 0', 'echo "$(mtime leader) $(mtime exit)"',
             f'put run.log {len(self._log)}', 'if [ -f exit ]; then put stdout 0; fi'])))
         alive, now, submitted, leader = said.line().split(' ', 3)
         queue = site._queue(self.id, said, int(now))
-        claimed, ended = said.line().split(' ')
         code, written = said.file(), said.file()
+        claimed, ended = said.line().split(' ')
         self._log += said.file() or b''
         exit_code = None if code is None else int(code)
         scratch = f'{self._folder}/toil' if self._runner.name == Toil.name else None
@@ -93,8 +93,8 @@ class Run:
         state = decision.state
         steps, outputs = (self._outcome(exit_code, said.file() or b'', state is RunState.COMPLETED)
                           if exit_code is not None and state is not RunState.CANCELLED else ((), None))
-        status = RunStatus(state, decision.reason, _when(claimed) if leader.isdigit() else None, _when(ended), steps,
-                           outputs, exit_code)
+        status = RunStatus(state, decision.reason, _when(claimed) if leader.isdigit() else None,
+                           _when(ended) if exit_code is not None else None, steps, outputs, exit_code)
         if state in _ENDED:
             self._ended = status
         return status

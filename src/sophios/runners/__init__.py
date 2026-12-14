@@ -9,9 +9,8 @@ without importing a backend.
 """
 import copy
 import re
-from collections.abc import Iterable
-from dataclasses import dataclass, fields
-from functools import partial
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, ClassVar, Final, Literal, NamedTuple, Self, TypeAlias, get_args
 
@@ -242,6 +241,34 @@ class SlurmSettings:
 LogLevel: TypeAlias = Literal['DEBUG', 'INFO', 'WARNING', 'ERROR']
 
 
+@dataclass(frozen=True, slots=True)
+class Watch:
+    """Live sidecar observer run beside a workflow as matching work files appear or grow.
+
+    Args:
+        observer: Observer `Workflow`, `Tool`, or path to a `.wic` file.
+        live: Mapping of observer `File` / `List(File)` input port names to glob patterns matched under
+            the main run's live work directory and output directory.
+        inputs: Optional static `Path` or scalar inputs bound to other observer ports.
+        on: Optional port name (or tuple of names) in `live` whose changes trigger a tick; defaults to
+            any port in `live`.
+        interval: Minimum seconds between observer runs.
+        max_runs: Maximum number of observer runs (including the final tick on exit 0).
+        name: Optional directory label under `<run>/watch/`; defaults to the observer's name.
+        runner: Optional runner override for the observer (defaults to the main run's runner,
+            leader-local on Slurm).
+    """
+
+    observer: Any
+    live: Mapping[str, str]
+    inputs: Mapping[str, Any] = field(default_factory=dict)
+    on: str | tuple[str, ...] | None = None
+    interval: float = 60.0
+    max_runs: int = 20
+    name: str | None = None
+    runner: Runner | None = None
+
+
 class RunConfig:
     """Where a run's outputs go and how its jobs are run: the same object for a local run (`Workflow.run(config=)`),
     a site (`sophios.sites`) and the compute service. Made with the outputs folder, and given the rest by setters
@@ -264,6 +291,7 @@ class RunConfig:
         self._relative_to: str | None = None
         self._slurm = SlurmSettings()
         self._log_level: LogLevel | None = None
+        self._watches: tuple[Watch, ...] = ()
 
     def relative_to(self, path: str) -> Self:
         """Set the absolute base folder from which relative output and input paths are resolved.
@@ -306,6 +334,23 @@ class RunConfig:
         self._log_level = level
         return self
 
+    def watch(self, *watches: Watch) -> Self:
+        """Attach one or more live `Watch` observers to run beside the workflow.
+
+        A second call replaces the first (pass no arguments to clear).
+
+        Args:
+            *watches: `Watch` declarations specifying observer workflows/tools and live file globs.
+
+        Returns:
+            This `RunConfig` instance for method chaining.
+        """
+        for item in watches:
+            if not isinstance(item, Watch):
+                raise TypeError(f'watch() expects Watch instances, got {item!r}')
+        self._watches = tuple(watches)
+        return self
+
 
 class ReadConfig(NamedTuple):
     """What a `RunConfig` says, as `read_config` reads it, and its problems, a line each in the user's words."""
@@ -315,6 +360,7 @@ class ReadConfig(NamedTuple):
     slurm: SlurmSettings
     log_level: LogLevel | None
     problems: tuple[str, ...]
+    watches: tuple[Watch, ...] = ()
 
 
 #: How the compute service reads an outputs folder: absolute when it is a path from `/` or a `file:` URL, in any case
@@ -345,9 +391,9 @@ def read_config(config: RunConfig | None, *, local: bool) -> ReadConfig:
         return ReadConfig(None, None, SlurmSettings(), None, (
             f"config={config!r} is not a RunConfig: make one, as RunConfig('results')",))
     out, relative_to = config._out_dir, config._relative_to
-    read = partial(ReadConfig, out, relative_to, config._slurm, config._log_level)
+    watches = config._watches
     if not local and not all(isinstance(path, str) for path in (out, relative_to) if path is not None):
-        return read(())  # a path the request cannot hold: its schema refuses it
+        return ReadConfig(out, relative_to, config._slurm, config._log_level, (), watches)
 
     def absolute(path: str) -> bool:
         return Path(path).is_absolute() if local else _SERVICE_ABSOLUTE.match(path) is not None
@@ -366,4 +412,4 @@ def read_config(config: RunConfig | None, *, local: bool) -> ReadConfig:
         problems.append(f'the outputs folder {out!r} is relative, and no relative_to is given to read it from, '
                         'as there is no working directory where the run runs: give relative_to(path), or an '
                         'absolute folder')
-    return read(tuple(problems))
+    return ReadConfig(out, relative_to, config._slurm, config._log_level, tuple(problems), watches)

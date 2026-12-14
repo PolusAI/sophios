@@ -355,13 +355,11 @@ class LoadedTarget:
         name: Sanitized identifier derived from the target filename or fragment.
         ref: Original reference string passed to the loader.
         kernel: Elaborated Kernel `abt.Task` or `abt.Workflow`.
-        declarations: Any legacy real-time analysis declarations collected during load.
     """
 
     name: str
     ref: str
     kernel: abt.Task | abt.Workflow
-    declarations: tuple[object, ...] = ()
     notes: tuple[diagnostics.Diagnostic, ...] = ()
 
     def to_kernel(self) -> abt.Task | abt.Workflow:

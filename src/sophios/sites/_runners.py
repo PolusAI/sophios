@@ -210,15 +210,33 @@ def _emptied(outdir: str) -> str:
     return f'chmod -R u+rwX {_q(outdir)}; find {_q(outdir)} -mindepth 1 -delete'
 
 
-def _recorded(run: str, clean: str | None, outdir: str) -> str:
-    """The leader's EXIT trap, once the runner has stopped: Toil's scratch removed as its `--clean`, `clean`, says
-    (None for a runner that leaves none); the outputs folder emptied unless the run succeeded, as it was missing or
-    empty when the run started, so all it holds is the run's; then the exit status, written last."""
+def _recorded(
+    run: str,
+    clean: str | None,
+    outdir: str,
+    *,
+    has_watch: bool = False,
+    watch_work: str | None = None,
+) -> str:
+    """The leader's EXIT trap, once the runner has stopped: signal any watch agent first (final tick on 0,
+    SIGTERM otherwise), remove scratch as `--clean` says, empty outputs unless the run succeeded (keeping
+    `<run>/watch/` intact), then write the exit status last."""
+    watch_stop = ''
+    if has_watch:
+        done = _q(f'{run}/watch/.done')
+        watch_stop = (
+            'if [ -n "${WATCH_PID:-}" ]; then '
+            f'if [ "$code" = 0 ]; then touch {done}; wait "$WATCH_PID" || true; '
+            'else kill -TERM "$WATCH_PID" 2>/dev/null || true; wait "$WATCH_PID" || true; fi; fi; '
+        )
     scratch = f'{_q(f"{run}/toil/tmp")} {_q(f"{run}/toil/work")}'
     cleanup = f'chmod -R u+rwX {scratch}; rm -rf {scratch}; ' if clean not in (None, 'never') else ''
     kept = {'onSuccess': '!= 0', 'onError': '= 0'}.get(clean or '')   # the end that keeps it
     if cleanup and kept:
         cleanup = f'[ "$code" {kept} ] || {{ {cleanup}}}; '
+    work_cleanup = f'chmod -R u+rwX {_q(watch_work)}; rm -rf {_q(watch_work)}; ' if watch_work else ''
     partial_, done = _q(f'{run}/exit.partial'), _q(f'{run}/exit')
-    return (f'code=$?; set +e; {cleanup}[ "$code" = 0 ] || {{ {_emptied(outdir)}; }}; echo "$code" > {partial_}; '
-            f'mv {partial_} {done}')
+    return (
+        f'code=$?; set +e; {watch_stop}{cleanup}{work_cleanup}'
+        f'[ "$code" = 0 ] || {{ {_emptied(outdir)}; }}; echo "$code" > {partial_}; mv {partial_} {done}'
+    )

@@ -62,6 +62,7 @@ class RunRequest:
     env: Mapping[str, str] = field(default_factory=dict)
     beside: AbstractContextManager[None] = field(default_factory=nullcontext)
     diagnostics: tuple[Diagnostic, ...] = ()
+    script_wrapper: Callable[[str], str] | None = None
 
     def __post_init__(self) -> None:
         _check_env_var_names(self.env)

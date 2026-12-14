@@ -170,13 +170,6 @@ async def compile_wf(request: Request) -> Json:
     if obj is None or any(d.severity is diagnostics.Severity.ERROR for d in stage12_diags) or not isinstance(obj, abt.Workflow):
         raise diagnostics.SophiosError(stage12_diags)
 
-    if resolver.declarations:
-        steps_s = ", ".join(d.step_id for d in resolver.declarations)
-        print(
-            f"Real-time analysis runs only with --run_local; the returned workflow has no step for {steps_s}",
-            file=sys.stderr,
-        )
-
     lowered = lower_for_runtime(obj, target="cwl")
     cwl_tree_run, _ = inline_cwl_artifact(lowered.artifact)
     yaml_inputs = runner_job_inputs(lowered.bound_inputs, lowered.output_targets)

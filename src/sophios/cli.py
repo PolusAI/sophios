@@ -160,6 +160,13 @@ neutral.add_argument(
     default=DEFAULT_BASEPATH,
     help="Output directory for generated CWL/Nextflow files, drawings, schemas, and logs.",
 )
+neutral.add_argument(
+    "--watch",
+    action="append",
+    default=[],
+    metavar="FILE",
+    help="YAML file describing one or more live Watch observers to run beside the workflow (repeatable).",
+)
 
 cwl.add_argument(
     "--inputs_file",

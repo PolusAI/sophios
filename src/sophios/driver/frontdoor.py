@@ -10,7 +10,7 @@ from sophios.doors import legacy
 from sophios.doors.cwl import CwlImporter
 from sophios.doors.legacy.infer import ConverterSpec
 from sophios.doors.legacy.parse import extract_cwl_doc_port_formats, read_cwl_port_formats
-from sophios.doors.legacy.wire import OverrideLayer, RealtimeDecl, ResolvedTarget, kernel_port_metas
+from sophios.doors.legacy.wire import OverrideLayer, ResolvedTarget, kernel_port_metas
 from sophios.doors.nextflow import NextflowImporter, split_nf_ref
 from sophios.doors.protocols import Importer, LoadedTarget, sanitize_ident
 from sophios.kernel import abt
@@ -57,7 +57,6 @@ class CompositeResolver:
         _legacy_cache: dict[tuple[Path, str | None], tuple[ResolvedTarget, tuple[diagnostics.Diagnostic, ...]]]
         | None = None,
         _dir_index: dict[Path, tuple[dict[str, Path], dict[str, Path]]] | None = None,
-        _declarations: list[RealtimeDecl] | None = None,
     ) -> None:
         self._base_dir = (base_dir or Path.cwd()).resolve()
         self._search_dirs = tuple(d.resolve() for d in search_dirs)
@@ -83,12 +82,6 @@ class CompositeResolver:
         self._dir_index: dict[Path, tuple[dict[str, Path], dict[str, Path]]] = (
             _dir_index if _dir_index is not None else {}
         )
-        self._declarations: list[RealtimeDecl] = _declarations if _declarations is not None else []
-
-    @property
-    def declarations(self) -> tuple[RealtimeDecl, ...]:
-        """Real-time `cwl_subinterpreter` declarations collected from any resolved 0.0.1 workflow."""
-        return tuple(self._declarations)
 
     def _child(self, new_base: Path) -> Self:
         return type(self)(
@@ -103,7 +96,6 @@ class CompositeResolver:
             _cache=self._cache,
             _legacy_cache=self._legacy_cache,
             _dir_index=self._dir_index,
-            _declarations=self._declarations,
         )
 
     def _dirs_for_namespace(self, namespace: str) -> tuple[Path, ...]:
@@ -258,7 +250,6 @@ class CompositeResolver:
                         policy=self._legacy_policy,
                         is_root=True,
                     )
-                    self._declarations.extend(lres.declarations)
                     obj: abt.Task | abt.Workflow | None = lres.workflow
                     ds = lres.diagnostics
                 elif dialect == "0.1.0":
@@ -357,7 +348,6 @@ class CompositeResolver:
                     exported_anchors=lres.exported_anchors,
                     needed_anchors=lres.needed_anchors,
                     input_aliases=lres.input_aliases,
-                    declarations=lres.declarations,
                     title=lres.title,
                 )
                 if not step_overrides:
@@ -433,7 +423,6 @@ class CompositeResolver:
                 policy=self._legacy_policy,
                 is_root=True,
             )
-            self._declarations.extend(lres.declarations)
             return lres.workflow, lres.diagnostics
         return wic.from_wic(
             text,
@@ -503,4 +492,4 @@ def load(
     file_part, frag = split_nf_ref(ref_str)
     step_name = sanitize_ident(frag or Path(file_part).stem)
     notes = tuple(d for d in ds if d.severity is diagnostics.Severity.NOTE)
-    return LoadedTarget(name=step_name, ref=ref_str, kernel=obj, declarations=resolver.declarations, notes=notes)
+    return LoadedTarget(name=step_name, ref=ref_str, kernel=obj, notes=notes)
