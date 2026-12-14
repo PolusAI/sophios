@@ -115,7 +115,6 @@ def compile_workflow(
     exclude_dir: Path | None = None,
     out_dir: Path | None = None,
     pack: bool = False,
-    sidecar: list[object] | None = None,
 ) -> CompileResult:
     """Compile a workflow file or Kernel `abt.Workflow` to `target` across Stages 1–3.
 
@@ -131,7 +130,6 @@ def compile_workflow(
             stay in memory on `CompileResult.artifact`.
         pack: When `True` and `target == 'cwl'`, also emit a single packed CWL file via
             `cwltool --pack`.
-        sidecar: Optional output list populated with legacy real-time analysis declarations.
 
     Returns:
         A `CompileResult` whose `.ok` is `True` iff an artifact was produced with zero
@@ -148,8 +146,6 @@ def compile_workflow(
             exclude_dir=exclude_dir,
         )
         obj, stage12_diags = resolver.resolve(source.name)
-        if sidecar is not None:
-            sidecar.extend(resolver.declarations)
         if obj is None or any(d.severity is diagnostics.Severity.ERROR for d in stage12_diags):
             return CompileResult(None, None, stage12_diags)
         notes.extend(stage12_diags)

@@ -32,7 +32,7 @@ from ..runners import (
     build,
     read_config,
 )
-from ..runtime import backends, preflight, realtime
+from ..runtime import backends, preflight, watch
 from ..runtime._bundle import (
     PreparedLowered,
     extract_input_file_entries,
@@ -272,6 +272,7 @@ class _Site:
             raise ValueError(f'bin= names the folder on {host(self.url)} that holds the runners, which check() and '
                              f'submit() run: give it, as {type(self).__name__}(url, runs=..., bin=...)')
         outdir, relative_to, log_level, slurm = site_config(config)
+        watches = read_config(config, local=False).watches
         if target not in ('cwl', 'nextflow'):
             raise ValueError(f'unknown target {target!r}; the targets are cwl, nextflow')
         given = runner is not None
@@ -286,7 +287,6 @@ class _Site:
         self._slurm(slurm, runner)
 
         abt_wf = workflow if isinstance(workflow, abt.Workflow) else workflow.to_kernel()
-        decls = tuple(getattr(workflow, '_sidecar', ()) or ())
         run_id = f'{abt_wf.name}-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}-{secrets.token_hex(4)}'
         run = _run_folder(self.runs, run_id)
 
@@ -300,7 +300,7 @@ class _Site:
             inline_cwl=(target == 'cwl'),
             container_engine=nf_engine,
         )
-        found: list[Diagnostic] = [*lowered.notes, *realtime.refused(decls, 'a site')]
+        found: list[Diagnostic] = [*lowered.notes]
         folders = set(lowered.output_targets)
         made, problems = self._made(lowered.bound_inputs, folders, run, target)
         inputs_diags, asks = self._inputs(
@@ -334,6 +334,19 @@ class _Site:
             )
 
         refused = self._engine_refused(runner, lowered)
+        compiled_watches = watch.compile_watches(
+            watches,
+            default_runner=self._engined(runner),
+            root_dir=Path(relative_to or '/'),
+            resolve_relative=(relative_to is not None),
+        )
+        for cw in compiled_watches:
+            found.extend(cw.notes)
+            w_diags, w_asks = self._inputs(cw.lowered.bound_inputs, relative_to, outdir)
+            found.extend(w_diags)
+            asks.extend(w_asks)
+            refused.extend(self._engine_refused(cw.runner, cw.lowered))
+
         settings = RunSettings(self._engined(runner), outdir or f'{run}/out')
         backend = backends.backend(build(target, Cwltool.name if target == 'cwl' else runner.name, ()))
         with tempfile.TemporaryDirectory(prefix='sophios-site-') as staging:
@@ -341,6 +354,16 @@ class _Site:
             needs = backend.needs(written.documents, ())
             files = {path.relative_to(staging).as_posix(): path.read_bytes().decode('utf-8')
                      for path in sorted(Path(staging).rglob('*')) if path.is_file()}
+        watch_files, watch_images = watch.stage_remote_files(
+            compiled_watches,
+            run,
+            self.bin,
+            runner,
+            settings.outdir,
+            written.name,
+        )
+        if watch_images:
+            needs = preflight.Needs(needs.documents, (*needs.containers, *watch_images), needs.jobs)
         notes = (_memory_notes(abt_wf, host(self.url), runner.name) if runner.name in self._DEFAULT_MEMORY
                  else [])
         problems, placed = self._ask(settings.runner, needs, asks, outdir, refused, partial(
@@ -350,12 +373,32 @@ class _Site:
             return found, {}, {}
         read |= placed
         values = {setting: value for setting, (value, _) in read.items()}
+        has_tmpdir_prefix = any(f == '--tmpdir-prefix' or f.startswith('--tmpdir-prefix=') for f in passed)
+        watch_cwl_flags = (
+            (
+                '--tmp-outdir-prefix',
+                f'{run}/work/o',
+                *(('--tmpdir-prefix', f'{run}/work/t') if not has_tmpdir_prefix else ()),
+                '--leave-tmpdir',
+            )
+            if compiled_watches and runner.name == Cwltool.name
+            else ()
+        )
         settings = replace(settings, runner=self._there(runner, run, values, (
-            *(('--logLevel', log_level) if log_level is not None and runner.name == Toil.name else ()), *passed)))
+            *(('--logLevel', log_level) if log_level is not None and runner.name == Toil.name else ()),
+            *watch_cwl_flags,
+            *passed,
+        )))
         if runner.name == Nextflow.name:
             files[(nextflow_directory(Path(), written.name) / NEXTFLOW_CONFIG).as_posix()] += nextflow_config(
                 self._block(run, values, runner))
-        files['job.sh'] = self._job(RunRequest(written.name, Path(run), settings), values, written.folders)
+        files.update(watch_files)
+        files['job.sh'] = self._job(
+            RunRequest(written.name, Path(run), settings),
+            values,
+            written.folders,
+            has_watch=bool(compiled_watches),
+        )
         record: Json = {
             'id': run_id, 'site': type(self).__name__, 'workflow': written.name, 'target': target,
             'sophios': __version__,
@@ -570,7 +613,14 @@ class _Site:
         return ['unset "${!TOIL_@}" "${!PYTHON@}"', 'export PYTHONNOUSERSITE=1 TOIL_HISTORY=False',
                 f'export PATH={_q(self.bin)}:"$PATH"']
 
-    def _job(self, request: RunRequest, read: Mapping[str, str], folders: Iterable[str]) -> str:
+    def _job(
+        self,
+        request: RunRequest,
+        read: Mapping[str, str],
+        folders: Iterable[str],
+        *,
+        has_watch: bool = False,
+    ) -> str:
         """`job.sh`, the leader script, for `request`, given the settings the site read and
         placed, `read`: on Slurm its header; the claim, by the leader's pid or job id, the record of how it ended in
         `exit` whatever happens after the claim, `folders` made, what the scheduler runs before the runner (`_before`),
@@ -580,6 +630,9 @@ class _Site:
         launch = backends.backend(runner).launch(request)
         if runner.name == Toil.name:
             folders = (*folders, f'{run}/toil/work', f'{run}/toil/tmp')
+        watch_work = f'{run}/work' if has_watch and runner.name == Cwltool.name else None
+        if watch_work is not None:
+            folders = (*folders, watch_work)
         leader, images = _q(f'{run}/leader'), f'{self.runs}/.images'
         caches = [*(f'export {name}=${{{name}:-{_q(f"{images}/cache")}}}'
                     for name in ('SINGULARITY_CACHEDIR', 'APPTAINER_CACHEDIR')),
@@ -587,13 +640,24 @@ class _Site:
                   f'export CWL_SINGULARITY_CACHE={_q(images)}'] if runner.container_engine == 'singularity' else []
         assert self.bin is not None, 'check and submit refuse a site without bin='
         claimant = f'"{self._CLAIMANT}"'
+        watch_start = (
+            [
+                f'python3 {_q(f"{run}/watch/{watch.AGENT_FILENAME}")} '
+                f'{_q(f"{run}/watch/{watch.MANIFEST_FILENAME}")} >> {_q(f"{run}/watch/agent.log")} 2>&1 &',
+                'WATCH_PID=$!',
+            ]
+            if has_watch
+            else []
+        )
         return '\n'.join([
             '#!/bin/bash -l', *self._header(run, read), 'set -euo pipefail',
             f'ln -s {claimant} {leader} 2> /dev/null || [ -L {leader} ] || ln -s {claimant} {leader}',
             f'[ "$(readlink {leader})" = {claimant} ] || exit 0',
-            f'trap {_q(_recorded(run, clean, outdir))} EXIT', "trap 'exit 143' TERM", *self._environment(), *caches,
+            f'trap {_q(_recorded(run, clean, outdir, has_watch=has_watch, watch_work=watch_work))} EXIT',
+            "trap 'exit 143' TERM", *self._environment(), *caches,
             *(f'export {name}={_q(value)}' for name, value in launch.env.items()),
             *(f'mkdir -p {_q(folder)}' for folder in folders), *self._before(runner),
+            *watch_start,
             f'cd {_q(str(launch.cwd or run))}',
             f'{{ {shlex.join(argv(self.bin, runner, launch))} | tee {_q(f"{run}/stdout")}; }} >> '
             f'{_q(f"{run}/run.log")} 2>&1', ''])

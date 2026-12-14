@@ -26,7 +26,7 @@ from typing import Any, Final, IO
 
 from .. import auto_gen_header, diagnostics, runners
 from ..kernel import abt
-from . import backends, preflight, realtime, setup
+from . import backends, preflight, setup, watch
 from ._bundle import lower_for_runtime
 from .backends import Backend, Launch, RunRequest
 from .status import RunResult, RunState, RunStatus, StepStatus, WorkflowRunError
@@ -425,7 +425,7 @@ class RunHandle:
                                                           encoding='utf-8')
         if outcome.outputs is not None or self._backend.writes_summary:
             print(f'Final output json metadata blob is in {summary}')
-        self._stop_watching(cancelled=False)
+        self._stop_watching(cancelled=(exit_code != 0))
         atexit.unregister(self._end_with_interpreter)
         if self._streams.error is not None:
             self._unsupervised(self._streams.error)
@@ -508,7 +508,10 @@ def run(request: RunRequest) -> int:
     """
     backend = backends.backend(request.run.runner)
     if request.run.generate_run_script:
-        generate_run_script(shlex.join(launch(request, backend).argv))
+        cmdline = shlex.join(launch(request, backend).argv)
+        if request.script_wrapper is not None:
+            cmdline = request.script_wrapper(cmdline)
+        generate_run_script(cmdline)
         return 0  # Do not actually run
     status = start(request).wait()
     assert status.exit_code is not None
@@ -529,7 +532,6 @@ def prepare_request(
     env: Mapping[str, str] | None = None,
     check: bool = False,
     base_dir: Path | None = None,
-    sidecar: tuple[object, ...] = (),
     search_dirs: Sequence[Path] = (),
     namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
 ) -> RunRequest:
@@ -565,6 +567,12 @@ def prepare_request(
     if read_cfg.out_dir is not None:
         raw_out = Path(read_cfg.out_dir)
         outdir = str(raw_out if raw_out.is_absolute() else (root_dir / raw_out).resolve())
+    elif read_cfg.watches:
+        date_time = datetime.now().strftime("%Y_%m_%d_%H.%M.%S")
+        outdir = str(
+            Path(basepath).absolute().resolve()
+            / f"outdir_{eff_runner.name.partition('-')[0]}_{workflow.name}_{date_time}"
+        )
 
     base_dir_path = Path(basepath)
     if (prob := preflight.unwritable(base_dir_path, "the compiled workflow", "choose a writable `basepath=`")) is not None:
@@ -586,12 +594,13 @@ def prepare_request(
         inline_cwl=True,
         container_engine=eff_runner.container_engine,
     )
-    analyses = realtime.for_run(
-        run_settings,
-        sidecar,
+    compiled_watches = watch.compile_watches(
+        read_cfg.watches,
+        default_runner=eff_runner,
+        root_dir=root_dir,
+        resolve_relative=True,
         search_dirs=(root_dir, *search_dirs),
         namespace_dirs=namespace_dirs,
-        running=not generate_run_script and not check,
     )
     stage_settings = setup.Settings(
         run=run_settings,
@@ -601,17 +610,33 @@ def prepare_request(
         check=check,
     )
     prepared = backends.backend(eff_runner).prepare(lowered, base_dir_path, stage_settings)
-    beside = realtime.prepare(analyses, base_dir_path, prepared.name, stage_settings, env or {})
-    notes = (*lowered.notes, *(n for a in analyses for n in a.diagnostics))
+    watch_prep = watch.prepare_local(
+        compiled_watches,
+        base_dir_path,
+        prepared.name,
+        stage_settings,
+        outdir=outdir,
+        env=env,
+    )
+    script_wrap = (
+        (lambda cmd, wp=watch_prep: watch.run_script_lines(cmd, wp))
+        if generate_run_script and watch_prep.manifest_path is not None
+        else None
+    )
+    notes = (
+        *lowered.notes,
+        *(n for cw in compiled_watches for n in cw.notes),
+    )
     if not check:
         diagnostics.report(notes)
     return RunRequest(
         workflow_name=prepared.name,
         basepath=base_dir_path,
-        run=beside.run,
+        run=watch_prep.run,
         env=dict(env or {}),
-        beside=beside.context,
+        beside=watch_prep.context,
         diagnostics=notes,
+        script_wrapper=script_wrap,
     )
 
 

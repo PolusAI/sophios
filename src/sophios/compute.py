@@ -61,7 +61,6 @@ from .runners import (  # SlurmSettings is re-exported
     SlurmSettings,
     read_config,
 )
-from .runtime import realtime
 from .runtime._bundle import (
     coerce_runtime_val,
     inline_cwl_artifact,
@@ -171,7 +170,6 @@ def build_request(
     if target not in ('cwl', 'nextflow'):
         raise ValueError(f'unknown target {target!r}; the targets are cwl, nextflow')
     abt_wf = workflow if isinstance(workflow, abt.Workflow) else workflow.to_kernel()
-    declarations = tuple(getattr(workflow, '_sidecar', ()) or ())
 
     if target == 'nextflow':
         ports = {p.name: p for p in abt_wf.inputs}
@@ -202,9 +200,6 @@ def build_request(
         compiled = inlined_doc
         req_inputs = _cwl_service_inputs(lowered.bound_inputs)
 
-    if declarations:
-        refusals = realtime.refused(declarations, 'the compute service')
-        raise RequestRefused(*(diagnostic.message for diagnostic in refusals))
     return request_for(new_run_id(abt_wf.name), compiled, req_inputs, config, target=target)
 
 
@@ -222,6 +217,11 @@ def request_for(run_id: str, workflow: Json, inputs: Json, config: RunConfig | N
     # the schema judges the rest, and `slurm_problems` the Slurm settings, its lines where the schema's own lines of
     # `leader` and `steps` are, else last; every problem is one line of one refusal.
     problems, slurm = list(read.problems), slurm_problems(read.slurm)
+    if read.watches:
+        problems.append(
+            "the compute service does not run Watch observers yet: run locally or on a site, "
+            "or remove RunConfig.watch(...)"
+        )
     for error in _VALIDATOR.iter_errors({field: value for field, value in request.items()
                                          if not (read.problems and field in ('workflowOutDir', 'basepath'))}):
         if list(error.absolute_path)[:1] in (['leader'], ['steps']):

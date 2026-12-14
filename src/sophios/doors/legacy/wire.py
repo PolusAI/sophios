@@ -39,7 +39,6 @@ __all__ = [
     "LegacyBuildResult",
     "LegacyResolver",
     "OverrideLayer",
-    "RealtimeDecl",
     "ResolvedTarget",
     "build_legacy_workflow",
     "kernel_port_metas",
@@ -61,16 +60,6 @@ class _StepSite:
 
 
 @dataclass(frozen=True, slots=True)
-class RealtimeDecl:
-    """Real-time `cwl_subinterpreter` declaration kept outside Kernel workflows."""
-
-    workflow: str
-    step_id: str
-    inputs: Mapping[str, LegacyValue]
-    span: diagnostics.SourceSpan
-
-
-@dataclass(frozen=True, slots=True)
 class ResolvedTarget:
     """Target resolved by `LegacyResolver` for one 0.0.1 step or converter."""
 
@@ -84,7 +73,6 @@ class ResolvedTarget:
     out_formats: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     input_aliases: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     is_v02: bool = False
-    declarations: tuple[RealtimeDecl, ...] = ()
     title: str | None = None
 
 
@@ -98,7 +86,6 @@ class LegacyBuildResult:
     exported_anchors: Mapping[str, str]
     needed_anchors: Mapping[str, str]
     input_aliases: Mapping[str, tuple[str, ...]]
-    declarations: tuple[RealtimeDecl, ...] = ()
     title: str | None = None
 
 
@@ -665,7 +652,6 @@ class _WorkflowBuilder:
         self.explicit_exprs: dict[tuple[int, str], tuple[abt.Expr, types.Type, diagnostics.SourceSpan]] = {}
         self.bound_inputs: set[tuple[int, str]] = set()
         self.wf_input_relays: dict[str, list[tuple[int, str]]] = {}
-        self.declarations: list[RealtimeDecl] = []
 
     def register_wf_input(
         self, legacy_name: str, typ: types.Type, formats: tuple[str, ...], default_raw: Any, span: diagnostics.SourceSpan
@@ -840,7 +826,16 @@ class _WorkflowBuilder:
 
     def _add_step(self, raw_step: LegacyStep, sub_overrides: tuple[OverrideLayer, ...]) -> None:
         if raw_step.target == "cwl_subinterpreter":
-            self.declarations.append(RealtimeDecl(self.wf_name, raw_step.step_id, dict(raw_step.inputs), raw_step.span))
+            self.diags.append(
+                diagnostics.Diagnostic(
+                    diagnostics.Severity.ERROR,
+                    diagnostics.Code.E301,
+                    f"legacy real-time step {raw_step.step_id!r} (`cwl_subinterpreter`) has been removed",
+                    fix="Attach a runner-neutral `Watch` via `RunConfig.watch(Watch(...))` or `--watch <file.yml>`.",
+                    span=raw_step.span,
+                    locator=diagnostics.Locator(workflow=self.wf_name, step_id=raw_step.step_id),
+                )
+            )
             return
         if raw_step.inline_run is not None:
             res, r_diags = self.resolver.resolve_inline_cwl(raw_step.inline_run, raw_step.step_id, raw_step.span)
@@ -866,7 +861,6 @@ class _WorkflowBuilder:
                 )
             )
             return
-        self.declarations.extend(res.declarations)
 
         in_metas, out_metas = kernel_port_metas(res)
         step_title = raw_step.title if raw_step.title is not None else res.title
@@ -1004,7 +998,7 @@ class _WorkflowBuilder:
         inferred_graph, infer_diags = infer_graph(graph, self.policy, converters)
         self.diags.extend(infer_diags)
         if _has_errors(self.diags):
-            return LegacyBuildResult(None, inferred_graph, tuple(self.diags), {}, {}, {}, tuple(self.declarations))
+            return LegacyBuildResult(None, inferred_graph, tuple(self.diags), {}, {}, {})
 
         existing_relayed = {name for name, _, _ in initial_lifted}
         lifted_sink_to_kname: dict[tuple[int, str], str] = {}
@@ -1053,7 +1047,7 @@ class _WorkflowBuilder:
         final_graph = replace(inferred_graph, lifted_inputs=tuple(final_lifted), promoted_outputs=tuple(final_promoted))
         wf = self._emit_kernel(final_graph, lifted_sink_to_kname)
         if _has_errors(self.diags) or wf is None:
-            return LegacyBuildResult(None, final_graph, tuple(self.diags), {}, {}, {}, tuple(self.declarations))
+            return LegacyBuildResult(None, final_graph, tuple(self.diags), {}, {}, {})
         return LegacyBuildResult(
             wf,
             final_graph,
@@ -1061,7 +1055,6 @@ class _WorkflowBuilder:
             exported_anchors,
             {k: v[0] for k, v in self.needed_anchors.items()},
             {k: tuple(dict.fromkeys(v)) for k, v in self.input_aliases.items()},
-            tuple(self.declarations),
             self.active.meta.title,
         )
 

@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -1126,3 +1127,47 @@ def test_site_start_keeps_nextflow_bin_executable(tmp_path: Path) -> None:
     with _local(tmp_path):
         _ssh._call(machine.url, machine._start(str(run), {'outdir': [f'{run}/out', "the run's own folder"]}, files))
     assert os.access(run / 'nextflow_c' / 'bin' / 'greet.sh', os.X_OK)
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason=_WINDOWS)
+def test_status_never_returns_completed_without_ended_at(tmp_path: Path) -> None:
+    """If `exit` appears mid-poll, `Run.status()` never caches `COMPLETED` with `ended_at=None`."""
+    run = tmp_path / 'site-race'
+    run.mkdir()
+    (run / 'run.json').write_text(
+        json.dumps({
+            'id': run.name, 'site': 'Machine', 'workflow': 'site', 'target': 'cwl',
+            'runner': [Cwltool.name, ''], 'flags': [], 'outdir': [str(run / 'out'), ''],
+        }),
+        encoding='utf-8',
+    )
+    (run / 'stdout').write_text('{}\n', encoding='utf-8')
+    real_stat = shutil.which('stat')
+    assert real_stat is not None
+    shim_dir = tmp_path / 'shim'
+    shim_dir.mkdir()
+    shim = shim_dir / 'stat'
+    shim.write_text(
+        f'#!/bin/sh\n'
+        f'if {shlex.quote(real_stat)} "$@"; then exit 0; fi\n'
+        f'for a in "$@"; do\n'
+        f'  if [ "$a" = "exit" ]; then printf "0\\n" > exit; fi\n'
+        f'done\n'
+        f'exit 1\n',
+        encoding='utf-8',
+    )
+    shim.chmod(0o755)
+    (tmp_path / '.bash_profile').write_text(f'export PATH={shlex.quote(str(shim_dir))}:$PATH\n', encoding='utf-8')
+    machine = sites.Machine('ssh://localhost', runs=str(tmp_path))
+    leader = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)', f'/{run.name}/job.sh'])
+    try:
+        os.symlink(str(leader.pid), run / 'leader')
+        with _local(tmp_path):
+            handle = machine.attach(run.name)
+            first = handle.status()
+            assert first.state is not RunState.COMPLETED or first.ended_at is not None
+            second = handle.status()
+    finally:
+        leader.terminate()
+        leader.wait()
+    assert second.state is RunState.COMPLETED and second.ended_at is not None

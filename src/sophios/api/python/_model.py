@@ -14,7 +14,7 @@ from sophios import diagnostics, driver, runners
 from sophios.doors.cwl import CwlImporter
 from sophios.doors.protocols import Artifact, sanitize_ident
 from sophios.kernel import abt, statics, types as ktypes
-from sophios.runtime import RunHandle, RunResult, backends, local, realtime
+from sophios.runtime import RunHandle, RunResult, backends, local
 from sophios.surface import infer as surface_infer, lift, schema, syntax, wic
 from ._specs import (
     Inputs,
@@ -1609,7 +1609,6 @@ class Workflow:
     _run_ref: str | None
     _base_dir: Path | None
     _loaded: dict[str, abt.Task | abt.Workflow]
-    _sidecar: tuple[object, ...]
     _notes: tuple[diagnostics.Diagnostic, ...]
     _search_dirs: tuple[Path, ...]
     _namespace_dirs: Mapping[str, tuple[Path, ...]] | None
@@ -1623,7 +1622,6 @@ class Workflow:
         "_notes",
         "_run_ref",
         "_search_dirs",
-        "_sidecar",
         "name",
     )
 
@@ -1744,7 +1742,6 @@ class Workflow:
         object.__setattr__(self, "_run_ref", None)
         object.__setattr__(self, "_base_dir", None)
         object.__setattr__(self, "_loaded", resolver.resolved)
-        object.__setattr__(self, "_sidecar", ())
         object.__setattr__(self, "_notes", notes)
         object.__setattr__(self, "_search_dirs", ())
         object.__setattr__(self, "_namespace_dirs", None)
@@ -1767,7 +1764,6 @@ class Workflow:
         run_ref: str | None = None,
         base_dir: Path | None = None,
         loaded: Mapping[str, abt.Task | abt.Workflow] | None = None,
-        sidecar: tuple[object, ...] = (),
         notes: tuple[diagnostics.Diagnostic, ...] = (),
         search_dirs: Sequence[Path] = (),
         namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
@@ -1779,7 +1775,6 @@ class Workflow:
         object.__setattr__(inst, "_run_ref", run_ref)
         object.__setattr__(inst, "_base_dir", base_dir)
         object.__setattr__(inst, "_loaded", dict(loaded or {}))
-        object.__setattr__(inst, "_sidecar", sidecar)
         object.__setattr__(inst, "_notes", notes)
         object.__setattr__(inst, "_search_dirs", tuple(Path(p) for p in search_dirs))
         norm_ns = {k: tuple(Path(p) for p in v) for k, v in namespace_dirs.items()} if namespace_dirs else None
@@ -1834,7 +1829,6 @@ class Workflow:
                 obj,
                 run_ref=str(ref),
                 base_dir=eff_dir,
-                sidecar=tuple(loaded.declarations),
                 notes=loaded.notes,
                 search_dirs=search_dirs,
                 namespace_dirs=namespace_dirs,
@@ -1956,11 +1950,8 @@ class Workflow:
 
         Raises:
             SophiosError: With `E301` if a foreign/legacy target cannot be written without
-                `convert=True` or `scaffold=True`, or if the workflow declares a legacy
-                real-time analysis.
+                `convert=True` or `scaffold=True`.
         """
-        if (convert or scaffold or explicit) and self._sidecar:
-            _raise_diags(realtime.unwritable(self._sidecar))
         if scaffold:
             rendered = wic.write_wic(_to_wic_doc(self._compiled, scaffold=True))
         elif explicit:
@@ -2081,7 +2072,6 @@ class Workflow:
             env=env,
             check=check,
             base_dir=self._base_dir,
-            sidecar=self._sidecar,
             search_dirs=self._search_dirs,
             namespace_dirs=self._namespace_dirs,
         )
@@ -2235,13 +2225,9 @@ class Workflow:
             A `RunResult` containing parsed `outputs` and `outdir`.
 
         Raises:
-            SophiosError: With `E404` if the workflow declares a legacy real-time analysis
-                (use `await asyncio.to_thread(flow.run)` instead), or `E3xx`/`E4xx` on
-                compile/pre-flight errors.
+            SophiosError: With `E3xx`/`E4xx` on compile/pre-flight errors.
             WorkflowRunError: If execution fails (`E501`/`E502`).
         """
-        if self._sidecar:
-            _raise_diags(realtime.refused(self._sidecar, "Workflow.run_async()"))
         handle = self.start(
             inputs=inputs, runner=runner, target=target, config=config, policy=policy,
             basepath=basepath, inputs_file=inputs_file, env=env,
