@@ -398,7 +398,7 @@ class _NfEmitter:
             "    def shLines = ['#!/usr/bin/env bash', 'set -euo pipefail']",
             "    def env = _nf_rehydrate(rawMeta, rawFiles)",
         ]
-        if any(_type_contains(p.typ, lambda t: isinstance(t, types.FileT) and bool(t.companions)) for p in task.inputs):
+        if any(_type_contains(p.typ, lambda t: isinstance(t, (types.FileT, types.AnyT))) for p in task.inputs):
             helper_lines.append("    env = _nf_stage_companions(env, shLines, [0])")
         if stage_specs:
             helper_lines.extend([

@@ -19,6 +19,12 @@ steps:
       s: !* raw
     out:
       val: !& echoed
+  peek:
+    each:
+      f: !* bam_list
+    run: ./peek_plain
+    out:
+      got: !& peeked
 outputs:
   bams: !* bam_list
   plains: !* plain_list
@@ -26,3 +32,4 @@ outputs:
   solo_bais: !* solo_bai_list
   solos: !* solo_list
   echoed: !* echoed
+  peeked: !* peeked

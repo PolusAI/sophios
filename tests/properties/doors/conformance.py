@@ -1,5 +1,5 @@
 """Target-agnostic ABT constructor, generated runnable workflow, and RuntimeFailure conformance suites (`door <= dynamics`)."""
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from hypothesis import strategies as st
 
@@ -280,21 +280,28 @@ def _draw_pred(draw: st.DrawFn) -> abt.Pred:
     return p
 
 
-@st.composite
-def st_runnable_workflow(draw: st.DrawFn) -> tuple[abt.Workflow, dict[str, abt.Val]]:
-    """Generate arbitrary well-typed runnable workflows exercising portable ABT Expr/Pred constructors."""
-    xs_vals = draw(st.lists(st.integers(-5, 9), min_size=0, max_size=3))
-    mode_lbl = draw(st.sampled_from(("Fast", "Full")))
-    flag_val = draw(st.booleans())
-    k1_val = draw(st.integers(0, 10))
-    kinds = draw(
-        st.lists(
-            st.sampled_from(("map", "guard", "case", "choose", "tolerate", "box", "zip", "product", "flatten", "join")),
-            min_size=2,
-            max_size=5,
-            unique=True,
-        )
-    )
+_ALL_KINDS: tuple[str, ...] = (
+    "map", "guard", "case", "choose", "tolerate", "box", "zip", "product", "flatten", "join",
+)
+_SUB_MODE_T = types.enum_t("Lo", "Hi")
+
+
+def _build_constructor_wf(
+    name: str,
+    kinds: Sequence[str],
+    xs_vals: Sequence[int],
+    mode_lbl: str,
+    sub_mode_lbl: str,
+    flag_val: bool,
+    k1_val: int,
+    *,
+    pred_fn: Callable[[], abt.Pred],
+    bool_fn: Callable[[], bool],
+    int_fn: Callable[[int, int], int],
+    rc_fn: Callable[[], int],
+    key_fn: Callable[[], str],
+    chain_after: bool,
+) -> tuple[abt.Workflow, dict[str, abt.Val]]:
     bindings: list[abt.Binding] = []
     have_mapped = False
     for kind in kinds:
@@ -306,33 +313,38 @@ def st_runnable_workflow(draw: st.DrawFn) -> tuple[abt.Workflow, dict[str, abt.V
         elif kind == "guard":
             body: abt.Expr = (
                 abt.MapExpr("gx", abt.Var("gx"), abt.Var("xs"))
-                if draw(st.booleans())
+                if bool_fn()
                 else abt.FieldExpr(abt.CallExpr(_ECHO_STR, (("s", abt.Lit(abt.StringVal("hit"))),)), "out")
             )
-            expr = abt.GuardExpr(_draw_pred(draw), body)
+            expr = abt.GuardExpr(pred_fn(), body)
         elif kind == "case":
-            fast_arm = abt.Lit(abt.IntVal(draw(st.integers(1, 20))))
-            full_arm = abt.Lit(abt.IntVal(draw(st.integers(21, 40))))
+            fast_arm = abt.Lit(abt.IntVal(int_fn(1, 20)))
+            nested_full = abt.CaseExpr(
+                abt.Var("sub_mode"),
+                (
+                    abt.CaseArm("Lo", "_l", abt.Lit(abt.IntVal(int_fn(21, 30)))),
+                    abt.CaseArm("Hi", "_h", abt.Lit(abt.IntVal(int_fn(31, 40)))),
+                ),
+            )
             expr = abt.CaseExpr(
                 abt.Var("mode"),
-                (abt.CaseArm("Fast", "_f", fast_arm), abt.CaseArm("Full", "_u", full_arm)),
+                (abt.CaseArm("Fast", "_f", fast_arm), abt.CaseArm("Full", "_u", nested_full)),
             )
         elif kind == "choose":
-            if draw(st.booleans()):
+            if bool_fn():
                 expr = abt.ChooseExpr(
-                    (abt.ChooseBranch(_draw_pred(draw), abt.MapExpr("c1", abt.Var("c1"), abt.Var("xs"))),),
+                    (abt.ChooseBranch(pred_fn(), abt.MapExpr("c1", abt.Var("c1"), abt.Var("xs"))),),
                     abt.MapExpr("c2", abt.Var("c2"), abt.Var("xs")),
                 )
             else:
                 expr = abt.ChooseExpr(
-                    (abt.ChooseBranch(_draw_pred(draw), abt.Lit(abt.StringVal("yes"))),),
+                    (abt.ChooseBranch(pred_fn(), abt.Lit(abt.StringVal("yes"))),),
                     abt.Lit(abt.StringVal("no")),
                 )
         elif kind == "tolerate":
-            rc = draw(st.sampled_from((0, 2)))
-            expr = abt.TolerateExpr(frozenset({2}), abt.CallExpr(_MAY_FAIL, (("rc", abt.Lit(abt.IntVal(rc))),)))
+            expr = abt.TolerateExpr(frozenset({2}), abt.CallExpr(_MAY_FAIL, (("rc", abt.Lit(abt.IntVal(rc_fn()))),)))
         elif kind == "box":
-            expr = abt.UnboxExpr(abt.BoxExpr(abt.Lit(abt.IntVal(draw(st.integers(-9, 9))))), types.INT)
+            expr = abt.UnboxExpr(abt.BoxExpr(abt.Lit(abt.IntVal(int_fn(-9, 9)))), types.INT)
         elif kind == "zip":
             other = abt.Var("s_map") if have_mapped else abt.Var("xs")
             expr = abt.ZipExpr((abt.Var("xs"), other))
@@ -341,21 +353,20 @@ def st_runnable_workflow(draw: st.DrawFn) -> tuple[abt.Workflow, dict[str, abt.V
         elif kind == "flatten":
             expr = abt.FlattenExpr(abt.ListExpr((abt.Var("xs"), abt.ListExpr((), types.INT)), types.ListT(types.INT)))
         else:
-            key = draw(st.sampled_from(("a", "b")))
-            lrec = abt.Lit(abt.RecordVal({"k": abt.StringVal(key), "v": abt.IntVal(1)}), _ROW_L)
+            lrec = abt.Lit(abt.RecordVal({"k": abt.StringVal(key_fn()), "v": abt.IntVal(1)}), _ROW_L)
             rrec = abt.Lit(abt.RecordVal({"rk": abt.StringVal("a"), "tag": abt.StringVal("t")}), _ROW_R)
             joined = abt.JoinExpr(abt.ListExpr((lrec,), _ROW_L), abt.ListExpr((rrec,), _ROW_R), "k", "rk")
             expr = abt.GroupByExpr(joined, "key")
-        if bindings:
-            if draw(st.booleans()):
-                expr = abt.AfterExpr((bindings[-1].var,), expr)
-        name = f"s_{kind}"
-        bindings.append(abt.Binding(name, expr, abt.StepMeta(name)))
+        if bindings and (chain_after or bool_fn()):
+            expr = abt.AfterExpr((bindings[-1].var,), expr)
+        step_name = f"s_{kind}"
+        bindings.append(abt.Binding(step_name, expr, abt.StepMeta(step_name)))
     wf = abt.Workflow(
-        "gen_runnable",
+        name,
         (
             abt.PortDecl("xs", types.ListT(types.INT)),
             abt.PortDecl("mode", _MODE_T),
+            abt.PortDecl("sub_mode", _SUB_MODE_T),
             abt.PortDecl("flag", types.BOOL),
             abt.PortDecl("mp", types.MapT(types.INT)),
         ),
@@ -365,10 +376,57 @@ def st_runnable_workflow(draw: st.DrawFn) -> tuple[abt.Workflow, dict[str, abt.V
     inputs: dict[str, abt.Val] = {
         "xs": abt.ListVal(tuple(abt.IntVal(v) for v in xs_vals)),
         "mode": abt.InjVal(mode_lbl, abt.UNIT_VAL),
+        "sub_mode": abt.InjVal(sub_mode_lbl, abt.UNIT_VAL),
         "flag": abt.BoolVal(flag_val),
         "mp": abt.MapVal({"k1": abt.IntVal(k1_val)}),
     }
     return wf, inputs
+
+
+def build_abt_constructors_wf(_tmp_dir: Path) -> tuple[abt.Workflow, dict[str, abt.Val]]:
+    """Deterministic workflow exercising every portable ABT constructor, nested `CaseExpr`, and `AfterExpr`."""
+    pred = abt.PAnd(abt.PVar("flag"), abt.PIsTag(abt.PVar("mode"), "Full"))
+    return _build_constructor_wf(
+        "abt_constructors",
+        _ALL_KINDS,
+        (1, 2),
+        "Full",
+        "Hi",
+        True,
+        4,
+        pred_fn=lambda: pred,
+        bool_fn=lambda: False,
+        int_fn=lambda lo, _hi: lo,
+        rc_fn=lambda: 2,
+        key_fn=lambda: "a",
+        chain_after=True,
+    )
+
+
+@st.composite
+def st_runnable_workflow(draw: st.DrawFn) -> tuple[abt.Workflow, dict[str, abt.Val]]:
+    """Generate arbitrary well-typed runnable workflows exercising portable ABT Expr/Pred constructors."""
+    xs_vals = draw(st.lists(st.integers(-5, 9), min_size=0, max_size=3))
+    mode_lbl = draw(st.sampled_from(("Fast", "Full")))
+    sub_mode_lbl = draw(st.sampled_from(("Lo", "Hi")))
+    flag_val = draw(st.booleans())
+    k1_val = draw(st.integers(0, 10))
+    kinds = draw(st.lists(st.sampled_from(_ALL_KINDS), min_size=2, max_size=5, unique=True))
+    return _build_constructor_wf(
+        "gen_runnable",
+        kinds,
+        xs_vals,
+        mode_lbl,
+        sub_mode_lbl,
+        flag_val,
+        k1_val,
+        pred_fn=lambda: _draw_pred(draw),
+        bool_fn=lambda: draw(st.booleans()),
+        int_fn=lambda lo, hi: draw(st.integers(lo, hi)),
+        rc_fn=lambda: draw(st.sampled_from((0, 2))),
+        key_fn=lambda: draw(st.sampled_from(("a", "b"))),
+        chain_after=False,
+    )
 
 
 _FORMS = Path(__file__).resolve().parents[1] / "surface" / "fixtures" / "forms"
@@ -386,6 +444,7 @@ def build_loops_wf(_tmp_dir: Path) -> tuple[abt.Workflow, dict[str, abt.Val]]:
 POSITIVE_BUILDERS: tuple[tuple[str, Callable[[Path], tuple[abt.Workflow, dict[str, abt.Val]]]], ...] = (
     ("std_and_staging", build_std_and_staging_wf),
     ("words_and_numerics", lambda p: build_words_and_numerics_wf(p, (1 << 50) + 3)),
+    ("abt_constructors", build_abt_constructors_wf),
     ("abt_edge_cases", build_abt_edge_cases_wf),
     ("loops", build_loops_wf),
 )
