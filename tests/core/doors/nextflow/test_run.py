@@ -143,6 +143,7 @@ def test_nextflow_fixture_edge_cases_and_scattered_companions(tmp_path: Path) ->
     ora_c = assert_one_way_conformance(NEXTFLOW_ADAPTER, comp_wf, comp_in, tmp_path / "comp")
     assert isinstance(ora_c, dynamics.Ok) and isinstance(ora_c.value, abt.RecordVal)
     assert ora_c.value.fields["echoed"] == abt.StringVal("${baseDir}/x")
+    assert ora_c.value.fields["peeked"] == abt.ListVal((abt.StringVal("bai:A"), abt.StringVal("bai:B")))
     out_json = json.loads((tmp_path / "comp/run_nextflow/out/_sophios_outputs.json").read_text(encoding="utf-8"))
     paths = [Path(item["path"]) for item in out_json["bams"]]
     assert [p.read_text(encoding="utf-8") for p in paths] == ["bam:A", "bam:B"]

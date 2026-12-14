@@ -1,0 +1,9 @@
+tool: peek_plain
+inputs:
+  f: File
+env:
+  F: "{f}"
+outputs:
+  got: String = text("got.txt")
+script: |
+  if [ -e "$F.bai" ]; then cat "$F.bai"; else printf MISSING; fi > got.txt
