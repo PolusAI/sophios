@@ -3,7 +3,7 @@ from collections.abc import Callable, Mapping
 import io
 import math
 import re
-from typing import Any, Literal, Protocol, TypeAlias, cast
+from typing import Any, Literal, Protocol, TypeAlias
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq, TaggedScalar
 from ruamel.yaml.constructor import DuplicateKeyError
@@ -474,9 +474,11 @@ class _TypeParser:
                 self._cur.need("=")
                 if key == "enc":
                     raw = self._cur.ident()
-                    if raw not in types.VALID_ENCODINGS:
-                        raise _SyntaxFail(f"Unsupported encoding {raw!r}", "Use gzip, bgzip, or zstd.")
-                    enc = cast(types.Encoding, raw)
+                    match raw:
+                        case "gzip" | "bgzip" | "zstd":
+                            enc = raw
+                        case _:
+                            raise _SyntaxFail(f"Unsupported encoding {raw!r}", "Use gzip, bgzip, or zstd.")
                 elif key == "companions":
                     self._cur.need("[")
                     comps.update(self._cur.sep_by(self._cur.quoted_str, "]", allow_empty=True))
@@ -656,7 +658,7 @@ class _PredParser:
                 from .elaborate import static_error_to_diagnostic
                 self.extra.extend(static_error_to_diagnostic(e) for e in oerrs)
                 raise _SyntaxFail("", "")
-            if not (isinstance(ot, types.SumT) and types.is_enum(ot) and lbl in ot.arms):
+            if not (types.is_enum(ot) and lbl in ot.arms):
                 self.extra.append(
                     diag_err(diagnostics.Code.E206, f"`.{lbl}` mismatches Enum", "Use an Enum symbol.", self._span)
                 )
@@ -665,23 +667,29 @@ class _PredParser:
         return abt.PLit(abt.InjVal(lbl, abt.UNIT_VAL), lit_t)
 
     def _combine(self, op: str, left: _Node, right: _Node) -> abt.Pred:
-        if op == "or":
-            return abt.POr(self._req(left), self._req(right))
-        if op == "and":
-            return abt.PAnd(self._req(left), self._req(right))
-        cmp_op = cast(abt.CmpOp, op)
-        if cmp_op in ("==", "!="):
-            if isinstance(left, tuple) and left[0] == "null":
-                tag = abt.PIsTag(self._req(right), "Null")
-                return tag if cmp_op == "==" else abt.PNot(tag)
-            if isinstance(right, tuple) and right[0] == "null":
-                tag = abt.PIsTag(self._req(left), "Null")
-                return tag if cmp_op == "==" else abt.PNot(tag)
-            if isinstance(left, tuple) and left[0] == "sym":
-                return abt.PCmp(cmp_op, self._resolve_sym(left[1], self._req(right)), self._req(right))
-            if isinstance(right, tuple) and right[0] == "sym":
-                return abt.PCmp(cmp_op, self._req(left), self._resolve_sym(right[1], self._req(left)))
-        return abt.PCmp(cmp_op, self._req(left), self._req(right))
+        match op:
+            case "or":
+                return abt.POr(self._req(left), self._req(right))
+            case "and":
+                return abt.PAnd(self._req(left), self._req(right))
+            case "==" | "!=":
+                match (left, right):
+                    case (("null",), _):
+                        tag = abt.PIsTag(self._req(right), "Null")
+                        return tag if op == "==" else abt.PNot(tag)
+                    case (_, ("null",)):
+                        tag = abt.PIsTag(self._req(left), "Null")
+                        return tag if op == "==" else abt.PNot(tag)
+                    case (("sym", lbl), _):
+                        return abt.PCmp(op, self._resolve_sym(lbl, self._req(right)), self._req(right))
+                    case (_, ("sym", lbl)):
+                        return abt.PCmp(op, self._req(left), self._resolve_sym(lbl, self._req(left)))
+                    case _:
+                        return abt.PCmp(op, self._req(left), self._req(right))
+            case "<" | "<=" | ">" | ">=":
+                return abt.PCmp(op, self._req(left), self._req(right))
+            case _:
+                raise _SyntaxFail(f"Unknown operator {op!r}", "Use a valid predicate operator.")
 
     def _parse_num(self, raw: str, *, neg: bool = False) -> abt.PLit:
         text = f"-{raw}" if neg else raw
@@ -1006,14 +1014,14 @@ def _parse_cmd_words(
             st, ld = _lookup_clause_type(head, ports, span)
             if ld or st is None:
                 return None, ld
-            is_opt_bool = isinstance(st, types.SumT) and types.is_opt(st) and isinstance(st.arms["Some"], types.BoolT)
+            is_opt_bool = types.is_opt(st) and isinstance(st.arms["Some"], types.BoolT)
             if isinstance(st, types.BoolT) or is_opt_bool:
                 sub, sd = _parse_cmd_words(body, ports, used_binders, span)
                 if sd or sub is None:
                     return None, sd
                 words.append(abt.FlagWord(head, sub))
                 continue
-            if isinstance(st, types.SumT) and types.is_opt(st):
+            if types.is_opt(st):
                 item_t = st.arms["Some"]
                 suffix = "value"
             elif isinstance(st, types.ListT):

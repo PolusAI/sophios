@@ -454,24 +454,28 @@ def _matches_wire(raw: Any, typ: types.Type) -> bool:
 
 
 def _decode_any(raw: Any) -> abt.Val:
-    if isinstance(raw, bool):
-        return abt.BoolVal(raw)
-    if isinstance(raw, int):
-        check_safe_cwl_int(raw)
-        return abt.IntVal(raw)
-    if isinstance(raw, float):
-        return abt.FloatVal(raw)
-    if isinstance(raw, str):
-        return abt.StringVal(raw)
-    if isinstance(raw, list):
-        return abt.ListVal(tuple(_decode_any(x) for x in raw))
-    if isinstance(raw, Mapping):
-        if raw.get("class") == "File":
-            return _file_val_from_cwl(raw)
-        if raw.get("class") == "Directory":
-            return _dir_val_from_cwl(raw)
-        return abt.RecordVal({str(k): _decode_any(v) for k, v in raw.items()})
-    return abt.UNIT_VAL
+    match raw:
+        case bool():
+            return abt.BoolVal(raw)
+        case int():
+            check_safe_cwl_int(raw)
+            return abt.IntVal(raw)
+        case float():
+            return abt.FloatVal(raw)
+        case str():
+            return abt.StringVal(raw)
+        case list():
+            return abt.ListVal(tuple(_decode_any(x) for x in raw))
+        case Mapping():
+            match raw.get("class"):
+                case "File":
+                    return _file_val_from_cwl(raw)
+                case "Directory":
+                    return _dir_val_from_cwl(raw)
+                case _:
+                    return abt.RecordVal({str(k): _decode_any(v) for k, v in raw.items()})
+        case _:
+            return abt.UNIT_VAL
 
 
 def decode_cwl(raw: Any, typ: types.Type) -> abt.Val:

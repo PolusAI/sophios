@@ -4,8 +4,8 @@ import logging
 from pathlib import Path
 from typing import Any, TypeVar
 
-import yaml
 from pydantic import model_validator
+from ruamel.yaml import YAML
 
 from sophios.contrib.ict.ict_spec.hardware import HardwareRequirements
 from sophios.contrib.ict.ict_spec.io import IO
@@ -67,7 +67,7 @@ class ICT(Metadata):
             str(cwl_path).rsplit(".", maxsplit=1)[-1] == "cwl"
         ), "Path must end in .cwl"
         with Path(cwl_path).open("w", encoding="utf-8") as file:
-            yaml.dump(self.to_clt(network_access), file)
+            YAML(typ="safe").dump(self.to_clt(network_access), file)
         return Path(cwl_path)
 
     def save_cwl(self, cwl_path: StrPath, network_access: bool = False) -> Path:
@@ -84,7 +84,7 @@ class ICT(Metadata):
             "yml",
         ], "Path must end in .yaml or .yml"
         with Path(yaml_path).open("w", encoding="utf-8") as file:
-            yaml.dump(
+            YAML(typ="safe").dump(
                 self.model_dump(mode="json", exclude_none=True, by_alias=True), file
             )
         return Path(yaml_path)

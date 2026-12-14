@@ -1,6 +1,7 @@
 """Nextflow JVM / `nf-lang` locator, AST extraction runner, and companion config/params reader."""
 import ast
 from collections.abc import Mapping
+import contextlib
 from dataclasses import dataclass, field, replace
 import functools
 from importlib import resources
@@ -208,10 +209,8 @@ def _parse_flat_val(raw: str) -> Any:
         except (ValueError, SyntaxError):
             return txt
         return items if isinstance(items, list) else txt
-    try:
+    with contextlib.suppress(ValueError):
         return int(txt)
-    except ValueError:
-        pass
     try:
         return float(txt)
     except ValueError:

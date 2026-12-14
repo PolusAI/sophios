@@ -1,7 +1,7 @@
 """Lift verified Kernel `abt.Task` and `abt.Workflow` nodes into canonical 0.2.0 `.wic` documents."""
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any
 from ruamel.yaml.comments import TaggedScalar
 
 from sophios import diagnostics
@@ -199,8 +199,8 @@ def _fmt_pred(pred: abt.Pred, names: "_Names") -> str:
             if isinstance(written, _Inline):
                 raise _CannotWrite(pred)
             return written
-        case abt.PField(abt.PVar(name), field) if isinstance(names.get(f"{name}.{field}"), str):
-            return cast(str, names[f"{name}.{field}"])
+        case abt.PField(abt.PVar(name), field) if isinstance((alias := names.get(f"{name}.{field}")), str):
+            return alias
         case abt.PField(target, field):
             return f"{_fmt_pred(target, names)}.{field}"
         case abt.PIndex(target, index):
@@ -232,21 +232,19 @@ def format_port_decl(port: abt.PortDecl) -> str:
     if port.default is None:
         return tstr
     raw_py = val_to_yaml(port.default, port.typ)
-    if isinstance(raw_py, bool):
-        dstr = "true" if raw_py else "false"
-    elif raw_py is None:
-        dstr = "null"
-    elif isinstance(raw_py, (int, float)):
-        dstr = str(raw_py)
-    elif isinstance(raw_py, str):
-        if isinstance(port.typ, types.SumT) and types.is_enum(port.typ):
-            dstr = raw_py
-        else:
-            dstr = syntax.format_quoted(raw_py)
-    else:
-        import json
+    match raw_py:
+        case bool():
+            dstr = "true" if raw_py else "false"
+        case None:
+            dstr = "null"
+        case int() | float():
+            dstr = str(raw_py)
+        case str():
+            dstr = raw_py if types.is_enum(port.typ) else syntax.format_quoted(raw_py)
+        case _:
+            import json
 
-        dstr = json.dumps(raw_py)
+            dstr = json.dumps(raw_py)
     return f"{tstr} = {dstr}"
 
 
@@ -321,7 +319,7 @@ def _format_stages(stages: Sequence[abt.Stage]) -> list[StageDict]:
 
 
 def _scaffold_capture(typ: types.Type, name: str) -> abt.Capture:
-    base = typ.arms["Some"] if isinstance(typ, types.SumT) and types.is_opt(typ) else typ
+    base = typ.arms["Some"] if types.is_opt(typ) else typ
     if isinstance(base, types.ListT):
         base = base.elem
     if isinstance(base, (types.FileT, types.DirT)):
@@ -523,20 +521,22 @@ def _peel_loops(expr: abt.Expr) -> tuple[list[_Level], abt.Expr]:
 
 def _yaml_key(value: Any) -> Any:
     """A comparable form of a written value: a tag is kept apart from a plain string, `True` apart from `1`."""
-    if isinstance(value, TaggedScalar):
-        return ("tag", syntax.tag_of(value), str(value.value))
-    if isinstance(value, dict):
-        return ("map", tuple((k, _yaml_key(v)) for k, v in value.items()))
-    if isinstance(value, list):
-        return ("list", tuple(_yaml_key(v) for v in value))
-    return (type(value).__name__, value)
+    match value:
+        case TaggedScalar():
+            return ("tag", syntax.tag_of(value), str(value.value))
+        case dict():
+            return ("map", tuple((k, _yaml_key(v)) for k, v in value.items()))
+        case list():
+            return ("list", tuple(_yaml_key(v) for v in value))
+        case _:
+            return (type(value).__name__, value)
 
 
 def _is_default_fill(port: abt.PortDecl, arg: abt.Expr) -> bool:
     """`arg` is what the reader gives an unbound port: its default, or null on an `Opt`."""
     if port.default is not None:
         return arg == abt.Lit(port.default, port.typ)
-    if isinstance(port.typ, types.SumT) and types.is_opt(port.typ):
+    if types.is_opt(port.typ):
         return arg == abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL), port.typ)
     return False
 
@@ -729,14 +729,14 @@ def _lift_step_expr(
     if levels:
         step["each"] = _write_each(levels, items, names)
 
-    if isinstance(cur, abt.CaseExpr) and isinstance(cur.scrutinee, abt.GuardExpr):
-        step["when"] = _fmt_pred(cur.scrutinee.pred, names)
-        some_arm = next((a for a in cur.arms if a.label == "Some"), None)
-        if some_arm is not None:
-            cur = some_arm.body
-    if isinstance(cur, abt.GuardExpr):
-        step["when"] = _fmt_pred(cur.pred, names)
-        cur = cur.body
+    match cur:
+        case abt.CaseExpr(abt.GuardExpr(pred), arms):
+            step["when"] = _fmt_pred(pred, names)
+            if (some_arm := next((a for a in arms if a.label == "Some"), None)) is not None:
+                cur = some_arm.body
+        case abt.GuardExpr(pred, body):
+            step["when"] = _fmt_pred(pred, names)
+            cur = body
     if isinstance(cur, abt.TolerateExpr):
         step["on_failure"] = "tolerate" if cur.codes == frozenset({1}) else {"tolerate": sorted(cur.codes)}
         cur = cur.body

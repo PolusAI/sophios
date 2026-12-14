@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
+from ruamel.yaml import YAML
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -41,7 +41,7 @@ def test_a_form_gives_the_values_its_runs_say(runs: Path) -> None:
     """Each run of a form, with tools that echo their arguments, gives the outputs its `.runs.yml` lists."""
     wf = Workflow.load(FORMS / runs.name.replace(".runs.yml", ".wic")).to_kernel()
     output_types = statics.check_workflow(wf).output_types
-    for run in yaml.safe_load(runs.read_text(encoding="utf-8")):
+    for run in YAML(typ="safe").load(runs.read_text(encoding="utf-8")):
         inputs = {port.name: _value(run["inputs"][port.name], port.typ) for port in wf.inputs}
         res = dynamics.evaluate_workflow(wf, inputs, ArgsExec())
         assert isinstance(res, dynamics.Ok) and isinstance(res.value, abt.RecordVal)

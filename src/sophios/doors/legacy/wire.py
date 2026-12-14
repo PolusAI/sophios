@@ -1,6 +1,7 @@
 """Legacy 0.0.1 composition, anchor linking, override application, and Kernel Workflow elaboration."""
 from collections import Counter
 from collections.abc import Mapping
+import contextlib
 from dataclasses import dataclass, field, replace
 import json
 import math
@@ -135,7 +136,7 @@ def _has_errors(diags: list[diagnostics.Diagnostic] | tuple[diagnostics.Diagnost
 
 
 def _opt_inner(typ: types.Type) -> types.Type | None:
-    if isinstance(typ, types.SumT) and types.is_opt(typ):
+    if types.is_opt(typ):
         return typ.arms["Some"]
     return None
 
@@ -275,38 +276,50 @@ def _extract_path_loc(
 
 def _sum_arm_affinity(raw: Any, arm_t: types.Type) -> int:
     """Rank union arms by Python/YAML literal affinity (lower wins)."""
-    if isinstance(raw, bool):
-        return 0 if isinstance(arm_t, types.BoolT) else (2 if isinstance(arm_t, types.StringT) else 4)
-    if isinstance(raw, int):
-        if isinstance(arm_t, types.IntT):
-            return 0
-        if isinstance(arm_t, types.FloatT):
-            return 1
-        return 3 if isinstance(arm_t, types.StringT) else 4
-    if isinstance(raw, float):
-        return 0 if isinstance(arm_t, types.FloatT) else (3 if isinstance(arm_t, types.StringT) else 4)
-    if isinstance(raw, Mapping):
-        cls = raw.get("class")
-        if cls == "File" and isinstance(arm_t, types.FileT):
-            return 0
-        if cls == "Directory" and isinstance(arm_t, types.DirT):
-            return 0
-        if isinstance(arm_t, types.RecordT):
-            return 1
-        if isinstance(arm_t, types.MapT):
-            return 2
-        return 4 if isinstance(arm_t, (types.FileT, types.DirT)) else 3
-    if isinstance(raw, list):
-        return 0 if isinstance(arm_t, types.ListT) else 4
-    if isinstance(raw, str):
-        if isinstance(arm_t, types.SumT) and types.is_enum(arm_t) and raw in arm_t.arms:
-            return 0
-        if isinstance(arm_t, types.StringT):
-            return 1
-        if isinstance(arm_t, (types.FileT, types.DirT)):
-            return 4
-        return 2
-    return 3
+    match raw:
+        case bool():
+            return 0 if isinstance(arm_t, types.BoolT) else (2 if isinstance(arm_t, types.StringT) else 4)
+        case int():
+            match arm_t:
+                case types.IntT():
+                    return 0
+                case types.FloatT():
+                    return 1
+                case types.StringT():
+                    return 3
+                case _:
+                    return 4
+        case float():
+            return 0 if isinstance(arm_t, types.FloatT) else (3 if isinstance(arm_t, types.StringT) else 4)
+        case Mapping():
+            cls = raw.get("class")
+            match arm_t:
+                case types.FileT() if cls == "File":
+                    return 0
+                case types.DirT() if cls == "Directory":
+                    return 0
+                case types.RecordT():
+                    return 1
+                case types.MapT():
+                    return 2
+                case types.FileT() | types.DirT():
+                    return 4
+                case _:
+                    return 3
+        case list():
+            return 0 if isinstance(arm_t, types.ListT) else 4
+        case str():
+            match arm_t:
+                case types.SumT() if types.is_enum(arm_t) and raw in arm_t.arms:
+                    return 0
+                case types.StringT():
+                    return 1
+                case types.FileT() | types.DirT():
+                    return 4
+                case _:
+                    return 2
+        case _:
+            return 3
 
 
 def _parse_literal_val(
@@ -317,115 +330,115 @@ def _parse_literal_val(
     diags: list[diagnostics.Diagnostic],
 ) -> abt.Val:
     """Convert a Python literal from `!ii` or YAML scalar into a typed Kernel `abt.Val`."""
-    if isinstance(expected, types.SumT) and types.is_opt(expected):
-        if raw is None:
-            return abt.InjVal("Null", abt.UNIT_VAL)
-        return abt.InjVal("Some", _parse_literal_val(raw, expected.arms["Some"], base_dir, span, diags))
-    if isinstance(expected, types.AnyT):
-        if isinstance(raw, bool):
-            return abt.DynVal(abt.BoolVal(raw))
-        if isinstance(raw, int):
-            return abt.DynVal(abt.IntVal(raw))
-        if isinstance(raw, float) and math.isfinite(raw):
-            return abt.DynVal(abt.FloatVal(raw))
-        text = raw if isinstance(raw, str) else json.dumps(raw, sort_keys=True)
-        return abt.DynVal(abt.StringVal(text))
-    if isinstance(expected, types.StringT):
-        text = json.dumps(raw, sort_keys=True) if isinstance(raw, (dict, list)) else str(raw)
-        return abt.StringVal(text)
-    if isinstance(expected, types.BoolT):
-        if isinstance(raw, bool):
-            return abt.BoolVal(raw)
-        if isinstance(raw, str) and raw.lower() in {"true", "false"}:
-            return abt.BoolVal(raw.lower() == "true")
-        diags.append(diag_err(diagnostics.Code.E203,
-                     f"Expected Bool literal, got {type(raw).__name__}", "Supply `true` or `false`.", span))
-        return abt.BoolVal(False)
-    if isinstance(expected, types.IntT):
-        if isinstance(raw, int) and not isinstance(raw, bool):
-            return abt.IntVal(raw)
-        if isinstance(raw, str):
-            try:
-                return abt.IntVal(int(raw))
-            except ValueError:
-                pass
-        diags.append(diag_err(diagnostics.Code.E203,
-                     f"Expected Int literal, got {raw!r}", "Supply an integer literal.", span))
-        return abt.IntVal(0)
-    if isinstance(expected, types.FloatT):
-        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(float(raw)):
-            return abt.FloatVal(float(raw))
-        if isinstance(raw, str):
-            try:
-                parsed_f = float(raw)
-                if math.isfinite(parsed_f):
-                    return abt.FloatVal(parsed_f)
-            except ValueError:
-                pass
-        diags.append(diag_err(diagnostics.Code.E203,
-                     f"Expected Float literal, got {raw!r}", "Supply a numeric literal.", span))
-        return abt.FloatVal(0.0)
-    if isinstance(expected, types.FileT):
-        loc, basename = _extract_path_loc(raw, "File", base_dir, span, diags)
-        comps = tuple((s, abt.FileVal(f"{loc}{s}", f"{basename}{s}", "")) for s in sorted(expected.companions))
-        return abt.FileVal(loc, basename, "", expected.default_fmt, expected.enc, comps)
-    if isinstance(expected, types.DirT):
-        loc, _ = _extract_path_loc(raw, "Directory", base_dir, span, diags)
-        return abt.DirVal(loc, (), expected.fmt)
-    if isinstance(expected, types.ListT):
-        if not isinstance(raw, list):
+    match expected:
+        case types.SumT() if types.is_opt(expected):
+            if raw is None:
+                return abt.InjVal("Null", abt.UNIT_VAL)
+            return abt.InjVal("Some", _parse_literal_val(raw, expected.arms["Some"], base_dir, span, diags))
+        case types.AnyT():
+            match raw:
+                case bool():
+                    return abt.DynVal(abt.BoolVal(raw))
+                case int():
+                    return abt.DynVal(abt.IntVal(raw))
+                case float() if math.isfinite(raw):
+                    return abt.DynVal(abt.FloatVal(raw))
+                case str():
+                    return abt.DynVal(abt.StringVal(raw))
+                case _:
+                    return abt.DynVal(abt.StringVal(json.dumps(raw, sort_keys=True)))
+        case types.StringT():
+            text = json.dumps(raw, sort_keys=True) if isinstance(raw, (dict, list)) else str(raw)
+            return abt.StringVal(text)
+        case types.BoolT():
+            if isinstance(raw, bool):
+                return abt.BoolVal(raw)
+            if isinstance(raw, str) and raw.lower() in {"true", "false"}:
+                return abt.BoolVal(raw.lower() == "true")
             diags.append(diag_err(diagnostics.Code.E203,
-                         f"Expected list literal for {expected}, got scalar {raw!r}", "Wrap the value in a list or drop it from `scatter:`.", span))
-            return abt.ListVal(())
-        return abt.ListVal(tuple(_parse_literal_val(it, expected.elem, base_dir, span, diags) for it in raw))
-    if isinstance(expected, types.MapT):
-        if isinstance(raw, dict):
-            entries = tuple(
-                (str(k), _parse_literal_val(v, expected.value, base_dir, span, diags))
-                for k, v in sorted(raw.items())
-            )
-            return abt.MapVal(entries)
-        return abt.MapVal(())
-    if isinstance(expected, types.SumT):
-        if types.is_enum(expected):
-            if isinstance(raw, str) and raw in expected.arms:
-                return abt.InjVal(raw, abt.UNIT_VAL)
-            allowed = ", ".join(expected.arms)
-            diags.append(diag_err(
-                diagnostics.Code.E203,
-                f"Invalid enum value {raw!r}; expected one of: {allowed}",
-                f"Use one of: {allowed}.",
-                span,
-            ))
-            return abt.InjVal(next(iter(expected.arms)), abt.UNIT_VAL)
-        ranked_arms = sorted(expected.arms.items(), key=lambda pair: _sum_arm_affinity(raw, pair[1]))
-        for arm_lbl, arm_t in ranked_arms:
-            probe: list[diagnostics.Diagnostic] = []
-            cand = _parse_literal_val(raw, arm_t, base_dir, span, probe)
-            if not probe:
-                return abt.InjVal(arm_lbl, cand)
-        diags.append(diag_err(diagnostics.Code.E203,
-                     f"Literal {raw!r} does not match any arm of {expected}", "Provide a value matching a union arm.", span))
-        first_lbl, first_t = next(iter(expected.arms.items()))
-        return abt.InjVal(first_lbl, _parse_literal_val(raw, first_t, base_dir, span, []))
-    if isinstance(expected, types.RecordT):
-        if not expected.items:
-            if raw is None or (isinstance(raw, dict) and not raw):
+                         f"Expected Bool literal, got {type(raw).__name__}", "Supply `true` or `false`.", span))
+            return abt.BoolVal(False)
+        case types.IntT():
+            if isinstance(raw, int) and not isinstance(raw, bool):
+                return abt.IntVal(raw)
+            if isinstance(raw, str):
+                with contextlib.suppress(ValueError):
+                    return abt.IntVal(int(raw))
+            diags.append(diag_err(diagnostics.Code.E203,
+                         f"Expected Int literal, got {raw!r}", "Supply an integer literal.", span))
+            return abt.IntVal(0)
+        case types.FloatT():
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(float(raw)):
+                return abt.FloatVal(float(raw))
+            if isinstance(raw, str):
+                with contextlib.suppress(ValueError):
+                    parsed_f = float(raw)
+                    if math.isfinite(parsed_f):
+                        return abt.FloatVal(parsed_f)
+            diags.append(diag_err(diagnostics.Code.E203,
+                         f"Expected Float literal, got {raw!r}", "Supply a numeric literal.", span))
+            return abt.FloatVal(0.0)
+        case types.FileT():
+            loc, basename = _extract_path_loc(raw, "File", base_dir, span, diags)
+            comps = tuple((s, abt.FileVal(f"{loc}{s}", f"{basename}{s}", "")) for s in sorted(expected.companions))
+            return abt.FileVal(loc, basename, "", expected.default_fmt, expected.enc, comps)
+        case types.DirT():
+            loc, _ = _extract_path_loc(raw, "Directory", base_dir, span, diags)
+            return abt.DirVal(loc, (), expected.fmt)
+        case types.ListT(elem):
+            if not isinstance(raw, list):
+                diags.append(diag_err(diagnostics.Code.E203,
+                             f"Expected list literal for {expected}, got scalar {raw!r}", "Wrap the value in a list or drop it from `scatter:`.", span))
+                return abt.ListVal(())
+            return abt.ListVal(tuple(_parse_literal_val(it, elem, base_dir, span, diags) for it in raw))
+        case types.MapT(val_t):
+            if isinstance(raw, dict):
+                entries = tuple(
+                    (str(k), _parse_literal_val(v, val_t, base_dir, span, diags))
+                    for k, v in sorted(raw.items())
+                )
+                return abt.MapVal(entries)
+            return abt.MapVal(())
+        case types.SumT():
+            if types.is_enum(expected):
+                if isinstance(raw, str) and raw in expected.arms:
+                    return abt.InjVal(raw, abt.UNIT_VAL)
+                allowed = ", ".join(expected.arms)
+                diags.append(diag_err(
+                    diagnostics.Code.E203,
+                    f"Invalid enum value {raw!r}; expected one of: {allowed}",
+                    f"Use one of: {allowed}.",
+                    span,
+                ))
+                return abt.InjVal(next(iter(expected.arms)), abt.UNIT_VAL)
+            ranked_arms = sorted(expected.arms.items(), key=lambda pair: _sum_arm_affinity(raw, pair[1]))
+            for arm_lbl, arm_t in ranked_arms:
+                probe: list[diagnostics.Diagnostic] = []
+                cand = _parse_literal_val(raw, arm_t, base_dir, span, probe)
+                if not probe:
+                    return abt.InjVal(arm_lbl, cand)
+            diags.append(diag_err(diagnostics.Code.E203,
+                         f"Literal {raw!r} does not match any arm of {expected}", "Provide a value matching a union arm.", span))
+            first_lbl, first_t = next(iter(expected.arms.items()))
+            return abt.InjVal(first_lbl, _parse_literal_val(raw, first_t, base_dir, span, []))
+        case types.RecordT(items):
+            if not items:
+                if raw is None or (isinstance(raw, dict) and not raw):
+                    return abt.UNIT_VAL
+                diags.append(diag_err(
+                    diagnostics.Code.E203,
+                    f"Expected null or empty mapping for Unit, got {raw!r}",
+                    "Pass `null` or `{}`.",
+                    span,
+                ))
                 return abt.UNIT_VAL
-            diags.append(diag_err(
-                diagnostics.Code.E203,
-                f"Expected null or empty mapping for Unit, got {raw!r}",
-                "Pass `null` or `{}`.",
-                span,
-            ))
-            return abt.UNIT_VAL
-        if isinstance(raw, dict):
-            return abt.RecordVal(
-                tuple((fn, _parse_literal_val(raw.get(fn), ft, base_dir, span, diags)) for fn, ft in expected.items)
-            )
-        diags.append(diag_err(diagnostics.Code.E203,
-                     f"Expected mapping literal for record, got {type(raw).__name__}", "Provide a YAML mapping.", span))
-        return abt.RecordVal(tuple((fn, _parse_literal_val(None, ft, base_dir, span, [])) for fn, ft in expected.items))
+            if isinstance(raw, dict):
+                return abt.RecordVal(
+                    tuple((fn, _parse_literal_val(raw.get(fn), ft, base_dir, span, diags)) for fn, ft in items)
+                )
+            diags.append(diag_err(diagnostics.Code.E203,
+                         f"Expected mapping literal for record, got {type(raw).__name__}", "Provide a YAML mapping.", span))
+            return abt.RecordVal(tuple((fn, _parse_literal_val(None, ft, base_dir, span, [])) for fn, ft in items))
     return abt.DynVal(abt.StringVal(str(raw)))
 
 
@@ -457,47 +470,46 @@ def _coerce(
         return abt.UnboxExpr(expr, target)
     if types.refines(actual, target):
         return abt.WidenExpr(expr, target)
-    if isinstance(actual, types.FileT) and isinstance(target, types.FileT):
-        return abt.UnboxExpr(abt.BoxExpr(expr), target)
-    if isinstance(actual, types.DirT) and isinstance(target, types.DirT):
-        return abt.UnboxExpr(abt.BoxExpr(expr), target)
-    if isinstance(target, types.SumT) and types.is_opt(target):
-        src_inner = _opt_inner(actual)
-        dst_inner = target.arms["Some"]
-        if src_inner is None:
-            return abt.InjExpr("Some", _coerce(expr, actual, dst_inner, span, diags, depth + 1), target)
-        v_var = f"__opt_v{depth}"
-        u_var = f"__opt_u{depth}"
-        return abt.CaseExpr(
-            expr,
-            (
-                abt.CaseArm(
-                    "Some",
-                    v_var,
-                    abt.InjExpr("Some", _coerce(abt.Var(v_var), src_inner, dst_inner, span, diags, depth + 1), target),
+    match (actual, target):
+        case (types.FileT(), types.FileT()) | (types.DirT(), types.DirT()):
+            return abt.UnboxExpr(abt.BoxExpr(expr), target)
+        case (_, types.SumT()) if types.is_opt(target):
+            src_inner = types.opt_elem(actual)
+            dst_inner = target.arms["Some"]
+            if src_inner is None:
+                return abt.InjExpr("Some", _coerce(expr, actual, dst_inner, span, diags, depth + 1), target)
+            v_var = f"__opt_v{depth}"
+            u_var = f"__opt_u{depth}"
+            return abt.CaseExpr(
+                expr,
+                (
+                    abt.CaseArm(
+                        "Some",
+                        v_var,
+                        abt.InjExpr("Some", _coerce(abt.Var(v_var), src_inner, dst_inner, span, diags, depth + 1), target),
+                    ),
+                    abt.CaseArm("Null", u_var, abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL, types.UNIT), target)),
                 ),
-                abt.CaseArm("Null", u_var, abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL, types.UNIT), target)),
-            ),
-        )
-    if (src_inner := _opt_inner(actual)) is not None:
-        v_var = f"__opt_v{depth}"
-        u_var = f"__opt_u{depth}"
-        return abt.CaseExpr(
-            expr,
-            (
-                abt.CaseArm("Some", v_var, _coerce(abt.Var(v_var), src_inner, target, span, diags, depth + 1)),
-                abt.CaseArm("Null", u_var, abt.UnboxExpr(abt.BoxExpr(abt.Lit(abt.UNIT_VAL, types.UNIT)), target)),
-            ),
-        )
-    if isinstance(target, types.SumT) and not isinstance(actual, types.SumT):
-        for arm_lbl, arm_t in target.arms.items():
-            if arm_t == actual or types.refines(actual, arm_t):
-                return abt.InjExpr(arm_lbl, _coerce(expr, actual, arm_t, span, diags, depth + 1), target)
-            if isinstance(arm_t, types.FileT) and isinstance(actual, types.FileT):
-                return abt.InjExpr(arm_lbl, _coerce(expr, actual, arm_t, span, diags, depth + 1), target)
-    if isinstance(actual, types.ListT) and isinstance(target, types.ListT):
-        c_var = f"__co{depth}"
-        return abt.MapExpr(c_var, _coerce(abt.Var(c_var), actual.elem, target.elem, span, diags, depth + 1), expr)
+            )
+        case (types.SumT(), _) if types.is_opt(actual):
+            v_var = f"__opt_v{depth}"
+            u_var = f"__opt_u{depth}"
+            return abt.CaseExpr(
+                expr,
+                (
+                    abt.CaseArm("Some", v_var, _coerce(abt.Var(v_var), actual.arms["Some"], target, span, diags, depth + 1)),
+                    abt.CaseArm("Null", u_var, abt.UnboxExpr(abt.BoxExpr(abt.Lit(abt.UNIT_VAL, types.UNIT)), target)),
+                ),
+            )
+        case (_, types.SumT()) if not isinstance(actual, types.SumT):
+            for arm_lbl, arm_t in target.arms.items():
+                if arm_t == actual or types.refines(actual, arm_t):
+                    return abt.InjExpr(arm_lbl, _coerce(expr, actual, arm_t, span, diags, depth + 1), target)
+                if isinstance(arm_t, types.FileT) and isinstance(actual, types.FileT):
+                    return abt.InjExpr(arm_lbl, _coerce(expr, actual, arm_t, span, diags, depth + 1), target)
+        case (types.ListT(a_elem), types.ListT(t_elem)):
+            c_var = f"__co{depth}"
+            return abt.MapExpr(c_var, _coerce(abt.Var(c_var), a_elem, t_elem, span, diags, depth + 1), expr)
     diags.append(
         diag_err(
             diagnostics.Code.E203,
@@ -744,52 +756,54 @@ class _WorkflowBuilder:
         as_edge: bool,
     ) -> tuple[abt.Expr, types.Type, diagnostics.SourceSpan] | None:
         """Resolve one scalar `LegacyValue`; when `as_edge=True`, step links append to `explicit_edges`."""
-        if isinstance(lval, InlineLiteral):
-            base_dir = None if pmeta.name in abt.writable_output_dir_ports(node.target) else self.base_dir
-            return _literal_to_expr(lval.value, expected_t, base_dir, lval.span, self.diags), expected_t, lval.span
-        if isinstance(lval, InputRef):
-            kname = self._lookup_wf_input(lval.name, lval.span)
-            if kname is None:
-                return None
-            self.wf_input_relays.setdefault(kname, []).append((node.index, pmeta.name))
-            return abt.Var(kname), self.wf_input_decls[kname].typ, lval.span
-        if isinstance(lval, AnchorRef):
-            if lval.name in self.anchor_defs:
-                src_idx, src_port, src_meta = self.anchor_defs[lval.name]
-                if as_edge:
-                    self.explicit_edges.append(GraphEdge(src_idx, src_port, node.index, pmeta.name, False, lval.span))
+        match lval:
+            case InlineLiteral(value, span):
+                base_dir = None if pmeta.name in abt.writable_output_dir_ports(node.target) else self.base_dir
+                return _literal_to_expr(value, expected_t, base_dir, span, self.diags), expected_t, span
+            case InputRef(name, span):
+                kname = self._lookup_wf_input(name, span)
+                if kname is None:
                     return None
-                src_step = next(s for s in self.step_nodes if s.index == src_idx)
+                self.wf_input_relays.setdefault(kname, []).append((node.index, pmeta.name))
+                return abt.Var(kname), self.wf_input_decls[kname].typ, span
+            case AnchorRef(name, span):
+                if name in self.anchor_defs:
+                    src_idx, src_port, src_meta = self.anchor_defs[name]
+                    if as_edge:
+                        self.explicit_edges.append(GraphEdge(src_idx, src_port, node.index, pmeta.name, False, span))
+                        return None
+                    src_step = next(s for s in self.step_nodes if s.index == src_idx)
+                    return (
+                        _project_step_port(_step_var(src_step), src_port, src_step),
+                        _step_port_type(src_meta, src_step, True),
+                        span,
+                    )
+                kname = self._need_anchor(name, expected_t, formats, span)
+                self.wf_input_relays.setdefault(kname, []).append((node.index, pmeta.name))
+                return abt.Var(kname), self.wf_input_decls[kname].typ, span
+            case StepPortRef():
+                resolved = self._resolve_step_port(lval)
+                if resolved is None:
+                    return None
+                src_step, out_meta = resolved
+                if as_edge:
+                    self.explicit_edges.append(
+                        GraphEdge(src_step.index, out_meta.name, node.index, pmeta.name, False, lval.span)
+                    )
+                    return None
                 return (
-                    _project_step_port(_step_var(src_step), src_port, src_step),
-                    _step_port_type(src_meta, src_step, True),
+                    _project_step_port(_step_var(src_step), out_meta.name, src_step),
+                    _step_port_type(out_meta, src_step, True),
                     lval.span,
                 )
-            kname = self._need_anchor(lval.name, expected_t, formats, lval.span)
-            self.wf_input_relays.setdefault(kname, []).append((node.index, pmeta.name))
-            return abt.Var(kname), self.wf_input_decls[kname].typ, lval.span
-        if isinstance(lval, StepPortRef):
-            resolved = self._resolve_step_port(lval)
-            if resolved is None:
+            case _:
+                self.diags.append(diag_err(
+                    diagnostics.Code.E203,
+                    f"Nested list literal cannot feed {pmeta.name!r}",
+                    "Pass a flat list of scalar values or references.",
+                    node.span or self.active.span,
+                ))
                 return None
-            src_step, out_meta = resolved
-            if as_edge:
-                self.explicit_edges.append(
-                    GraphEdge(src_step.index, out_meta.name, node.index, pmeta.name, False, lval.span)
-                )
-                return None
-            return (
-                _project_step_port(_step_var(src_step), out_meta.name, src_step),
-                _step_port_type(out_meta, src_step, True),
-                lval.span,
-            )
-        self.diags.append(diag_err(
-            diagnostics.Code.E203,
-            f"Nested list literal cannot feed {pmeta.name!r}",
-            "Pass a flat list of scalar values or references.",
-            node.span or self.active.span,
-        ))
-        return None
 
     def _bind_value(self, lval: LegacyValue, node: StepNode, pmeta: PortMeta, expected_t: types.Type) -> None:
         if isinstance(lval, tuple):
@@ -819,7 +833,7 @@ class _WorkflowBuilder:
                 expr, actual_t, ispan = resolved
                 elem_exprs.append(_coerce(expr, actual_t, elem_t, ispan, self.diags))
         list_expr: abt.Expr = abt.ListExpr(tuple(elem_exprs), elem_t)
-        if isinstance(expected_t, types.SumT) and types.is_opt(expected_t):
+        if types.is_opt(expected_t):
             list_expr = abt.InjExpr("Some", list_expr, expected_t)
         self.explicit_exprs[(node.index, pmeta.name)] = (list_expr, expected_t, span)
         self.bound_inputs.add((node.index, pmeta.name))
@@ -1092,7 +1106,7 @@ class _WorkflowBuilder:
                     if decl is not None:
                         if decl.default is not None:
                             call_args[port.name] = abt.Lit(decl.default, decl.typ)
-                        elif isinstance(decl.typ, types.SumT) and types.is_opt(decl.typ):
+                        elif types.is_opt(decl.typ):
                             call_args[port.name] = abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL, types.UNIT), decl.typ)
                     continue
 

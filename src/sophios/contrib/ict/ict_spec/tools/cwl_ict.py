@@ -1,7 +1,7 @@
 """CWL generation for ICT objects."""
 
 from collections.abc import Iterable
-from typing import Any, TYPE_CHECKING, cast
+from typing import Any, TYPE_CHECKING, overload
 
 from sophios.contrib.ict.ict_spec.hardware import HardwareRequirements
 from sophios.contrib.ict.ict_spec.io import IO
@@ -55,6 +55,18 @@ def clt_dict(ict_: "ICT", network_access: bool) -> dict[str, Any]:
     return clt_
 
 
+@overload
+def remove_none(value: dict[str, Any]) -> dict[str, Any]: ...
+
+
+@overload
+def remove_none(value: list[Any]) -> list[Any]: ...
+
+
+@overload
+def remove_none[T](value: T) -> T: ...
+
+
 def remove_none(value: Any) -> Any:
     """Recursively remove keys with None values."""
     match value:
@@ -78,7 +90,7 @@ def input_output_dict(parameters: Iterable[IO]) -> dict[str, Any]:
             "format": prop.io_format,
         }
     # recursively remove keys with None values
-    return cast(dict[str, Any], remove_none(io_dict))
+    return remove_none(io_dict)
 
 
 def ui_dict(items: Iterable[UIItem] | None) -> list[dict[str, Any]]:
@@ -118,7 +130,7 @@ def hardware_dict(requirements_: HardwareRequirements) -> dict[str, Any]:
         "gpu.required": None if gpu is None else gpu.gpu_required,
         "gpu.type": None if gpu is None else gpu.gpu_type,
     }
-    return cast(dict[str, Any], remove_none(hardware))
+    return remove_none(hardware)
 
 
 def ict_dict(ict_: "ICT") -> dict[str, Any]:

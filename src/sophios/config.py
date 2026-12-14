@@ -1,6 +1,5 @@
 """Project configuration loaded from ``sophios.toml``."""
 
-import os
 from pathlib import Path
 import tomllib
 from typing import Any, Final
@@ -39,7 +38,7 @@ def find_config(start: Path | None = None) -> Path | None:
     """Walk upward from ``start``, then from the working directory, for ``sophios.toml``."""
     roots: list[Path] = []
     if start is not None:
-        resolved = Path(os.path.abspath(start))
+        resolved = start.resolve()
         roots.append(resolved.parent if resolved.is_file() else resolved)
     cwd = Path.cwd()
     if cwd not in roots:
@@ -55,7 +54,7 @@ def find_config(start: Path | None = None) -> Path | None:
 def read_config_from_disk(config_file: Path) -> Json:
     """Read a ``sophios.toml`` file and resolve relative search paths against its directory."""
     raw = tomllib.loads(config_file.read_text(encoding='utf-8'))
-    resolved_base = Path(os.path.abspath(config_file)).parent
+    resolved_base = config_file.resolve().parent
     result: Json = empty_config()
     for tag in ('search_paths_cwl', 'search_paths_wic'):
         section = raw.get(tag, {})
@@ -65,7 +64,7 @@ def read_config_from_disk(config_file: Path) -> Json:
         for namespace, paths in section.items():
             if not isinstance(paths, list):
                 raise TypeError(f'{tag}.{namespace} must be a list of paths, not {type(paths).__name__}')
-            resolved_section[namespace] = [os.path.abspath(resolved_base / path) for path in paths]
+            resolved_section[namespace] = [str((resolved_base / path).resolve()) for path in paths]
         result[tag] = resolved_section
     if 'inference_rules' in raw:
         rules = raw['inference_rules']
@@ -84,7 +83,7 @@ def read_config_from_disk(config_file: Path) -> Json:
     if raw_convs is not None:
         if not isinstance(raw_convs, list):
             raise TypeError(f'converters must be a list of paths, not {type(raw_convs).__name__}')
-        result['converters'] = [os.path.abspath(resolved_base / str(path)) for path in raw_convs]
+        result['converters'] = [str((resolved_base / str(path)).resolve()) for path in raw_convs]
     return result
 
 

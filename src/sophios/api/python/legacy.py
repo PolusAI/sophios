@@ -51,13 +51,15 @@ _EXTENSION_NS: Final = "http://commonwl.org/cwltool"
 
 
 def _has_js_expr(node: Any) -> bool:
-    if isinstance(node, str):
-        return "$(" in node or "${" in node
-    if isinstance(node, list):
-        return any(_has_js_expr(item) for item in node)
-    if isinstance(node, Mapping):
-        return any(_has_js_expr(v) for v in node.values())
-    return False
+    match node:
+        case str():
+            return "$(" in node or "${" in node
+        case list():
+            return any(_has_js_expr(item) for item in node)
+        case Mapping():
+            return any(_has_js_expr(v) for v in node.values())
+        case _:
+            return False
 
 
 def _set_opt(target: dict[str, Any], key: str, value: Any) -> None:

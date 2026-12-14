@@ -895,11 +895,11 @@ class Workflow:
 def erase_meta(wf: Workflow) -> Workflow:
     """Erase StepMeta labels and origin while preserving step_id, order, and semantics."""
     erased_bindings = tuple(
-        Binding(b.var, _erase_obj(b.expr), StepMeta(b.meta.step_id))  # type: ignore[arg-type]
+        Binding(b.var, _erase_expr(b.expr), StepMeta(b.meta.step_id))
         for b in wf.bindings
     )
-    erased_outputs = tuple((name, _erase_obj(expr)) for name, expr in wf.outputs)
-    return Workflow(wf.name, wf.inputs, erased_bindings, erased_outputs)  # type: ignore[arg-type]
+    erased_outputs = tuple((name, _erase_expr(expr)) for name, expr in wf.outputs)
+    return Workflow(wf.name, wf.inputs, erased_bindings, erased_outputs)
 
 
 def map_children(node: Any, fn: Callable[[Any], Any]) -> Any:
@@ -913,10 +913,59 @@ def map_children(node: Any, fn: Callable[[Any], Any]) -> Any:
     return node
 
 
-def _erase_obj(node: object) -> object:
-    if isinstance(node, Workflow):
-        return erase_meta(node)
-    return map_children(node, _erase_obj)
+def _erase_expr(expr: Expr) -> Expr:
+    match expr:
+        case Var() | Lit():
+            return expr
+        case RecordExpr(items):
+            return RecordExpr(tuple((k, _erase_expr(v)) for k, v in items))
+        case FieldExpr(target, name):
+            return FieldExpr(_erase_expr(target), name)
+        case ListExpr(items, elem_t):
+            return ListExpr(tuple(_erase_expr(it) for it in items), elem_t)
+        case InjExpr(label, payload, sum_t):
+            return InjExpr(label, _erase_expr(payload), sum_t)
+        case WidenExpr(inner, to_t):
+            return WidenExpr(_erase_expr(inner), to_t)
+        case BoxExpr(inner):
+            return BoxExpr(_erase_expr(inner))
+        case UnboxExpr(inner, to_t):
+            return UnboxExpr(_erase_expr(inner), to_t)
+        case CallExpr(target, args):
+            erased_target = erase_meta(target) if isinstance(target, Workflow) else target
+            return CallExpr(erased_target, tuple((k, _erase_expr(v)) for k, v in args))
+        case CaseExpr(scrut, arms):
+            return CaseExpr(
+                _erase_expr(scrut),
+                tuple(CaseArm(arm.label, arm.binder, _erase_expr(arm.body)) for arm in arms),
+            )
+        case GuardExpr(pred, body):
+            return GuardExpr(pred, _erase_expr(body))
+        case ChooseExpr(branches, default):
+            return ChooseExpr(
+                tuple(ChooseBranch(br.pred, _erase_expr(br.body)) for br in branches),
+                _erase_expr(default),
+            )
+        case TolerateExpr(codes, body):
+            return TolerateExpr(codes, _erase_expr(body))
+        case AfterExpr(deps, body):
+            return AfterExpr(deps, _erase_expr(body))
+        case MapExpr(binder, body, over):
+            return MapExpr(binder, _erase_expr(body), _erase_expr(over))
+        case ZipExpr(lists):
+            return ZipExpr(tuple(_erase_expr(it) for it in lists))
+        case ProductExpr(lists):
+            return ProductExpr(tuple(_erase_expr(it) for it in lists))
+        case FlattenExpr(inner):
+            return FlattenExpr(_erase_expr(inner))
+        case GroupByExpr(inner, key):
+            return GroupByExpr(_erase_expr(inner), key)
+        case JoinExpr(left, right, lk, rk):
+            return JoinExpr(_erase_expr(left), _erase_expr(right), lk, rk)
+        case LoopExpr(init, max_iters, binder, until, body):
+            return LoopExpr(_erase_expr(init), max_iters, binder, until, _erase_expr(body))
+        case _:
+            assert_never(expr)
 
 
 def alpha_equiv(wf1: Workflow, wf2: Workflow) -> bool:

@@ -7,7 +7,7 @@ used solely by `widen` for erasable File/Dir metadata refinement.
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Literal
+from typing import Literal, TypeGuard
 
 type Encoding = Literal["gzip", "bgzip", "zstd"]
 type Type = BoolT | IntT | FloatT | StringT | FileT | DirT | ListT | MapT | RecordT | SumT | AnyT
@@ -177,14 +177,19 @@ def is_scalar(typ: Type) -> bool:
     return isinstance(typ, (BoolT, IntT, FloatT, StringT))
 
 
-def is_enum(typ: Type) -> bool:
+def is_enum(typ: Type | None) -> TypeGuard[SumT]:
     """Return True if typ is a Sum whose arms all carry Unit payload."""
     return isinstance(typ, SumT) and all(payload == UNIT for _, payload in typ.items)
 
 
-def is_opt(typ: Type) -> bool:
+def is_opt(typ: Type | None) -> TypeGuard[SumT]:
     """Return True if typ is canonical Opt(tau) := Sum({Null: Unit, Some: tau})."""
     return isinstance(typ, SumT) and set(typ.arms) == {"Null", "Some"} and typ.arms["Null"] == UNIT
+
+
+def opt_elem(typ: Type | None) -> Type | None:
+    """Return `tau` when `typ` is canonical `Opt(tau)`, else `None`."""
+    return typ.arms["Some"] if is_opt(typ) else None
 
 
 def subformat(specific: str | None, general: str | None) -> bool:

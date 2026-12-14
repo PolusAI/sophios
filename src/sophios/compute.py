@@ -32,7 +32,7 @@ that writes them in place returns them alone, and plain values, and names no out
 request's shape is `run-request.schema.json`, a copy of the service's own: Sophios checks every request against it
 before sending, and the service again on arrival.
 """
-import os
+import contextlib
 import re
 import secrets
 import shutil
@@ -45,6 +45,7 @@ import time
 import weakref
 from collections.abc import Mapping
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, ClassVar, Final, Protocol
 from urllib.parse import quote, urlsplit
 
@@ -277,11 +278,11 @@ def _forward(url: str) -> tuple['subprocess.Popen[bytes]', str]:
     """
     parts = urlsplit(url)
     remote = parts.path or SOCKET
-    directory = tempfile.mkdtemp(prefix='sophios-')  # only its owner may open it, and the socket in it
-    local = os.path.join(directory, 'api.sock')
+    directory = Path(tempfile.mkdtemp(prefix='sophios-'))  # only its owner may open it, and the socket in it
+    local = str(directory / 'api.sock')
     ssh: 'subprocess.Popen[bytes] | None' = None
     try:
-        with open(os.path.join(directory, 'ssh.log'), 'wb') as log:
+        with (directory / 'ssh.log').open('wb') as log:
             try:
                 ssh = subprocess.Popen(
                     ['ssh', '-N', '-o', 'ExitOnForwardFailure=yes', '-o', 'StreamLocalBindUnlink=yes',
@@ -298,26 +299,23 @@ def _forward(url: str) -> tuple['subprocess.Popen[bytes]', str]:
                     time.sleep(0.1)
                     continue
                 probe.settimeout(_TIMEOUT[1])
-                try:
+                with contextlib.suppress(OSError):
                     probe.sendall(b'HEAD / HTTP/1.0\r\n\r\n')
                     if probe.recv(1):
-                        return ssh, directory
-                except OSError:
-                    pass
+                        return ssh, str(directory)
                 break  # ssh listens, but nothing answered on the service's socket through it
         ssh.terminate()
         ssh.wait()
         raise ServiceUnavailable(f'ssh to {parts.netloc} did not forward the compute service\'s socket {remote}:',
                                  *_said_by(directory))
     except BaseException:  # whatever it is, Ctrl-C at a prompt too: ssh, which ignores it, would go on asking
-        _unforward(ssh, directory)
+        _unforward(ssh, str(directory))
         raise
 
 
-def _said_by(directory: str) -> list[str]:
+def _said_by(directory: Path) -> list[str]:
     """What the ssh forwarding to `directory` wrote on its standard error, a line each."""
-    with open(os.path.join(directory, 'ssh.log'), encoding='utf-8', errors='replace') as log:
-        return log.read().splitlines()
+    return (directory / 'ssh.log').read_text(encoding='utf-8', errors='replace').splitlines()
 
 
 def _unforward(ssh: 'subprocess.Popen[bytes] | None', directory: str, http: requests.Session | None = None) -> None:
@@ -385,7 +383,7 @@ class _Client:
             self.close = weakref.finalize(self, self.http.close)
         elif url.startswith('ssh://'):
             self.forward = _forward(url)
-            self.http.mount('http://', _Socket(os.path.join(self.forward[1], 'api.sock')))
+            self.http.mount('http://', _Socket(str(Path(self.forward[1]) / 'api.sock')))
             self.close = weakref.finalize(self, _unforward, *self.forward, self.http)
         else:
             raise ServiceUnavailable(f'{url} is not where the compute service is: it is reached over SSH, as '
@@ -421,7 +419,7 @@ class _Client:
                 why = f'could not be reached ({type(error).__name__}), for {PATIENCE:g} s'
                 if self.forward is not None and self.forward[0].poll() is not None:  # nothing reaches it again
                     why = 'could not be reached: ssh ended, and its forward with it; a new Service forwards it again'
-                    said, give_up = _said_by(self.forward[1]), 0.0
+                    said, give_up = _said_by(Path(self.forward[1])), 0.0
             if time.monotonic() + _RETRY > give_up:
                 lines = [f'the compute service at {self.url} {why}', *said]
                 if run is not None:
@@ -712,12 +710,10 @@ def _json(response: requests.Response) -> Any:
 
 def _problems(response: requests.Response) -> list[Json]:
     """The problems an error answer lists, or one holding its text when it is not the contract's shape."""
-    try:
+    with contextlib.suppress(KeyError, TypeError):
         problems = _json(response)['errors']
         if isinstance(problems, list) and all(isinstance(problem, dict) for problem in problems):
             return problems
-    except (KeyError, TypeError):
-        pass
     return [{'message': response.text[:500]}]
 
 

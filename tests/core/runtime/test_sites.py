@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 from functools import partial
 import json
 import os
+from contextlib import suppress
 from pathlib import Path
 import re
 import shlex
@@ -107,10 +108,8 @@ def _end(folder: Path) -> None:
     listed = subprocess.run(['ps', '-ax', '-o', 'pgid=,args='], capture_output=True, text=True, check=False).stdout
     groups = {int(line.split(None, 1)[0]) for line in listed.splitlines() if f'{folder}/' in line}
     for group in groups - {os.getpgid(0)}:
-        try:
+        with suppress(ProcessLookupError):
             os.killpg(group, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
 
 
 @pytest.fixture(name='site')

@@ -280,54 +280,55 @@ class _LegacyYaml:
         span: diagnostics.SourceSpan,
         diags: list[diagnostics.Diagnostic],
     ) -> types.Type:
-        if raw is None:
-            return types.ANY
-        if isinstance(raw, str):
-            spec = raw.strip()
-            if spec.endswith("?"):
-                return types.opt_t(cls.parse_cwl_type(spec[:-1], formats, span, diags))
-            if spec.endswith("[]"):
-                return types.ListT(cls.parse_cwl_type(spec[:-2], formats, span, diags))
-            low = spec.lower()
-            if low == "file":
-                fmt = cls._to_kernel_file_fmt(formats[0]) if len(formats) == 1 else None
-                return types.FileT(frozenset({fmt}) if fmt else frozenset())
-            if low in cls._SCALAR_TYPES:
-                return cls._SCALAR_TYPES[low]
-            diags.append(diag_err(diagnostics.Code.E102,
-                         f"Unsupported legacy type {spec!r}", "Use a standard CWL/0.0.1 type.", span))
-            return types.ANY
-        if isinstance(raw, (list, CommentedSeq)):
-            items = list(raw)
-            has_null = any(x == "null" for x in items)
-            non_null = [x for x in items if x != "null"]
-            if len(non_null) == 1:
-                inner = cls.parse_cwl_type(non_null[0], formats, span, diags)
-                return types.opt_t(inner) if has_null else inner
-            arms = {f"Arm{i}": cls.parse_cwl_type(it, formats, span, diags) for i, it in enumerate(non_null)}
-            sum_t: types.Type = types.SumT(arms) if arms else types.UNIT
-            return types.opt_t(sum_t) if has_null else sum_t
-        if isinstance(raw, (dict, CommentedMap)):
-            kind = raw.get("type")
-            if kind == "array":
-                return types.ListT(cls.parse_cwl_type(raw.get("items"), formats, span, diags))
-            if kind == "enum":
-                symbols = raw.get("symbols") or ()
-                return types.SumT({str(s): types.UNIT for s in symbols}) if symbols else types.STRING
-            if kind == "record":
-                fields: dict[str, types.Type] = {}
-                raw_fields = raw.get("fields")
-                if isinstance(raw_fields, (dict, CommentedMap)):
-                    for fname, fspec in raw_fields.items():
-                        ft = fspec.get("type") if isinstance(fspec, (dict, CommentedMap)) else fspec
-                        fields[str(fname)] = cls.parse_cwl_type(ft, (), span, diags)
-                elif isinstance(raw_fields, (list, CommentedSeq)):
-                    for fitem in raw_fields:
-                        if isinstance(fitem, (dict, CommentedMap)) and "name" in fitem:
-                            fields[str(fitem["name"])] = cls.parse_cwl_type(fitem.get("type"), (), span, diags)
-                return types.RecordT(fields)
-            if kind is not None:
-                return cls.parse_cwl_type(kind, formats, span, diags)
+        match raw:
+            case None:
+                return types.ANY
+            case str():
+                spec = raw.strip()
+                if spec.endswith("?"):
+                    return types.opt_t(cls.parse_cwl_type(spec[:-1], formats, span, diags))
+                if spec.endswith("[]"):
+                    return types.ListT(cls.parse_cwl_type(spec[:-2], formats, span, diags))
+                low = spec.lower()
+                if low == "file":
+                    fmt = cls._to_kernel_file_fmt(formats[0]) if len(formats) == 1 else None
+                    return types.FileT(frozenset({fmt}) if fmt else frozenset())
+                if low in cls._SCALAR_TYPES:
+                    return cls._SCALAR_TYPES[low]
+                diags.append(diag_err(diagnostics.Code.E102,
+                             f"Unsupported legacy type {spec!r}", "Use a standard CWL/0.0.1 type.", span))
+                return types.ANY
+            case list() | CommentedSeq():
+                items = list(raw)
+                has_null = any(x == "null" for x in items)
+                non_null = [x for x in items if x != "null"]
+                if len(non_null) == 1:
+                    inner = cls.parse_cwl_type(non_null[0], formats, span, diags)
+                    return types.opt_t(inner) if has_null else inner
+                arms = {f"Arm{i}": cls.parse_cwl_type(it, formats, span, diags) for i, it in enumerate(non_null)}
+                sum_t: types.Type = types.SumT(arms) if arms else types.UNIT
+                return types.opt_t(sum_t) if has_null else sum_t
+            case dict() | CommentedMap():
+                match raw.get("type"):
+                    case "array":
+                        return types.ListT(cls.parse_cwl_type(raw.get("items"), formats, span, diags))
+                    case "enum":
+                        symbols = raw.get("symbols") or ()
+                        return types.SumT({str(s): types.UNIT for s in symbols}) if symbols else types.STRING
+                    case "record":
+                        fields: dict[str, types.Type] = {}
+                        match raw.get("fields"):
+                            case dict() | CommentedMap() as raw_fields:
+                                for fname, fspec in raw_fields.items():
+                                    ft = fspec.get("type") if isinstance(fspec, (dict, CommentedMap)) else fspec
+                                    fields[str(fname)] = cls.parse_cwl_type(ft, (), span, diags)
+                            case list() | CommentedSeq() as raw_fields:
+                                for fitem in raw_fields:
+                                    if isinstance(fitem, (dict, CommentedMap)) and "name" in fitem:
+                                        fields[str(fitem["name"])] = cls.parse_cwl_type(fitem.get("type"), (), span, diags)
+                        return types.RecordT(fields)
+                    case kind if kind is not None:
+                        return cls.parse_cwl_type(kind, formats, span, diags)
         return types.ANY
 
     @classmethod
@@ -340,18 +341,20 @@ class _LegacyYaml:
 
     @classmethod
     def plain_python(cls, node: Any) -> Any:
-        if isinstance(node, TaggedScalar):
-            if node.style in ('"', "'"):
-                return str(node.value)
-            try:
-                return cls.plain_python(cls._make_yaml().load(str(node.value)))
-            except YAMLError:
-                return str(node.value)
-        if isinstance(node, CommentedMap):
-            return {str(k): cls.plain_python(v) for k, v in node.items()}
-        if isinstance(node, CommentedSeq):
-            return [cls.plain_python(v) for v in node]
-        return node
+        match node:
+            case TaggedScalar():
+                if node.style in ('"', "'"):
+                    return str(node.value)
+                try:
+                    return cls.plain_python(cls._make_yaml().load(str(node.value)))
+                except YAMLError:
+                    return str(node.value)
+            case CommentedMap():
+                return {str(k): cls.plain_python(v) for k, v in node.items()}
+            case CommentedSeq():
+                return [cls.plain_python(v) for v in node]
+            case _:
+                return node
 
     @classmethod
     def check_forbidden_tags(
@@ -467,19 +470,21 @@ def _parse_value(
     if tag == "!&":
         diags.append(diag_err(diagnostics.Code.E102, "`!&` belongs in `out:`, not `in:`", "Use `!*` in `in:`.", span))
         return AnchorRef(str(getattr(node, "value", "")).strip(), span)
-    if isinstance(node, (list, CommentedSeq)):
-        return tuple(_parse_value(it, path, _span_of(node, path, i), diags) for i, it in enumerate(node))
-    if isinstance(node, (dict, CommentedMap)):
-        return InlineLiteral(_unwrap_inline_dict(_LegacyYaml.plain_python(node)), span)
-    if isinstance(node, str):
-        text = node.strip()
-        if text.startswith("~"):
-            return InputRef(text[1:], span)
-        if "/" in text:
-            step_part, port_part = text.split("/", 1)
-            return StepPortRef(step_part, port_part, span)
-        return InputRef(text, span)
-    return InlineLiteral(node, span)
+    match node:
+        case list() | CommentedSeq():
+            return tuple(_parse_value(it, path, _span_of(node, path, i), diags) for i, it in enumerate(node))
+        case dict() | CommentedMap():
+            return InlineLiteral(_unwrap_inline_dict(_LegacyYaml.plain_python(node)), span)
+        case str():
+            text = node.strip()
+            if text.startswith("~"):
+                return InputRef(text[1:], span)
+            if "/" in text:
+                step_part, port_part = text.split("/", 1)
+                return StepPortRef(step_part, port_part, span)
+            return InputRef(text, span)
+        case _:
+            return InlineLiteral(node, span)
 
 
 def _parse_in_map(
@@ -791,7 +796,7 @@ def _parse_inputs(
             if "default" in spec:
                 raw_def = _LegacyYaml.plain_python(spec.get("default"))
                 if raw_def is None:
-                    if not (isinstance(typ, types.SumT) and types.is_opt(typ)):
+                    if not types.is_opt(typ):
                         typ = types.opt_t(typ)
                     default: Any = abt.InjVal("Null", abt.UNIT_VAL)
                 else:

@@ -138,17 +138,19 @@ def _any_container_expr(expr: abt.Expr) -> bool:
         case abt.CallExpr(target, args):
             if any(_any_container_expr(ae) for _, ae in args):
                 return True
-            if isinstance(target, abt.Workflow):
-                return any_container(target)
-            if isinstance(target, abt.ExecTask):
-                return target.cmd.container is not None
-            if isinstance(target, abt.OpaqueTask):
-                if target.container is not None:
-                    return True
-                return isinstance(target.payload, Mapping) and bool(
-                    target.payload.get("has_container") or target.payload.get("process_container")
-                )
-            return target.container is not None
+            match target:
+                case abt.Workflow():
+                    return any_container(target)
+                case abt.ExecTask():
+                    return target.cmd.container is not None
+                case abt.OpaqueTask():
+                    if target.container is not None:
+                        return True
+                    return isinstance(target.payload, Mapping) and bool(
+                        target.payload.get("has_container") or target.payload.get("process_container")
+                    )
+                case _:
+                    return target.container is not None
         case abt.RecordExpr(fields):
             return any(_any_container_expr(fe) for _, fe in fields)
         case abt.ListExpr(items, _) | abt.ZipExpr(items) | abt.ProductExpr(items):

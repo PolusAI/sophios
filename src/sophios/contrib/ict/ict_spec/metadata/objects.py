@@ -1,7 +1,6 @@
 """Metadata Model."""
 
 import re
-from functools import singledispatchmethod
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -40,21 +39,15 @@ class Author(RootModel):
         """Str."""
         return self.root
 
-    @singledispatchmethod
-    def __eq__(self, other: Any) -> bool:  # type: ignore[override, unused-ignore]
+    def __eq__(self, other: object) -> bool:
         """Compare if two Author objects are equal."""
-        msg = "invalid type for comparison."
-        raise TypeError(msg)
-
-
-@Author.__eq__.register(str)  # type: ignore
-def _(self: Author, other: str) -> Any:
-    return self.root == other
-
-
-@Author.__eq__.register(Author)  # type: ignore
-def _(self: Author, other: Author) -> Any:
-    return self.root == other.root
+        match other:
+            case str():
+                return self.root == other
+            case Author():
+                return self.root == other.root
+            case _:
+                raise TypeError("invalid type for comparison.")
 
 
 class DOI(RootModel):
@@ -80,21 +73,15 @@ class DOI(RootModel):
         """Str."""
         return self.root
 
-    @singledispatchmethod
-    def __eq__(self, other: Any) -> bool:  # type: ignore[override, unused-ignore]
+    def __eq__(self, other: object) -> bool:
         """Compare if two DOI objects are equal."""
-        msg = "invalid type for comparison."
-        raise TypeError(msg)
-
-
-@DOI.__eq__.register(str)  # type: ignore
-def _(self: Author, other: str) -> Any:
-    return self.root == other
-
-
-@DOI.__eq__.register(DOI)  # type: ignore
-def _(self: Author, other: DOI) -> Any:
-    return self.root == other.root
+        match other:
+            case str():
+                return self.root == other
+            case DOI():
+                return self.root == other.root
+            case _:
+                raise TypeError("invalid type for comparison.")
 
 
 EntrypointPath = Annotated[Path, WithJsonSchema({"type": "string", "format": "uri"})]

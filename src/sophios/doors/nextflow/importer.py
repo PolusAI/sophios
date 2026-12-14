@@ -205,10 +205,10 @@ def _map_v2_type(tnode: Any, records: Mapping[str, types.RecordT]) -> tuple[type
 
 def _py_default_to_val(raw: Any, typ: types.Type) -> abt.Val | None:
     if raw is None:
-        if isinstance(typ, types.SumT) and types.is_opt(typ):
+        if types.is_opt(typ):
             return abt.InjVal("Null", abt.UNIT_VAL)
         return None
-    if isinstance(typ, types.SumT) and types.is_opt(typ):
+    if types.is_opt(typ):
         inner = _py_default_to_val(raw, typ.arms["Some"])
         return abt.InjVal("Some", inner) if inner is not None else None
     try:
@@ -223,23 +223,24 @@ def _py_default_to_val(raw: Any, typ: types.Type) -> abt.Val | None:
 
 
 def _infer_type_from_py(raw: Any) -> types.Type | None:
-    if isinstance(raw, bool):
-        return types.BOOL
-    if isinstance(raw, int):
-        return types.INT
-    if isinstance(raw, float):
-        return types.FLOAT
-    if isinstance(raw, str):
-        return types.STRING
-    if isinstance(raw, list) and raw:
-        et = _infer_type_from_py(raw[0])
-        return types.ListT(et) if et is not None else None
-    if isinstance(raw, Mapping):
-        if raw.get("class") == "File":
+    match raw:
+        case bool():
+            return types.BOOL
+        case int():
+            return types.INT
+        case float():
+            return types.FLOAT
+        case str():
+            return types.STRING
+        case [first, *_]:
+            et = _infer_type_from_py(first)
+            return types.ListT(et) if et is not None else None
+        case {"class": "File"}:
             return types.FileT()
-        if raw.get("class") == "Directory":
+        case {"class": "Directory"}:
             return types.DirT()
-    return None
+        case _:
+            return None
 
 
 def _split_call_args(call_expr: Mapping[str, Any]) -> tuple[dict[str, Mapping[str, Any]], list[Mapping[str, Any]]]:
@@ -288,17 +289,18 @@ def _expr_to_template(
                 parts.append(abt.PortRef("runtime", "cores"))
             elif oname in port_types:
                 pt = port_types[oname]
-                base = pt.arms["Some"] if isinstance(pt, types.SumT) and types.is_opt(pt) else pt
-                if isinstance(base, types.FileT) and prop in ("name", "basename"):
-                    parts.append(abt.PortRef(oname, "basename"))
-                elif isinstance(base, types.FileT) and prop in ("baseName", "simpleName", "nameroot"):
-                    parts.append(abt.PortRef(oname, "nameroot"))
-                elif isinstance(base, types.FileT) and prop == "nameext":
-                    parts.append(abt.PortRef(oname, "nameext"))
-                elif isinstance(base, types.RecordT) and prop in base.fields:
-                    parts.append(abt.PortRef(oname, prop))
-                else:
-                    return None
+                base = types.opt_elem(pt) or pt
+                match base:
+                    case types.FileT() if prop in ("name", "basename"):
+                        parts.append(abt.PortRef(oname, "basename"))
+                    case types.FileT() if prop in ("baseName", "simpleName", "nameroot"):
+                        parts.append(abt.PortRef(oname, "nameroot"))
+                    case types.FileT() if prop == "nameext":
+                        parts.append(abt.PortRef(oname, "nameext"))
+                    case types.RecordT() if prop in base.fields:
+                        parts.append(abt.PortRef(oname, prop))
+                    case _:
+                        return None
             else:
                 return None
         elif (
@@ -321,7 +323,7 @@ def _is_path_ref(seg: abt.PortRef, port_types: Mapping[str, types.Type]) -> bool
     if seg.field is not None:
         return False
     port_type = port_types.get(seg.port)
-    if isinstance(port_type, types.SumT) and types.is_opt(port_type):
+    if types.is_opt(port_type):
         port_type = port_type.arms["Some"]
     return isinstance(port_type, (types.FileT, types.DirT, types.ListT))
 
@@ -1217,7 +1219,7 @@ class _ModuleEnv:
             if kind == "Const":
                 ok, cv = _const_val(node)
                 if not ok or cv is None:
-                    if expected_t is not None and isinstance(expected_t, types.SumT) and types.is_opt(expected_t):
+                    if expected_t is not None and types.is_opt(expected_t):
                         return abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL), expected_t), expected_t
                     return None
                 it = _infer_type_from_py(cv)
@@ -1393,7 +1395,7 @@ class _ModuleEnv:
                     elif isinstance(at, types.ListT) and pdecl.typ == at.elem:
                         scatter_ports.append((pname, ae, at.elem))
                         call_pairs.append((pname, abt.Var(f"__sc_{pname}")))
-                    elif isinstance(pdecl.typ, types.SumT) and types.is_opt(pdecl.typ) and pdecl.typ.arms["Some"] == at:
+                    elif types.is_opt(pdecl.typ) and pdecl.typ.arms["Some"] == at:
                         call_pairs.append((pname, abt.InjExpr("Some", ae, pdecl.typ)))
                     else:
                         call_pairs.append((pname, ae))

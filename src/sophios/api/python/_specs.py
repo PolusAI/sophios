@@ -1,6 +1,6 @@
 """Authoring specs, port tables, tool output captures, and runtime placeholders for `sophios.api.python`."""
 from dataclasses import dataclass
-from typing import Any as TypingAny
+from typing import Any as TypingAny, Literal
 
 from sophios import diagnostics
 from sophios.kernel import abt, types as ktypes
@@ -304,20 +304,18 @@ class Needs:
         if self.gpus is not None and (isinstance(self.gpus, bool) or self.gpus < 0):
             _fail(diagnostics.Code.E102,
                   f"`gpus` must be >= 0, got {self.gpus!r}", "Pass a non-negative int for `gpus`.")
+        quantities: tuple[tuple[str | None, Literal["bytes", "time"]], ...] = (
+            (self.memory, "bytes"),
+            (self.disk, "bytes"),
+            (self.time, "time"),
+        )
+        for field_val, unit in quantities:
+            if field_val is not None:
+                _, ds = syntax.parse_quantity(field_val, unit)
+                if ds:
+                    raise diagnostics.SophiosError(ds[0])
         if self.network is not None and not isinstance(self.network, bool):
             _fail(diagnostics.Code.E102, "`network` must be a bool", "Pass `True` or `False` for `network`.")
-        if self.memory is not None:
-            _, ds = syntax.parse_quantity(self.memory, "bytes")
-            if ds:
-                raise diagnostics.SophiosError(ds[0])
-        if self.disk is not None:
-            _, ds = syntax.parse_quantity(self.disk, "bytes")
-            if ds:
-                raise diagnostics.SophiosError(ds[0])
-        if self.time is not None:
-            _, ds = syntax.parse_quantity(self.time, "time")
-            if ds:
-                raise diagnostics.SophiosError(ds[0])
         for name, value in (("gpu_runtime", self.gpu_runtime), ("gpu_capability", self.gpu_capability)):
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 _fail(

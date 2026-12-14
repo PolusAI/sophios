@@ -20,7 +20,7 @@ from typing import Any, Final
 
 from hypothesis import example, given, strategies as st
 import pytest
-import yaml
+from sophios.surface import syntax
 
 from sophios import runners, sites
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, types
@@ -901,7 +901,7 @@ def test_a_run_is_placed_from_what_slurm_and_your_profile_say_as_they_say_it(
     monkeypatch.setattr(_slurm, 'workflow_resource_summary', lambda _wf: (needs, ()))
     probe_lines = ['0 slurm 24.05'] * 4 + [f'0 {rows}', *variables, '', '']
     problems, chosen = sites.Slurm('ssh://h', runs='/r', bin='/b')._place(
-        probe_lines, slurm=slurm, runner=runner, workflow=None  # type: ignore[arg-type]
+        probe_lines, slurm=slurm, runner=runner, workflow=Workflow('stub').to_kernel()
     )
     named = [
         re.findall(r'SlurmSettings\((\w+)=', problem.message)[-1]
@@ -959,7 +959,7 @@ def test_a_step_declares_memory_exactly_when_cwltools_lookup_which_toil_asks_fin
             'outputs': [],
             **{section: spelling(body) for section, body in [('requirements', own), ('hints', hint)] if body},
         }
-        task, diags = importer.load_string(yaml.safe_dump(tool, sort_keys=False), 'tool')
+        task, diags = importer.load_string(syntax.dump_yaml(tool), 'tool')
         assert not diags and task is not None and hasattr(task, 'needs')
         context = LoadingContext({'construct_tool_object': default_make_tool})
         req = load_tool({**copy.deepcopy(tool), 'id': 'file:///tool.cwl'},

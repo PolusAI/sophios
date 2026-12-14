@@ -17,7 +17,7 @@ import threading
 import time
 import traceback
 import warnings
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -132,7 +132,7 @@ def _watch(runner: sub.Popen[bytes]) -> sub.Popen[bytes]:
                      stdin=sub.PIPE, stdout=sub.DEVNULL, stderr=sub.DEVNULL, start_new_session=True)
 
 
-@dataclass
+@dataclass(slots=True)
 class _Streams:
     """What the runner printed, as the run goes: echoed, written to the log, and its stdout kept."""
 
@@ -290,10 +290,8 @@ class RunHandle:
         try:
             if self._process is not None:
                 while self._process.poll() is None:
-                    try:
+                    with suppress(sub.TimeoutExpired):
                         self._process.wait(_slice(deadline))
-                    except sub.TimeoutExpired:
-                        pass
                 self._join_readers(deadline)
         except KeyboardInterrupt:
             self.cancel()
@@ -387,11 +385,9 @@ class RunHandle:
         if watcher is None:
             return
         assert watcher.stdin is not None
-        try:
+        with suppress(OSError):  # it has gone already
             watcher.stdin.write(b'.')
             watcher.stdin.close()
-        except OSError:
-            pass   # it has gone already
         watcher.wait()
 
     @staticmethod
@@ -399,10 +395,8 @@ class RunHandle:
         """Kill the runner and every process left in its session."""
         if sys.platform == 'win32':
             raise AssertionError('the pre-flight stops a run on Windows')
-        try:
+        with suppress(ProcessLookupError, PermissionError):  # nothing is left in it
             os.killpg(process.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass   # nothing is left in it
 
     def _settle(self) -> RunStatus:
         """Report on a runner that has exited, once: its outcome, the end of what runs beside it, the summary lines."""

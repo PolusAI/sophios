@@ -118,23 +118,25 @@ def _g_str(text: str) -> str:
 
 
 def _g_lit(obj: Any) -> str:
-    if obj is None:
-        return "null"
-    if isinstance(obj, bool):
-        return "true" if obj else "false"
-    if isinstance(obj, int):
-        return f"{obj}L"
-    if isinstance(obj, float):
-        return f"Double.valueOf({repr(obj)}d)"
-    if isinstance(obj, str):
-        return _g_str(obj)
-    if isinstance(obj, (list, tuple)):
-        return "[" + ", ".join(_g_lit(x) for x in obj) + "]"
-    if isinstance(obj, Mapping):
-        if not obj:
-            return "[:]"
-        return "[" + ", ".join(f"{_g_lit(str(k))}: {_g_lit(v)}" for k, v in obj.items()) + "]"
-    raise TypeError(f"Unsupported Groovy literal object: {obj!r}")
+    match obj:
+        case None:
+            return "null"
+        case bool():
+            return "true" if obj else "false"
+        case int():
+            return f"{obj}L"
+        case float():
+            return f"Double.valueOf({repr(obj)}d)"
+        case str():
+            return _g_str(obj)
+        case list() | tuple():
+            return "[" + ", ".join(_g_lit(x) for x in obj) + "]"
+        case Mapping():
+            if not obj:
+                return "[:]"
+            return "[" + ", ".join(f"{_g_lit(str(k))}: {_g_lit(v)}" for k, v in obj.items()) + "]"
+        case _:
+            raise TypeError(f"Unsupported Groovy literal object: {obj!r}")
 
 
 def _val_groovy(val: abt.Val, typ: types.Type | None = None) -> str:
@@ -210,16 +212,15 @@ def _type_contains(typ: types.Type, predicate: Any) -> bool:
     """True when `typ` or any nested type (including `Any`) satisfies `predicate`."""
     if isinstance(typ, types.AnyT) or predicate(typ):
         return True
-    if isinstance(typ, (types.ListT, types.MapT)):
-        inner = typ.elem if isinstance(typ, types.ListT) else typ.value
-        return _type_contains(inner, predicate)
-    if isinstance(typ, types.RecordT):
-        return any(_type_contains(ft, predicate) for _, ft in typ.items)
-    if isinstance(typ, types.SumT):
-        return any(_type_contains(at, predicate) for _, at in typ.items)
-    if isinstance(typ, types.DirT) and typ.of is not None:
-        return _type_contains(typ.of, predicate)
-    return False
+    match typ:
+        case types.ListT(inner) | types.MapT(inner):
+            return _type_contains(inner, predicate)
+        case types.RecordT(items) | types.SumT(items):
+            return any(_type_contains(ft, predicate) for _, ft in items)
+        case types.DirT(of=inner) if inner is not None:
+            return _type_contains(inner, predicate)
+        case _:
+            return False
 
 
 def _render_pred_groovy(pred: abt.Pred, var_map: Mapping[str, str]) -> str:

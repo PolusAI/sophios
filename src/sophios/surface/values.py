@@ -47,33 +47,35 @@ def _coerce_any(raw: Any, policy: ValuePolicy, diags: list[diagnostics.Diagnosti
         policy.on_mapping(raw)
     if raw is policy.null_sentinel and policy.any_accepts_null:
         return abt.UNIT_VAL
-    if isinstance(raw, bool):
-        return abt.BoolVal(raw)
-    if isinstance(raw, int):
-        return abt.IntVal(raw)
-    if isinstance(raw, float) and math.isfinite(raw):
-        return abt.FloatVal(raw)
-    if isinstance(raw, str):
-        return abt.StringVal(raw)
-    if isinstance(raw, (list, tuple)) and (policy.allow_tuple or isinstance(raw, list)):
-        start = len(diags)
-        items: list[abt.Val] = []
-        for item in raw:
-            iv = _coerce_any(item, policy, diags)
-            if iv is not None:
-                items.append(abt.DynVal(iv) if policy.any_wraps_nested else iv)
-        return abt.ListVal(tuple(items)) if len(diags) == start else None
-    if isinstance(raw, Mapping) and (policy.allow_mapping or isinstance(raw, dict)):
-        start = len(diags)
-        pairs: list[tuple[str, abt.Val]] = []
-        for key, rv in raw.items():
-            if not isinstance(key, str):
-                _add_err(diags, f"Map key must be String, got {key!r}", "Use string keys.", policy.span)
-            elif (iv := _coerce_any(rv, policy, diags)) is not None:
-                pairs.append((key, abt.DynVal(iv) if policy.any_wraps_nested else iv))
-        return abt.MapVal(tuple(pairs)) if len(diags) == start else None
-    _add_err(diags, f"Unsupported Any value {raw!r}", "Use a scalar, list, or string-keyed map.", policy.span)
-    return None
+    match raw:
+        case bool():
+            return abt.BoolVal(raw)
+        case int():
+            return abt.IntVal(raw)
+        case float() if math.isfinite(raw):
+            return abt.FloatVal(raw)
+        case str():
+            return abt.StringVal(raw)
+        case list() | tuple() if policy.allow_tuple or isinstance(raw, list):
+            start = len(diags)
+            items: list[abt.Val] = []
+            for item in raw:
+                iv = _coerce_any(item, policy, diags)
+                if iv is not None:
+                    items.append(abt.DynVal(iv) if policy.any_wraps_nested else iv)
+            return abt.ListVal(tuple(items)) if len(diags) == start else None
+        case Mapping() if policy.allow_mapping or isinstance(raw, dict):
+            start = len(diags)
+            pairs: list[tuple[str, abt.Val]] = []
+            for key, rv in raw.items():
+                if not isinstance(key, str):
+                    _add_err(diags, f"Map key must be String, got {key!r}", "Use string keys.", policy.span)
+                elif (iv := _coerce_any(rv, policy, diags)) is not None:
+                    pairs.append((key, abt.DynVal(iv) if policy.any_wraps_nested else iv))
+            return abt.MapVal(tuple(pairs)) if len(diags) == start else None
+        case _:
+            _add_err(diags, f"Unsupported Any value {raw!r}", "Use a scalar, list, or string-keyed map.", policy.span)
+            return None
 
 
 def coerce_value(
@@ -89,10 +91,10 @@ def coerce_value(
     if policy.on_mapping is not None and isinstance(raw, Mapping):
         policy.on_mapping(raw)
 
-    if isinstance(expected, types.SumT) and types.is_opt(expected):
+    if (opt_inner := types.opt_elem(expected)) is not None:
         if raw is policy.null_sentinel:
             return abt.InjVal("Null", abt.UNIT_VAL)
-        inner = coerce_value(raw, expected.arms["Some"], policy, diags)
+        inner = coerce_value(raw, opt_inner, policy, diags)
         return abt.InjVal("Some", inner) if inner is not None else None
 
     if raw is policy.null_sentinel and not (
@@ -102,103 +104,97 @@ def coerce_value(
                  "Use an Opt(...) type or pass a non-null value.", policy.span)
         return None
 
-    if isinstance(expected, types.FileT):
-        if (fv := policy.check_file(raw, expected)) is not None:
-            return fv
-        _add_err(diags, f"{policy.label} expects {expected}, got {type(raw).__name__}",
-                 "Provide a valid File value.", policy.span)
-        return None
-
-    if isinstance(expected, types.DirT):
-        if (dv := policy.check_dir(raw, expected)) is not None:
-            return dv
-        _add_err(diags, f"{policy.label} expects {expected}, got {type(raw).__name__}",
-                 "Provide a valid Dir value.", policy.span)
-        return None
-
-    if isinstance(expected, types.SumT) and types.is_enum(expected):
-        if (ev := policy.check_enum(raw, expected)) is not None:
-            return ev
-        _add_err(diags, f"{policy.label} expects one of {list(expected.arms)}, got {raw!r}",
-                 f"Use one of: {', '.join(expected.arms)}.", policy.span)
-        return None
+    match expected:
+        case types.FileT():
+            if (fv := policy.check_file(raw, expected)) is not None:
+                return fv
+            _add_err(diags, f"{policy.label} expects {expected}, got {type(raw).__name__}",
+                     "Provide a valid File value.", policy.span)
+            return None
+        case types.DirT():
+            if (dv := policy.check_dir(raw, expected)) is not None:
+                return dv
+            _add_err(diags, f"{policy.label} expects {expected}, got {type(raw).__name__}",
+                     "Provide a valid Dir value.", policy.span)
+            return None
+        case types.SumT() if types.is_enum(expected):
+            if (ev := policy.check_enum(raw, expected)) is not None:
+                return ev
+            _add_err(diags, f"{policy.label} expects one of {list(expected.arms)}, got {raw!r}",
+                     f"Use one of: {', '.join(expected.arms)}.", policy.span)
+            return None
 
     if policy.on_value is not None:
         policy.on_value(raw)
 
-    if isinstance(expected, types.AnyT):
-        inner_any = _coerce_any(raw, policy, diags)
-        return abt.DynVal(inner_any) if inner_any is not None else None
-
-    if isinstance(expected, types.SumT) and syntax.is_union_sum(expected):
-        def _probe(item: Any, arm: types.Type) -> abt.Val | None:
-            probe_diags: list[diagnostics.Diagnostic] = []
-            try:
-                val = coerce_value(item, arm, policy, probe_diags)
-            except diagnostics.SophiosError:
-                return None
-            return None if probe_diags else val
-
-        picked: tuple[str, abt.Val] | diagnostics.Diagnostic = syntax.union_arm(raw, expected, _probe, policy.span)
-        if isinstance(picked, diagnostics.Diagnostic):
-            diags.append(picked)
-            return None
-        return abt.InjVal(picked[0], picked[1])
-
     is_map = isinstance(raw, Mapping) and (policy.allow_mapping or isinstance(raw, dict))
-    if isinstance(expected, types.SumT) and policy.allow_declared_sum:
-        if is_map and len(raw) == 1:
-            tag, payload = next(iter(raw.items()))
-            if isinstance(tag, str) and tag in expected.arms:
-                pv = coerce_value(payload, expected.arms[tag], policy, diags)
-                return abt.InjVal(tag, pv) if pv is not None else None
-        _add_err(diags, f"{policy.label} expects `{{tag: payload}}` for {expected}",
-                 f"Use one of labels: {', '.join(expected.arms)}.", policy.span)
-        return None
+    match expected:
+        case types.AnyT():
+            inner_any = _coerce_any(raw, policy, diags)
+            return abt.DynVal(inner_any) if inner_any is not None else None
+        case types.SumT() if syntax.is_union_sum(expected):
+            def _probe(item: Any, arm: types.Type) -> abt.Val | None:
+                probe_diags: list[diagnostics.Diagnostic] = []
+                try:
+                    val = coerce_value(item, arm, policy, probe_diags)
+                except diagnostics.SophiosError:
+                    return None
+                return None if probe_diags else val
 
-    if isinstance(expected, types.BoolT) and isinstance(raw, bool):
-        return abt.BoolVal(bool(raw))
-    if isinstance(expected, types.IntT) and isinstance(raw, int) and not isinstance(raw, bool):
-        return abt.IntVal(int(raw))
-    if isinstance(expected, types.FloatT) and not isinstance(raw, bool):
-        if isinstance(raw, float) and math.isfinite(raw):
-            return abt.FloatVal(float(raw))
-        if policy.int_to_float and isinstance(raw, int) and math.isfinite(float(raw)):
-            return abt.FloatVal(float(raw))
-    if isinstance(expected, types.StringT) and isinstance(raw, str):
-        return abt.StringVal(str(raw))
-    if expected == types.UNIT and (raw == {} or (policy.unit_accepts_null and raw is policy.null_sentinel)):
-        return abt.UNIT_VAL
-
-    if isinstance(expected, types.ListT) and isinstance(raw, (list, tuple)) and (policy.allow_tuple or isinstance(raw, list)):
-        start = len(diags)
-        vs = [v for it in raw if (v := coerce_value(it, expected.elem, policy, diags)) is not None]
-        return abt.ListVal(tuple(vs)) if len(diags) == start else None
-
-    if isinstance(expected, types.MapT) and is_map:
-        start = len(diags)
-        mp: list[tuple[str, abt.Val]] = []
-        for k, rv in raw.items():
-            if not isinstance(k, str):
-                _add_err(diags, f"Map key must be String, got {k!r}", "Use string keys.", policy.span)
-            elif (v := coerce_value(rv, expected.value, policy, diags)) is not None:
-                mp.append((k, v))
-        return abt.MapVal(tuple(mp)) if len(diags) == start else None
-
-    if isinstance(expected, types.RecordT) and is_map:
-        start = len(diags)
-        expected_keys = set(expected.fields)
-        for extra_k in raw:
-            if extra_k not in expected_keys:
-                _add_err(diags, f"Unexpected record field {extra_k!r}",
-                         f"Allowed: {sorted(expected_keys)}.", policy.span)
-        rp: list[tuple[str, abt.Val]] = []
-        for fn, ft in expected.items:
-            if fn not in raw:
-                _add_err(diags, f"Missing record field {fn!r}", f"Provide field `{fn}`.", policy.span)
-            elif (fv := coerce_value(raw[fn], ft, policy, diags)) is not None:
-                rp.append((fn, fv))
-        return abt.RecordVal(tuple(rp)) if len(diags) == start else None
+            picked: tuple[str, abt.Val] | diagnostics.Diagnostic = syntax.union_arm(raw, expected, _probe, policy.span)
+            if isinstance(picked, diagnostics.Diagnostic):
+                diags.append(picked)
+                return None
+            return abt.InjVal(picked[0], picked[1])
+        case types.SumT() if policy.allow_declared_sum:
+            if is_map and len(raw) == 1:
+                tag, payload = next(iter(raw.items()))
+                if isinstance(tag, str) and tag in expected.arms:
+                    pv = coerce_value(payload, expected.arms[tag], policy, diags)
+                    return abt.InjVal(tag, pv) if pv is not None else None
+            _add_err(diags, f"{policy.label} expects `{{tag: payload}}` for {expected}",
+                     f"Use one of labels: {', '.join(expected.arms)}.", policy.span)
+            return None
+        case types.BoolT() if isinstance(raw, bool):
+            return abt.BoolVal(raw)
+        case types.IntT() if isinstance(raw, int) and not isinstance(raw, bool):
+            return abt.IntVal(raw)
+        case types.FloatT() if not isinstance(raw, bool):
+            if isinstance(raw, float) and math.isfinite(raw):
+                return abt.FloatVal(raw)
+            if policy.int_to_float and isinstance(raw, int) and math.isfinite(float(raw)):
+                return abt.FloatVal(float(raw))
+        case types.StringT() if isinstance(raw, str):
+            return abt.StringVal(raw)
+        case types.RecordT(()) if raw == {} or (policy.unit_accepts_null and raw is policy.null_sentinel):
+            return abt.UNIT_VAL
+        case types.ListT(elem) if isinstance(raw, (list, tuple)) and (policy.allow_tuple or isinstance(raw, list)):
+            start = len(diags)
+            vs = [v for it in raw if (v := coerce_value(it, elem, policy, diags)) is not None]
+            return abt.ListVal(tuple(vs)) if len(diags) == start else None
+        case types.MapT(val_t) if is_map:
+            start = len(diags)
+            mp: list[tuple[str, abt.Val]] = []
+            for k, rv in raw.items():
+                if not isinstance(k, str):
+                    _add_err(diags, f"Map key must be String, got {k!r}", "Use string keys.", policy.span)
+                elif (v := coerce_value(rv, val_t, policy, diags)) is not None:
+                    mp.append((k, v))
+            return abt.MapVal(tuple(mp)) if len(diags) == start else None
+        case types.RecordT(items) if is_map:
+            start = len(diags)
+            expected_keys = set(expected.fields)
+            for extra_k in raw:
+                if extra_k not in expected_keys:
+                    _add_err(diags, f"Unexpected record field {extra_k!r}",
+                             f"Allowed: {sorted(expected_keys)}.", policy.span)
+            rp: list[tuple[str, abt.Val]] = []
+            for fn, ft in items:
+                if fn not in raw:
+                    _add_err(diags, f"Missing record field {fn!r}", f"Provide field `{fn}`.", policy.span)
+                elif (fv := coerce_value(raw[fn], ft, policy, diags)) is not None:
+                    rp.append((fn, fv))
+            return abt.RecordVal(tuple(rp)) if len(diags) == start else None
 
     _add_err(diags, f"{policy.label} does not match {expected}", "Match expected type.", policy.span)
     return None

@@ -303,69 +303,72 @@ class CwlImporter:
         if isinstance(typ, types.AnyT):
             return decode_cwl(raw, types.ANY)
         if raw is None:
-            return abt.InjVal("Null", abt.UNIT_VAL) if (isinstance(typ, types.SumT) and types.is_opt(typ)) else None
-        if isinstance(typ, types.SumT) and types.is_opt(typ):
-            inner = cls._coerce_default(raw, typ.arms["Some"], base_dir)
-            return abt.InjVal("Some", inner) if inner is not None else None
-        if isinstance(typ, types.SumT) and types.is_enum(typ) and isinstance(raw, str):
-            return abt.InjVal(raw, abt.UNIT_VAL) if raw in typ.arms else None
-        if isinstance(typ, types.BoolT) and isinstance(raw, bool):
-            return abt.BoolVal(raw)
-        if isinstance(typ, types.IntT) and isinstance(raw, int) and not isinstance(raw, bool):
-            return abt.IntVal(raw)
-        if isinstance(typ, types.FloatT) and isinstance(raw, (int, float)) and not isinstance(raw, bool):
-            fv = float(raw)
-            return abt.FloatVal(fv) if math.isfinite(fv) else None
-        if isinstance(typ, types.StringT) and isinstance(raw, str):
-            return abt.StringVal(raw)
-        if isinstance(typ, types.ListT) and isinstance(raw, list):
-            vals = [v for it in raw if (v := cls._coerce_default(it, typ.elem, base_dir)) is not None]
-            return abt.ListVal(tuple(vals)) if len(vals) == len(raw) else None
-        if isinstance(typ, types.FileT):
-            if isinstance(raw, str):
-                loc: Any = raw
-                bn: Any = None
-            elif isinstance(raw, Mapping):
-                if raw.get("contents") is not None or raw.get("secondaryFiles"):
-                    return None
-                loc = raw.get("location") or raw.get("path")
-                bn = raw.get("basename")
-            else:
-                if getattr(raw, "contents", None) is not None or getattr(raw, "secondaryFiles", None):
-                    return None
-                loc = getattr(raw, "location", None) or getattr(raw, "path", None)
-                bn = getattr(raw, "basename", None)
-            if isinstance(loc, str) and loc:
-                norm_loc = cls._normalize_default_loc(loc, base_dir)
-                return abt.FileVal(
-                    loc=norm_loc,
-                    basename=bn if isinstance(bn, str) and bn else Path(norm_loc).name,
-                    fmt=typ.default_fmt,
-                    enc=typ.enc,
-                )
-        if isinstance(typ, types.DirT):
-            if isinstance(raw, str):
-                loc = raw
-            elif isinstance(raw, Mapping):
-                if raw.get("listing"):
-                    return None
-                loc = raw.get("location") or raw.get("path")
-            else:
-                if getattr(raw, "listing", None):
-                    return None
-                loc = getattr(raw, "location", None) or getattr(raw, "path", None)
-            if isinstance(loc, str) and loc:
-                return abt.DirVal(loc=cls._normalize_default_loc(loc, base_dir), fmt=typ.fmt)
-        if isinstance(typ, types.RecordT) and isinstance(raw, Mapping):
-            fvals: dict[str, abt.Val] = {}
-            for fn, ft in typ.items:
-                if fn not in raw:
-                    return None
-                fv_rec = cls._coerce_default(raw[fn], ft, base_dir)
-                if fv_rec is None:
-                    return None
-                fvals[fn] = fv_rec
-            return abt.RecordVal(fvals)
+            return abt.InjVal("Null", abt.UNIT_VAL) if types.is_opt(typ) else None
+        match typ:
+            case types.SumT() if types.is_opt(typ):
+                inner = cls._coerce_default(raw, typ.arms["Some"], base_dir)
+                return abt.InjVal("Some", inner) if inner is not None else None
+            case types.SumT() if types.is_enum(typ) and isinstance(raw, str):
+                return abt.InjVal(raw, abt.UNIT_VAL) if raw in typ.arms else None
+            case types.BoolT() if isinstance(raw, bool):
+                return abt.BoolVal(raw)
+            case types.IntT() if isinstance(raw, int) and not isinstance(raw, bool):
+                return abt.IntVal(raw)
+            case types.FloatT() if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                fv = float(raw)
+                return abt.FloatVal(fv) if math.isfinite(fv) else None
+            case types.StringT() if isinstance(raw, str):
+                return abt.StringVal(raw)
+            case types.ListT(elem) if isinstance(raw, list):
+                vals = [v for it in raw if (v := cls._coerce_default(it, elem, base_dir)) is not None]
+                return abt.ListVal(tuple(vals)) if len(vals) == len(raw) else None
+            case types.FileT():
+                match raw:
+                    case str():
+                        loc: Any = raw
+                        bn: Any = None
+                    case Mapping():
+                        if raw.get("contents") is not None or raw.get("secondaryFiles"):
+                            return None
+                        loc = raw.get("location") or raw.get("path")
+                        bn = raw.get("basename")
+                    case _:
+                        if getattr(raw, "contents", None) is not None or getattr(raw, "secondaryFiles", None):
+                            return None
+                        loc = getattr(raw, "location", None) or getattr(raw, "path", None)
+                        bn = getattr(raw, "basename", None)
+                if isinstance(loc, str) and loc:
+                    norm_loc = cls._normalize_default_loc(loc, base_dir)
+                    return abt.FileVal(
+                        loc=norm_loc,
+                        basename=bn if isinstance(bn, str) and bn else Path(norm_loc).name,
+                        fmt=typ.default_fmt,
+                        enc=typ.enc,
+                    )
+            case types.DirT():
+                match raw:
+                    case str():
+                        loc = raw
+                    case Mapping():
+                        if raw.get("listing"):
+                            return None
+                        loc = raw.get("location") or raw.get("path")
+                    case _:
+                        if getattr(raw, "listing", None):
+                            return None
+                        loc = getattr(raw, "location", None) or getattr(raw, "path", None)
+                if isinstance(loc, str) and loc:
+                    return abt.DirVal(loc=cls._normalize_default_loc(loc, base_dir), fmt=typ.fmt)
+            case types.RecordT(items) if isinstance(raw, Mapping):
+                fvals: dict[str, abt.Val] = {}
+                for fn, ft in items:
+                    if fn not in raw:
+                        return None
+                    fv_rec = cls._coerce_default(raw[fn], ft, base_dir)
+                    if fv_rec is None:
+                        return None
+                    fvals[fn] = fv_rec
+                return abt.RecordVal(fvals)
         return None
 
     @classmethod
@@ -421,7 +424,7 @@ class CwlImporter:
                 opaque = opaque or default_val is None
             if pname in null_defaults or (raw_def is not None and default_val is None):
                 # The document keeps its own default: the port is optional, and null hands the choice back to it.
-                if not (isinstance(kt, types.SumT) and types.is_opt(kt)):
+                if not types.is_opt(kt):
                     kt = types.opt_t(kt)
                 default_val = abt.InjVal("Null", abt.UNIT_VAL)
             ports.append(abt.PortDecl(pname, kt, default_val))
@@ -771,39 +774,42 @@ class CwlImporter:
             val_word = cls._tmpl_to_word(tmpl)
 
         src_ref = abt.PortRef(pname)
-        if isinstance(ptype, types.BoolT):
-            if prefix is None or vf is not None:
-                return None
-            return (abt.FlagWord(src_ref, (abt.LitWord(str(prefix)),)),)
-        if isinstance(ptype, types.SumT) and types.is_opt(ptype):
-            inner_t = ptype.arms["Some"]
-            if isinstance(inner_t, types.BoolT):
+        match ptype:
+            case types.BoolT():
                 if prefix is None or vf is not None:
                     return None
                 return (abt.FlagWord(src_ref, (abt.LitWord(str(prefix)),)),)
-            if isinstance(inner_t, types.ListT):
+            case types.SumT() if types.is_opt(ptype):
+                match ptype.arms["Some"]:
+                    case types.BoolT():
+                        if prefix is None or vf is not None:
+                            return None
+                        return (abt.FlagWord(src_ref, (abt.LitWord(str(prefix)),)),)
+                    case types.ListT():
+                        if prefix is not None or vf is not None:
+                            return None
+                        b_opt = cls._fresh_binder(pname, used_binders)
+                        b_item = cls._fresh_binder(f"{pname}_it", used_binders)
+                        rep = abt.RepeatWord(abt.PortRef(b_opt), b_item, (abt.HoleWord(abt.PortRef(b_item)),))
+                        return (abt.OptWord(src_ref, b_opt, (rep,)),)
+                    case types.RecordT() if vf is None:
+                        return None
+                    case _:
+                        b_opt = cls._fresh_binder(pname, used_binders)
+                        bound_val = cls._rebind_port(
+                            val_word, pname, b_opt) if val_word is not None else abt.HoleWord(abt.PortRef(b_opt))
+                        words = cls._with_prefix(prefix, separate, bound_val)
+                        return (abt.OptWord(src_ref, b_opt, words),)
+            case types.ListT():
                 if prefix is not None or vf is not None:
                     return None
-                b_opt = cls._fresh_binder(pname, used_binders)
-                b_item = cls._fresh_binder(f"{pname}_it", used_binders)
-                rep = abt.RepeatWord(abt.PortRef(b_opt), b_item, (abt.HoleWord(abt.PortRef(b_item)),))
-                return (abt.OptWord(src_ref, b_opt, (rep,)),)
-            if isinstance(inner_t, types.RecordT) and vf is None:
+                b_item = cls._fresh_binder(pname, used_binders)
+                return (abt.RepeatWord(src_ref, b_item, (abt.HoleWord(abt.PortRef(b_item)),)),)
+            case types.RecordT() if vf is None:
                 return None
-            b_opt = cls._fresh_binder(pname, used_binders)
-            bound_val = cls._rebind_port(
-                val_word, pname, b_opt) if val_word is not None else abt.HoleWord(abt.PortRef(b_opt))
-            words = cls._with_prefix(prefix, separate, bound_val)
-            return (abt.OptWord(src_ref, b_opt, words),)
-        if isinstance(ptype, types.ListT):
-            if prefix is not None or vf is not None:
-                return None
-            b_item = cls._fresh_binder(pname, used_binders)
-            return (abt.RepeatWord(src_ref, b_item, (abt.HoleWord(abt.PortRef(b_item)),)),)
-        if isinstance(ptype, types.RecordT) and vf is None:
-            return None
-        plain_val = val_word if val_word is not None else abt.HoleWord(src_ref)
-        return cls._with_prefix(prefix, separate, plain_val)
+            case _:
+                plain_val = val_word if val_word is not None else abt.HoleWord(src_ref)
+                return cls._with_prefix(prefix, separate, plain_val)
 
     @classmethod
     def _with_prefix(cls, prefix: Any, separate: bool, val_word: abt.Word) -> tuple[abt.Word, ...]:

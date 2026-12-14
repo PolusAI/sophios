@@ -5,7 +5,7 @@ import shutil
 from typing import Any
 
 import pytest
-import yaml
+from ruamel.yaml import YAML
 
 from sophios.runtime._bundle import inline_cwl_artifact
 
@@ -16,7 +16,7 @@ from .helpers import REPO_ROOT, import_python_file
 @pytest.mark.fast
 def test_each_shipped_script_makes_what_it_states(capsys: pytest.CaptureFixture[str]) -> None:
     """Each shipped Python script builds the compiled CWL, compute request, and CLT documents in `shipped_scripts.yaml`."""
-    for script, stated in yaml.safe_load((DATA / 'shipped_scripts.yaml').read_text(encoding='utf-8')).items():
+    for script, stated in YAML(typ="safe").load((DATA / 'shipped_scripts.yaml').read_text(encoding='utf-8')).items():
         path = REPO_ROOT / script
         module = import_python_file(path.stem, path.resolve())
         capsys.readouterr()
