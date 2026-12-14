@@ -87,8 +87,8 @@ When you run `sophios import old_workflow.wic -o new_workflow.wic`:
 3. Every step output is exposed under `outputs:` so nothing is lost; prune any intermediate outputs you don't need afterwards.
 4. Sophios's own property tests verify that lifting a legacy workflow and re-reading the generated `0.2.0` `.wic` produces the exact same Kernel workflow (`alpha_equiv`).
 
-:::{admonition} Keeping real-time analyses in `0.0.1`
+:::{admonition} Migrating legacy `cwl_subinterpreter` steps
 :class: note
 
-Legacy `cwl_subinterpreter` real-time analysis declarations exist only in `0.0.1` `.wic` and run only under local `cwltool`. `sophios import` refuses such files with `E301` rather than silently dropping the real-time watcher; keep those files in `0.0.1` format.
+Legacy `0.0.1` `cwl_subinterpreter` steps have been removed (`E301`). Move the observer workflow/tool to `RunConfig.watch(Watch(...))` or `--watch <file.yml>` (see {ref}`Live observation <local-realtime>`).
 :::

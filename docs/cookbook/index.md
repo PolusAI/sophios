@@ -70,7 +70,7 @@ sophios --yaml greeting.wic --generate_cwl_workflow
 | `tally_words`, `tool_document` | Portable 0.2.0 `tool:` defined identically in Python and `.wic` | [Writing Tools](../authoring/writing-tools.md) |
 | `tool_words` | Command combinators (`.opt`, `.repeat`, lambdas) + all 5 output capture sources | [Writing Tools](../authoring/writing-tools.md) |
 | `value_in_place`, `workflow_input`, `explicit_edge`, `named_output` | Focused minimal one-concept recipes | [`.wic` Language Reference](../reference/wic-language.md) |
-| `watched` | Legacy `0.0.1` real-time analysis (`cwl_subinterpreter`, local `cwltool` only) | {ref}`Running Locally <local-realtime>` |
+| `watched` (+ `watched.watch.yml`) | Runner-neutral live observation (`Watch` on `RunConfig` / `--watch`) | {ref}`Live observation <local-realtime>` |
 
 ---
 

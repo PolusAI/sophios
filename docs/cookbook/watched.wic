@@ -1,15 +1,15 @@
+workflow: watched
 steps:
-- id: touch
-  in:
-    filename: !ii greeting.txt
-- id: append
-  in:
-    str: !ii Hello, Sophios
-- id: cwl_subinterpreter
-  in:
-    file_pattern: !ii greeting.txt
-    cwl_tool: !ii cat
-    max_times: !ii 3
-    config: !ii
-      in:
-        file: greeting.txt
+  touch:
+    run: ../../cwl_adapters/touch.cwl
+    in:
+      filename: greeting.txt
+    out: !& touch
+  append:
+    run: ../../cwl_adapters/append.cwl
+    in:
+      file: !* touch.file
+      str: "Hello, Sophios"
+    out: !& append
+outputs:
+  greeting: !* append.file

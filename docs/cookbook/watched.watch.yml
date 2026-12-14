@@ -1,0 +1,4 @@
+observer: ../../cwl_adapters/cat.cwl
+live:
+  file: greeting.txt
+max_runs: 3
