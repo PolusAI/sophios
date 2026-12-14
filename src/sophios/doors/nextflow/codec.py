@@ -163,8 +163,8 @@ def type_spec(typ: types.Type) -> dict[str, Any]:
             return {"k": "String"}
         case types.AnyT():
             return {"k": "Any"}
-        case types.FileT(fmt, enc, comps):
-            return {"k": "File", "fmt": fmt, "enc": enc, "comps": sorted(comps)}
+        case types.FileT(fmts, enc, comps):
+            return {"k": "File", "fmts": sorted(fmts), "enc": enc, "comps": sorted(comps)}
         case types.DirT(fmt, of):
             return {"k": "Dir", "fmt": fmt, "of": type_spec(of) if of is not None else None}
         case types.ListT(elem):
@@ -207,7 +207,8 @@ def encode_nextflow(val: abt.Val, typ: types.Type, *, service: bool = False) -> 
                 fobj["encoding"] = enc
             if comps:
                 fobj["companions"] = [
-                    [sfx, encode_nextflow(cf, types.FileT(cf.fmt, cf.enc))] for sfx, cf in comps
+                    [sfx, encode_nextflow(cf, types.FileT(frozenset({cf.fmt}) if cf.fmt else frozenset(), cf.enc))]
+                    for sfx, cf in comps
                 ]
             return fobj
         case (abt.DirVal(loc, _, fmt), types.DirT()):
@@ -247,13 +248,13 @@ def encode_nextflow(val: abt.Val, typ: types.Type, *, service: bool = False) -> 
 def _decode_file_obj(raw: Any, typ: types.FileT) -> abt.FileVal:
     if isinstance(raw, str):
         p = Path(raw)
-        return abt.FileVal(str(p), p.name, sha256_file(p), typ.fmt, typ.enc)
+        return abt.FileVal(str(p), p.name, sha256_file(p), typ.default_fmt, typ.enc)
     if not isinstance(raw, Mapping):
         raise ValueError(f"Expected File mapping, got {raw!r}")
     loc = str(raw["path"])
     p = Path(loc)
     bname = str(raw.get("basename") or p.name)
-    fmt = str(raw["format"]) if isinstance(raw.get("format"), str) else typ.fmt
+    fmt = str(raw["format"]) if isinstance(raw.get("format"), str) else typ.default_fmt
     enc_raw = raw.get("encoding")
     enc = enc_raw if enc_raw in types.VALID_ENCODINGS else typ.enc
     comps_list: list[tuple[str, abt.FileVal]] = []
@@ -354,9 +355,14 @@ def _decode_from_spec(raw: Any, spec: Mapping[str, Any]) -> abt.Val:
     if kind == "String":
         return decode_nextflow(raw, types.STRING)
     if kind == "File":
-        return _decode_file_obj(
-            raw, types.FileT(spec.get("fmt"), spec.get("enc"), frozenset(spec.get("comps", ())))
-        )
+        raw_fmts = spec.get("fmts")
+        if raw_fmts is not None:
+            fmts = frozenset(raw_fmts)
+        elif spec.get("fmt") is not None:
+            fmts = frozenset({spec["fmt"]})
+        else:
+            fmts = frozenset()
+        return _decode_file_obj(raw, types.FileT(fmts, spec.get("enc"), frozenset(spec.get("comps", ()))))
     if kind == "Dir":
         return _decode_dir_obj(raw, types.DirT(spec.get("fmt")))
     if kind == "List":

@@ -30,6 +30,7 @@ from .types import (
     VALID_ENCODINGS,
     canonical_pairs,
     subformat,
+    subformats,
 )
 
 
@@ -192,7 +193,8 @@ def val_has_type(val: Val, typ: Type) -> bool:
         ):
             return True
         case (FileVal(fmt=vf, enc=ve, companions=vc), FileT(tf, te, tc)):
-            return subformat(vf, tf) and (te is None or ve == te) and tc <= {s for s, _ in vc}
+            vf_set = frozenset({vf}) if vf is not None else frozenset()
+            return subformats(vf_set, tf) and (te is None or ve == te) and tc <= {s for s, _ in vc}
         case (DirVal(fmt=vf), DirT(fmt=tf)):
             return subformat(vf, tf)
         case (ListVal(items), ListT(elem_t)):
@@ -224,7 +226,11 @@ def infer_val_type(val: Val, of_type: Type | None = None) -> Type | None:
         case StringVal():
             return STRING
         case FileVal(fmt=fmt, enc=enc, companions=comps):
-            return FileT(fmt=fmt, enc=enc, companions=frozenset(s for s, _ in comps))
+            return FileT(
+                fmts=frozenset({fmt}) if fmt is not None else frozenset(),
+                enc=enc,
+                companions=frozenset(s for s, _ in comps),
+            )
         case DirVal(fmt=fmt):
             return DirT(fmt=fmt)
         case ListVal(items):

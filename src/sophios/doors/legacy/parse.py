@@ -291,7 +291,7 @@ class _LegacyYaml:
             low = spec.lower()
             if low == "file":
                 fmt = cls._to_kernel_file_fmt(formats[0]) if len(formats) == 1 else None
-                return types.FileT(fmt)
+                return types.FileT(frozenset({fmt}) if fmt else frozenset())
             if low in cls._SCALAR_TYPES:
                 return cls._SCALAR_TYPES[low]
             diags.append(diag_err(diagnostics.Code.E102,

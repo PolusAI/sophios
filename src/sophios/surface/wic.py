@@ -135,6 +135,10 @@ def _check_step(step: StepDict, path: str, diags: list[diagnostics.Diagnostic]) 
     for run in _runs_in(step):
         if isinstance(run, dict):
             _check_doc(run, path, diags)
+    if isinstance(pipe := step.get("pipe"), dict):
+        for sub_step in pipe.values():
+            if isinstance(sub_step, dict):
+                _check_step(sub_step, path, diags)
     _check_each(step.get("each"), path, diags)
     outs = step.get("out")
     if isinstance(outs, dict):
@@ -182,10 +186,10 @@ def format_type(typ: types.Type) -> str:
             return "Any"
         case types.RecordT(()):
             return "Unit"
-        case types.FileT(fmt, enc, comps):
+        case types.FileT(fmts, enc, comps):
             args: list[str] = []
-            if fmt is not None:
-                args.append(fmt)
+            if fmts:
+                args.append(" | ".join(sorted(fmts)))
             if enc is not None:
                 args.append(f"enc={enc}")
             if comps:
