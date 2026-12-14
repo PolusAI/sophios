@@ -1,6 +1,6 @@
 # Workflows, Steps & Wiring
 
-A Sophios workflow is a statically checked, lexically scoped dataflow graph: every input has a declared type, every step runs a tool or subworkflow, and every connection between steps is explicit and verified at construction time.
+A Sophios workflow is a statically checked, lexically scoped dataflow graph: every input has a declared type, every step runs a tool or subworkflow, and step connections can be written explicitly or inferred automatically from their types and formats at construction time.
 
 ---
 
@@ -29,14 +29,30 @@ Declare workflow-level parameters in `inputs:` (or `Inputs(...)` in Python). Inp
 :::
 ::::
 
+### Automatic edge inference (`.wic` and Python)
+
+When a step leaves a required input unbound, Sophios can wire it automatically from lexical scope (loop items, then preceding steps newest-first, then workflow `inputs:`):
+
+- **Exact & rich types first:** `File(format, enc, companions)` (requiring a companion superset), `Dir(format)`, `Record`, `Enum`, `Sum`, and `List` outrank untyped `File`/`Dir`, widened `Int -> Float`, or `T -> Opt(T)` matches. An untyped `File` never satisfies a formatted `File(format)` sink.
+- **Name tie-breaking with guardrails:** matching port names (`input_pdb` ↔ `output_pdb`, `coords` ↔ `coords`, plus optional `renaming_conventions`) settle sibling ties silently. Generic untyped path names (`file`, `dir`, `path`, `out`, `data`) still pick the matching port but emit an **`E208`** note so ambiguity is never hidden.
+- **Bare scalar fallback & duplicate-sink guard:** bare scalars (`Int`, `Float`, `Bool`, `String`) wire silently when names match and as a last resort with an **`E208`** note when names differ. Two inputs of one step can never share an inferred untyped output (**`E208`** error).
+- **Depth-1 converters:** pass `converters=[conv_tool]` on `Workflow(...)`, `converters: [...]` in `.wic`, or `[inference].converters` in `sophios.toml` (`--insert_steps_automatically`) to synthesize a single-hop converter step when formats differ.
+- **Inspect or freeze:** disable with `infer=False` (`--inference_disable`), promote `E208` notes to hard errors with `strict_inference=True` (`--inference_strict`), inspect notes via `wf.notes`, or freeze every inferred edge and synthesized converter into explicit `.wic` with `wf.write(explicit=True)`.
+
+```python
+# Typed steps wire automatically — zero manual .bind() or inputs=/outputs= boilerplate:
+wf = Workflow("pipeline", steps=[Step("prep", prep_tool), Step("dock", dock_tool)])
+explicit_wic = wf.write(explicit=True)  # freezes every inferred edge into !& / !*
+```
+
 ### Automatic interface derivation in Python
 
 In Python, `inputs=` and `outputs=` on `Workflow(...)` are optional:
 
-- If you omit `inputs=`, Sophios collects every `Inputs` handle referenced by your steps, plus any required tool port left unbound on a step (promoting it to a workflow input of the same name). If two steps leave the same required port unbound, Sophios refuses with **`E202`** so you disambiguate explicitly.
+- If you omit `inputs=`, Sophios first infers edges between `steps` (when `infer=True`), then collects every referenced `Inputs` handle plus any required port *still* left unbound on a step (promoting it to a workflow input of the same name; clashes fail with **`E202`**).
 - If you omit `outputs=`, every step output that no downstream step consumes becomes a workflow output under its port name (refusing with **`E202`** if two unread outputs collide).
 
-When you serialize a Python workflow with `.write()`, derived inputs and outputs are always written out explicitly so the `.wic` file is completely self-documenting.
+When you serialize a Python workflow with `.write()`, derived inputs and outputs are always written out explicitly (and `.write(explicit=True)` materializes inferred edges too).
 
 ---
 

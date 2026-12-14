@@ -6,125 +6,24 @@ Each release's generated notes list what changed. Where a release breaks
 something that worked in the one before it, an upgrade section beneath its
 notes says what to change in your files and code.
 
-## 0.8.0: upgrading from 0.7.0
+## 0.8.0
 
-Codes in parentheses are the codes Sophios prints with each diagnostic.
+### Highlights
 
-### Edge inference
+- **Pure-stdlib typed Kernel & dual targets:** Replaced the legacy CWL-only compiler with a small, pure-stdlib typed Kernel (`sophios.kernel`) compiling workflows identically to standalone **CWL v1.2** (`cwltool`, `Toil`) and tree-shaken **Nextflow DSL2** (`nextflow`), removing ~48k net lines of legacy code.
+- **One compiler, two surfaces (`0.2.0` `.wic` & Python SDK):** `sophios.api.python` (`Tool`, `Step`, `Workflow`, `Inputs`, `Outputs`, `Needs`, `Stage`, captures) and `sophios.api.python.types` (17 pure data types) map 1-to-1 to `0.2.0` `.wic` YAML with lossless `.write()` / `Tool.emit()` export.
+- **First-class CWL & Nextflow composition:** Import existing `.cwl` and Nextflow DSL2 (including `nf-core`) tools and workflows unchanged, with `E301` guardrails whenever an engine-specific opaque step cannot cross-compile.
+- **Typed Stage-2a edge inference:** Shared across `.wic`, CLI, and Python (`Workflow(..., infer=True, strict_inference=False, converters=...)`, `Workflow.notes`, `Workflow.write(explicit=True)`), matching rich `File(format, enc, companions)`, `Dir`, `Record`, `Enum`, `Sum`, and `List` types with depth-1 converter synthesis and duplicate-sink refusal (`E208`).
+- **Unified diagnostics, execution & docs:** Contiguous `E101`–`E504` diagnostics (`sophios --explain <code>`), zero-install SSH/Slurm sites (`sophios.sites`) and `PolusAI/compute` client, and a Diátaxis documentation site with PDF build.
 
-- Naming conventions are on by default: when the nearest step has several
-  outputs that fit an input, the one whose name pairs with the input's wins.
-  `--inference_use_naming_conventions` is gone; drop it from your scripts.
-  `--no_inference_naming_conventions`, or `Inference(naming_conventions=False)`
-  in Python, turns them off. Write the edge where you relied on the other output.
-- Python's `Inference()` applies the shipped renamings (`energy_` to `edr_`,
-  `structure_` to `tpr_`, `traj_` to `trr_`), as the command line does, so a
-  Python workflow infers the edges its `.wic` twin does; `renamings=` replaces
-  them. A renaming applies only when an input's own name pairs with no output.
-- An output with `_log_` in its name is no longer skipped: a log is a `File`
-  like any other. Give the input a `format:` to keep logs out of its edge.
-- A tie that no name settles goes to the output declared first, where it went
-  to the last. Write the edge where you relied on the last.
-- Two inputs of one tool step that read one output, one of them inferred, are
-  refused (wic055) unless each declares a format the output carries. Write the
-  edge each input should read.
-- Every guessed edge is one row of one note (wic043), and wic042 is retired:
-  under `--inference_strict` a guess fails as wic043.
+### Upgrading from 0.7.0
 
-### Running from Python
-
-- `Cwltool`, `Toil` and `Nextflow` are the runners `Workflow.run`, `start`, `run_async` and `check` take as
-  `runner=`: their positional arguments reach the runner as they are, and `container_engine=`, `pull_dir=`,
-  `ignore_install=`, `ignore_processes=`, `provenance=`, `remove_entrypoints=` and (cwltool's) `cachedir=` are
-  their settings, and `Cwltool(quiet=...)` is cwltool's `--quiet`. `inputs_file=` and `generate_run_script=` take
-  what `run_args_dict` keys of those names did, and `config=RunConfig(folder)` what its `outdir` did. A runner the
-  target does not run is refused: `Nextflow()` needs `target='nextflow'`, and `inputs_file=` is refused under it.
-- `Workflow.run`, `start`, `run_async` and `check` take `config=RunConfig(folder)`, keyword only, for the outputs
-  folder. A relative folder is read from the working directory, or from `RunConfig(folder).relative_to(path)`, which
-  also reads the relative File and Directory paths bound in Python. `RunConfig` and `SlurmSettings` are
-  `sophios.api.python.workflow`'s, the same objects `sophios.compute` exports; a local run uses no `SlurmSettings`,
-  and `.log_level(...)` is Toil's `--logLevel`, before the flags of your `Toil(...)`. A `config` that is not a
-  `RunConfig`, such as `config='results'`, is refused, saying how to make one.
-- `run_args_dict` is deprecated: it still works, and warns once per call; [Running](docs/running.md) maps each
-  key. `ignore_docker_install` and `ignore_docker_processes` now take effect, where they were parsed and left
-  over, and a key of the command line that no run reads is dropped with its value.
-- Internals: a run is one `RunSettings` (`sophios.runners`) built alike by the command line and Python, which
-  `RunRequest` and `runtime.setup.Settings` carry; `preflight.RunSettings` is gone. A `wic021` for the outputs
-  folder says `give the outputs folder (--outdir, or RunConfig(folder) in Python) a directory you can write to` from
-  both doors.
-
-### The compute client
-
-- `RunConfig`'s setters change. `.basepath(path)` is `.relative_to(path)`. `.leader(partition=, time=, memory=)`
-  and `.steps(partition=, gpu_partition=, time=)` are one
-  `.slurm_settings(SlurmSettings(partition=, time=, memory=, steps_partition=, steps_time=, gpu_partition=))`,
-  whose fields name the job each is for: `partition`, `time` and `memory` the job that lasts the whole run,
-  `steps_partition` and `steps_time` each step's. A second `slurm_settings` call replaces the first, where
-  `leader` and `steps` kept what an earlier call set. `.log_level(...)` is unchanged, and the request sent to the
-  service is the same.
-
-### Nextflow
-
-- A local Nextflow run copies the workflow's outputs into the outputs folder (`config=RunConfig(folder)`, or
-  `--outdir`), else into `<basepath>/outdir_nextflow_<workflow>_<time>`, once the run has finished.
-  `RunResult.outdir` is that folder, no longer `<basepath>/nextflow_<workflow>/work`, and each output's `path` is
-  its copy there (a second file of one name lands at `<name>_2`), its `basename` the file's own name. The
-  `sophios-output` lines are printed once, when the run has finished, not as each output completes. Read the
-  outputs from `RunResult.outputs` or the folder, not from `work/`, which `-resume` still uses.
-- A pipeline with workflow outputs that 0.7.0 compiled no longer imports (wic047): compile it again.
-- `NfProcess(condition=...)` takes a `sophios.lang.subset` tree (`Number`, `Text`, `Boolean`, `Null`, `Ref` or `Op`) in
-  place of `Expr(kind, value, args)`: build a hand-written condition from those, or read one with `parse`.
-
-### Configuration and the command line
-
-- `sophios.toml` replaces `~/wic/global_config.json`. The command line reads
-  the first `sophios.toml` walking up from the workflow's directory, else from
-  the working directory, and reads a relative path in it from the file's own
-  directory. Without one, the search paths and format rules are empty and the
-  renamings are the three Sophios ships; nothing is written under your home
-  directory. Move your search paths, `renaming_conventions` and
-  `inference_rules` into a `sophios.toml` at your project's root
-  ([Configuration](docs/configuration.md)).
-- `--generate_config`, `--config_file` and `--homedir` are gone, with the
-  copies of tools and examples under `~/wic/`: a project names its own tool
-  directories in its `sophios.toml`. `--parallel`, `--graph_show_inputs` and
-  `--graph_show_outputs`, which did nothing, are gone too; drop them from your
-  scripts. `Cwltool('--parallel')` still passes the flag to cwltool.
-- In Python, the configuration functions 0.7.0 kept in `sophios.input_output`
-  (`get_config`, `generate_config`, `default_config_file`,
-  `write_config_to_disk`, `move_adapters_and_examples`) are gone.
-  `sophios.config.load_config(path)` finds and reads the `sophios.toml` the
-  command line would for `path`, and `sophios.config.read_config_from_disk(file)`
-  reads one; pass what either returns to `plugins.get_tools_cwl` and
-  `plugins.get_yml_paths` as before.
-- `--ignore_validation_errors`, `--no_skip_dollar_schemas`, `--custom_net` and
-  the `cwltool_filterlog_pf` entry point are gone; drop them from your scripts,
-  and from `run_args_dict`. `sophios.ir` re-exports nothing: import a name from
-  the module that defines it.
-
-### Real-time analysis
-
-- A real-time analysis runs, and its declaration is read, only where
-  [Real-time analysis](docs/realtime-analysis.md#where-it-runs) says: the CWL
-  target run by cwltool. Under Toil or Nextflow, and in `Workflow.from_wic()`,
-  a malformed declaration is no longer reported.
-- No `cwl_subinterpreter.cwl` is needed on a search path.
-
-### Packaging
-
-- `setup.py` is gone: install with pip, which builds from `pyproject.toml`.
-- No `.cwl` file is packaged. The example tools live in the repository under
-  `cwl_adapters/`, and a project names its tool directories in
-  its `sophios.toml`.
-- pylint and its style ratchet are not part of the repository; mypy,
-  lint-imports, autopep8 and pytest are its checks.
-- The `cyto` extra is gone, with `ipycytoscape.ipynb`, the notebook it served,
-  which no longer ran. Drop `[cyto]` from your install lines; `Workflow.draw()`
-  and `--graphviz` draw a workflow.
-- The REST server and ICT converter dependencies (`fastapi`, `uvicorn`,
-  `pydantic`) moved out of core into the `contrib` extra, and `docker`/`podman`
-  Python SDKs are no longer installed. Install `pip install 'sophios[contrib]'`
-  when using `sophios.contrib`.
+- **Diagnostics (`E101`–`E504`):** Legacy `wicNNN` codes are replaced by stage-indexed `E1xx`–`E5xx` codes (`--diagnostics text|json`, `sophios --explain E208`).
+- **Legacy `0.0.1` `.wic` coexistence:** Existing `0.0.1` `.wic` workflows continue to load through the quarantined legacy door (`doors/legacy/`). A `0.2.0` workflow may call a `0.0.1` workflow, while calling `0.2.0` from `0.0.1` fails with `E207`. Run `sophios import old.wic -o new.wic` to upgrade a workflow into explicit `0.2.0` `.wic`.
+- **Edge inference:** Naming conventions are on by default (`--no_inference_naming_conventions` disables them; `--inference_disable` / `infer=False` disables inference; `--inference_strict` / `strict_inference=True` promotes `E208` notes to errors). Outputs with `_log_` in their name are no longer skipped; declare a file format to keep logs out of an edge. Two inputs of one step cannot share an inferred untyped output (`E208`). Configure depth-1 converters via `converters:` in `.wic`, `converters=` in Python, or `[inference].converters` in `sophios.toml` (`--insert_steps_automatically`).
+- **Python SDK & runners:** Import authoring classes from `sophios.api.python` and data types from `sophios.api.python.types` (legacy CWL `CommandLineTool` builders live under `sophios.api.python.legacy`, bridging via `Tool.from_clt`). Pass `Cwltool`, `Toil`, or `Nextflow` as `runner=` and `RunConfig(folder)` as `config=` (all from `sophios.runners`) to `Workflow.run`, `start`, `run_async`, and `check`.
+- **Configuration & CLI:** `sophios.toml` (walked upward from the workflow or working directory) replaces `~/wic/global_config.json`. Dropped legacy flags (`--allow_raw_cwl`, `--generate_config`, `--config_file`, `--homedir`, `--parallel`, `--graph_show_inputs`, `--graph_show_outputs`, `--ignore_validation_errors`, `--no_skip_dollar_schemas`, `--custom_net`, `--inference_use_naming_conventions`).
+- **Packaging:** `setup.py` and the `cyto` extra are removed; install from `pyproject.toml` (`pip install sophios`, or `pip install 'sophios[contrib]'` for REST/ICT integrations). Core has zero Docker/Podman Python SDK dependencies and writes nothing under `~/wic/`.
 
 ## [0.7.0](https://github.com/PolusAI/sophios/compare/v0.6.0...v0.7.0) (2026-11-04)
 
