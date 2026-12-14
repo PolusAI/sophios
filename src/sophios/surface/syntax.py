@@ -459,14 +459,16 @@ class _TypeParser:
     def _parse_file(self) -> types.FileT:
         if not self._cur.eat("(") or self._cur.eat(")"):
             return types.FileT()
-        fmt: str | None = None
+        fmts: set[str] = set()
         enc: types.Encoding | None = None
         comps: set[str] = set()
         while True:
             if self._cur.peek(1) != ("OP", "="):
-                if fmt is not None:
-                    raise _SyntaxFail("Duplicate format path in File(...)", "Provide one format path.")
-                fmt = self._cur.ident(self._FMT_RE, "format path")
+                if fmts:
+                    raise _SyntaxFail("Duplicate format path in File(...)", "Separate multiple formats with `|`.")
+                fmts.add(self._cur.ident(self._FMT_RE, "format path"))
+                while self._cur.eat("|"):
+                    fmts.add(self._cur.ident(self._FMT_RE, "format path"))
             else:
                 key = self._cur.ident()
                 self._cur.need("=")
@@ -483,7 +485,7 @@ class _TypeParser:
             if not self._cur.eat(","):
                 break
         self._cur.need(")")
-        return types.FileT(fmt=fmt, enc=enc, companions=frozenset(comps))
+        return types.FileT(fmts=frozenset(fmts), enc=enc, companions=frozenset(comps))
 
     def _pair(self) -> tuple[str, types.Type]:
         k = self._cur.ident()

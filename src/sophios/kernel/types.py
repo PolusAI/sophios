@@ -36,19 +36,35 @@ class StringT:
 
 @dataclass(frozen=True, slots=True)
 class FileT:
-    """File type with optional slash-path format, encoding, and plain-suffix companions."""
+    """File type with optional slash-path format set, encoding, and plain-suffix companions."""
 
-    fmt: str | None = None
+    fmts: frozenset[str] = frozenset()
     enc: Encoding | None = None
     companions: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
-        if self.fmt is not None and not self.fmt:
-            raise ValueError("FileT.fmt must be None or a non-empty slash path")
+        if any(not fmt for fmt in self.fmts):
+            raise ValueError("FileT.fmts entries must be non-empty slash paths")
         if self.enc is not None and self.enc not in VALID_ENCODINGS:
             raise ValueError(f"Unsupported FileT.enc: {self.enc!r}")
         if any(not suffix for suffix in self.companions):
             raise ValueError("FileT.companions entries must be non-empty suffixes")
+        if len(self.fmts) > 1:
+            minimal = frozenset(
+                f for f in self.fmts if not any(other != f and subformat(f, other) for other in self.fmts)
+            )
+            if minimal != self.fmts:
+                object.__setattr__(self, "fmts", minimal)
+
+    @property
+    def fmt(self) -> str | None:
+        """Single format path when `fmts` has cardinality 1, else None."""
+        return next(iter(self.fmts)) if len(self.fmts) == 1 else None
+
+    @property
+    def default_fmt(self) -> str | None:
+        """Canonical representative format for literal coercion (minimum sorted format, or None)."""
+        return min(self.fmts) if self.fmts else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +153,15 @@ ANY = AnyT()
 UNIT = RecordT(())
 
 
+def file_t(
+    *fmts: str,
+    enc: Encoding | None = None,
+    companions: frozenset[str] = frozenset(),
+) -> FileT:
+    """Construct a `FileT` from zero or more slash-path formats."""
+    return FileT(frozenset(fmts), enc, companions)
+
+
 def opt_t(elem: Type) -> SumT:
     """Construct canonical Opt(elem) := Sum({Null: Unit, Some: elem})."""
     return SumT((("Null", UNIT), ("Some", elem)))
@@ -173,13 +198,22 @@ def subformat(specific: str | None, general: str | None) -> bool:
     return len(spec_parts) >= len(gen_parts) and spec_parts[:len(gen_parts)] == gen_parts
 
 
+def subformats(specific: frozenset[str], general: frozenset[str]) -> bool:
+    """Return True iff every format in `specific` refines at least one format in `general`."""
+    if not general:
+        return True
+    if not specific:
+        return False
+    return all(any(subformat(sf, gf) for gf in general) for sf in specific)
+
+
 def refines(specific: Type, general: Type) -> bool:
     """Return True iff specific refines general solely via erasable File/Dir metadata."""
     if specific == general:
         return True
     match (specific, general):
         case (FileT(f1, e1, c1), FileT(f2, e2, c2)):
-            return subformat(f1, f2) and (e2 is None or e1 == e2) and c2 <= c1
+            return subformats(f1, f2) and (e2 is None or e1 == e2) and c2 <= c1
         case (DirT(f1, of1), DirT(f2, of2)):
             of_ok = of2 is None or (of1 is not None and refines(of1, of2))
             return subformat(f1, f2) and of_ok

@@ -228,11 +228,11 @@ class CwlImporter:
         comps, sec_opaque = cls._parse_secondary_files(sec)
         if isinstance(raw, str):
             if raw == "File":
-                return types.FileT(fmt=EdamCodec.to_fmt(fmt), companions=comps), sec_opaque
+                return types.FileT(fmts=EdamCodec.to_fmts(fmt), companions=comps), sec_opaque
             if raw == "Directory":
                 return types.DirT(fmt=EdamCodec.to_fmt(fmt)), sec_opaque
             if raw == "stdin":
-                return types.FileT(fmt=EdamCodec.to_fmt(fmt), companions=comps), True
+                return types.FileT(fmts=EdamCodec.to_fmts(fmt), companions=comps), True
             if raw in cls._SCALAR_MAP:
                 return cls._SCALAR_MAP[raw], sec_opaque or (raw == "Any")
             return types.ANY, True
@@ -340,7 +340,7 @@ class CwlImporter:
                 return abt.FileVal(
                     loc=norm_loc,
                     basename=bn if isinstance(bn, str) and bn else Path(norm_loc).name,
-                    fmt=typ.fmt,
+                    fmt=typ.default_fmt,
                     enc=typ.enc,
                 )
         if isinstance(typ, types.DirT):

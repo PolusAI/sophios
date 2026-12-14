@@ -193,7 +193,7 @@ def _reject_sym_expr(raw: TypingAny) -> None:
 
 _PYTHON_VALUE_POLICY = values.ValuePolicy(
     check_file=lambda raw, ft: (
-        abt.FileVal(raw.as_posix(), raw.name, "", ft.fmt, ft.enc) if isinstance(raw, Path) else None
+        abt.FileVal(raw.as_posix(), raw.name, "", ft.default_fmt, ft.enc) if isinstance(raw, Path) else None
     ),
     check_dir=lambda raw, dt: abt.DirVal(raw.as_posix(), (), dt.fmt) if isinstance(raw, Path) else None,
     check_enum=lambda raw, et: (
@@ -233,17 +233,28 @@ class _UnitType(_TypeSpec):
 class _FileType(_TypeSpec):
     def __call__(
         self,
-        fmt: str | None = None,
-        *,
-        format: str | None = None,  # noqa: A002 — ergonomic keyword matching `.wic`
+        *fmts: str,
+        format: str | Sequence[str] | None = None,  # noqa: A002 — ergonomic keyword matching `.wic`
         enc: ktypes.Encoding | None = None,
         companions: Sequence[str] = (),
     ) -> _TypeSpec:
-        if fmt is not None and format is not None:
-            _fail(diagnostics.Code.E102, "Pass format either positionally or via `format=`", "Specify one format.")
-        chosen_fmt = format if format is not None else fmt
+        if fmts and format is not None:
+            _fail(diagnostics.Code.E102, "Pass formats either positionally or via `format=`", "Specify one form.")
+        raw_items: Sequence[str]
+        if format is not None:
+            raw_items = (format,) if isinstance(format, str) else format
+        else:
+            raw_items = fmts
+        parsed: list[str] = []
+        for item in raw_items:
+            if not isinstance(item, str):
+                _fail(diagnostics.Code.E102, f"Expected format string, got {item!r}", "Pass format path strings.")
+            parts = [part.strip() for part in item.split("|")]
+            if any(not part for part in parts):
+                _fail(diagnostics.Code.E102, f"Empty format path in {item!r}", "Use non-empty slash format paths.")
+            parsed.extend(parts)
         try:
-            ft = ktypes.FileT(fmt=chosen_fmt, enc=enc, companions=frozenset(companions))
+            ft = ktypes.FileT(fmts=frozenset(parsed), enc=enc, companions=frozenset(companions))
         except ValueError as exc:
             _fail(diagnostics.Code.E102, str(exc), "Check File format/encoding/companions.")
         return _TypeSpec(ft)

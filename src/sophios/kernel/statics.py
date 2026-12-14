@@ -606,6 +606,22 @@ def _check_word(
             assert_never(word)
 
 
+def _has_multi_format_file(typ: Type) -> bool:
+    match typ:
+        case FileT(fmts):
+            return len(fmts) > 1
+        case DirT(of=elem):
+            return elem is not None and _has_multi_format_file(elem)
+        case ListT(elem):
+            return _has_multi_format_file(elem)
+        case MapT(val_t):
+            return _has_multi_format_file(val_t)
+        case RecordT(items) | SumT(items):
+            return any(_has_multi_format_file(t) for _, t in items)
+        case _:
+            return False
+
+
 def _check_task(ctx: _CheckCtx, task: abt.Task, origin: object | None) -> None:
     task_key = id(task)
     if task_key in ctx.checked_tasks:
@@ -627,6 +643,10 @@ def _check_task(ctx: _CheckCtx, task: abt.Task, origin: object | None) -> None:
             ctx.errors.append(DuplicateName(out.name, "output", origin))
         else:
             seen_outs.add(out.name)
+        if out.capture is not None and _has_multi_format_file(out.typ):
+            ctx.errors.append(
+                TypeMismatch("single-format or untyped File", out.typ, f"task.{task.name}.{out.name}", origin)
+            )
         match out.capture:
             case None:
                 pass

@@ -64,7 +64,7 @@ class EdamCodec:
 
     @classmethod
     def to_fmt(cls, raw: Any) -> str | None:
-        """Convert a CWL `format` IRI (or list of IRIs) into a Sophios slash path, or None."""
+        """Convert a single CWL `format` IRI (or 1-element list) into a Sophios slash path, or None."""
         if isinstance(raw, list):
             raw = raw[0] if len(raw) == 1 else None
         if not isinstance(raw, str) or not raw:
@@ -75,6 +75,19 @@ class EdamCodec:
             full = f"https://edamontology.org/{m.group(1)}"
             return cls._EDAM_TO_FMT.get(full, f"edam/{m.group(1)}")
         return None
+
+    @classmethod
+    def to_fmts(cls, raw: Any) -> frozenset[str]:
+        """Convert a CWL `format` IRI or list of IRIs into a Sophios format set."""
+        if raw is None:
+            return frozenset()
+        items = raw if isinstance(raw, list) else [raw]
+        parsed: list[str] = []
+        for item in items:
+            if (fmt := cls.to_fmt(item)) is None:
+                return frozenset()
+            parsed.append(fmt)
+        return frozenset(parsed)
 
     @classmethod
     def to_edam(cls, fmt: str | None) -> str | None:

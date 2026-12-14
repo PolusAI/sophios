@@ -96,7 +96,7 @@ def _nf_in(val, Map spec) {
             p.tokenize('/').last()
         def comps = []
         if( val instanceof Map && val.companions instanceof List )
-            comps = val.companions.collect { pair -> [pair[0].toString(), _nf_in(pair[1], ['k': 'File', 'fmt': null, 'enc': null, 'comps': []])] }
+            comps = val.companions.collect { pair -> [pair[0].toString(), _nf_in(pair[1], ['k': 'File', 'fmts': [], 'enc': null, 'comps': []])] }
         else if( val instanceof Map && val.secondaryFiles instanceof List )
             comps = val.secondaryFiles.collect { sf ->
                 def sfp = (sf instanceof Map) ? (sf.path ?: sf.location).toString() : sf.toString()
@@ -104,11 +104,12 @@ def _nf_in(val, Map spec) {
                 def sfx = sfb.startsWith(bn) ? sfb.substring(bn.length()) : sfb
                 [sfx, ['__kind__': 'File', 'path': sfp, 'basename': sfb, 'fmt': null, 'enc': null, 'companions': []]]
             }
+        def defaultFmt = spec.fmts ? spec.fmts[0] : spec.fmt
         return [
             '__kind__': 'File',
             'path': p,
             'basename': bn,
-            'fmt': (val instanceof Map && val.format) ? val.format : spec.fmt,
+            'fmt': (val instanceof Map && val.format) ? val.format : defaultFmt,
             'enc': (val instanceof Map && val.encoding) ? val.encoding : spec.enc,
             'companions': comps
         ]
@@ -164,8 +165,18 @@ def _nf_in(val, Map spec) {
     return val
 }
 
+def _nf_subformat_one(vf, gf) {
+    return vf != null && (vf == gf || vf.startsWith(gf + '/'))
+}
+
 def _nf_subformat(vf, tf) {
-    return tf == null || vf == tf
+    return tf == null || _nf_subformat_one(vf, tf)
+}
+
+def _nf_subformats(vf, tfmts) {
+    if( !tfmts )
+        return true
+    return tfmts.any { gf -> _nf_subformat_one(vf, gf) }
 }
 
 def _nf_has_type(val, Map spec) {
@@ -183,7 +194,8 @@ def _nf_has_type(val, Map spec) {
     if( k == 'File' ) {
         if( !(val instanceof Map && val.__kind__ == 'File') )
             return false
-        if( !_nf_subformat(val.fmt, spec.fmt) )
+        def reqFmts = spec.fmts != null ? spec.fmts : (spec.fmt != null ? [spec.fmt] : [])
+        if( !_nf_subformats(val.fmt, reqFmts) )
             return false
         if( spec.enc != null && val.enc != spec.enc )
             return false
@@ -443,7 +455,8 @@ def _nf_make_path_val(resolved, Map tspec) {
                 throw new IllegalStateException('CaptureFailed: missing companion ' + cp)
             [sfx, ['__kind__': 'File', 'path': cp.toString(), 'basename': cp.getFileName().toString(), 'fmt': null, 'enc': null, 'companions': []]]
         }
-        return ['__kind__': 'File', 'path': resolved.toString(), 'basename': bn, 'fmt': tspec.fmt, 'enc': tspec.enc, 'companions': comps]
+        def outFmt = tspec.fmts ? tspec.fmts[0] : tspec.fmt
+        return ['__kind__': 'File', 'path': resolved.toString(), 'basename': bn, 'fmt': outFmt, 'enc': tspec.enc, 'companions': comps]
     }
     if( !java.nio.file.Files.isDirectory(resolved) )
         throw new IllegalStateException('CaptureFailed: expected Directory at ' + resolved)

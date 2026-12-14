@@ -381,7 +381,7 @@ def _parse_literal_val(
     if isinstance(expected, types.FileT):
         loc, basename = _extract_path_loc(raw, "File", base_dir, span, diags)
         comps = tuple((s, abt.FileVal(f"{loc}{s}", f"{basename}{s}", "")) for s in sorted(expected.companions))
-        return abt.FileVal(loc, basename, "", expected.fmt, expected.enc, comps)
+        return abt.FileVal(loc, basename, "", expected.default_fmt, expected.enc, comps)
     if isinstance(expected, types.DirT):
         loc, _ = _extract_path_loc(raw, "Directory", base_dir, span, diags)
         return abt.DirVal(loc, (), expected.fmt)
