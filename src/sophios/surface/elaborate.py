@@ -172,7 +172,9 @@ def coerce_expr(
             if not idg and inner is not None:
                 return abt.InjExpr("Some", inner, expected), ()
         case types.SumT() if types.is_enum(expected) and types.is_enum(actual) and set(actual.arms) <= set(expected.arms):
-            arms = tuple(abt.CaseArm(lbl, "_", abt.InjExpr(lbl, abt.Lit(abt.UNIT_VAL), expected)) for lbl in actual.arms)
+            arms = tuple(
+                abt.CaseArm(lbl, "_", abt.InjExpr(lbl, abt.Lit(abt.UNIT_VAL), expected)) for lbl in actual.arms
+            )
             return abt.CaseExpr(expr, arms), ()
         case types.RecordT() if isinstance(actual, types.RecordT):
             if set(expected.fields) <= set(actual.fields) and all(actual.fields[k] == v for k, v in expected.fields.items()):
@@ -1195,10 +1197,9 @@ def _elab_collection_or_dyn_step(
             return None, None
         return abt.FlattenExpr(fe), ft.elem
 
-    if "zip" in step or "product" in step:
-        op_key: Literal["zip", "product"] = "zip" if "zip" in step else "product"
-        raw_items = step["zip"] if op_key == "zip" else step["product"]
-        kspan = syntax.span_of(step, path, op_key)
+    if "product" in step:
+        raw_items = step["product"]
+        kspan = syntax.span_of(step, path, "product")
         exprs: list[abt.Expr] = []
         elem_types: list[types.Type] = []
         for idx, item in enumerate(raw_items):
@@ -1208,17 +1209,16 @@ def _elab_collection_or_dyn_step(
                 return None, None
             if not isinstance(it, types.ListT):
                 _err(diags, diagnostics.Code.E203,
-                     f"`{op_key}` requires List operands, got {it}", "Pass List values.", ispan)
+                     f"`product` requires List operands, got {it}", "Pass List values.", ispan)
                 return None, None
             exprs.append(ie)
             elem_types.append(it.elem)
         if not exprs:
             _err(diags, diagnostics.Code.E102,
-                 f"`{op_key}` requires at least one List", "Provide one or more Lists.", kspan)
+                 "`product` requires at least one List", "Provide one or more Lists.", kspan)
             return None, None
         rec_t = types.RecordT({f"_{i}": t for i, t in enumerate(elem_types)})
-        out_e: abt.Expr = abt.ZipExpr(tuple(exprs)) if op_key == "zip" else abt.ProductExpr(tuple(exprs))
-        return out_e, types.ListT(rec_t)
+        return abt.ProductExpr(tuple(exprs)), types.ListT(rec_t)
 
     if "group_by" in step:
         gb = step["group_by"]

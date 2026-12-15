@@ -144,6 +144,7 @@ def test_schema_and_parser_parity_property(
         {"choose": [1]},
         {"choose": []},
         {"choose": {"branches": None, "default": 1}},
+        {"zip": ["a", "b"]},
     )
     bads = (
         tool | {bogus_key: 1}, tool | {"todo": "x"}, {"tool": name}, tool | {"tool": f"{name}!"},

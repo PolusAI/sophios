@@ -73,7 +73,6 @@ StepDict = TypedDict(
         "match": MatchDict,
         "choose": list[ChooseArmDict],
         "flatten": Any,
-        "zip": list[Any],
         "product": list[Any],
         "group_by": GroupByDict,
         "join": JoinDict,
@@ -270,7 +269,7 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
 
     step_kinds: list[dict[str, Any]] = [
         {"required": [k]}
-        for k in ("run", "pipe", "match", "choose", "flatten", "zip", "product", "group_by", "join", "box", "unbox")
+        for k in ("run", "pipe", "match", "choose", "flatten", "product", "group_by", "join", "box", "unbox")
     ]
 
     # A mapping that names `run:` runs it and holds nothing else; any other value is given as it is.
@@ -333,7 +332,6 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "match": match_s,
             "choose": choose_s,
             "flatten": {},
-            "zip": {"type": "array", "minItems": 1},
             "product": {"type": "array", "minItems": 1},
             "group_by": group_by_s,
             "join": join_s,
