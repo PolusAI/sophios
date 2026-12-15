@@ -21,7 +21,7 @@ A front door never talks to a back door, and peer doors (`doors/cwl/`, `doors/ne
 ## Core vocabulary
 
 - **Tool:** A self-contained, reproducible description of one executable unit (`command`, `entrypoint`, or `script`), its optional container image, hardware `Needs`, typed inputs, and output captures. Export it to `.wic` to share as a standalone program, or compose it inside any workflow.
-- **Step:** One invocation of a tool, subworkflow, `match`, `choose`, or relational operator (`zip`, `product`, `flatten`, `group_by`, `join`, `box`, `unbox`) inside a workflow, with bound inputs and optional `each`, `when`, `on_failure`, and `after`.
+- **Step:** One invocation of a tool, subworkflow, `match`, `choose`, or relational operator (`product`, `flatten`, `group_by`, `join`, `box`, `unbox`) inside a workflow, with bound inputs and optional `each`, `when`, `on_failure`, and `after`.
 - **Workflow:** A named, typed, lexically ordered sequence of steps mapping declared `inputs` to declared `outputs`.
 - **Target:** The standalone workflow language Sophios emits (`cwl` or `nextflow`).
 - **Runner:** The external engine that executes compiled target artifacts (`cwltool`, `toil-cwl-runner`, or `nextflow`).

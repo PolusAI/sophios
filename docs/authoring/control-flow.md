@@ -250,13 +250,12 @@ Branches in `choose` can either return values (`then:`) or invoke tools/subworkf
 
 ---
 
-## Relational data shaping (`product`, `flatten`, `group_by`, `join`, and `.wic` `zip`)
+## Relational data shaping (`product`, `flatten`, `group_by`, `join`)
 
-Bioinformatics and imaging pipelines frequently need to pair sample metadata with outputs, group replicates by patient ID, or join two cohorts on a sample key without writing ad-hoc Python wrapper containers. Sophios builds these pure relational steps directly into the Kernel:
+Bioinformatics and imaging pipelines frequently need to pair sample metadata with outputs, group replicates by patient ID, or join two cohorts on a sample key without writing ad-hoc Python wrapper containers. Sophios builds these pure relational steps directly into the Kernel (for lockstep pairing, pass multiple lists directly to `.each(a=..., b=...)` / `each:`):
 
 | Operation | Input type(s) | Output type | Purpose |
 |---|---|---|---|
-| `zip` (`.wic` only) | `List(T0)`, `List(T1)`, … | `List(Record(_0: T0, _1: T1, ...))` | Pair lists in lockstep in `.wic` (in Python, pass multiple lists to lockstep `.each(a=..., b=...)`) |
 | `product` | `List(T0)`, `List(T1)`, … | `List(Record(_0: T0, _1: T1, ...))` | Cartesian product of lists |
 | `flatten` | `List(List(T))` | `List(T)` | Collapse one level of nested scatter output |
 | `group_by` | `List(Record(...))` + `Int`/`String` key | `List(Record(key: K, items: List(Row)))` | Group rows by key, preserving first-seen order |

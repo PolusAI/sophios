@@ -178,7 +178,7 @@ def _reject_cwl_dict(raw: Mapping[TypingAny, TypingAny]) -> None:
         _fail(
             diagnostics.Code.E203,
             "Legacy CWL StepInput dictionaries are not supported in 0.2.0",
-            "Use `.each(...)`, `flatten`, `zip`, or typed port bindings instead.",
+            "Use `.each(...)`, `flatten`, `product`, or typed port bindings instead.",
         )
 
 

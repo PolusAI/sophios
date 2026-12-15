@@ -763,8 +763,6 @@ def _lift_step_expr(
             step["choose"] = choose_arms
         case abt.FlattenExpr(inner):
             step["flatten"] = _expr_to_val_ref(inner, names)
-        case abt.ZipExpr(lists):
-            step["zip"] = [_expr_to_val_ref(le, names) for le in lists]
         case abt.ProductExpr(lists):
             step["product"] = [_expr_to_val_ref(le, names) for le in lists]
         case abt.GroupByExpr(inner, key):
