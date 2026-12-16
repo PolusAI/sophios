@@ -60,7 +60,7 @@ BASE  (_version) | diagnostics | kernel Pure-stdlib leaves (allowlisted only)
 1. **Strict downward layers:** Modules import only from layers strictly below them; siblings separated by `|` never import one another.
 2. **Pure-stdlib base:** `sophios.kernel` and `sophios.diagnostics` may import only an explicit allowlist of Python stdlib modules (`collections`, `dataclasses`, `enum`, `itertools`, `json`, `math`, `sys`, `types`, `typing`).
 3. **Door independence:** `doors.cwl`, `doors.nextflow`, and `doors.legacy` never import one another.
-4. **Contrib quarantine:** Nothing outside `sophios.contrib` may import `sophios.contrib`.
+4. **Contrib & quarantine walls:** Nothing outside `sophios.contrib` may import `sophios.contrib`, and `sophios.contrib.rest` may never import `sophios.contrib.quarantine`.
 
 ---
 
