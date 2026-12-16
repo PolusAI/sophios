@@ -1,7 +1,5 @@
 """Sophios command-line entry point driving `sophios.driver`, `sophios.surface`, and `sophios.runtime`."""
 import argparse
-from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from datetime import datetime
 import json
@@ -9,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess as sub
 import sys
+import tempfile
 import traceback
 from typing import Any, Final
 
@@ -17,73 +16,14 @@ import graphviz
 from . import cli, config, diagnostics, driver
 from .diagnostics import Code, Diagnostic, Severity, SophiosError, explain_code, report
 from .doors import legacy
-from .runners import RunSettings
+from .runners import Cwltool, RunSettings
 from .runtime import backends, local, preflight, setup, watch
-from .runtime._bundle import lower_for_runtime
+from .runtime._bundle import PreparedLowered, lower_for_runtime, read_inputs_yaml
 from .surface import infer as surface_infer, schema as surface_schema, wic
 
 type Json = dict[str, Any]
 
 ISSUES: Final = "https://github.com/PolusAI/sophios/issues"
-
-
-def _write_schema(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(surface_schema.generate_schema_0_2_0(), indent=2), encoding="utf-8")
-
-
-def _draw(rootgraph: graphviz.Digraph | None, cwl_path: str, yaml_stem: str, basepath: Path) -> tuple[Diagnostic, ...]:
-    if not shutil.which("dot"):
-        return (
-            Diagnostic(
-                Severity.NOTE,
-                Code.E402,
-                "--graphviz needs the dot program, which is not on PATH: install Graphviz "
-                "(conda install -c conda-forge graphviz); the workflow is compiled without the drawing.",
-            ),
-        )
-    if rootgraph is not None:
-        dot_file = basepath / f"{yaml_stem}.wic.gv"
-        rootgraph.save(str(dot_file))
-        sub.run(["dot", "-Tpng", "-o", f"{dot_file}.png", str(dot_file)], check=False)
-
-    svg_file = basepath / f"{yaml_stem}.svg"
-    print_dot = [sys.executable, "-m", "cwltool", "--print-dot", cwl_path]
-    dot_source = sub.run(print_dot, capture_output=True, check=False).stdout
-    sub.run(["dot", "-Tsvg", "-o", str(svg_file)], input=dot_source, capture_output=True, check=False)
-    return ()
-
-
-def _is_local_run(args: argparse.Namespace) -> bool:
-    return bool(args.run_local or args.generate_run_script or args.check)
-
-
-def _checked(name: Path | str) -> None:
-    print(f"Checked {name}: nothing in the way of a local run on this machine. Nothing was written, pulled or run.")
-
-
-def _run(
-    args: argparse.Namespace,
-    run: RunSettings,
-    workflow_name: str,
-    documents: tuple[str, ...] | None = None,
-    beside: AbstractContextManager[None] = nullcontext(),
-    script_wrapper: Callable[[str], str] | None = None,
-) -> None:
-    request = backends.RunRequest(
-        workflow_name,
-        Path(args.basepath),
-        run,
-        documents,
-        beside=beside,
-        script_wrapper=script_wrapper,
-    )
-    try:
-        retval = local.run(request)
-    except KeyboardInterrupt:
-        sys.exit(130)
-    if retval != 0:
-        sys.exit(retval)
 
 
 def _report_crash(error: Exception, stem: str) -> None:
@@ -119,8 +59,134 @@ def _search_paths_from_config(project_config: Json) -> tuple[list[Path], dict[st
     return flat, ns_dirs
 
 
-def _run_import_command(argv: list[str]) -> None:
-    args = cli.import_parser.parse_args(argv)
+def _compile_source(
+    wf_file: Path,
+    *,
+    target: str,
+    exclude_dir: Path | None,
+    legacy_policy: legacy.InferencePolicy,
+) -> tuple[driver.CompileResult, list[Path], dict[str, list[Path]]]:
+    project_config = config.load_config(wf_file)
+    search_dirs, namespace_dirs = _search_paths_from_config(project_config)
+    format_rules = tuple((str(fmt), str(rule)) for fmt, rule in (project_config.get("inference_rules") or {}).items())
+    policy = replace(
+        legacy_policy,
+        renaming_conventions=tuple(config.renamings_of(project_config)),
+        format_rules=format_rules,
+    )
+    conv_targets: list[Any] = []
+    if raw_convs := project_config.get("converters"):
+        resolver = driver.CompositeResolver(
+            base_dir=wf_file.parent.resolve(),
+            search_dirs=search_dirs,
+            namespace_dirs=namespace_dirs,
+        )
+        for cref in raw_convs:
+            ctarget, cds = resolver.resolve(str(cref))
+            if any(d.severity is Severity.ERROR for d in cds) or ctarget is None:
+                raise SophiosError(cds)
+            conv_targets.append(ctarget)
+    infer_policy = surface_infer.InferencePolicy(
+        disabled=policy.disabled,
+        strict=policy.strict,
+        converters=tuple(conv_targets),
+    )
+    res = driver.compile_workflow(
+        wf_file.resolve(),
+        target=target,
+        search_dirs=search_dirs,
+        namespace_dirs=namespace_dirs,
+        legacy_policy=policy,
+        inference_policy=infer_policy,
+        exclude_dir=exclude_dir.resolve() if exclude_dir is not None else None,
+    )
+    if not res.ok or res.workflow is None:
+        raise SophiosError(res.diagnostics)
+    return res, search_dirs, namespace_dirs
+
+
+def _require_files(workflow: str, inputs_file: str = "") -> Path:
+    wf_file = Path(workflow)
+    if not wf_file.is_file():
+        cli.parser.error(f"no workflow file at {workflow}")
+    if inputs_file and not Path(inputs_file).is_file():
+        cli.parser.error(f"no inputs file at {inputs_file}")
+    return wf_file
+
+
+def _ensure_writable(directory: Path, what: str, flag: str) -> None:
+    if (prob := preflight.unwritable(directory, what, f"give {flag} a directory you can write to")) is not None:
+        raise SophiosError([prob])
+
+
+def _lower(
+    res: driver.CompileResult,
+    *,
+    target: str,
+    root_dir: Path,
+    inputs_file: str,
+    resolve_relative: bool,
+    inline: bool,
+    engine: str,
+) -> PreparedLowered:
+    assert res.workflow is not None
+    nf_inputs = read_inputs_yaml(inputs_file) if (target == "nextflow" and inputs_file) else None
+    nf_inputs_dir = Path(inputs_file).parent if nf_inputs is not None else None
+    return lower_for_runtime(
+        res.workflow,
+        target=target,
+        inputs=nf_inputs,
+        root_dir=root_dir,
+        inputs_root_dir=nf_inputs_dir,
+        resolve_relative=resolve_relative,
+        inline_cwl=inline,
+        container_engine=engine,
+        notes=res.diagnostics,
+    )
+
+
+def _draw(rootgraph: graphviz.Digraph, cwl_path: Path | None, stem: str, out_dir: Path) -> tuple[Diagnostic, ...]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dot_file = out_dir / f"{stem}.wic.gv"
+    rootgraph.save(str(dot_file))
+    if not shutil.which("dot"):
+        return (
+            Diagnostic(
+                Severity.NOTE,
+                Code.E402,
+                "`sophios draw` wrote the .gv file, but rendering .png/.svg needs dot on PATH: "
+                "install Graphviz (conda install -c conda-forge graphviz).",
+            ),
+        )
+    sub.run(["dot", "-Tpng", "-o", f"{dot_file}.png", str(dot_file)], check=False)
+    if cwl_path is not None:
+        svg_file = out_dir / f"{stem}.svg"
+        dot_source = sub.run([sys.executable, "-m", "cwltool", "--print-dot", str(cwl_path)],
+                             capture_output=True, check=False).stdout
+        sub.run(["dot", "-Tsvg", "-o", str(svg_file)], input=dot_source, capture_output=True, check=False)
+    return ()
+
+
+def _cmd_explain(args: argparse.Namespace) -> None:
+    meaning, fix = explain_code(args.code)
+    print(f"{args.code} ({args.code.slug}): {meaning}")
+    print(f"Fix: {fix}")
+
+
+def _cmd_schema(args: argparse.Namespace) -> None:
+    rendered = json.dumps(surface_schema.generate_schema_0_2_0(), indent=2)
+    if args.out == "-":
+        sys.stdout.write(rendered + "\n")
+        return
+    out_path = Path(args.out) if args.out else Path(cli.DEFAULT_BASEPATH) / "schemas" / "wic.json"
+    if out_path.is_dir() or out_path.suffix != ".json":
+        out_path = out_path / "wic.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(rendered, encoding="utf-8")
+    print(f"Wrote schema to {out_path}")
+
+
+def _cmd_import(args: argparse.Namespace) -> None:
     src_ref = args.source
     file_part, hash_mark, fragment = src_ref.partition("#")
     src_path = Path(file_part)
@@ -130,212 +196,128 @@ def _run_import_command(argv: list[str]) -> None:
     if src_path.exists():
         base_dir = src_path.resolve().parent
         src_ref = f"{src_path.name}{hash_mark}{fragment}"
+    loaded = driver.load(src_ref, base_dir=base_dir, search_dirs=search_dirs, namespace_dirs=namespace_dirs)
+    doc, ds = wic.to_wic_doc(loaded.kernel, scaffold=bool(args.scaffold))
+    if ds or doc is None:
+        raise SophiosError(ds)
+    rendered = wic.write_wic(doc)
+    if not args.out:
+        sys.stdout.write(rendered)
+        return
+    out_path = Path(args.out)
+    if out_path.is_dir() or not out_path.suffix:
+        out_path = out_path / f"{loaded.name}.wic"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(rendered, encoding="utf-8")
 
+
+def _cmd_draw(args: argparse.Namespace) -> None:
+    wf_file = _require_files(args.workflow)
+    out_dir = Path(args.out)
+    _ensure_writable(out_dir, "workflow drawings", "-o/--out")
+    res, _, _ = _compile_source(wf_file, target="cwl", exclude_dir=out_dir, legacy_policy=legacy.InferencePolicy())
+    assert res.workflow is not None
+    report(res.diagnostics, args.diagnostics)
+    graph = driver.draw_workflow(res.workflow, options=cli.graph_options_from_args(args), name=args.workflow)
+    if not shutil.which("dot"):
+        report(_draw(graph, None, wf_file.stem, out_dir), args.diagnostics)
+        return
+    lowered = _lower(res, target="cwl", root_dir=wf_file.parent.resolve(), inputs_file="",
+                     resolve_relative=False, inline=False, engine="docker")
+    with tempfile.TemporaryDirectory(prefix="sophios-draw-") as scratch:
+        written = backends.backend(Cwltool()).write(lowered, Path(scratch), run=RunSettings(Cwltool()))
+        cwl_root = written.documents[0] if written.documents else None
+        report(_draw(graph, cwl_root, wf_file.stem, out_dir), args.diagnostics)
+
+
+def _cmd_compile(args: argparse.Namespace) -> None:
+    wf_file = _require_files(args.workflow, args.inputs)
+    out_dir = Path(args.out)
+    _ensure_writable(out_dir, "the compiled workflow", "-o/--out")
+    run = cli.run_settings_from_args(args, [])
+    res, _, _ = _compile_source(wf_file, target=args.target, exclude_dir=out_dir,
+                                legacy_policy=cli.legacy_policy_from_args(args))
+    report(res.diagnostics, args.diagnostics)
+    lowered = _lower(
+        res, target=args.target, root_dir=wf_file.parent.resolve(), inputs_file=args.inputs,
+        resolve_relative=False, inline=bool(args.inline), engine=run.runner.container_engine,
+    )
+    backends.backend(run.runner).write(lowered, out_dir, run=run)
+
+
+def _cmd_execute(args: argparse.Namespace, passthrough: list[str], *, check: bool) -> None:
+    wf_file = _require_files(args.workflow, args.inputs)
+    basepath = Path(getattr(args, "basepath", cli.DEFAULT_BASEPATH))
+    if not check:
+        _ensure_writable(basepath, "the compiled workflow", "--basepath")
+    run = cli.run_settings_from_args(args, passthrough)
+    res, search_dirs, namespace_dirs = _compile_source(
+        wf_file, target=args.target, exclude_dir=basepath, legacy_policy=cli.legacy_policy_from_args(args)
+    )
+    root_dir = wf_file.parent.resolve()
+    raw_watches = [w for wf_path in args.watch for w in watch.load_watch_file(Path(wf_path))]
+    compiled_watches = watch.compile_watches(
+        raw_watches, default_runner=run.runner, root_dir=root_dir,
+        resolve_relative=True, search_dirs=[root_dir, *search_dirs], namespace_dirs=namespace_dirs,
+    )
+    report((*res.diagnostics, *(note for cw in compiled_watches for note in cw.notes)), args.diagnostics)
+    lowered = _lower(
+        res, target=args.target, root_dir=root_dir, inputs_file=args.inputs,
+        resolve_relative=True, inline=bool(getattr(args, "inline", False)), engine=run.runner.container_engine,
+    )
+    eff_run = run
+    if compiled_watches and not eff_run.outdir:
+        stamp = datetime.now().strftime("%Y_%m_%d_%H.%M.%S")
+        eff_outdir = str(basepath.resolve() /
+                         f"outdir_{eff_run.runner.name.partition('-')[0]}_{lowered.workflow.name}_{stamp}")
+        eff_run = replace(eff_run, outdir=eff_outdir)
+    settings_here = setup.Settings(eff_run, root_dir, lowered.bound_inputs, check=check)
+    prepared = backends.backend(eff_run.runner).prepare(lowered, basepath, settings_here)
+    watch_prep = watch.prepare_local(compiled_watches, basepath, prepared.name, settings_here, outdir=eff_run.outdir)
+    if check:
+        print(f"Checked {prepared.name}: nothing in the way of a local run on this machine. Nothing was written, pulled or run.")
+        return
+    script_wrap = (
+        (lambda cmd, wp=watch_prep: watch.run_script_lines(cmd, wp))
+        if eff_run.generate_run_script and watch_prep.manifest_path is not None
+        else None
+    )
+    request = backends.RunRequest(prepared.name, basepath, watch_prep.run,
+                                  beside=watch_prep.context, script_wrapper=script_wrap)
     try:
-        loaded = driver.load(
-            src_ref,
-            base_dir=base_dir,
-            search_dirs=search_dirs,
-            namespace_dirs=namespace_dirs,
-        )
-        doc, ds = wic.to_wic_doc(loaded.kernel, scaffold=bool(args.scaffold))
-        if ds or doc is None:
-            raise SophiosError(ds)
-        rendered = wic.write_wic(doc)
-        if not args.output:
-            sys.stdout.write(rendered)
-            return
-        out_path = Path(args.output)
-        if out_path.is_dir() or not out_path.suffix:
-            out_path = out_path / f"{loaded.name}.wic"
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(rendered, encoding="utf-8")
-    except SophiosError as err:
-        report(err.diagnostics, args.diagnostics)
-        sys.exit(1)
+        retval = local.run(request)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    if retval != 0:
+        sys.exit(retval)
 
 
 def main() -> None:
-    """CLI entry point supporting `sophios import ...` and `sophios --yaml ...`."""
-    if len(sys.argv) > 1 and sys.argv[1] == "import":
-        _run_import_command(sys.argv[2:])
-        return
-
-    args, unknown_args = cli.parser.parse_known_args()
-    cli.validate_target_args(args)
-    cli.validate_container_engine(args)
+    """CLI entry point for `sophios <command> ...`."""
+    args, passthrough = cli.parse_argv()
+    diag_fmt = getattr(args, "diagnostics", "text")
     try:
-        _main(args, unknown_args)
+        match args.command:
+            case "explain":
+                _cmd_explain(args)
+            case "schema":
+                _cmd_schema(args)
+            case "import":
+                _cmd_import(args)
+            case "draw":
+                _cmd_draw(args)
+            case "compile":
+                _cmd_compile(args)
+            case "check":
+                _cmd_execute(args, passthrough, check=True)
+            case "run":
+                _cmd_execute(args, passthrough, check=False)
     except SophiosError as err:
-        report(err.diagnostics, args.diagnostics)
+        report(err.diagnostics, diag_fmt)
         sys.exit(1)
     except Exception as err:  # noqa: BLE001 — top-level CLI crash recorder
-        _report_crash(err, Path(args.yaml).stem if args.yaml else "sophios")
-        sys.exit(1)
-
-
-def _main(args: argparse.Namespace, unknown_args: list[str]) -> None:
-    if unknown_args and args.passthrough_flags != "yes":
-        cli.parser.error(
-            f"unrecognized arguments: {' '.join(unknown_args)}. Flags for the runner need --passthrough_flags yes"
-        )
-    if unknown_args and not (args.run_local or args.generate_run_script):
-        cli.parser.error(
-            f"{' '.join(unknown_args)} would go to the runner, which this command does not run. "
-            "Add --run_local or --generate_run_script, or remove them"
-        )
-
-    if not args.yaml and not (args.generate_schemas or args.explain):
-        cli.parser.error("the following arguments are required: --yaml")
-
-    if args.explain:
-        meaning, fix = explain_code(args.explain)
-        print(f"{args.explain} ({args.explain.slug}): {meaning}")
-        print(f"Fix: {fix}")
-        sys.exit(0)
-
-    if args.generate_schemas:
-        schema_path = Path(args.basepath) / "schemas" / "wic.json"
-        _write_schema(schema_path)
-        print(f"Finished generating schemas in {schema_path}. Exiting.")
-        sys.exit(0)
-
-    yaml_file = Path(args.yaml)
-    if not yaml_file.is_file():
-        cli.parser.error(f"no workflow file at {args.yaml}")
-    if args.inputs_file and not Path(args.inputs_file).is_file():
-        cli.parser.error(f"no inputs file at {args.inputs_file}")
-    if args.check and args.graphviz:
-        cli.parser.error(
-            "--graphviz writes drawings and --check writes nothing: draw with --generate_cwl_workflow --graphviz"
-        )
-
-    run = cli.run_settings_from_args(args, unknown_args)
-    basepath = Path(args.basepath)
-    if (prob := preflight.unwritable(basepath, "the compiled workflow", "give --basepath a directory you can write to")) is not None:
-        raise SophiosError([prob])
-
-    project_config = config.load_config(yaml_file)
-    search_dirs, namespace_dirs = _search_paths_from_config(project_config)
-    compile_settings, graph_settings = cli.settings_from_args(args)
-    format_rules = tuple((str(fmt), str(rule)) for fmt, rule in (project_config.get("inference_rules") or {}).items())
-    policy = replace(
-        compile_settings.legacy_policy,
-        renaming_conventions=tuple(config.renamings_of(project_config)),
-        format_rules=format_rules,
-    )
-    conv_targets: list[Any] = []
-    if raw_convs := project_config.get("converters"):
-        conv_resolver = driver.CompositeResolver(
-            base_dir=yaml_file.parent.resolve(),
-            search_dirs=search_dirs,
-            namespace_dirs=namespace_dirs,
-        )
-        for cref in raw_convs:
-            ctarget, cds = conv_resolver.resolve(str(cref))
-            if any(d.severity is Severity.ERROR for d in cds) or ctarget is None:
-                raise SophiosError(cds)
-            conv_targets.append(ctarget)
-    infer_policy = surface_infer.InferencePolicy(
-        disabled=policy.disabled,
-        strict=policy.strict,
-        converters=tuple(conv_targets),
-    )
-
-    yaml_stem = yaml_file.stem
-    root_dir = yaml_file.parent.resolve()
-    print(" starting compilation of", args.yaml)
-    res = driver.compile_workflow(
-        yaml_file.resolve(),
-        target=args.target,
-        search_dirs=search_dirs,
-        namespace_dirs=namespace_dirs,
-        legacy_policy=policy,
-        inference_policy=infer_policy,
-        exclude_dir=basepath.resolve(),
-    )
-    if not res.ok or res.workflow is None:
-        print("Failed to compile", args.yaml, file=sys.stderr)
-        raise SophiosError(res.diagnostics)
-
-    raw_watches = [w for wf_file in (getattr(args, "watch", None) or ()) for w in watch.load_watch_file(Path(wf_file))]
-    compiled_watches = watch.compile_watches(
-        raw_watches,
-        default_runner=run.runner,
-        root_dir=root_dir,
-        resolve_relative=_is_local_run(args),
-        search_dirs=[root_dir, *search_dirs],
-        namespace_dirs=namespace_dirs,
-    )
-    print("finishing compilation of", args.yaml)
-    dialect = legacy.peek_wic_dialect(yaml_file.read_text(encoding="utf-8"), path=str(yaml_file))
-    print("Sophios lang_version:", dialect)
-
-    all_notes = (
-        *res.diagnostics,
-        *(note for cw in compiled_watches for note in cw.notes),
-    )
-    report(all_notes, args.diagnostics)
-
-    lowered = lower_for_runtime(
-        res.workflow,
-        target=args.target,
-        root_dir=root_dir,
-        resolve_relative=_is_local_run(args),
-        inline_cwl=bool(args.cwl_inline_runtag),
-        container_engine=run.runner.container_engine,
-        notes=res.diagnostics,
-    )
-
-    drawing_graph = (
-        driver.draw_workflow(
-            res.workflow,
-            options=driver.options_from_settings(graph_settings, background=None),
-            name=args.yaml,
-        )
-        if args.graphviz
-        else None
-    )
-
-    def draw_after_write(cwl_root: Path) -> None:
-        if args.graphviz:
-            report(_draw(drawing_graph, str(cwl_root), yaml_stem, basepath), args.diagnostics)
-
-    if _is_local_run(args):
-        eff_run = run
-        if compiled_watches and not eff_run.outdir:
-            date_time = datetime.now().strftime("%Y_%m_%d_%H.%M.%S")
-            eff_outdir = str(
-                basepath.resolve()
-                / f"outdir_{eff_run.runner.name.partition('-')[0]}_{lowered.workflow.name}_{date_time}"
-            )
-            eff_run = replace(eff_run, outdir=eff_outdir)
-        settings_here = setup.Settings(eff_run, root_dir, lowered.bound_inputs, check=args.check)
-        prepared = backends.backend(eff_run.runner).prepare(lowered, basepath, settings_here)
-        watch_prep = watch.prepare_local(
-            compiled_watches,
-            basepath,
-            prepared.name,
-            settings_here,
-            outdir=eff_run.outdir,
-        )
-        script_wrap = (
-            (lambda cmd, wp=watch_prep: watch.run_script_lines(cmd, wp))
-            if eff_run.generate_run_script and watch_prep.manifest_path is not None
-            else None
-        )
-        if prepared.documents:
-            draw_after_write(prepared.documents[0])
-        if args.check:
-            _checked(prepared.name)
-            return
-        _run(args, watch_prep.run, prepared.name, beside=watch_prep.context, script_wrapper=script_wrap)
-    elif args.target == "nextflow" or args.generate_cwl_workflow:
-        written_prep = backends.backend(run.runner).write(lowered, basepath, run=run)
-        if written_prep.documents:
-            draw_after_write(written_prep.documents[0])
-    else:
-        print("Please specify either --generate_cwl_workflow (compile), --check or --run_local (run)")
+        stem = Path(getattr(args, "workflow", "") or getattr(args, "source", "") or "sophios").stem
+        _report_crash(err, stem)
         sys.exit(1)
 
 

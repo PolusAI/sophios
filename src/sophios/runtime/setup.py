@@ -28,7 +28,7 @@ class Settings:
     run: RunSettings
     root_dir: Path
     bound: Yaml
-    inputs_file_named: str = "--inputs_file"
+    inputs_file_named: str = "--inputs"
     extra_job: preflight.Job | None = None
     check: bool = False
     pull: bool = True
