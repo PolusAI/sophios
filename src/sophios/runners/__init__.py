@@ -60,7 +60,7 @@ class _Runner:
 
     flags: tuple[str, ...]
 
-    #: As `--cwl_runner` and the diagnostics name it.
+    #: As `--runner` and the diagnostics name it.
     name: ClassVar[str]
     #: The language it is given a workflow in (`'cwl'` or `'nextflow'`).
     target: ClassVar[str]

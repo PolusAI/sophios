@@ -1,7 +1,7 @@
 """What a compile or a run needs from this machine, checked before the work starts.
 
-The pre-flight is for local runs only: `sophios --run_local`, `--generate_run_script`
-and `--check`, a plain CWL workflow run the same way, and `Workflow.run()`. It
+The pre-flight is for local runs only: `sophios run`, `sophios run --script-only`
+and `sophios check`, a plain CWL workflow run the same way, and `Workflow.run()`. It
 asks about this machine's container engine, paths and programs, so a compute
 submission, which runs elsewhere, never goes through it; what a submission checks
 is its payload (the document compiles, the inputs are well formed).
@@ -58,7 +58,7 @@ class Job:
 
     values: Yaml
     base: Path
-    #: How a message names where the values came from: 'the workflow', '--inputs_file'.
+    #: How a message names where the values came from: 'the workflow', '--inputs'.
     origin: str
 
 
@@ -368,7 +368,7 @@ def engine_problems(images: Sequence[str], run: RunSettings) -> list[Diagnostic]
             return []
         return [_engine_error(f'{engine} is not installed (it is not on PATH), and this workflow runs tools in '
                               f'containers ({_images(images)}): install {engine}'
-                              + ', or name an installed engine with --container_engine')]
+                              + ', or name an installed engine with --engine')]
     problems = []
     if proc.returncode != 0 and not runner.ignore_install:
         problems.append(_unusable_engine(engine, proc.returncode, proc.stderr.decode('utf-8', errors='replace')))
@@ -378,7 +378,7 @@ def engine_problems(images: Sequence[str], run: RunSettings) -> list[Diagnostic]
             problems.append(_engine_error(
                 f'{count} docker processes are running, and more than {MAX_DOCKER_PROCESSES} can make a run '
                 'hang: quit Docker and start it again (sudo pkill com.docker && sudo pkill Docker)'
-                + (', or pass --ignore_docker_processes' if cwl_run else '')))
+                + (', or pass --no-engine-check' if cwl_run else '')))
     return problems
 
 
@@ -428,5 +428,5 @@ def _engine_error(message: str) -> Diagnostic:
         Severity.ERROR,
         Code.E402,
         f"{message}.",
-        fix="Install and start the container engine, or select another with `--container_engine`.",
+        fix="Install and start the container engine, or select another with `--engine`.",
     )

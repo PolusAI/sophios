@@ -1,4 +1,4 @@
-"""Images without their entrypoints (`--docker_remove_entrypoints`): rebuild locally and rewrite `dockerPull` tags."""
+"""Images without their entrypoints (`--strip-entrypoints`): rebuild locally and rewrite `dockerPull` tags."""
 from collections.abc import Iterable, Iterator
 import copy
 from pathlib import Path
