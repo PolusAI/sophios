@@ -163,6 +163,9 @@ def audit_workflow_common(
     check_expr_types: bool = False,
     on_after: AfterAuditHook | None = None,
     on_workflow_inputs: Callable[[abt.Workflow, list[diagnostics.Diagnostic]], None] | None = None,
+    on_portable: (
+        Callable[[abt.ExecTask | abt.ScriptTask, object | None, list[diagnostics.Diagnostic]], None] | None
+    ) = None,
 ) -> None:
     """Shared Stage-3 capability, integer-bound, and type-injectivity walker across target back doors.
 
@@ -193,6 +196,8 @@ def audit_workflow_common(
                                 origin,
                             )
                         )
+                if on_portable is not None:
+                    on_portable(task, origin, out)
             case abt.CodeTask(name):
                 out.append(
                     target_diag(

@@ -8,24 +8,56 @@ import re
 from typing import Any, assert_never
 
 from sophios import diagnostics
-from sophios.doors.protocols import scan_dir_entries, sha256_file, target_diag
+from sophios.doors.protocols import sanitize_ident, scan_dir_entries, sha256_file, target_diag
 from sophios.kernel import abt, types
 
 __all__ = [
     "GROOVY_RUNTIME_HELPERS",
+    "NF_ENTRYPOINT_READ",
     "NF_MAX_SAFE_INT",
+    "NF_PARSER_MSG",
+    "NF_RUNSCRIPT_READ",
+    "NF_STUB_MSG",
     "NfIntOverflowError",
+    "OPAQUE_PROC_RE",
+    "OPAQUE_WF_RE",
+    "alloc_ident",
+    "bundle_runtime_helpers",
     "check_nf_service_type",
-    "check_nf_type",
     "decode_nextflow",
     "dumps_nextflow_params",
     "encode_nextflow",
+    "gpu_scheduler_note",
+    "groovy_single_quote",
+    "is_valid_nf_output_name",
     "nf_diag",
-    "select_runtime_helpers",
+    "render_process_directives",
     "type_spec",
 ]
 
 NF_MAX_SAFE_INT: int = (1 << 63) - 1
+NF_PARSER_MSG = "Sophios-generated Nextflow needs the v2 script parser: unset NXF_SYNTAX_PARSER or set it to v2"
+NF_STUB_MSG = "Sophios-generated Nextflow does not support dry runs (-stub-run)"
+NF_ENTRYPOINT_READ = (
+    "__sophios_entrypoint=(); while IFS= read -r -d '' _ep_w; do "
+    '__sophios_entrypoint+=("$_ep_w"); done < .sophios_entrypoint'
+)
+NF_RUNSCRIPT_READ = (
+    "export SINGULARITY_NO_EVAL=1; __sophios_entrypoint=(); "
+    "if [ -x /.singularity.d/runscript ]; then __sophios_entrypoint=(/.singularity.d/runscript); fi"
+)
+_NF_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+OPAQUE_PROC_RE = re.compile(r"(?m)^\s*process\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+OPAQUE_WF_RE = re.compile(r"(?m)^\s*workflow(?:\s+([A-Za-z_][A-Za-z0-9_]*))?\s*\{")
+_NF_RESERVED = frozenset({
+    "abstract", "as", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
+    "continue", "def", "default", "do", "double", "else", "emit", "enum", "extends", "false", "final",
+    "finally", "float", "for", "goto", "if", "implements", "import", "in", "input", "instanceof", "int",
+    "interface", "long", "main", "native", "new", "null", "output", "package", "path", "private",
+    "process", "protected", "public", "publish", "return", "script", "short", "static", "strictfp",
+    "stub", "super", "switch", "synchronized", "take", "this", "throw", "throws", "trait", "transient",
+    "true", "try", "tuple", "val", "void", "volatile", "when", "while", "workflow",
+})
 GROOVY_RUNTIME_HELPERS: str = (
     resources.files(__package__).joinpath("runtime.groovy").read_text(encoding="utf-8").rstrip()
 )
@@ -48,17 +80,113 @@ _RUNTIME_HELPERS = _parse_runtime_helpers(GROOVY_RUNTIME_HELPERS)
 _RUNTIME_BY_NAME = {name: (chunk, refs) for name, chunk, refs in _RUNTIME_HELPERS}
 
 
-def select_runtime_helpers(script_body: str) -> str:
-    """Return only the `runtime.groovy` helpers transitively referenced by `script_body`, in source order."""
+def bundle_runtime_helpers(script_body: str, *, inline_limit: int | None = None) -> tuple[str, str, str]:
+    """Tree-shake `runtime.groovy` for `script_body`, returning `(inline_src, include_line, module_src)`."""
+    direct_set = {name for name in _NF_CALL_RE.findall(script_body) if name in _RUNTIME_BY_NAME}
+    if not direct_set:
+        return "", "", ""
     needed: set[str] = set()
-    queue = [name for name in _NF_CALL_RE.findall(script_body) if name in _RUNTIME_BY_NAME]
+    queue = list(direct_set)
     while queue:
         name = queue.pop()
-        if name in needed:
-            continue
-        needed.add(name)
-        queue.extend(dep for dep in _RUNTIME_BY_NAME[name][1] if dep in _RUNTIME_BY_NAME and dep not in needed)
-    return "\n\n".join(chunk for name, chunk, _ in _RUNTIME_HELPERS if name in needed)
+        if name not in needed:
+            needed.add(name)
+            queue.extend(dep for dep in _RUNTIME_BY_NAME[name][1] if dep in _RUNTIME_BY_NAME and dep not in needed)
+    src = "\n\n".join(chunk for name, chunk, _ in _RUNTIME_HELPERS if name in needed)
+    if inline_limit is None or len(src.splitlines()) <= inline_limit:
+        return src, "", ""
+    direct = [name for name, _, _ in _RUNTIME_HELPERS if name in direct_set]
+    return "", f"include {{ {'; '.join(direct)} }} from './_sophios_runtime'", src + "\n"
+
+
+def alloc_ident(raw: str, used: set[str], *, prefix: str | None = None, upper: bool = False) -> str:
+    """Allocate a collision-free identifier inside `used` (Nextflow-safe when `prefix` is given)."""
+    base = sanitize_ident(raw)
+    if upper:
+        base = base.upper()
+    if prefix is not None and (
+        not base or not (base[0].isalpha() or base[0] == "_") or not is_valid_nf_output_name(base)
+    ):
+        base = f"{prefix}_{base}"
+    cand = base
+    seq = 2
+    while cand in used:
+        cand = f"{base}_{seq}"
+        seq += 1
+    used.add(cand)
+    return cand
+
+
+def groovy_single_quote(text: str) -> str:
+    """Format `text` as a single-quoted Groovy literal without GString interpolation."""
+    escaped = (
+        text.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
+    return f"'{escaped}'"
+
+
+def is_valid_nf_output_name(name: str) -> bool:
+    """Return True iff `name` is a legal non-reserved Nextflow identifier."""
+    return _NF_IDENT_RE.fullmatch(name) is not None and name not in _NF_RESERVED
+
+
+def gpu_scheduler_note(task: abt.ExecTask | abt.ScriptTask) -> diagnostics.Diagnostic | None:
+    """Return an E303 NOTE diagnostic if `task` asks for GPU runtime/capability Nextflow cannot enforce."""
+    needs = task.needs
+    if needs.gpu_runtime is None and needs.gpu_capability is None:
+        return None
+    count = needs.gpus if needs.gpus is not None else 0
+    noun = "GPU" if count == 1 else "GPUs"
+    return diagnostics.Diagnostic(
+        diagnostics.Severity.NOTE,
+        diagnostics.Code.E303,
+        (
+            f"Ignoring GPU runtime or capability on {task.name!r}: "
+            "Nextflow has nothing native to say about them. "
+            f"The process asks for {count} {noun} and does not check them."
+        ),
+        target="nextflow",
+    )
+
+
+def render_process_directives(task: abt.ExecTask | abt.ScriptTask, engine: str) -> list[str]:
+    """Emit Nextflow process directives (`container`, `beforeScript`, `cpus`, `memory`, `time`, `accelerator`)."""
+    container = task.cmd.container if isinstance(task, abt.ExecTask) else task.container
+    is_sing = engine == "singularity"
+    is_ep = isinstance(task, abt.ExecTask) and isinstance(task.cmd, abt.Entrypoint)
+    directives: list[str] = []
+    if container is not None:
+        directives.append(f"    container {groovy_single_quote(container)}")
+        has_gpu = (task.needs.gpus or 0) > 0
+        if is_sing:
+            if has_gpu:
+                directives.append("    containerOptions '--nv'")
+        elif is_ep:
+            gpu_opt = " --gpus all" if has_gpu else ""
+            directives.append(f"    containerOptions \"--entrypoint ''{gpu_opt}\"")
+            q_img = "'" + container.replace("'", "'\"'\"'") + "'"
+            ep_fmt = "'{{range .Config.Entrypoint}}{{.}}{{\"\\x00\"}}{{end}}'"
+            bscript = (
+                f"docker image inspect {q_img} > /dev/null 2>&1 || docker pull -q {q_img} > /dev/null; "
+                f"docker image inspect --format {ep_fmt} {q_img} > .sophios_entrypoint"
+            )
+            directives.append(f"    beforeScript {groovy_single_quote(bscript)}")
+        elif has_gpu:
+            directives.append("    containerOptions '--gpus all'")
+    if task.needs.cores is not None:
+        directives.append(f"    cpus {task.needs.cores}")
+    if task.needs.memory_bytes is not None:
+        mb = max(1, math.ceil(task.needs.memory_bytes / (1024 * 1024)))
+        directives.append(f'    memory "{mb} MB"')
+    if task.needs.time_seconds is not None:
+        directives.append(f'    time "{task.needs.time_seconds} s"')
+    if (task.needs.gpus or 0) > 0:
+        directives.append(f"    accelerator {task.needs.gpus}")
+    return directives
 
 
 def nf_diag(
@@ -87,12 +215,6 @@ def check_safe_nf_int(value: int) -> None:
         raise NfIntOverflowError(value)
 
 
-def check_nf_type(typ: types.Type, origin: object | None = None) -> tuple[diagnostics.Diagnostic, ...]:
-    """Verify Nextflow representation injectivity for `typ` (all Kernel types are injective via tagged sums)."""
-    _ = (typ, origin)
-    return ()
-
-
 def _written_as_label(st: types.SumT) -> bool:
     """Service mode writes a sum whose arms are all Unit as its label alone; an Opt is written as null or its payload."""
     return types.is_enum(st) and not types.is_opt(st)
@@ -119,10 +241,7 @@ def check_nf_service_type(typ: types.Type, origin: object | None = None) -> tupl
         case types.ListT(elem) | types.MapT(elem):
             return check_nf_service_type(elem, origin)
         case types.RecordT(items):
-            out: list[diagnostics.Diagnostic] = []
-            for _, ft in items:
-                out.extend(check_nf_service_type(ft, origin))
-            return tuple(out)
+            return tuple(d for _, ft in items for d in check_nf_service_type(ft, origin))
         case types.SumT(items) as st:
             if types.is_opt(st):
                 inner = st.arms["Some"]
@@ -131,15 +250,12 @@ def check_nf_service_type(typ: types.Type, origin: object | None = None) -> tupl
                         nf_diag(
                             diagnostics.Code.E303,
                             f"Non-injective nested Sum inside Opt in Nextflow service mode: {typ}",
-                            "Use standard `compile()` for `Opt(Opt(...))` / `Opt(Sum(...))` or wrap the inner Sum in a Record.",
+                            "Use standard `compile()` for `Opt(Opt(...))` / `Opt(Sum(...))` or wrap in a Record.",
                             origin,
                         ),
                     )
                 return check_nf_service_type(inner, origin)
-            out = []
-            for _, at in items:
-                out.extend(check_nf_service_type(at, origin))
-            return tuple(out)
+            return tuple(d for _, at in items for d in check_nf_service_type(at, origin))
         case _:
             assert_never(typ)
 
@@ -281,6 +397,36 @@ def _decode_dir_obj(raw: Any, typ: types.DirT) -> abt.DirVal:
     return abt.DirVal(loc, scan_dir_entries(Path(loc)), fmt)
 
 
+def _spec_to_type(spec: Mapping[str, Any]) -> types.Type | None:
+    """Reconstruct a Kernel `Type` from a `type_spec()` descriptor."""
+    match spec["k"]:
+        case "Any":
+            return types.ANY
+        case "Bool":
+            return types.BOOL
+        case "Int":
+            return types.INT
+        case "Float":
+            return types.FLOAT
+        case "String":
+            return types.STRING
+        case "File":
+            return types.FileT(frozenset(spec.get("fmts") or ()), spec.get("enc"), frozenset(spec.get("comps") or ()))
+        case "Dir":
+            of_spec = spec.get("of")
+            return types.DirT(spec.get("fmt"), _spec_to_type(of_spec) if isinstance(of_spec, Mapping) else None)
+        case "List":
+            return types.ListT(_spec_to_type(spec["elem"]) or types.ANY)
+        case "Map":
+            return types.MapT(_spec_to_type(spec["val"]) or types.ANY)
+        case "Record":
+            return types.RecordT({k: _spec_to_type(vs) or types.ANY for k, vs in spec["fields"].items()})
+        case "Sum":
+            return types.SumT({lbl: _spec_to_type(a) or types.ANY for lbl, a in spec["arms"].items()})
+        case _:
+            return None
+
+
 def decode_nextflow(raw: Any, typ: types.Type) -> abt.Val:
     """Decode a Nextflow JSON output value into an observable Kernel `Val`."""
     match typ:
@@ -294,9 +440,7 @@ def decode_nextflow(raw: Any, typ: types.Type) -> abt.Val:
             check_safe_nf_int(raw)
             return abt.IntVal(raw)
         case types.FloatT():
-            if isinstance(raw, str):
-                return abt.FloatVal(float(raw))
-            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
                 raise ValueError(f"Expected float, got {raw!r}")
             return abt.FloatVal(float(raw))
         case types.StringT():
@@ -319,10 +463,9 @@ def decode_nextflow(raw: Any, typ: types.Type) -> abt.Val:
         case types.RecordT(items):
             if not items:
                 return abt.UNIT_VAL
-            fields_raw = raw["fields"] if isinstance(raw, Mapping) and raw.get("__kind__") == "Record" else raw
-            if not isinstance(fields_raw, Mapping):
+            if not isinstance(raw, Mapping):
                 raise ValueError(f"Expected record mapping, got {raw!r}")
-            return abt.RecordVal({fn: decode_nextflow(fields_raw[fn], ft) for fn, ft in items})
+            return abt.RecordVal({fn: decode_nextflow(raw[fn], ft) for fn, ft in items})
         case types.SumT() as st:
             if isinstance(raw, Mapping) and "__tag__" in raw and str(raw["__tag__"]) in st.arms:
                 lbl = str(raw["__tag__"])
@@ -336,50 +479,13 @@ def decode_nextflow(raw: Any, typ: types.Type) -> abt.Val:
             raise ValueError(f"Expected tagged Sum value for {typ}, got {raw!r}")
         case types.AnyT():
             if isinstance(raw, Mapping) and raw.get("__kind__") == "Dyn":
-                return abt.DynVal(_decode_from_spec(raw["__val__"], raw["spec"]))
+                inner_t = _spec_to_type(raw["spec"])
+                inner_raw = raw["__val__"]
+                val = decode_nextflow(inner_raw, inner_t) if inner_t is not None else _decode_untyped_any(inner_raw)
+                return abt.DynVal(val)
             return abt.DynVal(_decode_untyped_any(raw))
         case _:
             assert_never(typ)
-
-
-def _decode_from_spec(raw: Any, spec: Mapping[str, Any]) -> abt.Val:
-    kind = spec["k"]
-    if kind == "Any":
-        return decode_nextflow(raw, types.ANY)
-    if kind == "Bool":
-        return decode_nextflow(raw, types.BOOL)
-    if kind == "Int":
-        return decode_nextflow(raw, types.INT)
-    if kind == "Float":
-        return decode_nextflow(raw, types.FLOAT)
-    if kind == "String":
-        return decode_nextflow(raw, types.STRING)
-    if kind == "File":
-        raw_fmts = spec.get("fmts")
-        if raw_fmts is not None:
-            fmts = frozenset(raw_fmts)
-        elif spec.get("fmt") is not None:
-            fmts = frozenset({spec["fmt"]})
-        else:
-            fmts = frozenset()
-        return _decode_file_obj(raw, types.FileT(fmts, spec.get("enc"), frozenset(spec.get("comps", ()))))
-    if kind == "Dir":
-        return _decode_dir_obj(raw, types.DirT(spec.get("fmt")))
-    if kind == "List":
-        return abt.ListVal(tuple(_decode_from_spec(x, spec["elem"]) for x in raw))
-    if kind == "Map":
-        entries = raw["entries"] if isinstance(raw, Mapping) and raw.get("__kind__") == "Map" else raw
-        return abt.MapVal({str(k): _decode_from_spec(v, spec["val"]) for k, v in entries.items()})
-    if kind == "Record":
-        fspec: Mapping[str, Any] = spec["fields"]
-        if not fspec:
-            return abt.UNIT_VAL
-        fraw = raw["fields"] if isinstance(raw, Mapping) and raw.get("__kind__") == "Record" else raw
-        return abt.RecordVal({k: _decode_from_spec(fraw[k], vs) for k, vs in fspec.items()})
-    if kind == "Sum":
-        lbl = str(raw["__tag__"])
-        return abt.InjVal(lbl, _decode_from_spec(raw["__val__"], spec["arms"][lbl]))
-    return _decode_untyped_any(raw)
 
 
 def _decode_untyped_any(raw: Any) -> abt.Val:
@@ -405,8 +511,6 @@ def _decode_untyped_any(raw: Any) -> abt.Val:
                     return _decode_dir_obj(raw, types.DirT())
                 case "Map":
                     return abt.MapVal({str(k): _decode_untyped_any(v) for k, v in raw["entries"].items()})
-                case "Record":
-                    return abt.RecordVal({str(k): _decode_untyped_any(v) for k, v in raw["fields"].items()})
                 case _:
                     return abt.RecordVal({str(k): _decode_untyped_any(v) for k, v in raw.items()})
         case _:
