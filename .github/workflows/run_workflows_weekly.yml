@@ -1,21 +1,10 @@
 name: Run Workflows Weekly
 
-# The purpose of this CI file is to stress test our workflows at scale.
-# The *_weekly.wic workflows scatter over a much larger number of examples.
-# Note that toil-cwl-runner is slightly slower than cwltool, but
-# there are deadlocking problems with `cwltool --parallel`
-
+# Weekly scale stress test under toil-cwl-runner (including *_weekly.wic).
 on:
-  # push:  # Do NOT run weekly workflows on every push!
-  # pull_request: (either on origin or on upstream pull request)
   schedule:
-  # Instead, run it every Tuesday at midnight.
     - cron: '0 0 * * 2'
   workflow_dispatch:
-    # The corpus repositories to run against. Empty means the fork's default
-    # branch, which is what `schedule` runs. Named so a sophios branch and an
-    # mm-workflows branch with the same name can be run against each other
-    # here as well as in run_workflows.yml (see branch_dispatch.md).
     inputs:
       mm-workflows_owner:
         description: The account name of the mm-workflows repository
@@ -40,11 +29,7 @@ on:
 
 defaults:
   run:
-    shell: bash -l {0} # Invoke bash in login mode, NOT interactive mode.
-    # This will cause bash to look for the startup file ~/.bash_profile, NOT ~/.bashrc
-    # This is important since conda init writes to ~/.bashrc
-    # Steps before the conda setup use `shell: bash {0}`: a login shell activates the environment
-    # ~/.bash_profile names, which a job stopped after removing it leaves missing.
+    shell: bash -l {0}
 
 permissions:
   actions: read
@@ -53,190 +38,65 @@ permissions:
 
 jobs:
   run_weekly_toil:
-    # See https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#concurrency
-    # This will prevent DOS attacks from people blasting the CI with rapid fire commits.
     concurrency:
       group: ${{ github.workflow }}-weekly-toil-${{ github.ref }}
       cancel-in-progress: true
     runs-on: [self-hosted, linux]
-    # A workflow that runs away fails the lane at 4 h instead of holding the runner
-    # for GitHub's default of 6 h.
     timeout-minutes: 240
 
     steps:
-    - name: Mark the start of the lane
-      shell: bash {0}
-      # The cleanup at the end removes only what the lane created after this.
-      run: touch "$RUNNER_TEMP/lane_started"
+      - name: Mark the start of the lane
+        shell: bash {0}
+        run: touch "$RUNNER_TEMP/lane_started"
 
-    - name: Checkout sophios
-      uses: actions/checkout@v5
-      with:
-        repository: ${{ github.repository_owner }}/sophios
-        # The triggering ref, not a literal branch. On `schedule` that is the
-        # default branch, so the weekly still runs master; on
-        # `workflow_dispatch` it is the branch chosen in the UI, which a
-        # literal `master` here silently ignored -- the run reported itself
-        # against the dispatched sha and tested master anyway.
-        ref: ${{ github.ref }}
-        path: sophios
+      - name: Checkout sophios
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ github.repository_owner }}/sophios
+          ref: ${{ github.ref }}
+          path: sophios
 
-    - name: Checkout biobb_adapters
-      uses: actions/checkout@v5
-      with:
-        repository: vjaganat90/biobb_adapters
-        ref: master
-        path: biobb_adapters
+      - name: Prune Docker build cache and report disk usage
+        shell: bash {0}
+        run: |
+          docker builder prune -af | tail -1
+          df -h / | tail -1
+          docker system df | tail -4
 
-    # Until the mm-workflows 0.2.0 port merges, default to refactor/test-layout when no ref is given.
-    - name: Checkout mm-workflows
-      uses: actions/checkout@v5
-      with:
-        repository: ${{ (inputs.mm-workflows_ref == '' || inputs.mm-workflows_ref == 'main') && 'vjaganat90' || (inputs.mm-workflows_owner || github.repository_owner) }}/mm-workflows
-        ref: ${{ (inputs.mm-workflows_ref == '' || inputs.mm-workflows_ref == 'main') && 'refactor/test-layout' || inputs.mm-workflows_ref }}
-        path: mm-workflows
+      - name: Setup fresh self-hosted environment with corpus repos
+        id: setup
+        uses: ./sophios/.github/actions/setup-ci-env
+        with:
+          with-corpus: "true"
+          mm-workflows-owner: ${{ inputs.mm-workflows_owner }}
+          mm-workflows-ref: ${{ inputs.mm-workflows_ref }}
+          image-workflows-owner: ${{ inputs.image-workflows_owner }}
+          image-workflows-ref: ${{ inputs.image-workflows_ref }}
+          env-file: sophios/install/system_deps_ci.yml
+          env-name: wic_github_actions
+          self-hosted-wipe: "true"
+          editable: "false"
 
-    - name: Checkout image-workflows
-      uses: actions/checkout@v5
-      with:
-        repository: ${{ inputs.image-workflows_owner || github.repository_owner }}/image-workflows
-        ref: ${{ inputs.image-workflows_ref || 'main' }}
-        path: image-workflows
+      - name: PyTest Run Workflows (On Push)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cd sophios/ && pytest -k test_run_workflows_on_push -n 8 --cwl_runner toil-cwl-runner --durations=0
 
-    - name: Prune the Docker build cache
-      shell: bash {0}
-      # Images the corpus builds on the fly (`dockerFile:` hints) leave their
-      # build cache behind on the self-hosted runner: 41 GB of it by 2026-10,
-      # on a disk toil then found too full to schedule a job on.
-      run: docker builder prune -af | tail -1
+      - name: PyTest Run Inlined Workflows (On Push)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cd sophios/ && pytest -k test_run_inlined_workflows_on_push -n 8 --cwl_runner toil-cwl-runner --durations=0
 
-    - name: Disk usage (before setup)
-      shell: bash {0}
-      run: |
-        df -h / | tail -1
-        docker system df | tail -4
-        # Paths the lane has not created yet are missing before setup; the login shell has pipefail.
-        du -sh sophios/autogenerated /tmp/toilwf-* "/home/$(whoami)/.toil" 2>/dev/null | sort -h | tail -8 || true
+      - name: PyTest Run Workflows (Weekly)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cd sophios/ && pytest -k test_run_workflows_weekly -n 8 --cwl_runner toil-cwl-runner --durations=0
 
-    - name: Remove old global config
-      shell: bash {0}
-      run: rm -rf "/home/$(whoami)/wic/" && rm -rf "/home/$(whoami)/.toil/"
-      # For self-hosted runners, make sure we use new global config settings
+      - name: PyTest Run Inlined Workflows (Weekly)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cd sophios/ && pytest -k test_run_inlined_workflows_weekly -n 8 --cwl_runner toil-cwl-runner --durations=0
 
-    - name: Remove old mamba environment and packages
-      shell: bash {0}
-      # Every job installs fresh on this self-hosted runner, whatever the job
-      # before it left: no environment and no downloaded or unpacked package.
-      run: rm -rf "/home/$(whoami)/miniconda3/envs/wic_github_actions/" "/home/$(whoami)/conda_pkgs_dir/"
-
-    - name: Setup miniforge (linux, macos)
-      uses: conda-incubator/setup-miniconda@v4.0.1
-      with:
-        miniforge-variant: Miniforge3
-        miniforge-version: 24.7.1-2
-        environment-file: sophios/install/system_deps_ci.yml
-        activate-environment: wic_github_actions
-        use-mamba: true
-        channels: conda-forge
-        python-version: "3.12.*"
-        # Its post step moves the unpacked packages aside (2 min here), and only
-        # after a green job; the step above deletes them before every job instead.
-        run-post: false
-
-    # - name: Docker pull
-    #   if: always()
-    #   run: cd mm-workflows/ && ./dockerPull.sh
-    #   # For self-hosted runners, make sure the docker cache is up-to-date.
-
-    - name: Install Sophios
-      run: cd sophios/ && pip install ".[all_except_runner_src]"
-
-    - name: Install Molecular Modeling Workflows
-      # Also run mm-workflows command to generate
-      # mm-workflows/autogenerated/schemas/config_schemas.json
-      # NOTE: Use ".[test]" instead of ".[all_except_runner_src]"
-      # We do not want or need to install the workflow_deps extra.
-      # (Many of the packages conflict with pypy.)
-      run: cd mm-workflows/ && pip install ".[test]" && mm-workflows --generate_schemas
-
-    # See run_workflows.yml: everything above is setup, and a failure there
-    # stops the job; every step below runs when this one ran and the job was
-    # not cancelled, so one failing suite does not hide the next.
-    - name: Setup done
-      id: setup
-      run: 'true'
-
-    - name: PyTest Python SDK
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/properties/surface/test_python_sdk.py
-
-    - name: PyTest Run Workflows (On Push)
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      # NOTE: Do NOT add coverage to PYPY CI runs https://github.com/tox-dev/tox/issues/2252
-      run: cd sophios/ && pytest -k test_run_workflows_on_push -n 8 --cwl_runner toil-cwl-runner --durations=0 # --cov
-
-    - name: Disk usage (after workflows (on push))
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: |
-        df -h / | tail -1
-        docker system df | tail -4
-        # Paths the lane has not created yet are missing before setup; the login shell has pipefail.
-        du -sh sophios/autogenerated /tmp/toilwf-* "/home/$(whoami)/.toil" 2>/dev/null | sort -h | tail -8 || true
-
-    - name: PyTest Run Inlined Workflows (On Push)
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      # NOTE: Do NOT add coverage to PYPY CI runs https://github.com/tox-dev/tox/issues/2252
-      run: cd sophios/ && pytest -k test_run_inlined_workflows_on_push -n 8 --cwl_runner toil-cwl-runner --durations=0 # --cov
-
-    - name: Disk usage (after inlined (on push))
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: |
-        df -h / | tail -1
-        docker system df | tail -4
-        # Paths the lane has not created yet are missing before setup; the login shell has pipefail.
-        du -sh sophios/autogenerated /tmp/toilwf-* "/home/$(whoami)/.toil" 2>/dev/null | sort -h | tail -8 || true
-
-    - name: PyTest Run Workflows (Weekly)
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      # NOTE: Do NOT add coverage to PYPY CI runs https://github.com/tox-dev/tox/issues/2252
-      run: cd sophios/ && pytest -k test_run_workflows_weekly -n 8 --cwl_runner toil-cwl-runner --durations=0 # --cov
-
-    # The flat and the embedded forms of the weekly workflows, checked at
-    # compile time; the pull-request lanes skip these workflows as large.
-
-    - name: Disk usage (after workflows (weekly))
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: |
-        df -h / | tail -1
-        docker system df | tail -4
-        # Paths the lane has not created yet are missing before setup; the login shell has pipefail.
-        du -sh sophios/autogenerated /tmp/toilwf-* "/home/$(whoami)/.toil" 2>/dev/null | sort -h | tail -8 || true
-
-    - name: PyTest Inline Forms Keep Meaning (Weekly)
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k weekly_corpus
-
-    - name: PyTest Run Inlined Workflows (Weekly)
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      # NOTE: Do NOT add coverage to PYPY CI runs https://github.com/tox-dev/tox/issues/2252
-      run: cd sophios/ && pytest -k test_run_inlined_workflows_weekly -n 8 --cwl_runner toil-cwl-runner --durations=0 # --cov
-
-    - name: Disk usage (after inlined (weekly))
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: |
-        df -h / | tail -1
-        docker system df | tail -4
-        # Paths the lane has not created yet are missing before setup; the login shell has pipefail.
-        du -sh sophios/autogenerated /tmp/toilwf-* "/home/$(whoami)/.toil" 2>/dev/null | sort -h | tail -8 || true
-
-    - name: Remove what the lane left on the runner
-      if: always()
-      # Job stores and outputs under autogenerated/, toil's work directories
-      # under /tmp and its history, from this run only: a failure such as a
-      # full disk (Errno 28), a cancel or the 4 h timeout must not leave them
-      # for the next job to trip on.
-      run: |
-        rm -rf sophios/autogenerated
-        find /tmp -maxdepth 1 -name 'toilwf-*' -newer "$RUNNER_TEMP/lane_started" -exec rm -rf {} +
-        rm -rf "/home/$(whoami)/.toil"
-        df -h / | tail -1
+      - name: Remove what the lane left on the runner
+        if: always()
+        run: |
+          rm -rf sophios/autogenerated
+          find /tmp -maxdepth 1 -name 'toilwf-*' -newer "$RUNNER_TEMP/lane_started" -exec rm -rf {} +
+          rm -rf "/home/$(whoami)/.toil"
+          df -h / | tail -1

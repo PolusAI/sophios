@@ -3,11 +3,6 @@
 // (Technically comments are not allowed in JSON, but we are manually
 // stripping out all lines that start with // before parsing.)
 {
-    // Due to the computational complexity of the graph isomorphism problem, we
-    // need to manually exclude large workflows.
-    // See https://en.wikipedia.org/wiki/Graph_isomorphism_problem
-    "large_workflows": [
-    ],
     // Library workflows: each reads an input or an edge that a parent workflow supplies,
     // so none of them runs alone ("Missing required input parameter").
     "fragments": [

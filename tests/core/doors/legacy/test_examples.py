@@ -52,8 +52,6 @@ def _is_workflow_document(yml_path: Path) -> bool:
 yml_paths_tuples = [
     (name, path) for paths in yml_paths.values() for name, path in paths.items() if _is_workflow_document(path)
 ]
-large_workflows: list[str] = config_ci.get("large_workflows", [])
-yml_paths_tuples_not_large = [(s, p) for s, p in yml_paths_tuples if s not in large_workflows]
 
 fragments: list[str] = config_ci.get("fragments", [])
 intensive: list[str] = config_ci.get("intensive", [])
@@ -63,10 +61,7 @@ yml_paths_tuples_on_push = [(s, p) for s, p in yml_paths_tuples if s not in frag
 
 PYTHON_WORKFLOWS: Final = [pytest.param(path, id=path.name) for path in python_workflow_paths()]
 
-CHECKED: Final = [
-    *(pytest.param(s, p, id=s) for s, p in yml_paths_tuples_not_large),
-    *(pytest.param(s, p, id=f"weekly_corpus-{s}") for s, p in yml_paths_tuples if s in large_workflows),
-]
+CHECKED: Final = [pytest.param(s, p, id=s) for s, p in yml_paths_tuples]
 
 INLINE_CASES: Final = [
     pytest.param(name, path, id=f"{name}-embedded") for name, path in yml_paths_tuples_on_push
@@ -309,5 +304,4 @@ def test_corpus_compiles_clean_in_every_form(
     embedded_root = write_cwl_bundle(lower_for_runtime(wf, target="cwl", inline_cwl=True), tmp_path / "embedded")
     assert _validate_cwl(nested_root) == 0, (yml_path_str, "nested")
     assert _validate_cwl(embedded_root) == 0, (yml_path_str, "embedded")
-    if yml_path_str not in large_workflows:
-        assert _tool_defaults(embedded_root) == _tool_defaults(nested_root)
+    assert _tool_defaults(embedded_root) == _tool_defaults(nested_root)

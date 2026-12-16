@@ -2,9 +2,6 @@ name: Lint And Test
 
 on:
   workflow_dispatch:
-    # Have to declare parameters here for those that will be sent through 'workflow-dispatch'
-    # event in branch_dispatch.yml. Otherwise, there'll be github API errors:
-    # '"message": "Unexpected inputs provided: ...",'
     inputs:
       event_type:
         description: An arbitrary string used to dispatch steps
@@ -47,30 +44,15 @@ on:
         required: true
         type: string
 
-# See https://github.com/orgs/community/discussions/15690
-# For workflow_dispatch, the commit message, repo, and branch name are not displayed by default.
-# The name is the commit subject, plus a paired mm-workflows or image-workflows
-# branch when it is not main. The "Name what this run tests" step below writes the
-# three commits it checked out to the summary.
 run-name: "${{ inputs.commit_message || 'unknown' }}${{ inputs.mm-workflows_ref && inputs.mm-workflows_ref != 'main' && format(' · mm-workflows {0}', inputs.mm-workflows_ref) || '' }}${{ inputs.image-workflows_ref && inputs.image-workflows_ref != 'main' && format(' · image-workflows {0}', inputs.image-workflows_ref) || '' }}"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.sender_repo }}-${{ inputs.mm-workflows_ref }}
+  cancel-in-progress: true
 
 defaults:
   run:
-    shell: bash -l {0} # Invoke bash in login mode, NOT interactive mode.
-    # This will cause bash to look for the startup file ~/.bash_profile, NOT ~/.bashrc
-    # This is important since conda init writes to ~/.bashrc
-
-# https://docs.github.com/en/actions/learn-github-actions/understanding-github-actions#jobs
-# Rather than use a single job with a linear pipeline of steps, you may be
-# tempted to make each step into a separate job and specify the dependencies
-# using the `needs` syntax for more parallelism.
-# However, data cannot be shared between jobs because each job will be run on a
-# different runner. Even on a self-hosted runner, the `needs` syntax does not
-# guarantee that the data can be shared!
-
-# The test steps are gated on the "Setup done" step below, not on always(), so
-# every suite still runs after one fails, while a failed setup step or a cancel
-# stops the job. See the comment on that step.
+    shell: bash -l {0}
 
 permissions:
   actions: read
@@ -78,21 +60,8 @@ permissions:
   pull-requests: read
 
 jobs:
-  lint_and_test:
-    # See https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#concurrency
-    # This will prevent DOS attacks from people blasting the CI with rapid fire commits.
-    concurrency:
-      group: ${{ github.workflow }}-${{ matrix.os }}-${{ github.ref }}-${{ inputs.sender_repo }}-${{ inputs.mm-workflows_ref}}
-      cancel-in-progress: true
-    strategy:
-      fail-fast: false
-      matrix:
-        # NOTE: Due to 10X minute multiplier, do NOT run on macos-latest on every push!
-        # https://docs.github.com/en/billing/managing-billing-for-github-actions/about-billing-for-github-actions#minute-multipliers
-        # Run on macos on a separate weekly schedule.
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-
+  lint-and-docs:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout sophios
         uses: actions/checkout@v5
@@ -101,200 +70,100 @@ jobs:
           ref: ${{ inputs.wic_ref }}
           path: sophios
 
-      - name: Checkout biobb_adapters
-        uses: actions/checkout@v5
-        with:
-          # NOTE: temporarily hardcode sameeul & master because we can only
-          # have up to 10 input parameters for workflow_dispatch
-          repository: vjaganat90/biobb_adapters
-          ref: master
-          path: biobb_adapters
-
-      # Until the mm-workflows 0.2.0 port merges, a branch with no mm-workflows branch of its own name
-      # takes refactor/test-layout instead of main.
-      - name: Checkout mm-workflows
-        uses: actions/checkout@v5
-        with:
-          repository: ${{ inputs.mm-workflows_ref == 'main' && 'vjaganat90' || inputs.mm-workflows_owner }}/mm-workflows
-          ref: ${{ inputs.mm-workflows_ref == 'main' && 'refactor/test-layout' || inputs.mm-workflows_ref }}
-          path: mm-workflows
-
-      # Until PolusAI/image-workflows#29 + the sophios#633 SDK import update merge,
-      # a branch with no image-workflows branch of its own name takes docs/revamp instead of main.
-      - name: Checkout image-workflows
-        uses: actions/checkout@v5
-        with:
-          repository: ${{ inputs.image-workflows_ref == 'main' && 'vjaganat90' || inputs.image-workflows_owner }}/image-workflows
-          ref: ${{ inputs.image-workflows_ref == 'main' && 'docs/revamp' || inputs.image-workflows_ref }}
-          path: image-workflows
-
-      # The run page shows the dispatched sha, which may be master's; the summary
-      # names what was checked out. Inputs go through env, never into the script.
-      - name: Name what this run tests
-        env:
-          SOPHIOS: ${{ inputs.wic_owner || 'unknown' }}/sophios@${{ inputs.wic_ref || 'unknown' }}
-          MM_WORKFLOWS: ${{ inputs.mm-workflows_ref == 'main' && 'vjaganat90' || inputs.mm-workflows_owner || 'unknown' }}/mm-workflows@${{ inputs.mm-workflows_ref == 'main' && 'refactor/test-layout' || inputs.mm-workflows_ref || 'unknown' }}
-          IMAGE_WORKFLOWS: ${{ inputs.image-workflows_ref == 'main' && 'vjaganat90' || inputs.image-workflows_owner || 'unknown' }}/image-workflows@${{ inputs.image-workflows_ref == 'main' && 'docs/revamp' || inputs.image-workflows_ref || 'unknown' }}
-        run: |
-          sophios_sha=$(git -C sophios rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
-          mm_workflows_sha=$(git -C mm-workflows rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
-          image_workflows_sha=$(git -C image-workflows rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
-          {
-            echo '| checked out | commit |'
-            echo '|---|---|'
-            echo "| $SOPHIOS | $sophios_sha |"
-            echo "| $MM_WORKFLOWS | $mm_workflows_sha |"
-            echo "| $IMAGE_WORKFLOWS | $image_workflows_sha |"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-
-      # Completely moving away from pypy
-      - name: Setup miniforge (linux, macos)
-        if: runner.os != 'Windows'
-        uses: conda-incubator/setup-miniconda@v4.0.1
-        with:
-          miniforge-variant: Miniforge3
-          miniforge-version: 24.7.1-2
-          environment-file: sophios/install/system_deps.yml
-          activate-environment: wic
-          channels: conda-forge
-          python-version: "3.12.*"
-
-      - name: Setup miniforge (windows)
-        if: runner.os == 'Windows'
-        uses: conda-incubator/setup-miniconda@v4.0.1
-        with:
-          miniforge-variant: Miniforge3
-          miniforge-version: 24.7.1-2
-          environment-file: sophios/install/system_deps_windows.yml
-          activate-environment: wic
-          channels: conda-forge
-          python-version: "3.12.*"
-
-      - name: Install Sophios
-        run: cd sophios/ && pip install -e ".[all_except_runner_src]"
-
-      - name: Install Molecular Modeling Workflows
-        # Also run mm-workflows command to generate
-        # mm-workflows/autogenerated/schemas/config_schemas.json
-        # NOTE: Use ".[test]" instead of ".[all_except_runner_src]"
-        # We do not want or need to install the workflow_deps extra.
-        # (Many of the packages conflict with pypy.)
-        run: cd mm-workflows/ && pip install -e ".[test]" && mm-workflows --generate_schemas
-
-      # Everything above is setup and runs under the default success(): a failed
-      # checkout or install stops the job here, instead of testing whatever the
-      # workspace held. Every step below runs when this one ran and the job was
-      # not cancelled, so one failing suite does not hide the next, and a cancel
-      # (manual, concurrency, timeout) stops the job at the running step. Not
-      # always(), which kept every step going after a cancel, and not the
-      # implicit success(), which would skip them all after the first failure.
-      - name: Setup done
+      - name: Setup environment
         id: setup
-        run: 'true'
+        uses: ./sophios/.github/actions/setup-ci-env
+        with:
+          sophios-label: ${{ inputs.wic_owner || 'unknown' }}/sophios@${{ inputs.wic_ref || 'unknown' }}
 
       - name: ShellCheck Script Quality
-        if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
-        # "SC1017 (error): Literal carriage return. Run script through tr -d '\r' ."
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: shellcheck -e SC1017 $(find sophios/ -name "*.sh" -and -not -path "./3/*")
 
-      # Do the static analysis, type and style check first
       - name: MyPy Check Type Annotations
-        if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cd sophios/ && mypy
-        # The paths are `files` in [tool.mypy], which the pre-commit hook runs too.
 
       - name: Import Boundaries
-        if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cd sophios/ && lint-imports
 
       - name: PEP8 Code Formatting
-        if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cd sophios/ && autopep8 --exit-code --recursive --diff --max-line-length 120 examples/ src/ tests/
 
       - name: Build Documentation
-        if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cd sophios/docs && make html
 
-  # NOTE: Do NOT add coverage to PYPY CI runs https://github.com/tox-dev/tox/issues/2252
+  test-core:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sophios
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ inputs.wic_owner }}/sophios
+          ref: ${{ inputs.wic_ref }}
+          path: sophios
 
-      # Every corpus workflow compiled once and checked in every form the inline
-      # flags give: no Sophios key or tool-only field in what is emitted, each
-      # subworkflow as it compiles alone, and the flat and embedded forms meaning
-      # what the nested form does; on POSIX, cwltool validates every form. cwltool
-      # would find each defect only in run_workflows, behind a container pull.
+      - name: Setup environment
+        uses: ./sophios/.github/actions/setup-ci-env
+
+      - name: PyTest Core, Properties, Doors, Cookbook, and Contrib
+        timeout-minutes: 15
+        run: cd sophios/ && pytest -m "not skip_pypi_ci and not nextflow and not cwl_corpus and not docker" -n auto
+
+  test-corpus:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sophios
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ inputs.wic_owner }}/sophios
+          ref: ${{ inputs.wic_ref }}
+          path: sophios
+
+      - name: Setup environment with corpus repos
+        id: setup
+        uses: ./sophios/.github/actions/setup-ci-env
+        with:
+          with-corpus: "true"
+          sophios-label: ${{ inputs.wic_owner || 'unknown' }}/sophios@${{ inputs.wic_ref || 'unknown' }}
+          mm-workflows-owner: ${{ inputs.mm-workflows_owner }}
+          mm-workflows-ref: ${{ inputs.mm-workflows_ref }}
+          image-workflows-owner: ${{ inputs.image-workflows_owner }}
+          image-workflows-ref: ${{ inputs.image-workflows_ref }}
+
       - name: PyTest CWL Corpus Forms
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k "test_corpus_ and not weekly_corpus" -n auto # --cov --cov-config=.coveragerc_serial
-        timeout-minutes: 20 # backup timeout for windows
-
-      # Entry-point resolution. The core/contrib import boundary is the Import Boundaries lint step.
-      - name: PyTest Entry Points
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/core/test_entry_points.py
-
-      - name: PyTest Core Fast and Cookbook
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        timeout-minutes: 20
-        run: >-
-          cd sophios/ && pytest
-          tests/core/wic/test_cookbook.py
-          tests/core/wic/test_cookbook_compile.py
-          tests/core/runtime/test_config.py
-          tests/core/runtime/test_run_config.py
-          tests/core/runtime/test_basepath.py
-          tests/core/runtime/test_quiet.py
-          tests/core/runtime/test_graph_features.py
-          tests/core/runtime/test_backends.py
-          tests/core/runtime/test_compute.py
-          tests/core/runtime/test_sites_unit.py
-          tests/core/test_release.py
-
-      # What each shipped Python script makes. Compile-only: no container, no
-      # runner, no network, and about a second in total.
-      - name: PyTest Example Surfaces
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/core/test_example_scripts.py
-
-      - name: PyTest Kernel, Surface, Doors, and Driver
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/properties tests/core/doors tests/core/compose -m "not cwl_corpus and not nextflow"
+        timeout-minutes: 15
+        run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k test_corpus_ -n auto
 
       - name: PyTest CWL Door Corpus Census
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 15
         run: cd sophios/ && pytest tests/properties/doors tests/core/doors/cwl tests/core/doors/legacy/test_corpus.py tests/core/corpus -m "cwl_corpus and not slow" -n auto
 
-      # No runner runs on Windows, so a run there stops at the pre-flight (wic029)
-      # and starts nothing; nor does the compute client, which needs a Unix
-      # socket, reach a service (cmp002), nor Sophios make a site, whose paths
-      # are POSIX (wic062). The tests run on the Windows leg and skip elsewhere.
-      - name: PyTest Runs Where No Runner Runs
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/core/runtime/test_run_on_windows.py
+  test-nextflow:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sophios
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ inputs.wic_owner }}/sophios
+          ref: ${{ inputs.wic_ref }}
+          path: sophios
 
-      # Contrib surfaces (ICT, Workflow Builder, REST) run in core CI, but as
-      # their own step, so a red build is attributable to a zone without
-      # bisecting.
-      #
-      # skip_pypi_ci excludes the cases that shell out to a CWL runner against
-      # pre-pulled Docker images. This matrix is GitHub-hosted and has no
-      # cwl-docker-extract step, and windows-latest cannot run Linux containers
-      # at all; those cases already run on the self-hosted runners in
-      # run_workflows.yml, which do pre-pull.
-      - name: PyTest Contrib Surfaces
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/contrib -m "not skip_pypi_ci"
+      - name: Setup environment
+        uses: ./sophios/.github/actions/setup-ci-env
 
-      # Pipelines run under the pinned Nextflow: tests/core/nextflow, marked `nextflow`. The corpus
-      # under Nextflow is Run Workflows'. Nextflow does not run on Windows.
       - name: Setup Java for Nextflow
-        if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Install pinned Nextflow
-        if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
         env:
           NXF_VER: "26.10.5"
         run: |
@@ -303,65 +172,79 @@ jobs:
           echo "${RUNNER_TEMP}" >> "${GITHUB_PATH}"
           NXF_ANSI_LOG=false "${RUNNER_TEMP}/nextflow" -version | grep 'version 26.10.5'
 
-      # tests/core/runtime/test_sites.py: its rows marked `nextflow`, which need Nextflow in a site's bin: Nextflow on a machine,
-      # and on Slurm against the tests' fake Slurm, each task a job of its own; the package job runs the rest.
       - name: PyTest Nextflow Runtime
-        if: ${{ runner.os == 'Linux' && !cancelled() && steps.setup.outcome == 'success' }}
-        timeout-minutes: 25
+        timeout-minutes: 15
         env:
           NXF_ANSI_LOG: "false"
           NXF_OFFLINE: "true"
           NXF_VER: "26.10.5"
-        run: cd sophios/ && pytest tests/core/runtime/test_sites.py tests/properties/doors tests/core/doors tests/core/compose -m "nextflow and not nextflow_corpus" --durations=25
+        run: cd sophios/ && pytest -m "nextflow and not nextflow_corpus and not docker" -n auto --durations=25
 
-      # NOTE: The steps below are for repository_dispatch only. For all other steps, please insert above
-      # this comment.
-
-      # Need to store success value in environment variable, rather than using 'success()' in-line inside a run tag.
-      # Otherwise: "The workflow is not valid. ... Unrecognized function: 'success'."
-      # https://github.com/actions/runner/issues/834#issuecomment-889484016
-      - name: The workflow has succeeded
-        if: success()
-        run: |
-          echo 'workflow_success=true' >> "$GITHUB_ENV"
-
-      # It is not clear from the documentation, but the 'success()' and 'failure()' functions
-      # do not consider skipped steps. Specifically, the above 'success()' function will not
-      # affect the 'failure()' function here.
-      # https://docs.github.com/en/actions/learn-github-actions/expressions#status-check-function
-      - name: The workflow has failed
-        if: failure()
-        run: |
-          echo 'workflow_success=false' >> "$GITHUB_ENV"
-
-      # See token.md
-      - name: Generate a token
-        if: ${{ !cancelled() }}
-        id: generate_token
-        uses: actions/create-github-app-token@v3
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout sophios
+        uses: actions/checkout@v5
         with:
+          repository: ${{ inputs.wic_owner }}/sophios
+          ref: ${{ inputs.wic_ref }}
+          path: sophios
+
+      - name: Setup environment with corpus repos
+        id: setup
+        uses: ./sophios/.github/actions/setup-ci-env
+        with:
+          with-corpus: "true"
+          mm-workflows-owner: ${{ inputs.mm-workflows_owner }}
+          mm-workflows-ref: ${{ inputs.mm-workflows_ref }}
+          image-workflows-owner: ${{ inputs.image-workflows_owner }}
+          image-workflows-ref: ${{ inputs.image-workflows_ref }}
+
+      - name: PyTest Core, Properties, Windows Pre-flight, and Contrib
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        run: cd sophios/ && pytest -m "not skip_pypi_ci and not nextflow and not cwl_corpus and not docker" -n auto
+
+      - name: PyTest CWL Corpus Forms and Census
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          cd sophios/
+          pytest tests/core/doors/legacy/test_examples.py -k test_corpus_ -n auto
+          pytest tests/properties/doors tests/core/doors/cwl tests/core/doors/legacy/test_corpus.py tests/core/corpus -m "cwl_corpus and not slow" -n auto
+
+  report:
+    needs: [lint-and-docs, test-core, test-corpus, test-nextflow, test-windows]
+    if: ${{ always() && !cancelled() && inputs.event_type == 'repository_dispatch' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sophios
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ inputs.wic_owner }}/sophios
+          ref: ${{ inputs.wic_ref }}
+          path: sophios
+
+      - name: Reply Linux status to sender
+        uses: ./sophios/.github/actions/report-ci
+        with:
+          event-type: ${{ inputs.event_type }}
+          sender-repo: ${{ inputs.sender_repo }}
+          operating-system: ubuntu-latest
+          commit-message: ${{ inputs.commit_message }}
+          mm-workflows-ref: ${{ inputs.mm-workflows_ref }}
+          workflow-success: ${{ needs.lint-and-docs.result == 'success' && needs.test-core.result == 'success' && needs.test-corpus.result == 'success' && needs.test-nextflow.result == 'success' }}
           app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          # tibdex minted a token for the whole app installation; the official
-          # action defaults to the current repository only. owner: restores
-          # installation scope, which cross-repo branch dispatch requires.
-          owner: ${{ github.repository_owner }}
+          app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
-      - name: Reply CI results to sender
-        # In case of failure, we still need to return the failure status to the original repository,
-        # so this step runs after a failure too; the action itself only replies when the
-        # repository_dispatch sends the signal. A cancelled run is no verdict: a superseded
-        # run's commit is no longer the head and the run that replaced it reports, so it
-        # replies nothing. https://github.com/actions/runner/issues/834#issuecomment-907096707
-        # Use inputs.sender_repo to reply the original sender.
-        if: ${{ !cancelled() }}
-        uses: ./sophios/.github/my_actions/reply_sender/ # Must start with ./
+      - name: Reply Windows status to sender
+        uses: ./sophios/.github/actions/report-ci
         with:
-          github_repository: ${{ github.repository }}
-          event_type: ${{ inputs.event_type }}
-          sender_repo: ${{ inputs.sender_repo }}
-          operating_system: ${{ matrix.os }}
-          commit_message: ${{ inputs.commit_message }}
-          mm_workflows_ref: ${{ inputs.mm-workflows_ref }}
-          workflow_success: ${{ env.workflow_success }}
-          access_token: ${{ steps.generate_token.outputs.token }}
+          event-type: ${{ inputs.event_type }}
+          sender-repo: ${{ inputs.sender_repo }}
+          operating-system: windows-latest
+          commit-message: ${{ inputs.commit_message }}
+          mm-workflows-ref: ${{ inputs.mm-workflows_ref }}
+          workflow-success: ${{ needs.test-windows.result == 'success' }}
+          app-id: ${{ secrets.APP_ID }}
+          app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
