@@ -141,6 +141,36 @@ def test_nextflow_codec_roundtrip_injectivity_and_params_escape(data: st.DataObj
     assert "$" not in dumped
     assert json.loads(dumped)["s"] == f"${{baseDir}}/{raw_str}"
 
+    # Layer-1 staging invariant: leaf input accepted iff file-free or flat native path shape.
+    def _has_path(t: types.Type) -> bool:
+        if isinstance(t, (types.FileT, types.DirT, types.AnyT)):
+            return True
+        if isinstance(t, types.ListT):
+            return _has_path(t.elem)
+        if isinstance(t, types.MapT):
+            return _has_path(t.value)
+        if isinstance(t, types.RecordT):
+            return any(_has_path(f) for f in t.fields.values())
+        return isinstance(t, types.SumT) and any(_has_path(a) for a in t.arms.values())
+
+    def _flat(t: types.Type, comp: bool = False) -> bool:
+        return (isinstance(t, types.FileT) and (comp or not t.companions)) or (isinstance(t, types.DirT) and t.of is None)
+
+    opt = types.opt_elem(typ)
+    expect_ok = (
+        not _has_path(typ) or _flat(typ, comp=True)
+        or (opt is not None and (_flat(opt) or (isinstance(opt, types.ListT) and _flat(opt.elem))))
+        or (isinstance(typ, types.ListT) and _flat(typ.elem))
+    )
+    probe = abt.ExecTask("probe", (abt.PortDecl("p", typ),), (), abt.Command(abt.LitWord("true")))
+    pb = abt.Binding("s", abt.CallExpr(probe, (("p", abt.Var("p")),)), abt.StepMeta("s"))
+    rep_p = NextflowBackdoor().compile(abt.Workflow("wp", probe.inputs, (pb,), ()))
+    if expect_ok:
+        assert isinstance(rep_p, Lowered)
+    else:
+        assert isinstance(rep_p, Refused) and rep_p.diagnostics[0].code is diagnostics.Code.E303
+        assert "'p'" in rep_p.diagnostics[0].message
+
 
 @pytest.mark.fast
 @FAST
@@ -174,9 +204,28 @@ def test_nextflow_64bit_bounds_and_capability_refusals() -> None:
     cwl_op = abt.OpaqueTask("foreign", "cwl", {"text": "class: CommandLineTool"}, (), ())
     ct = abt.CodeTask("pyfn", "python", "mod:fn", (), (abt.OutputDecl("y", types.INT),))
     no_cap = abt.ExecTask("nocap", (), (abt.OutputDecl("y", types.INT),), abt.Command(abt.LitWord("true")))
-    for task, code in ((cwl_op, diagnostics.Code.E301), (ct, diagnostics.Code.E302), (no_cap, diagnostics.Code.E303)):
-        rep = bd.compile(abt.Workflow("wt", (), (abt.Binding("s", abt.CallExpr(task, ()), abt.StepMeta("s")),), ()))
+    for task, code in (
+        (cwl_op, diagnostics.Code.E301),
+        (ct, diagnostics.Code.E302),
+        (no_cap, diagnostics.Code.E303),
+    ):
+        call_args = tuple((p.name, abt.Var(p.name)) for p in task.inputs)
+        binding = abt.Binding("s", abt.CallExpr(task, call_args), abt.StepMeta("s"))
+        rep = bd.compile(abt.Workflow("wt", task.inputs, (binding,), ()))
         assert isinstance(rep, Refused) and rep.diagnostics[0].code is code and rep.diagnostics[0].target == "nextflow"
+
+    # Leaf task using both `runtime.memory` and a file-free Record field ref compiles cleanly.
+    rec_mem = abt.ExecTask(
+        "rec_mem",
+        (abt.PortDecl("box", types.RecordT({"s": types.STRING})),),
+        (abt.OutputDecl("o", types.STRING, abt.TextOfCapture(abt.StdoutCapture())),),
+        abt.Command(
+            abt.LitWord("echo"),
+            (abt.HoleWord(abt.PortRef("box", "s")), abt.HoleWord(abt.PortRef("runtime", "memory"))),
+        ),
+    )
+    rm_step = abt.Binding("m", abt.CallExpr(rec_mem, (("box", abt.Var("box")),)), abt.StepMeta("m"))
+    assert isinstance(bd.compile(abt.Workflow("wrm", rec_mem.inputs, (rm_step,), ())), Lowered)
 
     nf_zero = abt.OpaqueTask(
         "zero_op", "nextflow", {"text": "process zero_op {\n  script:\n  'true'\n}", "scatter_safe": False}, (), ()
@@ -223,9 +272,9 @@ def test_nextflow_service_bundle_contracts() -> None:
     )
     assert isinstance(bd.compile_service(inner_only), ServiceBundle)
 
-    # Tree-shaking omits unused runtime helpers and `_nf_typed`/`_nf_widen` markers from emitted Nextflow scripts.
+    # Tree-shaking omits unused runtime helpers from emitted Nextflow scripts.
     plain = bd.compile(abt.Workflow("plain", (abt.PortDecl("x", types.INT),), (), (("y", abt.Var("x")),)))
     assert isinstance(plain, Lowered)
     nf_src = plain.artifact.files["workflow.nf"]
-    for absent in ("_nf_typed", "_nf_widen", "def _nf_unbox(", "def _nf_join_recs(", "def _nf_to_opaque("):
+    for absent in ("def _nf_unbox(", "def _nf_join_recs(", "def _nf_to_opaque("):
         assert absent not in nf_src

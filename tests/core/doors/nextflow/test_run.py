@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from hypothesis import given
+from hypothesis import example, given, strategies as st
 import pytest
 
 from core.budgets import budget
@@ -25,6 +25,8 @@ from properties.doors.test_nextflow_door import (
     _run_nextflow,
 )
 from sophios import diagnostics, driver
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, text
+from sophios.api.python import types as T
 from sophios.doors import legacy
 from sophios.doors.nextflow import (
     NextflowBackdoor,
@@ -360,3 +362,49 @@ def test_a_compiled_nextflow_script_runs_a_folder_written_in_place(wic: str, tmp
         check=False,
     )
     assert proc.returncode == 0, proc.stdout[-2000:]
+
+
+_TOKEN_ST = st.text("abcxyz012", min_size=1, max_size=5)
+
+
+@pytest.mark.nextflow
+@pytest.mark.skipif(not _HAS_NEXTFLOW, reason="nextflow CLI required")
+@budget(3)
+@example(prefix="p", items=[])
+@example(prefix="p", items=["solo"])
+@given(prefix=_TOKEN_ST, items=st.lists(_TOKEN_ST, min_size=0, max_size=3))
+def test_nextflow_layer2_scatter_order_and_rank_erasure_law(prefix: str, items: list[str]) -> None:
+    """Layer-2 Laws 1, 2, 6 + Keyed Bridge: empty `each`, reversed-delay order, and Rank-1 singleton == Rank-0."""
+    t_in = Inputs(prefix=T.String, item=T.String, delay=T.String)
+    t_out = Outputs(out=text(stdout))
+    tool = Tool(
+        "delay_tag",
+        inputs=t_in,
+        outputs=t_out,
+        command=["sh", "-c", 'sleep "$1"; printf "%s:%s" "$2" "$3"', "--", t_in.delay, t_in.prefix, t_in.item],
+    )
+    wf_in = Inputs(prefix=T.String, rows=T.List(T.Record(item=T.String, delay=T.String)))
+    mapped = Step("run", tool).each(row=wf_in.rows).bind(
+        prefix=wf_in.prefix, item=lambda row: row.item, delay=lambda row: row.delay
+    )
+    wf_r1 = Workflow("layer2_order", inputs=wf_in, steps=[mapped], outputs=Outputs(outs=mapped.outputs.out)).to_kernel()
+    rows = tuple(
+        abt.RecordVal({"item": abt.StringVal(it), "delay": abt.StringVal(f"{0.08 * (len(items) - 1 - i):.2f}")})
+        for i, it in enumerate(items)
+    )
+    with tempfile.TemporaryDirectory() as raw_tmp:
+        tmp = Path(raw_tmp)
+        ora1 = assert_one_way_conformance(
+            NEXTFLOW_ADAPTER, wf_r1, {"prefix": abt.StringVal(prefix), "rows": abt.ListVal(rows)}, tmp / "r1"
+        )
+        assert isinstance(ora1, dynamics.Ok) and isinstance(ora1.value, abt.RecordVal)
+        if len(items) == 1:
+            s_in = Inputs(prefix=T.String, item=T.String, delay=T.String)
+            s0 = Step("run", tool).bind(prefix=s_in.prefix, item=s_in.item, delay=s_in.delay)
+            wf_r0 = Workflow("layer2_r0", inputs=s_in, steps=[s0], outputs=Outputs(out=s0.outputs.out)).to_kernel()
+            r0_vals: dict[str, abt.Val] = {
+                "prefix": abt.StringVal(prefix), "item": abt.StringVal(items[0]), "delay": abt.StringVal("0")
+            }
+            ora0 = assert_one_way_conformance(NEXTFLOW_ADAPTER, wf_r0, r0_vals, tmp / "r0")
+            assert isinstance(ora0, dynamics.Ok) and isinstance(ora0.value, abt.RecordVal)
+            assert ora1.value.fields["outs"] == abt.ListVal((ora0.value.fields["out"],))
