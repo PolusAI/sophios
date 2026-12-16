@@ -105,8 +105,8 @@ def extract_state(wfb_payload: Json) -> Json:
                 clt = ict_to_clt(plugin, True)
                 # just have the clt payload in run
                 node['run'] = clt
-        inp_restrict = inp_inter['state']
-    return inp_restrict
+        inp_restrict = dict(inp_inter['state'])
+    return dict(inp_restrict)
 
 
 def raw_wfb_to_lean_wfb(wfb_payload: Json) -> Json:

@@ -306,6 +306,7 @@ def _validate_watch_ports(
         required = port.default is None and not optional
         live_specs[port_name] = LivePortSpec(pattern, many, optional, required, wire_fmt, wire_enc)
 
+    assert isinstance(watch.inputs, Mapping)
     for port_name in watch.inputs:
         if port_name not in ports:
             errors.append(
@@ -423,6 +424,7 @@ def compile_watches(
 
         eff_root = obs_base if obs_base is not None else root_dir
         nf_engine = obs_runner.container_engine if obs_runner.container_engine in NF_ENGINE_CONFIG else "docker"
+        assert isinstance(watch.inputs, Mapping)
         lowered = lower_for_runtime(
             obs_wf,
             target=obs_target,

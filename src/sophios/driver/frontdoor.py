@@ -144,7 +144,7 @@ class CompositeResolver:
             return ref
         return f"{ref}.wic"
 
-    def _find_file(self, ref: str) -> Path | None:
+    def find_file(self, ref: str) -> Path | None:
         """Direct-directory file lookup for `0.2.0` callers (never recurses into subdirectories)."""
         raw = Path(self._file_name(ref))
         if raw.is_absolute():
@@ -208,7 +208,7 @@ class CompositeResolver:
             A `(target_or_none, diagnostics)` tuple.
         """
         file_ref, frag = split_nf_ref(ref)
-        target_path = self._find_file(file_ref)
+        target_path = self.find_file(file_ref)
         if target_path is None:
             std_key = self._file_name(file_ref).removeprefix("std/").removesuffix(".wic")
             if not frag and (std_src := std.read_std_tool(std_key)) is not None:

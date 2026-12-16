@@ -1,13 +1,18 @@
 """Authoring specs, port tables, tool output captures, and runtime placeholders for `sophios.api.python`."""
+from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any as TypingAny, Literal
 
-from sophios import diagnostics
+from ruamel.yaml import YAML
+
+from sophios import diagnostics, runners
 from sophios.kernel import abt, types as ktypes
 from sophios.surface import lift, schema, syntax, wic
 from .types import (
     Enum,
     TypeLike,
+    _InputExpr,
     _RuntimeHole,
     _SymExpr,
     _TypeSpec,
@@ -62,8 +67,8 @@ def _render_capture_template(parts: tuple[object, ...], fn_name: str, example: s
     for part in parts:
         if isinstance(part, str):
             chunks.append(part)
-        elif isinstance(part, _SymExpr) and part.is_input_port and part.ref_name is not None:
-            chunks.append(f"{{{part.ref_name}}}")
+        elif isinstance(part, _InputExpr) and part._ref_name is not None:
+            chunks.append(f"{{{part._ref_name}}}")
         else:
             _fail(
                 diagnostics.Code.E102,
@@ -223,27 +228,73 @@ class Inputs:
             TypeError: If any port value is not a valid `sophios.api.python.types` spec.
         """
         specs: dict[str, _TypeSpec] = {}
-        handles: dict[str, _SymExpr] = {}
+        handles: dict[str, _InputExpr] = {}
         for name, raw in ports.items():
             if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_PORT_NAMES:
                 _fail(diagnostics.Code.E102, f"Invalid input port name {name!r}", "Use a non-reserved identifier.")
             sp = as_type_spec(raw)
             specs[name] = sp
-            handles[name] = _SymExpr(sp.typ, ref_name=name, is_input_port=True, declared=((name, sp),))
+            handles[name] = _InputExpr(sp.typ, _ref_name=name, _declared=((name, sp),))
         self._specs = specs
         self._handles = handles
 
-    def __getattr__(self, name: str) -> _SymExpr:
+    def __getattr__(self, name: str) -> _InputExpr:
         if name in self._handles:
             return self._handles[name]
         raise AttributeError(f"Unknown input port {name!r}")
 
-    def wic_dict(self) -> dict[str, str]:
-        """Return canonical 0.2.0 `inputs:` mapping."""
-        return {
-            name: lift.format_port_decl(abt.PortDecl(name, sp.typ, sp.default))
-            for name, sp in self._specs.items()
-        }
+    @classmethod
+    def of(cls, **values: TypingAny) -> runners.InputValues:
+        """Build typed runtime workflow input values for `Workflow.run`, `sites`, or `compute`.
+
+        Args:
+            **values: Mapping from valid input port identifiers to runtime Python values.
+
+        Returns:
+            An immutable `InputValues` object.
+        """
+        for name in values:
+            if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_PORT_NAMES:
+                _fail(diagnostics.Code.E102, f"Invalid input port name {name!r}", "Use a non-reserved identifier.")
+        return runners.InputValues(values=dict(values))
+
+    @classmethod
+    def load(cls, path: Path | str) -> runners.InputValues:
+        """Load runtime workflow inputs from a YAML or JSON job file.
+
+        Accepts both Sophios values (`data: input.txt`) and CWL job objects
+        (`data: {class: File, path: input.txt}`) on every target. Local runs
+        resolve relative paths against the file's directory (overridden by
+        `RunConfig.relative_to`); remote sites and compute resolve them against
+        `RunConfig.relative_to`.
+
+        Args:
+            path: Filesystem path to a YAML or JSON mapping file.
+
+        Returns:
+            An immutable `InputValues` referencing `path` and its parsed mapping.
+
+        Raises:
+            FileNotFoundError: If `path` does not exist.
+            ValueError: If the file does not contain a top-level mapping.
+        """
+        src = Path(path)
+        raw = YAML(typ="safe").load(src.read_text(encoding="utf-8"))
+        if raw is None:
+            parsed: dict[str, TypingAny] = {}
+        elif isinstance(raw, Mapping):
+            parsed = dict(raw)
+        else:
+            raise ValueError(f"Input file {str(src)!r} must contain a YAML/JSON mapping, got {type(raw).__name__}")
+        return runners.InputValues(values=parsed, source_file=src)
+
+
+def inputs_wic_dict(inputs: Inputs) -> dict[str, str]:
+    """Serialize `inputs` to a canonical 0.2.0 `inputs:` mapping."""
+    return {
+        name: lift.format_port_decl(abt.PortDecl(name, sp.typ, sp.default))
+        for name, sp in inputs._specs.items()
+    }
 
 
 class Outputs:
@@ -324,26 +375,27 @@ class Needs:
                     f"Omit `{name}` or pass a non-blank string.",
                 )
 
-    def to_wic_dict(self) -> schema.NeedsDict:
-        """Serialize to a 0.2.0 `NeedsDict`."""
-        d: schema.NeedsDict = {}
-        if self.cores is not None:
-            d["cores"] = self.cores
-        if self.memory is not None:
-            d["memory"] = self.memory
-        if self.disk is not None:
-            d["disk"] = self.disk
-        if self.gpus is not None:
-            d["gpus"] = self.gpus
-        if self.time is not None:
-            d["time"] = self.time
-        if self.network is not None:
-            d["network"] = self.network
-        if self.gpu_runtime is not None:
-            d["gpu_runtime"] = self.gpu_runtime
-        if self.gpu_capability is not None:
-            d["gpu_capability"] = self.gpu_capability
-        return d
+
+def needs_wic_dict(needs: Needs) -> schema.NeedsDict:
+    """Serialize `needs` to a 0.2.0 `NeedsDict`."""
+    d: schema.NeedsDict = {}
+    if needs.cores is not None:
+        d["cores"] = needs.cores
+    if needs.memory is not None:
+        d["memory"] = needs.memory
+    if needs.disk is not None:
+        d["disk"] = needs.disk
+    if needs.gpus is not None:
+        d["gpus"] = needs.gpus
+    if needs.time is not None:
+        d["time"] = needs.time
+    if needs.network is not None:
+        d["network"] = needs.network
+    if needs.gpu_runtime is not None:
+        d["gpu_runtime"] = needs.gpu_runtime
+    if needs.gpu_capability is not None:
+        d["gpu_capability"] = needs.gpu_capability
+    return d
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,18 +414,10 @@ class Stage:
     writable: bool = False
 
     def __post_init__(self) -> None:
-        if not isinstance(self.port, _SymExpr) or not self.port.is_input_port or self.port.ref_name is None:
+        if not isinstance(self.port, _InputExpr) or self.port._ref_name is None:
             _fail(diagnostics.Code.E102, "`Stage.port` must be a `Tool` input port handle", "Pass `inp.<port>`.")
-        if "." in self.port.ref_name:
+        if "." in self.port._ref_name:
             _fail(diagnostics.Code.E102, "`Stage.port` must name a top-level input port", "Stage the port itself.")
-
-    def to_wic_dict(self) -> schema.StageInputDict:
-        """Serialize to a 0.2.0 `StageInputDict`."""
-        assert self.port.ref_name is not None
-        d: schema.StageInputDict = {"input": self.port.ref_name, "as": self.as_path}
-        if self.writable:
-            d["writable"] = True
-        return d
 
 
 @dataclass(frozen=True, slots=True)
@@ -388,6 +432,13 @@ class StageText:
     text: str
     as_path: str
 
-    def to_wic_dict(self) -> schema.StageTextDict:
-        """Serialize to a 0.2.0 `StageTextDict`."""
-        return {"text": self.text, "as": self.as_path}
+
+def stage_wic_dict(item: Stage | StageText) -> schema.StageInputDict | schema.StageTextDict:
+    """Serialize a `Stage` or `StageText` item to its 0.2.0 schema dict."""
+    if isinstance(item, Stage):
+        assert item.port._ref_name is not None
+        d: schema.StageInputDict = {"input": item.port._ref_name, "as": item.as_path}
+        if item.writable:
+            d["writable"] = True
+        return d
+    return {"text": item.text, "as": item.as_path}

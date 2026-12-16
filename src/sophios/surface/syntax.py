@@ -674,10 +674,10 @@ class _PredParser:
                 return abt.PAnd(self._req(left), self._req(right))
             case "==" | "!=":
                 match (left, right):
-                    case (("null",), _):
+                    case (("null", _), _):
                         tag = abt.PIsTag(self._req(right), "Null")
                         return tag if op == "==" else abt.PNot(tag)
-                    case (_, ("null",)):
+                    case (_, ("null", _)):
                         tag = abt.PIsTag(self._req(left), "Null")
                         return tag if op == "==" else abt.PNot(tag)
                     case (("sym", lbl), _):

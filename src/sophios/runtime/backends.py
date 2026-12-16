@@ -373,12 +373,12 @@ class NextflowBackend:
 
     def _prepare(self, lowered: PreparedLowered, basepath: Path, settings: setup.Settings) -> setup.Prepared:
         written = self.write(lowered, basepath, run=settings.run)
-        job = preflight.Job(
-            {name: val for name, val in settings.bound.items() if name not in lowered.output_targets},
-            settings.root_dir,
-            "the workflow",
+        filtered = replace(
+            settings,
+            bound={name: val for name, val in settings.bound.items() if name not in lowered.output_targets},
         )
-        self.check(self.needs(written.documents, (job,)), settings.run)
+        jobs = setup.preflight_jobs(filtered, lowered.output_targets)
+        self.check(self.needs(written.documents, jobs), settings.run)
         if not settings.check:
             for folder in written.folders:
                 Path(folder).mkdir(parents=True, exist_ok=True)

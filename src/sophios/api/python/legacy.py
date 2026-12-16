@@ -2,7 +2,7 @@
 
 Builds and validates standard CWL v1.2 `CommandLineTool` documents with zero
 imports from legacy compiler packages. Cross into 0.2.0 workflows explicitly
-via `Tool.from_clt(clt)`.
+via `Tool.load(clt)`.
 """
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -402,7 +402,7 @@ class CommandLineTool:
 
     Use this escape hatch when a tool needs inline JavaScript expressions, custom CWL
     `ShellCommandRequirement`, or specialized CWL extensions, then wrap it into a 0.2.0
-    workflow via `Tool.from_clt(clt)`.
+    workflow via `Tool.load(clt)`.
 
     Attributes:
         name: Tool `id` written into the CWL document.

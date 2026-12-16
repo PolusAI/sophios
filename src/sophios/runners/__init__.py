@@ -16,6 +16,43 @@ from typing import Any, ClassVar, Final, Literal, NamedTuple, Self, TypeAlias, g
 
 from .protocols import AfterFailure, PolicyAnswer, RunPolicy, answer_policy
 
+__all__ = [
+    "AfterFailure",
+    "Cwltool",
+    "InputValues",
+    "LogLevel",
+    "Nextflow",
+    "RUNNERS",
+    "RunConfig",
+    "RunPolicy",
+    "RunSettings",
+    "Runner",
+    "SlurmSettings",
+    "Toil",
+    "Watch",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class InputValues:
+    """Typed runtime workflow inputs constructed via `Inputs.of(...)` or `Inputs.load(path)`."""
+
+    values: Mapping[str, Any] = field(default_factory=dict)
+    source_file: Path | None = None
+
+
+def unwrap_inputs(inputs: InputValues | None) -> tuple[Mapping[str, Any] | None, Path | None]:
+    """Validate `inputs` is `InputValues | None` and return `(values_or_none, source_file_or_none)`."""
+    if inputs is None:
+        return None, None
+    if not isinstance(inputs, InputValues):
+        raise TypeError(
+            f"`inputs` must be built with `Inputs.of(...)` or `Inputs.load(path)`, not {type(inputs).__name__}"
+        )
+    if inputs.source_file is not None:
+        return (inputs.values if inputs.values else None), inputs.source_file
+    return inputs.values, None
+
 
 @dataclass(frozen=True, init=False)
 class _Runner:
@@ -261,12 +298,16 @@ class Watch:
 
     observer: Any
     live: Mapping[str, str]
-    inputs: Mapping[str, Any] = field(default_factory=dict)
+    inputs: InputValues | Mapping[str, Any] = field(default_factory=dict)
     on: str | tuple[str, ...] | None = None
     interval: float = 60.0
     max_runs: int = 20
     name: str | None = None
     runner: Runner | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.inputs, InputValues):
+            object.__setattr__(self, 'inputs', dict(self.inputs.values))
 
 
 class RunConfig:
@@ -292,6 +333,7 @@ class RunConfig:
         self._slurm = SlurmSettings()
         self._log_level: LogLevel | None = None
         self._watches: tuple[Watch, ...] = ()
+        self._policy: RunPolicy | None = None
 
     def relative_to(self, path: str) -> Self:
         """Set the absolute base folder from which relative output and input paths are resolved.
@@ -351,6 +393,20 @@ class RunConfig:
         self._watches = tuple(watches)
         return self
 
+    def policy(self, policy: RunPolicy) -> Self:
+        """Attach a `RunPolicy` (retries, max parallelism, failure handling) to this run configuration.
+
+        Args:
+            policy: A `RunPolicy` instance.
+
+        Returns:
+            This `RunConfig` instance for method chaining.
+        """
+        if not isinstance(policy, RunPolicy):
+            raise TypeError(f'policy() expects a RunPolicy instance, got {policy!r}')
+        self._policy = policy
+        return self
+
 
 class ReadConfig(NamedTuple):
     """What a `RunConfig` says, as `read_config` reads it, and its problems, a line each in the user's words."""
@@ -361,6 +417,7 @@ class ReadConfig(NamedTuple):
     log_level: LogLevel | None
     problems: tuple[str, ...]
     watches: tuple[Watch, ...] = ()
+    policy: RunPolicy | None = None
 
 
 #: How the compute service reads an outputs folder: absolute when it is a path from `/` or a `file:` URL, in any case
@@ -392,8 +449,9 @@ def read_config(config: RunConfig | None, *, local: bool) -> ReadConfig:
             f"config={config!r} is not a RunConfig: make one, as RunConfig('results')",))
     out, relative_to = config._out_dir, config._relative_to
     watches = config._watches
+    policy = config._policy
     if not local and not all(isinstance(path, str) for path in (out, relative_to) if path is not None):
-        return ReadConfig(out, relative_to, config._slurm, config._log_level, (), watches)
+        return ReadConfig(out, relative_to, config._slurm, config._log_level, (), watches, policy)
 
     def absolute(path: str) -> bool:
         return Path(path).is_absolute() if local else _SERVICE_ABSOLUTE.match(path) is not None
@@ -412,4 +470,4 @@ def read_config(config: RunConfig | None, *, local: bool) -> ReadConfig:
         problems.append(f'the outputs folder {out!r} is relative, and no relative_to is given to read it from, '
                         'as there is no working directory where the run runs: give relative_to(path), or an '
                         'absolute folder')
-    return ReadConfig(out, relative_to, config._slurm, config._log_level, tuple(problems), watches)
+    return ReadConfig(out, relative_to, config._slurm, config._log_level, tuple(problems), watches, policy)

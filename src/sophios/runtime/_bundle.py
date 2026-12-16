@@ -112,7 +112,7 @@ def _check_runtime_dir(raw: Any, expected: types.DirT, base_dir: Path | None, is
 
 
 def _check_runtime_enum(raw: Any, expected: types.SumT) -> abt.InjVal | None:
-    lbl = getattr(raw, "enum_label", None) if hasattr(raw, "enum_label") else raw
+    lbl = getattr(raw, "_enum_label", None) if hasattr(raw, "_enum_label") else raw
     return abt.InjVal(lbl, abt.UNIT_VAL) if isinstance(lbl, str) and lbl in expected.arms else None
 
 
@@ -408,6 +408,7 @@ def lower_for_runtime(
     target: str = "cwl",
     inputs: Mapping[str, Any] | None = None,
     root_dir: Path | None = None,
+    inputs_root_dir: Path | None = None,
     resolve_relative: bool = False,
     inline_cwl: bool = False,
     container_engine: str = "docker",
@@ -439,6 +440,7 @@ def lower_for_runtime(
     bound_vals: dict[str, abt.Val] = {}
     resolved_vals: dict[str, abt.Val] = {}
     eff_dir = root_dir.resolve() if (resolve_relative and root_dir is not None) else None
+    given_dir = inputs_root_dir.resolve() if (resolve_relative and inputs_root_dir is not None) else eff_dir
 
     for port in workflow.inputs:
         is_out_t = port.name in out_targets
@@ -446,7 +448,7 @@ def lower_for_runtime(
         if port.name in given:
             bval = coerce_runtime_val(given[port.name], port.typ, port_name=port.name,
                                       base_dir=None, is_output_target=is_out_t)
-            rval = _resolve_val_locs(bval, eff_dir, keep_bare_folder=keep_bare)
+            rval = _resolve_val_locs(bval, given_dir, keep_bare_folder=keep_bare)
             bound_vals[port.name] = bval
             resolved_vals[port.name] = rval
         elif port.default is not None:

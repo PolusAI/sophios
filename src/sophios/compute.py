@@ -58,9 +58,11 @@ from .doors.nextflow import NextflowBackdoor, ServiceBundle
 from .doors.protocols import Refused
 from .kernel import abt
 from .runners import (  # SlurmSettings is re-exported
+    InputValues,
     RunConfig,
     SlurmSettings,
     read_config,
+    unwrap_inputs,
 )
 from .runtime._bundle import (
     coerce_runtime_val,
@@ -164,17 +166,18 @@ def build_request(
     workflow: _WorkflowLike | abt.Workflow,
     config: RunConfig | None = None,
     *,
-    inputs: Mapping[str, Any] | None = None,
+    inputs: InputValues | None = None,
     target: str = 'cwl',
 ) -> Json:
     """Build the validated `POST /runs` JSON payload for `workflow` on `target` (`'cwl'` or `'nextflow'`)."""
     if target not in ('cwl', 'nextflow'):
         raise ValueError(f'unknown target {target!r}; the targets are cwl, nextflow')
+    raw_inputs, _ = unwrap_inputs(inputs)
     abt_wf = workflow if isinstance(workflow, abt.Workflow) else workflow.to_kernel()
 
     if target == 'nextflow':
         ports = {p.name: p for p in abt_wf.inputs}
-        given_raw = dict(inputs or {})
+        given_raw = dict(raw_inputs or {})
         unknown = sorted(set(given_raw) - set(ports))
         if unknown:
             raise diagnostics.SophiosError.error(
@@ -194,7 +197,7 @@ def build_request(
         lowered = lower_for_runtime(
             abt_wf,
             target='cwl',
-            inputs=inputs,
+            inputs=raw_inputs,
             resolve_relative=False,
         )
         inlined_doc, _ = inline_cwl_artifact(lowered.artifact)
@@ -222,6 +225,11 @@ def request_for(run_id: str, workflow: Json, inputs: Json, config: RunConfig | N
         problems.append(
             "the compute service does not run Watch observers yet: run locally or on a site, "
             "or remove RunConfig.watch(...)"
+        )
+    if read.policy is not None:
+        problems.append(
+            "the compute service does not apply RunConfig.policy(...) yet: run locally or on a site, "
+            "or remove RunConfig.policy(...)"
         )
     for error in _VALIDATOR.iter_errors({field: value for field, value in request.items()
                                          if not (read.problems and field in ('workflowOutDir', 'basepath'))}):
@@ -504,7 +512,7 @@ class Service:
         workflow: _WorkflowLike | abt.Workflow,
         config: RunConfig | None = None,
         *,
-        inputs: Mapping[str, Any] | None = None,
+        inputs: InputValues | None = None,
         target: str = 'cwl',
     ) -> 'Run':
         """Compile `workflow`, validate the service request, and submit it to Slurm.
