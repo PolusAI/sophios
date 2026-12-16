@@ -2,7 +2,7 @@
 
 Prefer portable 0.2.0 `Tool(...)` / `tool:` `.wic` ([Writing Tools](../authoring/writing-tools.md)) for new tools — they compile cleanly to both CWL and Nextflow.
 
-Use `sophios.api.python.legacy.CommandLineTool` when a tool genuinely requires a CWL-only feature that `.wic` cannot express: inline JavaScript (`$(...)` / `${...}`), custom `outputEval`, `ShellCommandRequirement`, or specialized CWL extensions. Wrap the result with `Tool.from_clt(clt)` to compose it inside any 0.2.0 workflow.
+Use `sophios.api.python.legacy.CommandLineTool` when a tool genuinely requires a CWL-only feature that `.wic` cannot express: inline JavaScript (`$(...)` / `${...}`), custom `outputEval`, `ShellCommandRequirement`, or specialized CWL extensions. Wrap the result with `Tool.load(clt)` to compose it inside any 0.2.0 workflow.
 
 ---
 
@@ -29,11 +29,11 @@ index_stats = (
 # Validate directly against cwltool's schema before composing
 index_stats.validate()
 
-stats = Step("index_stats", Tool.from_clt(index_stats)).bind(bam=Path("sample.bam"))
+stats = Step("index_stats", Tool.load(index_stats)).bind(bam=Path("sample.bam"))
 compiled = Workflow("bam_stats", steps=[stats]).compile(target="cwl")
 ```
 
-Declarative `CommandLineTool` definitions (without JS or shell commands) still lift into portable Kernel `ExecTask` values via `Tool.from_clt(...)` and compile to Nextflow too. Tools using JavaScript or `ShellCommandRequirement` remain `OpaqueTask('cwl')` and compile to `--target cwl` only (`E301` on Nextflow).
+Declarative `CommandLineTool` definitions (without JS or shell commands) still lift into portable Kernel `ExecTask` values via `Tool.load(...)` and compile to Nextflow too. Tools using JavaScript or `ShellCommandRequirement` remain `OpaqueTask('cwl')` and compile to `--target cwl` only (`E301` on Nextflow).
 
 ---
 

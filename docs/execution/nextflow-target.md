@@ -25,7 +25,7 @@ print(result.outdir)
 # Pass Nextflow CLI flags (such as -resume) or switch to Singularity
 result = workflow().run(
     target="nextflow",
-    inputs={"targets": ["sun", "moon", "stars"]},
+    inputs=Inputs.of(targets=["sun", "moon", "stars"]),
     runner=Nextflow("-resume", container_engine="singularity"),
 )
 ```

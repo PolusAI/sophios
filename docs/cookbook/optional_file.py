@@ -15,4 +15,4 @@ def workflow() -> Workflow:
 
 
 if __name__ == '__main__':
-    workflow().run(inputs={'text': str(HERE / 'hello.txt')})
+    workflow().run(inputs=Inputs.of(text=str(HERE / 'hello.txt')))

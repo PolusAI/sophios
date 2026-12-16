@@ -18,4 +18,4 @@ def workflow() -> Workflow:
 
 
 if __name__ == '__main__':
-    workflow().run(inputs_file='job.yml')
+    workflow().run(inputs=Inputs.load('job.yml'))

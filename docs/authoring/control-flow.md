@@ -298,4 +298,4 @@ steps:
 :::
 ::::
 
-In Python, relational steps return a regular `Step` whose whole value is accessed through `.output` (for example `matched.output`), which you can feed straight into `.each(row=matched.output)`.
+In Python, relational steps return a regular `Step` whose whole value is accessed through `.outputs` (for example `matched.outputs`), which you can feed straight into `.each(row=matched.outputs)`.

@@ -142,7 +142,7 @@ Reading it line by line:
 :::
 ::::
 
-Python and `.wic` are two spellings of the **exact same workflow**: calling `workflow().write()` produces the `.wic` file, and `Workflow.from_wic("greeting.wic")` loads it back into Python.
+Python and `.wic` are two spellings of the **exact same workflow**: calling `workflow().write()` produces the `.wic` file, and `Workflow.load("greeting.wic")` loads it back into Python.
 
 ---
 
