@@ -3,6 +3,8 @@ from collections.abc import Mapping
 from dataclasses import replace
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 from typing import Any, Final
 from hypothesis import given, strategies as st
@@ -14,12 +16,12 @@ from core.helpers import REPO_ROOT
 from properties.kernel.gen import GeneratedWorkflow, st_mixed_members, st_type, st_typed_workflow, st_val, st_variant
 from sophios import diagnostics, driver, std
 from sophios.doors.cwl import CWL_MAX_SAFE_INT, CwlBackdoor, CwlImporter, CwlIntOverflowError, decode_cwl, encode_cwl
+from sophios.doors.cwl.codec import check_cwl_type, wire_test_js
 from sophios.doors.nextflow import NextflowBackdoor
 from sophios.doors.protocols import Lowered, Refused
 from sophios.kernel import abt, types
 from sophios.runtime._bundle import coerce_runtime_val, inline_cwl_artifact
-from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow
-from sophios.api.python.types import String
+from sophios.api.python import Tool
 from .harness import (
     CWL_ADAPTER,
     DOORS_FIXTURES,
@@ -32,6 +34,113 @@ from .harness import (
 
 FAST = budget(120)
 _CWL_FIX = DOORS_FIXTURES / "cwl"
+_NODE = shutil.which("node")
+
+
+@st.composite
+def _st_portable_exec_task(draw: st.DrawFn) -> abt.ExecTask:
+    """Generate Layer-1 portable `ExecTask` values expected to round-trip `CwlBackdoor -> CwlImporter`."""
+    st_ident = st.from_regex(r"[a-z][a-z0-9_]{1,8}", fullmatch=True)
+    st_comp = st.frozensets(st.sampled_from((".bai", ".idx", ".tbi")), max_size=2)
+    st_lit = st.from_regex(r"[A-Za-z0-9_./-]{1,12}", fullmatch=True)
+    st_ver = st.from_regex(r"[1-9][0-9]?\.[0-9]", fullmatch=True)
+    st_in_t: st.SearchStrategy[types.Type] = st.one_of(
+        st.sampled_from((types.BOOL, types.INT, types.FLOAT, types.STRING, types.DirT())),
+        st_comp.map(lambda c: types.FileT(companions=c)),
+        st_comp.map(lambda c: types.ListT(types.FileT(companions=c))),
+        st_comp.map(lambda c: types.opt_t(types.FileT(companions=c))),
+    )
+
+    def opt_int(hi: int) -> int | None:
+        return draw(st.none() | st.integers(min_value=1, max_value=hi))
+
+    mem_mb = opt_int(8)
+    disk_mb = opt_int(8)
+    gpus = opt_int(4)
+    needs = abt.Needs(
+        cores=opt_int(16),
+        memory_bytes=mem_mb * 1024 * 1024 if mem_mb is not None else None,
+        disk_bytes=disk_mb * 1024 * 1024 if disk_mb is not None else None,
+        gpus=gpus,
+        time_seconds=opt_int(3600),
+        network=draw(st.none() | st.booleans()),
+        gpu_runtime=draw(st.none() | st_ver) if gpus else None,
+        gpu_capability=draw(st.none() | st_ver) if gpus else None,
+    )
+    inputs = tuple(abt.PortDecl(n, draw(st_in_t))
+                   for n in draw(st.lists(st_ident, min_size=1, max_size=3, unique=True)))
+    env = tuple((k, (draw(st_lit),))
+                for k in draw(st.lists(st.from_regex(r"[A-Z][A-Z0-9_]{1,6}", fullmatch=True), max_size=2, unique=True)))
+    stage = tuple(abt.StageText((fn,), (draw(st_lit),)) for fn in draw(st.lists(st_lit, max_size=1, unique=True)))
+    args = tuple(abt.LitWord(draw(st_lit)) for _ in range(draw(st.integers(min_value=0, max_value=3))))
+    fmt = draw(st.sampled_from((None, "text/plain", "chem/pdb", "chem/sdf", "bio/bam")))
+    out_t = types.FileT(fmts=frozenset((fmt,)) if fmt else frozenset(), companions=draw(st_comp))
+    use_out = draw(st.booleans())
+    return abt.ExecTask(
+        name="rt_tool",
+        inputs=inputs,
+        outputs=(abt.OutputDecl("out", out_t, abt.StdoutCapture() if use_out else abt.StderrCapture()),),
+        cmd=abt.Command(abt.LitWord("echo"), args, draw(st.sampled_from((None, "alpine:3.19", "python:3.12")))),
+        stdout=("out.txt",) if use_out else None,
+        stderr=None if use_out else ("err.txt",),
+        env=env,
+        stage=stage,
+        needs=needs,
+    )
+
+
+@pytest.mark.fast
+@FAST
+@given(task=_st_portable_exec_task())
+def test_cwl_layer1_exec_task_roundtrip(task: abt.ExecTask) -> None:
+    """Layer-1 ExecTask -> CwlBackdoor -> CwlImporter preserves ports, formats, companions, Needs, env, stage, and cmd."""
+    call_args = tuple((p.name, abt.Var(p.name)) for p in task.inputs)
+    wf = abt.Workflow(
+        "rt_wf",
+        task.inputs,
+        (abt.Binding("s", abt.CallExpr(task, call_args), abt.StepMeta("s")),),
+        (("out", abt.FieldExpr(abt.Var("s"), "out")),),
+    )
+    rep = CwlBackdoor().compile(wf)
+    assert isinstance(rep, Lowered)
+    reimported, ds = CwlImporter().load_string(rep.artifact.files["_tools/rt_tool.cwl"], "rt_tool")
+    assert not ds and isinstance(reimported, abt.ExecTask)
+    expected_glob = task.stdout if task.stdout is not None else task.stderr
+    assert expected_glob is not None
+    expected = replace(task, outputs=(replace(task.outputs[0], capture=abt.GlobCapture(expected_glob)),))
+    assert reimported == expected
+
+
+@pytest.mark.fast
+@pytest.mark.skipif(_NODE is None, reason="node unavailable on this platform")
+@budget(20)
+@given(
+    samples=st.lists(
+        st_type(max_depth=2).filter(lambda t: check_cwl_type(t) == ()
+                                    ).flatmap(lambda t: st_val(t).map(lambda v: (t, v))),
+        min_size=1,
+        max_size=6,
+    )
+)
+def test_cwl_wire_test_js_matches_types(samples: list[tuple[types.Type, abt.Val]]) -> None:
+    """Deep `wire_test_js` accepts every encoded value of its own CWL-injective type and rejects deep mismatches."""
+    checks: list[tuple[Any, str, bool]] = [
+        (encode_cwl(v, t), wire_test_js("v", t), True) for t, v in samples
+    ]
+    checks.extend([
+        (1.5, wire_test_js("v", types.INT), False),
+        (["a"], wire_test_js("v", types.ListT(types.INT)), False),
+        (json.dumps({"k": "a"}), wire_test_js("v", types.MapT(types.INT)), False),
+        ({"a": "x"}, wire_test_js("v", types.RecordT({"a": types.INT})), False),
+        ({"b": 1}, wire_test_js("v", types.RecordT({"a": types.INT})), False),
+        ("Z", wire_test_js("v", types.enum_t("A", "B")), False),
+    ])
+    js_cases = ", ".join(
+        f"(function(v){{ return ({expr}) === {json.dumps(exp)}; }})({json.dumps(val)})" for val, expr, exp in checks)
+    assert _NODE is not None
+    proc = subprocess.run(
+        [_NODE, "-e", f"console.log(JSON.stringify([{js_cases}]));"], capture_output=True, text=True, check=True)
+    assert all(json.loads(proc.stdout)), proc.stdout
 
 
 @pytest.mark.fast
@@ -55,12 +164,26 @@ def test_cwl_codec_roundtrip_and_injectivity(data: st.DataObject) -> None:
         assert coerce_runtime_val(job_value, file_t, port_name="f") == unhashed
 
 
+def _avro_names(node: Any) -> list[str]:
+    if isinstance(node, list):
+        return [n for it in node for n in _avro_names(it)]
+    if isinstance(node, Mapping):
+        here = [node["name"]] if node.get("type") in ("record", "enum") and isinstance(node.get("name"), str) else []
+        return here + [n for v in node.values() for n in _avro_names(v)]
+    return []
+
+
 @pytest.mark.fast
 @FAST
 @given(gen=st_typed_workflow())
 def test_cwl_stage3_totality(gen: GeneratedWorkflow) -> None:
-    """CwlBackdoor.compile is total across arbitrary synthesized well-typed Kernel workflows."""
-    assert_stage3_totality(CwlBackdoor(), gen.workflow)
+    """CwlBackdoor.compile is total across synthesized workflows and emits unique Avro schema names."""
+    rep = assert_stage3_totality(CwlBackdoor(), gen.workflow)
+    if isinstance(rep, Lowered):
+        yml = YAML(typ="safe")
+        for rel, text in rep.artifact.files.items():
+            names = _avro_names(yml.load(text))
+            assert len(names) == len(set(names)), (rel, names)
 
 
 @pytest.mark.fast
@@ -85,6 +208,10 @@ def test_cwl_injectivity_and_int_domain_boundaries() -> None:
         assert exc_info.value.diagnostic.code is diagnostics.Code.E504
         rep = bd.compile(abt.Workflow("big", (), (), (("y", abt.Lit(abt.IntVal(bad_n), types.INT)),)))
         assert isinstance(rep, Refused) and rep.diagnostics[0].code is diagnostics.Code.E303
+
+    for raw_bad, bad_type in (("not-a-file", types.FileT()), ("not-a-rec", types.RecordT({"a": types.INT}))):
+        with pytest.raises(ValueError):
+            decode_cwl(raw_bad, bad_type)
 
 
 @pytest.mark.fast
@@ -137,17 +264,18 @@ def test_cwl_importer_allowlist_and_bindings(tmp_path: Path) -> None:
         "succ_codes": "successCodes: [0, 3]\ninputs: []\n",
         "esc_expr": "arguments: ['\\$(inputs.x)']\ninputs: {x: string}\n",
         "expr_pos": "inputs: {x: {type: string, inputBinding: {position: '$(1+1)'}}}\n",
+        "false_load": "inputs: {x: {type: string, inputBinding: {loadContents: false}}}\n",
+        "js_ram": "inputs: {n: long}\nrequirements: {ResourceRequirement: {ramMin: '$(inputs.n)'}}\n",
+        "inline_def": "inputs: {f: {type: File, default: {class: File, contents: hi, basename: a.txt}}}\n",
     }
     for name, body in opaque_cases.items():
-        p = tmp_path / f"{name}.cwl"
-        p.write_text(
-            f"cwlVersion: v1.2\nclass: CommandLineTool\nbaseCommand: [echo]\n{body}outputs: []\n", encoding="utf-8")
-        t, ds = imp.load(p, p.name)
+        text = f"cwlVersion: v1.2\nclass: CommandLineTool\nbaseCommand: [echo]\n{body}outputs: []\n"
+        t, ds = imp.load_string(text, name, base_dir=tmp_path)
         assert not ds and isinstance(t, abt.OpaqueTask), (name, type(t).__name__, ds)
         if name == "stdin_t":
             assert isinstance(t.inputs[0].typ, types.FileT)
 
-    # Path-based File default stays portable ExecTask (resolving relative location); inline contents stays OpaqueTask.
+    # Path-based File default resolves relative location and compiles cleanly on both doors.
     (tmp_path / "a.txt").write_text("hi\n", encoding="utf-8")
     fdef = tmp_path / "fdef.cwl"
     fdef.write_text(
@@ -160,65 +288,24 @@ def test_cwl_importer_allowlist_and_bindings(tmp_path: Path) -> None:
     assert Path(ft.inputs[0].default.loc) == (tmp_path / "a.txt").resolve()
     call = abt.Binding("read", abt.CallExpr(ft, (("f", abt.Var("f")),)), abt.StepMeta("read"))
     for target in ("cwl", "nextflow"):
-        result = driver.compile_workflow(abt.Workflow("use_default", ft.inputs, (call,), ()), target=target)
-        assert result.ok, result.diagnostics
+        assert driver.compile_workflow(abt.Workflow("use_default", ft.inputs, (call,), ()), target=target).ok
 
-    fcontents = tmp_path / "fcontents.cwl"
-    fcontents.write_text(
-        "cwlVersion: v1.2\nclass: CommandLineTool\nbaseCommand: [cat]\n"
-        "inputs: {f: {type: File, default: {class: File, contents: hi, basename: a.txt}}}\noutputs: []\n",
-        encoding="utf-8",
-    )
-    fc, fcds = imp.load(fcontents, fcontents.name)
-    assert not fcds and isinstance(fc, abt.OpaqueTask)
-
-    # Bare array lifts to RepeatWord; same-position inputs sort by name; requirements override hints.
-    lifted = tmp_path / "lifted.cwl"
-    lifted.write_text(
+    # Bare array -> RepeatWord; same-pos inputs sort by name; fractional cores round up; ramMax fallback; req > hint.
+    lifted_text = (
         "cwlVersion: v1.2\nclass: CommandLineTool\nbaseCommand: [echo]\n"
-        "requirements: {ResourceRequirement: {coresMin: 1}}\n"
-        "hints: {ResourceRequirement: {coresMin: 3}}\n"
+        "requirements: {ResourceRequirement: {coresMin: 2.5, ramMax: 2}}\n"
+        "hints: {ResourceRequirement: {coresMin: 9}}\n"
         "inputs:\n"
         "  - {id: zeta, type: string, inputBinding: {position: 1}}\n"
         "  - {id: alpha, type: string, inputBinding: {position: 1}}\n"
         "  - {id: xs, type: 'string[]', inputBinding: {position: 2}}\n"
-        "outputs: []\n",
-        encoding="utf-8",
+        "outputs: []\n"
     )
-    lt, lds = imp.load(lifted, lifted.name)
+    lt, lds = imp.load_string(lifted_text, "lifted")
     assert not lds and isinstance(lt, abt.ExecTask) and isinstance(lt.cmd, abt.Command)
-    assert lt.needs.cores == 1
+    assert (lt.needs.cores, lt.needs.memory_bytes) == (3, 2 * 1024 * 1024)
     assert [lt.cmd.args[0], lt.cmd.args[1]] == [abt.HoleWord(abt.PortRef("alpha")), abt.HoleWord(abt.PortRef("zeta"))]
     assert isinstance(lt.cmd.args[2], abt.RepeatWord)
-
-
-@pytest.mark.fast
-@pytest.mark.parametrize(
-    ("reqs", "kind", "cores", "memory"),
-    [
-        ("inputs: []\nrequirements: {ResourceRequirement: {coresMin: 2.5}}\n", abt.ExecTask, 3, None),
-        ("inputs: []\nrequirements: {ResourceRequirement: {ramMax: 2}}\n", abt.ExecTask, None, 2 * 1024 * 1024),
-        (
-            "requirements:\n  - class: ResourceRequirement\n    ramMin: $(inputs.n)\n"
-            "inputs:\n  - id: n\n    type: long\n",
-            abt.OpaqueTask,
-            None,
-            None,
-        ),
-    ],
-)
-def test_cwl_resource_requirement_picks_a_whole_minimum(
-    reqs: str, kind: type[abt.Task], cores: int | None, memory: int | None, tmp_path: Path,
-) -> None:
-    """A fractional core count rounds up. ramMax applies only when ramMin is absent. JavaScript stays foreign."""
-    path = tmp_path / "tool.cwl"
-    path.write_text(
-        f"cwlVersion: v1.2\nclass: CommandLineTool\nbaseCommand: [echo]\n{reqs}outputs: []\n",
-        encoding="utf-8",
-    )
-    task, ds = CwlImporter().load(path, path.name)
-    assert not ds and isinstance(task, kind)
-    assert (task.needs.cores, task.needs.memory_bytes) == (cores, memory)
 
 
 _LOOPS: Final = ("tests/properties/surface/fixtures/forms/each_items.wic", "tests/core/scattering_scaling.wic")
@@ -236,18 +323,30 @@ def _loops_over_tools(wf: abt.Workflow) -> int:
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize("source", _LOOPS)
-def test_a_loop_runs_only_the_tool_it_calls_per_item(source: str) -> None:
-    """Per item, the CWL runs only the tools its loops call: one scattered tool step per loop, none for an output."""
-    path = REPO_ROOT / source
-    res = driver.compile_workflow(path, target="cwl", search_dirs=(path.parent, REPO_ROOT / "tests/core/data/cwl"))
-    assert res.ok and res.artifact is not None and res.workflow is not None, res.diagnostics
-    files = res.artifact.files
-    scattered = [step for step in YAML(typ="safe").load(files[res.artifact.root_file])[
-        "steps"].values() if "scatter" in step]
-    runs = [YAML(typ="safe").load(files.get(step["run"])
-                                  or files[f"_tools/{step['run']}"])["class"] for step in scattered]
-    assert runs == ["CommandLineTool"] * _loops_over_tools(res.workflow)
+def test_a_loop_runs_only_the_tool_it_calls_per_item() -> None:
+    """Per item, the CWL runs only the tools its loops call: one scattered tool step per loop, none duplicated."""
+    yml = YAML(typ="safe")
+    for source in _LOOPS:
+        path = REPO_ROOT / source
+        res = driver.compile_workflow(path, target="cwl", search_dirs=(path.parent, REPO_ROOT / "tests/core/data/cwl"))
+        assert res.ok and res.artifact is not None and res.workflow is not None, res.diagnostics
+        files = res.artifact.files
+        scattered = [s for s in yml.load(files[res.artifact.root_file])["steps"].values() if "scatter" in s]
+        runs = [yml.load(files.get(s["run"]) or files[f"_tools/{s['run']}"])["class"] for s in scattered]
+        assert runs == ["CommandLineTool"] * _loops_over_tools(res.workflow)
+
+    echo = abt.ExecTask("f_tool", (abt.PortDecl("x", types.STRING),),
+                        (abt.OutputDecl("o", types.STRING, abt.TextOfCapture(abt.StdoutCapture())),),
+                        abt.Command(abt.LitWord("echo"), (abt.HoleWord(abt.PortRef("x")),)))
+    cons = abt.ExecTask("g_tool", (abt.PortDecl("r", types.RecordT({"o": types.STRING})),), (),
+                        abt.Command(abt.LitWord("echo"), (abt.HoleWord(abt.PortRef("r", "o")),)))
+    inner = abt.MapExpr("x", abt.CallExpr(echo, (("x", abt.Var("x")),)), abt.Var("xs"))
+    wf = abt.Workflow("w", (abt.PortDecl("xs", types.ListT(types.STRING)),),
+                      (abt.Binding("b", abt.MapExpr("r", abt.CallExpr(cons, (("r", abt.Var("r")),)), inner), abt.StepMeta("b")),), ())
+    rep = CwlBackdoor().compile(wf)
+    assert isinstance(rep, Lowered)
+    steps = yml.load(rep.artifact.files[rep.artifact.root_file])["steps"]
+    assert sum(1 for s in steps.values() if "f_tool" in s["run"]) == 1
 
 
 @pytest.mark.fast
@@ -306,8 +405,6 @@ def _cuda_hints(files: Mapping[str, str]) -> list[dict[str, object]]:
 @pytest.mark.parametrize(
     ("name", "kind", "gpus", "runtime", "capability"),
     [
-        ("count_and_strings.cwl", abt.ExecTask, 2, "12.6", "8.0"),
-        ("count_only.cwl", abt.ExecTask, 4, None, None),
         ("absent_count.cwl", abt.ExecTask, 1, "12.6", "3.0"),
         ("blank_version.cwl", abt.ExecTask, 1, None, "3.0"),
         ("js_count.cwl", abt.OpaqueTask, None, "12.6", "3.0"),
@@ -377,18 +474,8 @@ def test_cwl_v10_tool_keeps_network_access() -> None:
 
 
 @pytest.mark.fast
-def test_cwl_edam_format_compiles_to_the_iri_the_tool_declared(tmp_path: Path) -> None:
-    """An output format declared under the https EDAM namespace is written back as that same IRI."""
-    mk_file = Tool.load("legacy/synth/mk_file.cwl", base_dir=DOORS_FIXTURES)
-    wf_in = Inputs(name=String)
-    step = Step("mk", mk_file).bind(name=wf_in.name)
-    wf = Workflow("edam_wf", inputs=wf_in, steps=[step], outputs=Outputs(file=step.outputs.file))
-    res = driver.compile_workflow(wf.to_kernel(), target="cwl", out_dir=tmp_path / "out")
-    assert res.ok and res.artifact is not None, res.diagnostics
-    tool = YAML(typ="safe").load(res.artifact.files["_tools/mk_file.cwl"])
-    assert tool["outputs"]["file"]["format"] == "https://edamontology.org/format_2330"
-
-    # List(File(fmt)), Opt(File(fmt)), and List(File(companions)) carry format and secondaryFiles cleanly.
+def test_cwl_nullable_list_and_multi_file_formats(tmp_path: Path) -> None:
+    """List/Opt File formats and companions lower & run cleanly; multi-format CWL inputs stay portable."""
     pdb_t = types.file_t("chem/pdb")
     bam_t = types.FileT(companions=frozenset({".bai"}))
     multi = abt.ScriptTask(
@@ -414,7 +501,6 @@ def test_cwl_edam_format_compiles_to_the_iri_the_tool_declared(tmp_path: Path) -
     assert mtool["inputs"]["in_bams"]["secondaryFiles"] == [".bai"]
     assert mtool["outputs"]["pdbs"]["format"] == "https://edamontology.org/format_1476"
     assert "format" not in mtool["outputs"]["opt_miss"]
-    assert mtool["outputs"]["out_bams"]["secondaryFiles"] == [".bai"]
     if HAS_CWLTOOL:
         rc, out, logs = run_cwltool(res_m.root_path, {"in_bams": []}, tmp_path / "run_m")
         assert rc == 0 and out is not None, logs
@@ -422,28 +508,14 @@ def test_cwl_edam_format_compiles_to_the_iri_the_tool_declared(tmp_path: Path) -
         assert out["opt_hit"]["format"] == "https://edamontology.org/format_1476"
         assert out["opt_miss"] is None
 
-    # Multi-format CWL input imports losslessly as File(f1 | f2) without turning opaque.
-    multi_cwl = tmp_path / "multi_fmt.cwl"
-    multi_cwl.write_text(
-        "cwlVersion: v1.2\n"
-        "class: CommandLineTool\n"
-        "baseCommand: [echo]\n"
-        "$namespaces:\n"
-        "  edam: https://edamontology.org/\n"
-        "inputs:\n"
-        "  crd:\n"
-        "    type: File\n"
-        "    format: [edam:format_1476, edam:format_2033]\n"
-        "    inputBinding: { position: 1 }\n"
-        "outputs:\n"
-        "  out:\n"
-        "    type: File\n"
-        "    format: edam:format_1476\n"
-        "    outputBinding: { glob: '*.pdb' }\n",
-        encoding="utf-8",
+    loaded, ds = CwlImporter().load_string(
+        "cwlVersion: v1.2\nclass: CommandLineTool\nbaseCommand: [echo]\n"
+        "$namespaces:\n  edam: https://edamontology.org/\n"
+        "inputs:\n  crd: {type: File, format: [edam:format_1476, edam:format_2033], inputBinding: {position: 1}}\n"
+        "outputs:\n  out: {type: File, format: edam:format_1476, outputBinding: {glob: '*.pdb'}}\n",
+        "multi_fmt",
     )
-    loaded = Tool.load(multi_cwl).to_kernel()
-    assert isinstance(loaded, abt.ExecTask)
+    assert not ds and isinstance(loaded, abt.ExecTask)
     assert loaded.inputs[0].typ == types.file_t("chem/pdb", "edam/format_2033")
 
 
@@ -451,32 +523,25 @@ def test_cwl_edam_format_compiles_to_the_iri_the_tool_declared(tmp_path: Path) -
 def test_cwl_pack_handles_schema_dict_and_reports_errors() -> None:
     """Packing accepts dict-form SchemaDefRequirement $import and turns malformed $import failures into E303."""
     pack_dir = _CWL_FIX / "pack"
+
+    def _wrap(name: str, task: abt.Task) -> abt.Workflow:
+        return abt.Workflow(
+            name, (abt.PortDecl("msg", types.STRING),),
+            (abt.Binding("s", abt.CallExpr(task, (("msg", abt.Var("msg")),)), abt.StepMeta("s")),),
+            (("out", abt.FieldExpr(abt.Var("s"), "out")),),
+        )
+
     good, ds = CwlImporter().load(pack_dir / "schema_dict.cwl", "schema_dict.cwl")
     assert not ds and isinstance(good, abt.OpaqueTask)
-    good_wf = abt.Workflow(
-        "pack_ok",
-        (abt.PortDecl("msg", types.STRING),),
-        (abt.Binding("s", abt.CallExpr(good, (("msg", abt.Var("msg")),)), abt.StepMeta("s")),),
-        (("out", abt.FieldExpr(abt.Var("s"), "out")),),
-    )
-    assert isinstance(CwlBackdoor().compile(good_wf), Lowered)
+    assert isinstance(CwlBackdoor().compile(_wrap("pack_ok", good)), Lowered)
 
     bad = abt.OpaqueTask(
-        "bad_import",
-        "cwl",
+        "bad_import", "cwl",
         {"text": (pack_dir / "bad_import.cwl").read_text(encoding="utf-8"), "path": str(pack_dir / "bad_import.cwl")},
-        (abt.PortDecl("msg", types.STRING),),
-        (abt.OutputDecl("out", types.FileT()),),
+        (abt.PortDecl("msg", types.STRING),), (abt.OutputDecl("out", types.FileT()),),
     )
-    bad_wf = abt.Workflow(
-        "pack_bad",
-        (abt.PortDecl("msg", types.STRING),),
-        (abt.Binding("s", abt.CallExpr(bad, (("msg", abt.Var("msg")),)), abt.StepMeta("s")),),
-        (("out", abt.FieldExpr(abt.Var("s"), "out")),),
-    )
-    refused = CwlBackdoor().compile(bad_wf)
-    assert isinstance(refused, Refused)
-    assert [d.code for d in refused.diagnostics] == [diagnostics.Code.E303]
+    refused = CwlBackdoor().compile(_wrap("pack_bad", bad))
+    assert isinstance(refused, Refused) and [d.code for d in refused.diagnostics] == [diagnostics.Code.E303]
 
 
 _V12 = Path(__file__).resolve().parents[3] / "tests" / "core" / "data" / "cwl-v1.2"

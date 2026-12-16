@@ -14,7 +14,7 @@ from typing import Any
 
 from sophios import diagnostics, driver
 from sophios.doors.cwl import CWL_MAX_SAFE_INT, CwlBackdoor, CwlIntOverflowError, decode_cwl, encode_cwl
-from sophios.doors.protocols import Backdoor, Lowered, Refused, scan_dir_entries
+from sophios.doors.protocols import Backdoor, Lowered, Refused, TargetReport, scan_dir_entries
 from sophios.kernel import abt, dynamics, statics, types
 
 __all__ = [
@@ -388,7 +388,7 @@ CWL_ADAPTER = TargetAdapter(
 )
 
 
-def assert_stage3_totality(backdoor: Backdoor, wf: abt.Workflow) -> None:
+def assert_stage3_totality(backdoor: Backdoor, wf: abt.Workflow) -> TargetReport:
     """Assert `backdoor.compile(wf)` is total on well-typed `wf`: `Lowered` or Stage-3 `Refused`."""
     assert statics.check_workflow(wf).ok
     rep = backdoor.compile(wf)
@@ -399,6 +399,7 @@ def assert_stage3_totality(backdoor: Backdoor, wf: abt.Workflow) -> None:
         case Lowered(artifact):
             assert artifact.target == backdoor.target and artifact.root_file in artifact.files
             assert_no_proprietary_keys(artifact.files)
+    return rep
 
 
 def _typed_wire_eq(a: Any, b: Any) -> bool:
