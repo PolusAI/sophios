@@ -23,7 +23,7 @@ import sophios
 from sophios import sites
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, types
 from sophios.diagnostics import Code, Severity, SophiosError
-from sophios.runners import Cwltool, Nextflow, RunConfig, Runner, SlurmSettings, Toil
+from sophios.runners import Cwltool, InputValues, Nextflow, RunConfig, Runner, RunPolicy, SlurmSettings, Toil
 from sophios.runtime import backends
 from sophios.runtime.status import RunState
 from sophios.sites import _run, _site, _ssh, _states
@@ -35,7 +35,7 @@ from .test_sites_unit import _HOSTILE, _HOSTILE_FOLDER, _fake_slurm, _local  # n
 
 _RUNS = 'Runs.of_a-site+0/runs'
 type _Kind = type[sites.Machine | sites.Slurm]
-type _WfInputs = tuple[Workflow, dict[str, Any]]
+type _WfInputs = tuple[Workflow, InputValues]
 
 
 def _wf_step(
@@ -50,11 +50,11 @@ def _wf_step(
         port_t = types.File if kind == 'File' else types.Dir
         wf_in = Inputs(**{f'{name}_source': port_t})
         step = Step(name, built).bind(source=getattr(wf_in, f'{name}_source'))
-        inputs: dict[str, Any] = {f'{name}_source': source}
+        inputs = Inputs.of(**{f'{name}_source': source})
     else:
         wf_in = Inputs()
         step = Step(name, built)
-        inputs = {}
+        inputs = Inputs.of()
     return Workflow('site', inputs=wf_in, steps=[step], outputs=Outputs(out=step.outputs.out)), inputs
 
 
@@ -66,7 +66,7 @@ def _shell_at(script: str, outdir: Path) -> _WfInputs:
         outputs=Outputs(out=stdout('out.txt')),
     )
     step = Step('step', tool)
-    return Workflow('site', steps=[step], outputs=Outputs(out=step.outputs.out)), {}
+    return Workflow('site', steps=[step], outputs=Outputs(out=step.outputs.out)), Inputs.of()
 
 
 _COPY = partial(_wf_step, 'copy', 'copy', source='data/in.txt')
@@ -88,7 +88,7 @@ def _filled(folder: str = 'masks') -> _WfInputs:
         steps=[s_copy, s_fill],
         outputs=Outputs(out=s_copy.outputs.out, masks=s_fill.outputs.output),
     )
-    return wf, {'copy_source': 'data/in.txt', 'fill_output': folder}
+    return wf, Inputs.of(copy_source='data/in.txt', fill_output=folder)
 
 
 def _scattered(folders: list[str]) -> _WfInputs:
@@ -96,11 +96,11 @@ def _scattered(folders: list[str]) -> _WfInputs:
     wf_in = Inputs(fill_output=types.List(types.Dir))
     mapped = Step('fill_map', fill_t).each(output=wf_in.fill_output)
     wf = Workflow('site', inputs=wf_in, steps=[mapped], outputs=Outputs(masks=mapped.outputs.output))
-    return wf, {'fill_output': folders}
+    return wf, Inputs.of(fill_output=folders)
 
 
 def _touch() -> _WfInputs:
-    return Workflow('site', steps=[adapter_step('touch', filename='empty.txt')]), {}
+    return Workflow('site', steps=[adapter_step('touch', filename='empty.txt')]), Inputs.of()
 
 
 def _end(folder: Path) -> None:
@@ -181,7 +181,14 @@ def _answering(folder: Path, status: int = 0, **replies: str) -> None:
         program.chmod(0o755)
 
 
-def _job_line(site: Path, runner: Runner, slurm: bool = False, **engine: str) -> tuple[list[str], str, Any]:
+def _job_line(
+    site: Path,
+    runner: Runner,
+    slurm: bool = False,
+    *,
+    policy: RunPolicy | None = None,
+    **engine: str,
+) -> tuple[list[str], str, Any]:
     _answering(
         site / 'fakes',
         toil='toil-cwl-runner 9.5.0',
@@ -192,6 +199,8 @@ def _job_line(site: Path, runner: Runner, slurm: bool = False, **engine: str) ->
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv('SBATCH_ACCOUNT', 'lab')
         config = RunConfig('results').relative_to(str(site)).slurm_settings(SlurmSettings(time='1:00:00'))
+        if policy is not None:
+            config.policy(policy)
         diags, record, files = (_slurm_site if slurm else _machine)(site, bin=str(site / 'fakes'), **engine)._prepare(
             wf, config, runner.target, runner, inputs
         )
@@ -261,6 +270,16 @@ def test_a_site_refuses_the_options_its_job_sets_and_puts_every_other_flag_into_
     )
     monkeypatch.setattr(type(machine), '_block', lambda self, run, parsed, runner: {'process': {'brandNew': '1'}})
     assert is_refused('--brandNew') and is_refused('-process.brandNew')
+
+
+@pytest.mark.fast
+def test_site_applies_run_policy_on_nextflow_and_toil(site: Path) -> None:
+    """`RunConfig.policy` forwards both flags and Nextflow `config` lines on sites."""
+    _, nf_cfg, _ = _job_line(site, Nextflow(), policy=RunPolicy(retries=2, max_parallel=3, after_failure='stop'))
+    assert 'process.maxRetries = 2' in nf_cfg and "task.attempt <= 2 ? 'retry' : 'terminate'" in nf_cfg
+    assert 'queueSize = 3' in nf_cfg
+    toil_line, _, _ = _job_line(site, Toil(), policy=RunPolicy(retries=2, max_parallel=3))
+    assert '--retryCount' in toil_line and '--maxJobs' in toil_line and '3' in toil_line
 
 
 @pytest.mark.fast

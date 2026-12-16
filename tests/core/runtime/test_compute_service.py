@@ -176,14 +176,14 @@ def _reader() -> Tool:
     return load_core_tool('reader')
 
 
-def _workflow(cluster: Cluster, location: str | None = None, name: str = 'svc') -> tuple[Workflow, dict[str, Any]]:
+def _workflow(cluster: Cluster, location: str | None = None, name: str = 'svc') -> tuple[Workflow, compute.InputValues]:
     """A step that reads `location`, by default a file on the shared filesystem, by its absolute path."""
     (cluster.shared / 'data').mkdir(exist_ok=True)
     (cluster.shared / 'data' / 'a.txt').write_text('a\n', encoding='utf-8')
     loc = location or str(cluster.shared / 'data' / 'a.txt')
     inp = Inputs(show_file=types.File)
     step = Step('show', _reader()).bind(file=inp.show_file)
-    return Workflow(name, inputs=inp, steps=[step]), {'show_file': loc}
+    return Workflow(name, inputs=inp, steps=[step]), Inputs.of(show_file=loc)
 
 
 def test_the_client_runs_on_the_contract_and_the_schema_the_driver_serves(cluster: Cluster) -> None:
@@ -444,14 +444,14 @@ arguments: [$(inputs.out.basename)]
 """
 
 
-def _writes(directory: Path, out: str) -> tuple[Workflow, dict[str, Any]]:
+def _writes(directory: Path, out: str) -> tuple[Workflow, compute.InputValues]:
     tool_path = directory / 'writer.cwl'
     tool_path.write_text(_WRITER, encoding='utf-8')
     tool = Tool.load(tool_path)
     inp = Inputs(write_out=types.Dir)
     step = Step('write', tool).bind(out=inp.write_out)
     wf = Workflow('writes', inputs=inp, steps=[step], outputs=Outputs(write_out=step.outputs.out))
-    return wf, {'write_out': out}
+    return wf, Inputs.of(write_out=out)
 
 
 def _ended(cluster: Cluster, run: compute.Run) -> RunStatus:
@@ -563,7 +563,7 @@ def test_the_ichnaea_examples_run_on_the_service(cluster: Cluster, script: str, 
         assert 'WARNING' not in printed.err
 
 
-def _segments(root: str, scatter: bool, container: bool) -> tuple[Workflow, dict[str, Any]]:
+def _segments(root: str, scatter: bool, container: bool) -> tuple[Workflow, compute.InputValues]:
     """Build segmentation workflow shape for CWL/Nextflow service cluster verification."""
     tool = load_core_tool('segment_gpu' if container else 'segment')
     if scatter:
@@ -575,11 +575,11 @@ def _segments(root: str, scatter: bool, container: bool) -> tuple[Workflow, dict
         mapped = Step('autoseg_map', tool).bind(input=inp.autoseg_input, model=inp.autoseg_model)
         mapped = mapped.each(output=inp.autoseg_output)
         wf = Workflow('autoseg', inputs=inp, steps=[mapped], outputs=Outputs(segmentation=mapped.outputs.output))
-        job: dict[str, Any] = {
-            'autoseg_input': f'{root}/input_directory',
-            'autoseg_output': ['segmentation-a', 'segmentation-b'],
-            'autoseg_model': f'{root}/model_directory',
-        }
+        job = Inputs.of(
+            autoseg_input=f'{root}/input_directory',
+            autoseg_output=['segmentation-a', 'segmentation-b'],
+            autoseg_model=f'{root}/model_directory',
+        )
         return wf, job
     inp = Inputs(
         autoseg_input=types.Dir,
@@ -588,11 +588,11 @@ def _segments(root: str, scatter: bool, container: bool) -> tuple[Workflow, dict
     )
     step = Step('autoseg', tool).bind(input=inp.autoseg_input, output=inp.autoseg_output, model=inp.autoseg_model)
     wf = Workflow('autoseg', inputs=inp, steps=[step], outputs=Outputs(segmentation=step.outputs.output))
-    job = {
-        'autoseg_input': f'{root}/input_directory',
-        'autoseg_output': 'segmentation',
-        'autoseg_model': f'{root}/model_directory',
-    }
+    job = Inputs.of(
+        autoseg_input=f'{root}/input_directory',
+        autoseg_output='segmentation',
+        autoseg_model=f'{root}/model_directory',
+    )
     return wf, job
 
 
@@ -697,7 +697,7 @@ def test_outputs_of_one_file_name_and_a_folder_staged_writable_agree_on_nextflow
         (cluster.shared / 'plate1' / 'a.tif').write_text('a.tif', encoding='utf-8')
         (cluster.shared / 'plate1' / 'b.tif').write_text('b.tif', encoding='utf-8')
     runs = {target: compute.Service(cluster.url).submit(workflow, RunConfig('copies').relative_to(str(cluster.shared)),
-                                                        inputs={'count_data': 'plate1'},
+                                                        inputs=Inputs.of(count_data='plate1'),
                                                         target=target) for cluster, target in targets}
     for cluster, target in targets:
         run, folder = runs[target], cluster.shared / 'copies'

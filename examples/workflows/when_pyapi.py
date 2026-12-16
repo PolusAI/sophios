@@ -5,10 +5,11 @@ from sophios.api.python.types import Int
 def workflow() -> Workflow:
     """Build a workflow with a predicate-guarded step."""
     ts_in = Inputs(input=Int)
+    ts_out = Outputs(output=text(stdout))
     to_string_tool = Tool(
         "toString",
         inputs=ts_in,
-        outputs=Outputs(output=text(stdout)),
+        outputs=ts_out,
         command=["printf", "%s", ts_in.input],
     )
     to_string = Step("to_string", to_string_tool).bind(input=27)

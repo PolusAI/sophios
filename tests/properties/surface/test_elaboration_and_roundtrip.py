@@ -12,7 +12,7 @@ from core.helpers import REPO_ROOT
 from properties.doors.harness import ArgsExec
 from properties.kernel.gen import GeneratedWorkflow, st_bool_pred, st_type, st_typed_workflow, st_val
 from sophios import config, diagnostics, driver
-from sophios.api.python import Inputs, Needs, Outputs, Runtime, StageText, Step, Tool, Workflow, glob, stdout, text
+from sophios.api.python import Inputs, Needs, Outputs, Runtime, StageText, Step, Tool, Workflow, glob, stderr, stdout, text
 from sophios.api.python import types as T
 from sophios.kernel import abt, dynamics, statics, types
 from sophios.runtime._bundle import coerce_runtime_val
@@ -147,10 +147,15 @@ def _build_roundtrip_tools() -> tuple[Tool, Tool, Tool, Tool]:
     t_in = Inputs(
         filename=T.String, quiet=T.Bool(default=False), tag=T.Opt(T.String)
     )
+    t_out = Outputs(
+        file=glob("réport/*.txt", T.File("text/plain")),
+        out_log=stdout("out.txt"),
+        err_log=stderr("err.txt"),
+    )
     touch = Tool(
         "touch",
         inputs=t_in,
-        outputs=Outputs(file=glob("réport/*.txt", T.File("text/plain"))),
+        outputs=t_out,
         command=[
             "touch",
             "-t", Runtime.cores,
@@ -165,8 +170,6 @@ def _build_roundtrip_tools() -> tuple[Tool, Tool, Tool, Tool]:
         ),
         env={"LC_ALL": "C"},
         stdin=t_in.filename,
-        stdout="out.txt",
-        stderr="err.txt",
         stage=[StageText("{filename}", "cfg.txt")],
     )
     cat_in = Inputs(file=T.File("text/plain"))
@@ -382,7 +385,7 @@ def test_a_lifted_workflow_loads_alone_and_evaluates_the_same(gen: GeneratedWork
     if doc is None:
         assert diags and all(diag.code in (diagnostics.Code.E301, diagnostics.Code.E302) for diag in diags)
         return
-    reloaded = Workflow.from_wic(wic.write_wic(doc)).to_kernel()
+    reloaded = Workflow.load(text=wic.write_wic(doc)).to_kernel()
     original_result = dynamics.evaluate_workflow(gen.workflow, gen.inputs, gen.executor)
     assert dynamics.evaluate_workflow(reloaded, gen.inputs, gen.executor) == original_result
 
@@ -534,7 +537,7 @@ def test_every_branch_form_a_case_can_name_is_written_and_reads_back_the_same(
     wf, inputs = gen
     doc, diags = lift.to_wic_doc(wf)
     assert doc is not None, diags
-    reloaded = Workflow.from_wic(wic.write_wic(doc)).to_kernel()
+    reloaded = Workflow.load(text=wic.write_wic(doc)).to_kernel()
     original_result = dynamics.evaluate_workflow(wf, inputs, ArgsExec())
     assert dynamics.evaluate_workflow(reloaded, inputs, ArgsExec()) == original_result
 
