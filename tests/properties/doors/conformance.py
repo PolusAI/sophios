@@ -97,6 +97,12 @@ def build_words_and_numerics_wf(tmp_dir: Path, big_int: int) -> tuple[abt.Workfl
             abt.PortDecl("flt", types.FLOAT),
             abt.PortDecl("whole_flt", types.FLOAT),
             abt.PortDecl("my-tag", types.STRING),
+            abt.PortDecl("opts", types.RecordT({
+                "b": types.BOOL,
+                "o_on": types.opt_t(types.STRING),
+                "o_off": types.opt_t(types.STRING),
+                "xs": types.ListT(types.INT),
+            })),
         ),
         outputs=(abt.OutputDecl("line", types.STRING, abt.TextOfCapture(abt.StdoutCapture())),),
         cmd=abt.Command(
@@ -109,6 +115,10 @@ def build_words_and_numerics_wf(tmp_dir: Path, big_int: int) -> tuple[abt.Workfl
                 abt.FlagWord(abt.PortRef("flag_off"), (abt.LitWord("BAD"),)),
                 abt.FlagWord(abt.PortRef("flag_on"), (abt.LitWord("ON"),)),
                 abt.OptWord(abt.PortRef("files"), "xs", (abt.RepeatWord(abt.PortRef("xs"), "f", (join_part,)),)),
+                abt.FlagWord(abt.PortRef("opts", "b"), (abt.LitWord("RB"),)),
+                abt.OptWord(abt.PortRef("opts", "o_on"), "v", (abt.LitWord("--o"), abt.HoleWord(abt.PortRef("v")))),
+                abt.OptWord(abt.PortRef("opts", "o_off"), "u", (abt.HoleWord(abt.PortRef("u")),)),
+                abt.RepeatWord(abt.PortRef("opts", "xs"), "n", (abt.HoleWord(abt.PortRef("n")),)),
                 abt.HoleWord(abt.PortRef("big")),
                 abt.HoleWord(abt.PortRef("flt")),
                 abt.HoleWord(abt.PortRef("whole_flt")),
@@ -129,6 +139,12 @@ def build_words_and_numerics_wf(tmp_dir: Path, big_int: int) -> tuple[abt.Workfl
         "flt": abt.FloatVal(1.5),
         "whole_flt": abt.FloatVal(1.0),
         "my-tag": abt.StringVal("hyphen-ok"),
+        "opts": abt.RecordVal({
+            "b": abt.BoolVal(True),
+            "o_on": abt.InjVal("Some", abt.StringVal("ok")),
+            "o_off": abt.InjVal("Null", abt.UNIT_VAL),
+            "xs": abt.ListVal((abt.IntVal(1), abt.IntVal(2))),
+        }),
     }
     return wf, inputs
 
