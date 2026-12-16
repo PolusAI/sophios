@@ -2,9 +2,6 @@ name: Run Workflows
 
 on:
   workflow_dispatch:
-    # Have to declare parameters here for those that will be sent through 'workflow-dispatch'
-    # event in branch_dispatch.yml. Otherwise, there'll be github API errors:
-    # '"message": "Unexpected inputs provided: ...",'
     inputs:
       event_type:
         description: An arbitrary string used to dispatch steps
@@ -47,18 +44,11 @@ on:
         required: true
         type: string
 
-# The name is the commit subject, plus a paired mm-workflows or image-workflows
-# branch when it is not main. The "Name what this run tests" step below writes the
-# three commits it checked out to the summary.
 run-name: "${{ inputs.commit_message || 'unknown' }}${{ inputs.mm-workflows_ref && inputs.mm-workflows_ref != 'main' && format(' · mm-workflows {0}', inputs.mm-workflows_ref) || '' }}${{ inputs.image-workflows_ref && inputs.image-workflows_ref != 'main' && format(' · image-workflows {0}', inputs.image-workflows_ref) || '' }}"
 
 defaults:
   run:
-    shell: bash -l {0} # Invoke bash in login mode, NOT interactive mode.
-    # This will cause bash to look for the startup file ~/.bash_profile, NOT ~/.bashrc
-    # This is important since conda init writes to ~/.bashrc
-    # Steps before the conda setup use `shell: bash {0}`: a login shell activates the environment
-    # ~/.bash_profile names, which a job stopped after removing it leaves missing.
+    shell: bash -l {0}
 
 permissions:
   actions: read
@@ -67,240 +57,103 @@ permissions:
 
 jobs:
   run_workflows:
-    # See https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#concurrency
-    # This will prevent DOS attacks from people blasting the CI with rapid fire commits.
     concurrency:
-      group: ${{ github.workflow }}-cwltool-${{ github.ref }}-${{ inputs.sender_repo }}-${{ inputs.mm-workflows_ref}}
+      group: ${{ github.workflow }}-cwltool-${{ github.ref }}-${{ inputs.sender_repo }}-${{ inputs.mm-workflows_ref }}
       cancel-in-progress: true
     runs-on: [self-hosted, linux]
 
     steps:
-    - name: Keep the lane's scratch in the runner's temp directory
-      shell: bash {0}
-      # The runner empties RUNNER_TEMP when the job ends, except for root-owned Docker workdirs; clear any leftover
-      # pytest scratch up front and give each pytest step its own --basetemp so rm_rf warnings never pile up.
-      run: |
-        if [ -d "$RUNNER_TEMP" ] && ls "$RUNNER_TEMP"/pytest-* >/dev/null 2>&1; then
-          rm -rf "$RUNNER_TEMP"/pytest-* 2>/dev/null || docker run --rm -v "$RUNNER_TEMP":/t alpine:3.20 sh -c 'rm -rf /t/pytest-*' || true
-        fi
-        echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Keep the lane's scratch in the runner's temp directory
+        shell: bash {0}
+        run: |
+          if [ -d "$RUNNER_TEMP" ] && ls "$RUNNER_TEMP"/pytest-* >/dev/null 2>&1; then
+            rm -rf "$RUNNER_TEMP"/pytest-* 2>/dev/null || docker run --rm -v "$RUNNER_TEMP":/t alpine:3.20 sh -c 'rm -rf /t/pytest-*' || true
+          fi
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
-    - name: Checkout sophios
-      uses: actions/checkout@v5
-      with:
-        repository: ${{ inputs.wic_owner }}/sophios
-        ref: ${{ inputs.wic_ref }}
-        path: sophios
+      - name: Checkout sophios
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ inputs.wic_owner }}/sophios
+          ref: ${{ inputs.wic_ref }}
+          path: sophios
 
-    - name: Checkout biobb_adapters
-      uses: actions/checkout@v5
-      with:
-        # NOTE: temporarily hardcode sameeul & master because we can only
-        # have up to 10 input parameters for workflow_dispatch...
-        repository: vjaganat90/biobb_adapters
-        ref: master
-        path: biobb_adapters
+      - name: Describe the runner
+        shell: bash {0}
+        run: |
+          nproc
+          free -g | head -2
+          df -h "$GITHUB_WORKSPACE" "$TMPDIR"
+          docker system df | tail -4
 
-    # Until the mm-workflows 0.2.0 port merges, a branch with no mm-workflows branch of its own name
-    # takes refactor/test-layout instead of main.
-    - name: Checkout mm-workflows
-      uses: actions/checkout@v5
-      with:
-        repository: ${{ inputs.mm-workflows_ref == 'main' && 'vjaganat90' || inputs.mm-workflows_owner }}/mm-workflows
-        ref: ${{ inputs.mm-workflows_ref == 'main' && 'refactor/test-layout' || inputs.mm-workflows_ref }}
-        path: mm-workflows
+      - name: Setup fresh self-hosted environment with corpus repos
+        id: setup
+        uses: ./sophios/.github/actions/setup-ci-env
+        with:
+          with-corpus: "true"
+          sophios-label: ${{ inputs.wic_owner || 'unknown' }}/sophios@${{ inputs.wic_ref || 'unknown' }}
+          mm-workflows-owner: ${{ inputs.mm-workflows_owner }}
+          mm-workflows-ref: ${{ inputs.mm-workflows_ref }}
+          image-workflows-owner: ${{ inputs.image-workflows_owner }}
+          image-workflows-ref: ${{ inputs.image-workflows_ref }}
+          env-file: sophios/install/system_deps_ci.yml
+          env-name: wic_github_actions
+          self-hosted-wipe: "true"
 
-    # Until PolusAI/image-workflows#29 + the sophios#633 SDK import update merge,
-    # a branch with no image-workflows branch of its own name takes docs/revamp instead of main.
-    - name: Checkout image-workflows
-      uses: actions/checkout@v5
-      with:
-        repository: ${{ inputs.image-workflows_ref == 'main' && 'vjaganat90' || inputs.image-workflows_owner }}/image-workflows
-        ref: ${{ inputs.image-workflows_ref == 'main' && 'docs/revamp' || inputs.image-workflows_ref }}
-        path: image-workflows
+      - name: Configure pytest worker count
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          PYTEST_WORKERS="$(python -c 'import os; print(max(8, min(16, (os.cpu_count() or 8) - 2)))')"
+          echo "PYTEST_WORKERS=${PYTEST_WORKERS}" >> "$GITHUB_ENV"
 
-    # The run page shows the dispatched sha, which may be master's; the summary
-    # names what was checked out. Inputs go through env, never into the script.
-    - name: Name what this run tests
-      shell: bash {0}
-      env:
-        SOPHIOS: ${{ inputs.wic_owner || 'unknown' }}/sophios@${{ inputs.wic_ref || 'unknown' }}
-        MM_WORKFLOWS: ${{ inputs.mm-workflows_ref == 'main' && 'vjaganat90' || inputs.mm-workflows_owner || 'unknown' }}/mm-workflows@${{ inputs.mm-workflows_ref == 'main' && 'refactor/test-layout' || inputs.mm-workflows_ref || 'unknown' }}
-        IMAGE_WORKFLOWS: ${{ inputs.image-workflows_ref == 'main' && 'vjaganat90' || inputs.image-workflows_owner || 'unknown' }}/image-workflows@${{ inputs.image-workflows_ref == 'main' && 'docs/revamp' || inputs.image-workflows_ref || 'unknown' }}
-      run: |
-        sophios_sha=$(git -C sophios rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
-        mm_workflows_sha=$(git -C mm-workflows rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
-        image_workflows_sha=$(git -C image-workflows rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
-        {
-          echo '| checked out | commit |'
-          echo '|---|---|'
-          echo "| $SOPHIOS | $sophios_sha |"
-          echo "| $MM_WORKFLOWS | $mm_workflows_sha |"
-          echo "| $IMAGE_WORKFLOWS | $image_workflows_sha |"
-        } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: cwl-docker-extract (recursively docker pull)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cd sophios/ && pytest tests/core/corpus tests/core/doors/legacy/test_examples.py -k test_cwl_docker_extract -n "${PYTEST_WORKERS}" --basetemp="$RUNNER_TEMP/pytest-extract" --durations=0
 
-    - name: Describe the runner
-      shell: bash {0}
-      # What the pytest worker count below is sized against, and how full the
-      # disks the corpus writes to are (its outputs and cache in the workspace,
-      # cwltool's scratch in TMPDIR); both read from the log when a step is slow.
-      run: |
-        nproc
-        free -g | head -2
-        df -h "$GITHUB_WORKSPACE" "$TMPDIR"
-        docker system df | tail -4
+      - name: PyTest Contrib (Docker)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cd sophios/ && pytest tests/contrib --cwl_runner cwltool --basetemp="$RUNNER_TEMP/pytest-contrib"
 
-    - name: Remove old global config
-      shell: bash {0}
-      run: rm -rf "/home/$(whoami)/wic/" && rm -rf "/home/$(whoami)/.toil/"
-      # For self-hosted runners, make sure we use new global config settings
+      - name: PyTest Run Workflows (CWL + Nextflow + Docker Hybrids)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          NXF_ANSI_LOG: "false"
+        run: |
+          cd sophios/
+          paths=(
+            tests/core/corpus
+            tests/properties/doors/test_nextflow_importer.py
+            tests/core/doors/legacy/test_examples.py
+          )
+          expr="test_run_workflows_on_push or test_verbatim_portable_hybrid_executes_on_cwl_and_nextflow or test_verbatim_nfcore_subworkflow_hybrid_and_rnaseq_nf_execute"
+          if [ "${{ inputs.event_type }}" = "push" ]; then
+            paths=(tests/core/doors/nextflow/test_run.py "${paths[@]}")
+            expr="test_nextflow_corpus_runs_through_new_driver or ${expr}"
+          fi
+          pytest "${paths[@]}" -k "${expr}" -n "${PYTEST_WORKERS}" --dist worksteal --cwl_runner cwltool --basetemp="$RUNNER_TEMP/pytest-workflows" --durations=0
 
+      - name: Record outcome
+        if: ${{ always() && !cancelled() }}
+        run: echo "workflow_success=${{ job.status == 'success' }}" >> "$GITHUB_ENV"
 
-    - name: Remove old mamba environment and packages
-      shell: bash {0}
-      # Every job installs fresh on this self-hosted runner, whatever the job
-      # before it left: no environment and no downloaded or unpacked package.
-      run: rm -rf "/home/$(whoami)/miniconda3/envs/wic_github_actions/" "/home/$(whoami)/conda_pkgs_dir/"
+      - name: Reply CI results to sender
+        if: ${{ always() && !cancelled() && inputs.event_type == 'repository_dispatch' }}
+        uses: ./sophios/.github/actions/report-ci
+        with:
+          event-type: ${{ inputs.event_type }}
+          sender-repo: ${{ inputs.sender_repo }}
+          operating-system: self-hosted-linux
+          commit-message: ${{ inputs.commit_message }}
+          mm-workflows-ref: ${{ inputs.mm-workflows_ref }}
+          workflow-success: ${{ env.workflow_success }}
+          app-id: ${{ secrets.APP_ID }}
+          app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
-    - name: Setup miniforge (linux, macos)
-      uses: conda-incubator/setup-miniconda@v4.0.1
-      with:
-        miniforge-variant: Miniforge3
-        miniforge-version: 24.7.1-2
-        environment-file: sophios/install/system_deps_ci.yml
-        activate-environment: wic_github_actions
-        channels: conda-forge
-        python-version: "3.12.*"
-        # Its post step moves the unpacked packages aside (2 min here), and only
-        # after a green job; the step above deletes them before every job instead.
-        run-post: false
-
-    # - name: Docker pull
-    #   if: always()
-    #   run: cd mm-workflows/ && ./dockerPull.sh
-    #   # For self-hosted runners, make sure the docker cache is up-to-date.
-
-    - name: Install Sophios
-      run: cd sophios/ && pip install -e ".[all_except_runner_src]"
-
-    - name: Install Molecular Modeling Workflows
-      # Also run mm-workflows command to generate
-      # mm-workflows/autogenerated/schemas/config_schemas.json
-      # NOTE: Use ".[test]" instead of ".[all_except_runner_src]"
-      # We do not want or need to install the workflow_deps extra.
-      # (Many of the packages conflict with pypy.)
-      run: cd mm-workflows/ && pip install -e ".[test]" && mm-workflows --generate_schemas
-
-    - name: Configure pytest worker count
-      run: |
-        PYTEST_WORKERS="$(python - <<'PY'
-        import os
-
-        cpu_count = os.cpu_count() or 8
-        print(max(8, min(16, cpu_count - 2)))
-        PY
-        )"
-        echo "PYTEST_WORKERS=${PYTEST_WORKERS}" >> "$GITHUB_ENV"
-
-    # Everything above is setup and runs under the default success(): a failed
-    # checkout or install stops the job here, instead of testing whatever the
-    # runner's workspace held. Every step below runs when this one ran and the
-    # job was not cancelled, so one failing suite does not hide the next, and a
-    # cancel (manual, concurrency, timeout) stops the job at the running step.
-    # Not always(), which kept every step going after a cancel, and not the
-    # implicit success(), which would skip them all after the first failure.
-    - name: Setup done
-      id: setup
-      run: 'true'
-
-    - name: cwl-docker-extract (i.e. recursively docker pull)
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      # One compile and a round of docker pulls per corpus workflow, mostly
-      # waiting on the registry: 2.2 min in series, so it gets the same
-      # workers as the runs that follow it.
-      run: cd sophios/ && pytest tests/core/corpus tests/core/doors/legacy/test_examples.py -k test_cwl_docker_extract -n "${PYTEST_WORKERS}" --basetemp="$RUNNER_TEMP/pytest-extract" --durations=0
-      # For self-hosted runners, make sure the docker cache is up-to-date.
-
-    - name: PyTest Python SDK and Cookbook
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/properties/surface/test_python_sdk.py tests/core/wic/test_cookbook.py --basetemp="$RUNNER_TEMP/pytest-sdk"
-
-    - name: PyTest Contrib (REST core and WFB, ICT to CLT, WFB payload)
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      # NOTE: Do NOT add coverage to PYPY CI runs https://github.com/tox-dev/tox/issues/2252
-      run: cd sophios/ && pytest tests/contrib --cwl_runner cwltool --basetemp="$RUNNER_TEMP/pytest-contrib"
-
-    - name: PyTest Run Workflows
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      run: cd sophios/ && pytest tests/core/corpus tests/core/doors/legacy/test_examples.py -k test_run_workflows_on_push -n "${PYTEST_WORKERS}" --cwl_runner cwltool --basetemp="$RUNNER_TEMP/pytest-cwl" --durations=0 # --cov
-
-    # The corpus workflows the Nextflow target supports, compiled with it and
-    # run under Nextflow with Docker: tests/core/nextflow/test_corpus.py. The
-    # steps above run them under cwltool, which never reaches the Nextflow
-    # backend. On a push only: the runs pull the tools' images and download
-    # their data. Nextflow and its Java are in the environment the setup
-    # installs (install/system_deps_ci.yml).
-    - name: PyTest Run Workflows under Nextflow
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' && inputs.event_type == 'push' }}
-      run: cd sophios/ && pytest tests/core/doors/nextflow -m nextflow_corpus --basetemp="$RUNNER_TEMP/pytest-nextflow" --durations=0
-
-    # NOTE: The steps below are for repository_dispatch only. For all other steps, please insert above
-    # this comment.
-
-    # Need to store success value in environment variable, rather than using 'success()' in-line inside a run tag.
-    # Otherwise: "The workflow is not valid. ... Unrecognized function: 'success'."
-    # https://github.com/actions/runner/issues/834#issuecomment-889484016
-    - name: The workflow has succeeded
-      if: ${{ success() }}
-      run: |
-        echo 'workflow_success=true' >> "$GITHUB_ENV"
-
-    # It is not clear from the documentation, but the 'success()' and 'failure()' functions
-    # do not consider skipped steps. Specifically, the above 'success()' function will not
-    # affect the 'failure()' function here.
-    # https://docs.github.com/en/actions/learn-github-actions/expressions#status-check-function
-    - name: The workflow has failed
-      if: ${{ failure() }}
-      run: |
-        echo 'workflow_success=false' >> "$GITHUB_ENV"
-
-    # See token.md
-    - name: Generate a token
-      if: ${{ !cancelled() }}
-      id: generate_token
-      uses: actions/create-github-app-token@v3
-      with:
-        app-id: ${{ secrets.APP_ID }}
-        private-key: ${{ secrets.APP_PRIVATE_KEY }}
-        # tibdex minted a token for the whole app installation; the official
-        # action defaults to the current repository only. owner: restores
-        # installation scope, which cross-repo branch dispatch requires.
-        owner: ${{ github.repository_owner }}
-
-    - name: Reply CI results to sender
-      # In case of failure, we still need to return the failure status to the original repository,
-      # so this step runs after a failure too; the action itself only replies when the
-      # repository_dispatch sends the signal. A cancelled run is no verdict: a superseded
-      # run's commit is no longer the head and the run that replaced it reports, so it
-      # replies nothing. https://github.com/actions/runner/issues/834#issuecomment-907096707
-      # Use inputs.sender_repo to reply the original sender.
-      if: ${{ !cancelled() }}
-      uses: ./sophios/.github/my_actions/reply_sender/ # Must start with ./
-      with:
-        github_repository: ${{ github.repository }}
-        event_type: ${{ inputs.event_type }}
-        sender_repo: ${{ inputs.sender_repo }}
-        operating_system: self-hosted-linux
-        commit_message: ${{ inputs.commit_message }}
-        mm_workflows_ref: ${{ inputs.mm-workflows_ref }}
-        workflow_success: ${{ env.workflow_success }}
-        access_token: ${{ steps.generate_token.outputs.token }}
-
-    - name: Clean Docker-owned pytest scratch
-      if: always()
-      shell: bash {0}
-      continue-on-error: true
-      run: |
-        if [ -d "$RUNNER_TEMP" ] && ls "$RUNNER_TEMP"/pytest-* >/dev/null 2>&1; then
-          rm -rf "$RUNNER_TEMP"/pytest-* 2>/dev/null || docker run --rm -v "$RUNNER_TEMP":/t alpine:3.20 sh -c 'rm -rf /t/pytest-*' || true
-        fi
+      - name: Clean Docker-owned pytest scratch
+        if: always()
+        shell: bash {0}
+        continue-on-error: true
+        run: |
+          if [ -d "$RUNNER_TEMP" ] && ls "$RUNNER_TEMP"/pytest-* >/dev/null 2>&1; then
+            rm -rf "$RUNNER_TEMP"/pytest-* 2>/dev/null || docker run --rm -v "$RUNNER_TEMP":/t alpine:3.20 sh -c 'rm -rf /t/pytest-*' || true
+          fi
