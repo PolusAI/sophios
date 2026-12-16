@@ -1,26 +1,28 @@
 """Stage-3 capability audit, container scan, and compute-service output folder analysis for Nextflow."""
 from collections.abc import Mapping
 from dataclasses import dataclass
-import re
 
 from sophios import diagnostics
 from sophios.doors.protocols import IntDomain, audit_workflow_common
 from sophios.kernel import abt, types
-from .codec import NF_MAX_SAFE_INT, check_nf_service_type, check_nf_type, nf_diag
+from .codec import NF_MAX_SAFE_INT, OPAQUE_PROC_RE, OPAQUE_WF_RE, check_nf_service_type, nf_diag
+from .layer1 import native_process_refusal
 
 __all__ = [
-    "OPAQUE_PROC_RE",
-    "OPAQUE_WF_RE",
     "any_container",
     "audit_workflow",
+    "child_exprs",
     "find_service_output_folders",
 ]
 
-OPAQUE_PROC_RE = re.compile(r"(?m)^\s*process\s+([A-Za-z_][A-Za-z0-9_]*)\b")
-OPAQUE_WF_RE = re.compile(r"(?m)^\s*workflow(?:\s+([A-Za-z_][A-Za-z0-9_]*))?\s*\{")
 _NF_INTS = IntDomain(
     "nextflow", "Nextflow 64-bit signed Long domain", NF_MAX_SAFE_INT, "Use an integer within ±(2^63 - 1)."
 )
+
+
+def _no_type_diags(typ: types.Type, origin: object | None = None) -> tuple[diagnostics.Diagnostic, ...]:
+    _ = (typ, origin)
+    return ()
 
 
 def _param_camel(key: str) -> str:
@@ -52,15 +54,15 @@ def _audit_nf_opaque(
     origin: object | None,
     out: list[diagnostics.Diagnostic],
 ) -> None:
+    def _fail(code: diagnostics.Code, msg: str, fix: str) -> None:
+        out.append(nf_diag(code, msg, fix, origin))
+
     payload = task.payload
     if not isinstance(payload, Mapping):
-        out.append(
-            nf_diag(
-                diagnostics.Code.E301,
-                f"Opaque Nextflow task {task.name!r} payload must be a Mapping",
-                "Provide {'text': 'process ...'} or bundled module metadata in OpaqueTask.payload.",
-                origin,
-            )
+        _fail(
+            diagnostics.Code.E301,
+            f"Opaque Nextflow task {task.name!r} payload must be a Mapping",
+            "Provide {'text': 'process ...'} or bundled module metadata in OpaqueTask.payload.",
         )
         return
     is_wf = bool(payload.get("is_workflow"))
@@ -70,43 +72,43 @@ def _audit_nf_opaque(
         and isinstance(payload.get("module_files"), Mapping)
     )
     raw_txt = payload.get("text")
-    has_inline_proc = not is_wf and isinstance(raw_txt, str) and OPAQUE_PROC_RE.search(raw_txt) is not None
-    has_inline_wf = is_wf and isinstance(raw_txt, str) and OPAQUE_WF_RE.search(raw_txt) is not None
-    if not (has_bundle or has_inline_proc or has_inline_wf):
-        out.append(
-            nf_diag(
-                diagnostics.Code.E301,
-                f"Opaque Nextflow task {task.name!r} payload contains no valid DSL2 process or workflow",
-                "Provide a valid DSL2 `process` block or bundled module tree.",
-                origin,
-            )
+    has_inline = isinstance(raw_txt, str) and (OPAQUE_WF_RE if is_wf else OPAQUE_PROC_RE).search(raw_txt) is not None
+    if not (has_bundle or has_inline):
+        _fail(
+            diagnostics.Code.E301,
+            f"Opaque Nextflow task {task.name!r} payload contains no valid DSL2 process or workflow",
+            "Provide a valid DSL2 `process` block or bundled module tree.",
         )
         return
     if service and has_bundle:
-        out.append(
-            nf_diag(
-                diagnostics.Code.E303,
-                f"Single-file Nextflow service mode cannot bundle multi-file opaque module {task.name!r}",
-                "Use standard `compile()` for multi-file Nextflow modules and subworkflows.",
-                origin,
-            )
+        _fail(
+            diagnostics.Code.E303,
+            f"Single-file Nextflow service mode cannot bundle multi-file opaque module {task.name!r}",
+            "Use standard `compile()` for multi-file Nextflow modules and subworkflows.",
         )
-    scatter_safe = bool(payload.get("scatter_safe", not is_wf))
-    if in_map and not scatter_safe:
-        out.append(
-            nf_diag(
-                diagnostics.Code.E303,
-                f"Opaque Nextflow task {task.name!r} is not order-preserving and cannot be scattered inside Map",
-                "Scatter over a fixed-output process without dynamic `when:`/`optional` channels.",
-                origin,
-            )
+    if in_map and not bool(payload.get("scatter_safe", not is_wf)):
+        _fail(
+            diagnostics.Code.E303,
+            f"Opaque Nextflow task {task.name!r} is not order-preserving and cannot be scattered inside Map",
+            "Scatter over a fixed-output process without dynamic `when:`/`optional` channels.",
         )
     if in_gated and not task.inputs:
+        _fail(
+            diagnostics.Code.E303,
+            f"Zero-input opaque Nextflow task {task.name!r} cannot be gated inside Guard, Case, Choose, or After",
+            "Add a trigger input port or import the process as a portable ExecTask/ScriptTask.",
+        )
+
+
+def _audit_nf_portable(
+    task: abt.ExecTask | abt.ScriptTask, origin: object | None, out: list[diagnostics.Diagnostic]
+) -> None:
+    if (why := native_process_refusal(task)) is not None:
         out.append(
             nf_diag(
                 diagnostics.Code.E303,
-                f"Zero-input opaque Nextflow task {task.name!r} cannot be gated inside Guard, Case, Choose, or After",
-                "Add a trigger input port or import the process as a portable ExecTask/ScriptTask.",
+                f"Portable task {task.name!r} is unsupported on Nextflow ({why})",
+                "Use file-free value ports or flat File/Dir leaf ports, or use the CWL target.",
                 origin,
             )
         )
@@ -124,37 +126,25 @@ def audit_workflow(
     audit_workflow_common(
         wf,
         domain=_NF_INTS,
-        check_type=check_nf_service_type if service else check_nf_type,
+        check_type=check_nf_service_type if service else _no_type_diags,
         on_opaque=lambda t, m, g, orig, out_d: _audit_nf_opaque(t, m, g, service, orig, out_d),
         out=out,
         in_map=in_map,
         in_gated=in_gated,
         on_workflow_inputs=_check_nf_param_collisions,
+        on_portable=_audit_nf_portable,
     )
 
 
-def _any_container_expr(expr: abt.Expr) -> bool:
+def child_exprs(expr: abt.Expr) -> tuple[abt.Expr, ...]:
+    """Return immediate child expressions of `expr` (shared by static walkers)."""
     match expr:
-        case abt.CallExpr(target, args):
-            if any(_any_container_expr(ae) for _, ae in args):
-                return True
-            match target:
-                case abt.Workflow():
-                    return any_container(target)
-                case abt.ExecTask():
-                    return target.cmd.container is not None
-                case abt.OpaqueTask():
-                    if target.container is not None:
-                        return True
-                    return isinstance(target.payload, Mapping) and bool(
-                        target.payload.get("has_container") or target.payload.get("process_container")
-                    )
-                case _:
-                    return target.container is not None
+        case abt.CallExpr(_, args):
+            return tuple(ae for _, ae in args)
         case abt.RecordExpr(fields):
-            return any(_any_container_expr(fe) for _, fe in fields)
+            return tuple(fe for _, fe in fields)
         case abt.ListExpr(items, _) | abt.ZipExpr(items) | abt.ProductExpr(items):
-            return any(_any_container_expr(it) for it in items)
+            return items
         case (
             abt.FieldExpr(t, _)
             | abt.WidenExpr(t, _)
@@ -167,15 +157,36 @@ def _any_container_expr(expr: abt.Expr) -> bool:
             | abt.FlattenExpr(t)
             | abt.GroupByExpr(t, _)
         ):
-            return _any_container_expr(t)
+            return (t,)
         case abt.CaseExpr(s, arms):
-            return _any_container_expr(s) or any(_any_container_expr(a.body) for a in arms)
+            return (s, *(a.body for a in arms))
         case abt.ChooseExpr(brs, d):
-            return _any_container_expr(d) or any(_any_container_expr(b.body) for b in brs)
+            return (*(b.body for b in brs), d)
         case abt.MapExpr(_, b, o) | abt.JoinExpr(b, o, _, _):
-            return _any_container_expr(b) or _any_container_expr(o)
+            return (b, o)
         case _:
-            return False
+            return ()
+
+
+def _any_container_expr(expr: abt.Expr) -> bool:
+    if isinstance(expr, abt.CallExpr):
+        match expr.target:
+            case abt.Workflow() as sub:
+                if any_container(sub):
+                    return True
+            case abt.ExecTask() as et:
+                if et.cmd.container is not None:
+                    return True
+            case abt.OpaqueTask() as ot:
+                if ot.container is not None or (
+                    isinstance(ot.payload, Mapping)
+                    and bool(ot.payload.get("has_container") or ot.payload.get("process_container"))
+                ):
+                    return True
+            case _ as st:
+                if st.container is not None:
+                    return True
+    return any(_any_container_expr(ch) for ch in child_exprs(expr))
 
 
 def any_container(wf: abt.Workflow) -> bool:
@@ -199,19 +210,10 @@ def _leaf_origins(orig: _Origin) -> frozenset[str]:
 
 def _merge_origins(items: list[_Origin]) -> _Origin:
     if items and all(isinstance(it, _FieldOrigins) for it in items):
-        keys = set().union(*(it.fields.keys() for it in items if isinstance(it, _FieldOrigins)))
-        return _FieldOrigins(
-            {
-                k: _merge_origins(
-                    [it.fields[k] for it in items if isinstance(it, _FieldOrigins) and k in it.fields]
-                )
-                for k in keys
-            }
-        )
-    acc: set[str] = set()
-    for it in items:
-        acc |= _leaf_origins(it)
-    return frozenset(acc)
+        field_maps = [it.fields for it in items if isinstance(it, _FieldOrigins)]
+        keys = set().union(*(fm.keys() for fm in field_maps))
+        return _FieldOrigins({k: _merge_origins([fm[k] for fm in field_maps if k in fm]) for k in keys})
+    return frozenset().union(*(_leaf_origins(it) for it in items))
 
 
 def find_service_output_folders(wf: abt.Workflow) -> frozenset[str]:
