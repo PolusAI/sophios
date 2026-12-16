@@ -299,5 +299,5 @@ outputs:
 :::{admonition} When do you still need raw CWL?
 :class: tip
 
-If a tool genuinely requires inline JavaScript (`$(...)`), custom `outputEval`, or specialized CWL extensions that `.wic` cannot express, use the quarantined CWL builder in `sophios.api.python.legacy.CommandLineTool` and bridge it via `Tool.from_clt(clt)`. See [CWL Escape Hatch](../reference/cwl-escape-hatch.md).
+If a tool genuinely requires inline JavaScript (`$(...)`), custom `outputEval`, or specialized CWL extensions that `.wic` cannot express, use the quarantined CWL builder in `sophios.api.python.legacy.CommandLineTool` and load it via `Tool.load(clt)`. See [CWL Escape Hatch](../reference/cwl-escape-hatch.md).
 :::

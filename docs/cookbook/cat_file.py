@@ -11,4 +11,4 @@ def workflow() -> Workflow:
 
 
 if __name__ == '__main__':
-    workflow().run(inputs={'data': 'data.txt'})
+    workflow().run(inputs=Inputs.of(data='data.txt'))

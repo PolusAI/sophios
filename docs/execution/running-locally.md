@@ -33,7 +33,7 @@ into basepath        basepath & outdir       before step 1         outputs & log
 ```python
 from greeting_input import workflow
 
-result = workflow().run(inputs={"message": "Hello from Python"})
+result = workflow().run(inputs=Inputs.of(message="Hello from Python"))
 print(result.outputs["message"].strip())
 print("Outputs folder:", result.outdir)
 ```

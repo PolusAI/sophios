@@ -28,16 +28,14 @@ How `.write()` handles steps and tools:
 
 | Method | What it reads | When to use it |
 |---|---|---|
-| `Workflow.from_wic(path_or_text, search_dirs=...)` | Current 0.2.0 `workflow:` `.wic` (file or string) | When you expect native 0.2.0 `.wic` and want `tool_registry` overlays |
-| `Tool.from_wic(path_or_text)` | Current 0.2.0 `tool:` `.wic` (file or string) | Reading a native `.wic` tool |
-| `Workflow.load(ref, search_dirs=...)` | 0.2.0 `.wic`, legacy 0.0.1 `.wic`, `.cwl` Workflow, `.nf` workflow | Loading any workflow regardless of format |
-| `Tool.load(ref, search_dirs=...)` | 0.2.0 `.wic` tool, `.cwl` `CommandLineTool`, `.nf#PROCESS`, `std/` | Loading any tool regardless of format |
+| `Workflow.load(ref, search_dirs=..., tool_registry=..., text=...)` | 0.2.0 `.wic`, legacy 0.0.1 `.wic`, `.cwl` Workflow, `.nf` workflow, or inline `.wic` string | Loading any workflow regardless of format (with optional `tool_registry` overlays) |
+| `Tool.load(ref, search_dirs=..., text=...)` | 0.2.0 `.wic` tool, `.cwl` `CommandLineTool`, `.nf#PROCESS`, `std/*`, inline `.wic` string, or legacy `CommandLineTool` | Loading any tool regardless of format |
 
 ```python
 from pathlib import Path
 from sophios.api.python import Workflow
 
-greeting = Workflow.from_wic("greeting.wic", search_dirs=[Path("tools")])
+greeting = Workflow.load("greeting.wic", search_dirs=[Path("tools")])
 compiled = greeting.compile()
 ```
 

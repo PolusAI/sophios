@@ -59,7 +59,7 @@ sophios --generate_schemas
 | `--check` | `flow.check(...)` |
 | `--generate_cwl_workflow` / `--target nextflow` | `flow.compile(target=..., out_dir=...)` |
 | `--run_local` | `flow.run(...)` |
-| `--inputs_file job.yml` | `flow.run(inputs={...})` or `flow.run(inputs_file="job.yml")` |
+| `--inputs_file job.yml` | `flow.run(inputs=Inputs.of(...))` or `flow.run(inputs=Inputs.load("job.yml"))` |
 | `--outdir results` | `flow.run(config=RunConfig("results"))` |
 | `--basepath build` | `flow.run(basepath="build")` |
 | `--cwl_runner toil-cwl-runner` | `flow.run(runner=Toil(...))` |
