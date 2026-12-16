@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from sophios import diagnostics
-from sophios.doors.protocols import IntDomain, audit_workflow_common
+from sophios.doors.protocols import IntDomain, audit_workflow_common, child_exprs
 from sophios.kernel import abt, types
 from .codec import NF_MAX_SAFE_INT, OPAQUE_PROC_RE, OPAQUE_WF_RE, check_nf_service_type, nf_diag
 from .layer1 import native_process_refusal
@@ -11,7 +11,6 @@ from .layer1 import native_process_refusal
 __all__ = [
     "any_container",
     "audit_workflow",
-    "child_exprs",
     "find_service_output_folders",
 ]
 
@@ -134,38 +133,6 @@ def audit_workflow(
         on_workflow_inputs=_check_nf_param_collisions,
         on_portable=_audit_nf_portable,
     )
-
-
-def child_exprs(expr: abt.Expr) -> tuple[abt.Expr, ...]:
-    """Return immediate child expressions of `expr` (shared by static walkers)."""
-    match expr:
-        case abt.CallExpr(_, args):
-            return tuple(ae for _, ae in args)
-        case abt.RecordExpr(fields):
-            return tuple(fe for _, fe in fields)
-        case abt.ListExpr(items, _) | abt.ZipExpr(items) | abt.ProductExpr(items):
-            return items
-        case (
-            abt.FieldExpr(t, _)
-            | abt.WidenExpr(t, _)
-            | abt.BoxExpr(t)
-            | abt.UnboxExpr(t, _)
-            | abt.InjExpr(_, t, _)
-            | abt.GuardExpr(_, t)
-            | abt.TolerateExpr(_, t)
-            | abt.AfterExpr(_, t)
-            | abt.FlattenExpr(t)
-            | abt.GroupByExpr(t, _)
-        ):
-            return (t,)
-        case abt.CaseExpr(s, arms):
-            return (s, *(a.body for a in arms))
-        case abt.ChooseExpr(brs, d):
-            return (*(b.body for b in brs), d)
-        case abt.MapExpr(_, b, o) | abt.JoinExpr(b, o, _, _):
-            return (b, o)
-        case _:
-            return ()
 
 
 def _any_container_expr(expr: abt.Expr) -> bool:
