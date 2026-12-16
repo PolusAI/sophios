@@ -88,7 +88,7 @@ This workflow creates a file, runs two steps in parallel (`shout` and `word_coun
 :::
 ::::
 
-Calling `workflow().draw()` (or `sophios --yaml greeting_graph.wic --graphviz`) turns the checked workflow straight into a diagram so you can verify the wiring by eye before running:
+Calling `workflow().draw()` (or `sophios draw greeting_graph.wic`) turns the checked workflow straight into a diagram so you can verify the wiring by eye before running:
 
 ![The greeting graph: append feeds shout and word_count, which both feed combine](cookbook/greeting_graph.wic.gv.png)
 

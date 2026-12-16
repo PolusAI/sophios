@@ -8,7 +8,7 @@ Every problem Sophios reports carries one of **23 stage-indexed diagnostic codes
 - **`E4xx` (`preflight`)** — Local or remote machine readiness (paths, runners, Docker/Singularity, Slurm placement, policies).
 - **`E5xx` (`run`)** — Execution-time failures (step exit code, runner failure, SSH/site error, dynamic `unbox` violation).
 
-Inspect any code from the terminal with `sophios --explain <CODE>`, or emit structured JSON with `--diagnostics json`.
+Inspect any code from the terminal with `sophios explain <CODE>`, or emit structured JSON with `--diagnostics json`.
 
 ---
 

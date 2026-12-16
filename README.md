@@ -54,7 +54,7 @@ Full documentation is published on [Read the Docs](https://sophios.readthedocs.i
    ```bash
    git clone https://github.com/PolusAI/sophios.git
    mkdir sophios-check && cd sophios-check
-   sophios --yaml ../sophios/docs/cookbook/greeting.wic --run_local --quiet
+   sophios run ../sophios/docs/cookbook/greeting.wic --quiet
    ```
 
    Expect `Success! Runner outputs are under ...` pointing to a folder containing `greeting.txt`. See the [Install Guide](docs/get-started/install.md) for zero-Docker host verification, WSL 2 notes, and troubleshooting.
@@ -154,9 +154,9 @@ if __name__ == '__main__':
 From `docs/cookbook/`, check, draw, or run either form:
 
 ```bash
-sophios --yaml greeting.wic --check        # check types, paths & machine without running
-sophios --yaml greeting.wic --graphviz     # render DAG diagram
-sophios --yaml greeting.wic --run_local    # run with cwltool (or add --target nextflow)
+sophios check greeting.wic                # check types, paths & machine without running
+sophios draw  greeting.wic                # render DAG diagram
+sophios run   greeting.wic                # run with cwltool (or add -t nextflow)
 python greeting.py                         # run the identical workflow from Python
 ```
 
@@ -167,7 +167,7 @@ python greeting.py                         # run the identical workflow from Pyt
 - **Optional, first-class containerization:** Run host commands and Conda scripts directly, or attach Docker, Podman, or Singularity images per tool — mix both freely in the same workflow.
 - **First-class CWL & Nextflow composition:** Import existing CWL and Nextflow tools and workflows (including `nf-core`) unchanged. Same-ecosystem workflows run natively on their target with zero opacity limitations; portable tools compile to both targets, and cross-compiling an engine-specific step refuses loudly with `E301` ([Mixing CWL & Nextflow](docs/authoring/mixing-ecosystems.md)).
 - **Typed automatic edge inference:** Drop typed steps into a workflow and Sophios wires them by file format, companions, and types (with optional depth-1 converters, duplicate-sink refusal, `E208` strict mode, and `.write(explicit=True)` to freeze all inferred edges).
-- **Catch mistakes before launch:** Static checking catches typos, type mismatches, missing inputs, non-exhaustive `match` arms, and file format/encoding/companion mismatches (`E101`–`E504`, `sophios --explain <code>`), with zero possible dependency cycles.
+- **Catch mistakes before launch:** Static checking catches typos, type mismatches, missing inputs, non-exhaustive `match` arms, and file format/encoding/companion mismatches (`E101`–`E504`, `sophios explain <code>`), with zero possible dependency cycles.
 - **Expressive workflow control flow:** `each` scatter (lockstep, nested, `drop_nulls`), `when` conditions, exhaustive `match` on `Enum`/`Opt`/`Sum`, `choose`, relational `zip`/`product`/`flatten`/`group_by`/`join`, and per-item `on_failure: tolerate`.
 - **Standalone output, zero lock-in:** Emit plain CWL v1.2 or tree-shaken Nextflow DSL2 pipelines that run directly with `cwltool`, `Toil`, or `nextflow` without Sophios installed.
 - **Zero-install remote & HPC runs:** Submit from your laptop to a remote machine or Slurm cluster over plain SSH ([Sites](docs/execution/sites.md)) or to `PolusAI/compute` ([The Compute Service](docs/execution/compute-service.md)) with the same `RunConfig`.

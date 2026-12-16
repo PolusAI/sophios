@@ -34,7 +34,7 @@ In Sophios, a `File` or `Dir` is **never** silently interchangeable with a `Stri
 :::
 ::::
 
-To pass a file at runtime instead of baking it into the workflow, declare a `File` input and pass the path in `inputs=` / `--inputs_file`:
+To pass a file at runtime instead of baking it into the workflow, declare a `File` input and pass the path in `inputs=` / `-i`:
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -69,7 +69,7 @@ WHERE THE PATH IS WRITTEN             ANCHOR DIRECTORY
 Inside a .wic file                    The folder containing that .wic file
 Python Path("data/reads.fq")          Local: CWD (or RunConfig.relative_to())
                                       Sites/Compute: must use relative_to()
-In --inputs_file job.yml              The folder containing job.yml
+In -i / --inputs job.yml                The folder containing job.yml
 In RunConfig("results")               Local: CWD (or relative_to)
                                       Sites/Compute: relative_to() (required!)
 ```

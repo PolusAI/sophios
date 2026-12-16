@@ -32,9 +32,9 @@ print(compiled.artifact.files[compiled.artifact.root_file])
 
 ```bash
 cd sophios/docs/cookbook
-sophios --yaml greeting.wic --run_local
+sophios run greeting.wic
 # Or compile only:
-sophios --yaml greeting.wic --generate_cwl_workflow
+sophios compile greeting.wic
 ```
 
 :::
@@ -47,7 +47,7 @@ sophios --yaml greeting.wic --generate_cwl_workflow
 | Recipe (`docs/cookbook/`) | Demonstrates | Deep-dive guide |
 |---|---|---|
 | `greeting` | Three-step linear pipeline (`touch -> append -> cat`) with explicit wiring | [Quickstart](../get-started/quickstart.md) |
-| `greeting_input` | Workflow input parameter supplied at runtime (`--inputs_file` / `inputs=`) | [Workflows, Steps & Wiring](../authoring/workflows-and-wiring.md) |
+| `greeting_input` | Workflow input parameter supplied at runtime (`-i/--inputs` / `inputs=`) | [Workflows, Steps & Wiring](../authoring/workflows-and-wiring.md) |
 | `greeting_output` | Exposing intermediate files under explicit workflow output names | [Workflows, Steps & Wiring](../authoring/workflows-and-wiring.md) |
 | `greeting_graph` (+ `shout.cwl`, `word_count.cwl`, `combine.cwl`) | Branching (fan-out) and joining (fan-in) across parallel steps | [Workflows, Steps & Wiring](../authoring/workflows-and-wiring.md) |
 | `two_lines`, `renamed_step` | Invoking the same tool twice under distinct step names | [Workflows, Steps & Wiring](../authoring/workflows-and-wiring.md) |

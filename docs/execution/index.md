@@ -8,7 +8,7 @@ Once a workflow passes static checks, Sophios compiles it into standalone artifa
 - **[Choosing a Remote Execution Mode](choosing-remote.md)** — Side-by-side comparison of Local, `sites.Machine`, `sites.Slurm`, and `compute.Service`.
 - **[Sites: SSH & Slurm](sites.md)** — Zero-install remote execution over SSH and Slurm, job placement & `SBATCH_*` precedence, folder safety, detach/attach, and cleanup.
 - **[The Compute Service](compute-service.md)** — Submitting to `PolusAI/compute` over SSH-forwarded Unix sockets, in-place outputs, and service contracts.
-- **[Debugging & Drawing](debugging-and-drawing.md)** — `draw()` in notebooks/CLI, reading `E1xx`–`E5xx` diagnostics, `--explain`, `--diagnostics json`, and runtime failure triage.
+- **[Debugging & Drawing](debugging-and-drawing.md)** — `draw()` / `sophios draw`, reading `E1xx`–`E5xx` diagnostics, `sophios explain`, `--diagnostics json`, and runtime failure triage.
 - **[Configuration (`sophios.toml`)](configuration.md)** — Project configuration discovery, tool search paths, and editor JSON Schema setup.
 
 ```{toctree}
