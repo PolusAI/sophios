@@ -1,24 +1,14 @@
-"""Graphviz DOT projection over Kernel `abt.Workflow` (`--graphviz` and `Workflow.draw`)."""
+"""Graphviz DOT projection over Kernel `abt.Workflow` (`sophios draw` and `Workflow.draw`)."""
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 import sys
-from typing import TypedDict
 
 import graphviz
 
 from sophios.kernel import abt
 
-__all__ = ["GraphOptions", "GraphSettings", "draw_workflow", "options_from_settings"]
-
-
-class GraphSettings(TypedDict):
-    """CLI `--graph_*` configuration dictionary."""
-
-    graph_label_edges: bool
-    graph_label_stepname: bool
-    graph_inline_depth: int
-    graph_dark_theme: bool
+__all__ = ["GraphOptions", "draw_workflow"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,17 +31,6 @@ class GraphOptions:
 
 
 type _Producer = tuple[str, str | None, bool]
-
-
-def options_from_settings(settings: GraphSettings, *, background: str | None = None) -> GraphOptions:
-    """Convert CLI `GraphSettings` into `GraphOptions`."""
-    return GraphOptions(
-        dark_theme=bool(settings["graph_dark_theme"]),
-        label_edges=bool(settings["graph_label_edges"]),
-        label_stepname=bool(settings["graph_label_stepname"]),
-        inline_depth=int(settings["graph_inline_depth"]),
-        background=background,
-    )
 
 
 def _dot_label(text: str) -> str:
