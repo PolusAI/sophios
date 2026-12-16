@@ -12,9 +12,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, assert_never
 
-from sophios.doors.protocols import sanitize_ident
+from sophios.doors.protocols import child_exprs, sanitize_ident
 from sophios.kernel import abt, statics, types
-from .audit import child_exprs, find_service_output_folders
+from .audit import find_service_output_folders
 from .codec import (
     NF_PARSER_MSG,
     alloc_ident,

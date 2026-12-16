@@ -21,6 +21,7 @@ __all__ = [
     "Refused",
     "TargetReport",
     "audit_workflow_common",
+    "child_exprs",
     "file_uri_to_path",
     "sanitize_ident",
     "scan_dir_entries",
@@ -68,6 +69,38 @@ def file_uri_to_path(raw: str) -> str:
     if raw.startswith("file://"):
         return url2pathname(urlparse(raw).path)
     return raw
+
+
+def child_exprs(expr: abt.Expr) -> tuple[abt.Expr, ...]:
+    """Return immediate child expressions of `expr` (shared by door static walkers)."""
+    match expr:
+        case abt.CallExpr(_, args):
+            return tuple(ae for _, ae in args)
+        case abt.RecordExpr(fields):
+            return tuple(fe for _, fe in fields)
+        case abt.ListExpr(items, _) | abt.ZipExpr(items) | abt.ProductExpr(items):
+            return items
+        case (
+            abt.FieldExpr(t, _)
+            | abt.WidenExpr(t, _)
+            | abt.BoxExpr(t)
+            | abt.UnboxExpr(t, _)
+            | abt.InjExpr(_, t, _)
+            | abt.GuardExpr(_, t)
+            | abt.TolerateExpr(_, t)
+            | abt.AfterExpr(_, t)
+            | abt.FlattenExpr(t)
+            | abt.GroupByExpr(t, _)
+        ):
+            return (t,)
+        case abt.CaseExpr(s, arms):
+            return (s, *(a.body for a in arms))
+        case abt.ChooseExpr(brs, d):
+            return (*(b.body for b in brs), d)
+        case abt.MapExpr(_, b, o) | abt.JoinExpr(b, o, _, _) | abt.LoopExpr(b, _, _, _, o):
+            return (b, o)
+        case _:
+            return ()
 
 
 def sanitize_ident(raw: str) -> str:
