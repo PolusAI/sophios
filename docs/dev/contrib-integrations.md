@@ -1,53 +1,59 @@
-# Contrib Integrations (REST API & ICT)
+# Contrib Integrations (REST Compiler Service & Quarantine)
 
-`sophios.contrib` houses optional adapters connecting Sophios to external graphical workflow builders (such as the PolusAI Workflow Builder). The core compiler never imports `sophios.contrib` (enforced by `lint-imports`), and users authoring `.wic` or Python workflows do not need it.
-
-Install optional dependencies:
-
-```bash
-python -m pip install 'sophios[contrib]'
-```
+`sophios.contrib` sits outside the core compiler (`lint-imports` enforces that core never imports `sophios.contrib`, and `sophios.contrib.rest` never imports `sophios.contrib.quarantine`).
 
 ---
 
-## REST compilation service (`sophios.contrib.rest.api`)
+## Stateless REST compiler service (`sophios.contrib.rest`)
 
-A FastAPI application exposing a single endpoint, `POST /compile`:
+A container-ready FastAPI application that compiles **self-contained ("stuffed") 0.2.0 `.wic` workflows** in memory with **zero filesystem reads** and **no execution routes** (execution stays on local `sophios run`, SSH/Slurm sites, or the compute service).
+
+Install only the lean REST extra:
 
 ```bash
-uvicorn sophios.contrib.rest.api:app --host 0.0.0.0 --port 3000
-# or:
-python -m sophios.contrib.rest.api
+python -m pip install 'sophios[rest]'
+uvicorn sophios.contrib.rest:app --host 0.0.0.0 --port 8000
 ```
 
-### Request & response flow
+Or build and run the container directly from the repo root:
 
-1. Accepts a graphical workflow-builder JSON payload describing `plugins` (inputs, outputs, UI metadata), canvas nodes with user settings, and edges (`tests/contrib/rest_wfb_objects/` contains sample payloads).
-2. Translates the payload in memory into a legacy `0.0.1` `.wic` document and compiles it against tools discovered from the nearest `sophios.toml` above the server's working directory.
-3. Returns the compiled CWL as JSON with every `run:` embedded (as `--cwl_inline_runtag` emits) and `steps` keyed by step ID:
-
-```json
-{
-  "name": "workflow_",
-  "cwlJobInputs": {"...": "..."},
-  "steps": {"echo": {"...": "..."}},
-  "inputs": {"...": "..."},
-  "outputs": {"...": "..."},
-  "retval": "0"
-}
+```bash
+docker build -f src/sophios/contrib/rest/Dockerfile -t sophios-rest .
+docker run --rm -p 8000:8000 sophios-rest
 ```
 
-- Payloads containing a legacy real-time analysis declaration compile without the watcher and log a warning line.
-- Compilation failures return HTTP `500 Internal Server Error` with diagnostic details written to the server log.
+### Routes
+
+FastAPI serves the live OpenAPI 3.1 schema at `GET /openapi.json` and interactive docs at `GET /docs`.
+
+| Route | Purpose |
+|---|---|
+| `GET /health` | Liveness probe returning `{"status": "ok", "version": "..."}` (always open for container probes) |
+| `POST /check` | Stage 1–3 static check (`{wic, target, engine}`) → `{ok, diagnostics}` |
+| `POST /compile` | Compile to CWL v1.2 (stuffed single-file by default via `inline_cwl: true`) or Nextflow DSL2 → `{ok, target, entry, files, diagnostics}` |
+| `POST /service-bundle` | Build a validated `POST /runs` compute-service request JSON (`{wic, target, inputs, outdir}`) → `{ok, request, diagnostics}` |
+| `POST /draw` | Render Graphviz `dot` or `svg` (`{wic, format, dark_theme, label_edges, label_stepname}`) → `{ok, format, content, diagnostics}` |
+
+Input requirements:
+
+- Only **0.2.0 `workflow:` `.wic`** documents are accepted (`0.0.1` legacy `.wic` and standalone `tool:` documents return `E102`).
+- Only **inline** tools/subworkflows and packaged `std/*` tools are permitted; any external file reference returns `E104` without touching disk. Use `workflow.write(convert=True)` to produce a stuffed 0.2.0 `.wic` string.
+
+### Deployment & Auth
+
+Deploy behind a reverse proxy or gateway (`oauth2-proxy`, Nginx, Caddy, k8s Ingress) for SSO/OIDC authentication. For standalone deployments, configure via environment variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SOPHIOS_REST_TOKEN` | *(unset)* | When set, requires `Authorization: Bearer <token>` on all routes except `GET /health` |
+| `SOPHIOS_REST_MAX_BYTES` | `1048576` (1 MiB) | Maximum request body size before HTTP `413` |
+| `SOPHIOS_REST_CORS_ORIGINS` | *(off)* | Comma-separated allowed browser origins |
 
 ---
 
-## ICT to CWL conversion (`sophios.contrib.converter`)
+## Quarantined legacy adapters (`sophios.contrib.quarantine`)
 
-An **ICT** (Interoperable Computational Tool) YAML/JSON specification describes a containerized plugin's typed inputs, outputs, hardware requirements, and UI widgets (`sophios.contrib.ict.ict_spec`).
-
-- `sophios.contrib.converter.ict_to_clt(ict_spec)` converts an ICT object into a CWL `CommandLineTool` dictionary compatible with Sophios's CWL door.
-- `sophios.contrib.wfb_util` provides payload normalization helpers used by the REST service before compilation.
+Legacy PolusAI Workflow Builder (WFB) and ICT adapters (`converter`, `wfb_util`, `wfb_api`, `ict`) are isolated under `sophios.contrib.quarantine` and require the full `sophios[contrib]` extra. They are kept only for backwards compatibility with legacy WFB clients and are strictly unreachable from both core Sophios and `sophios.contrib.rest`.
 
 Run contrib tests locally with:
 

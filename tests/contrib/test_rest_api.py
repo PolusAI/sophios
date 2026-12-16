@@ -17,8 +17,8 @@ from core.budgets import budget
 from core.cases import match
 from core.helpers import ADAPTERS, search_config
 from sophios.runtime import backends, preflight
-from sophios.contrib.converter import Key, update_payload_missing_inputs_outputs, wfb_to_wic
-from sophios.contrib.rest import api
+from sophios.contrib.quarantine.converter import Key, update_payload_missing_inputs_outputs, wfb_to_wic
+from sophios.contrib.quarantine import wfb_api as api
 from sophios.runners import Cwltool, RunSettings
 
 type Json = dict[str, Any]

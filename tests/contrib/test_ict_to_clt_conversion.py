@@ -3,7 +3,7 @@ import pathlib
 
 import pytest
 
-from sophios.contrib.converter import ict_to_clt
+from sophios.contrib.quarantine.converter import ict_to_clt
 
 
 @pytest.mark.fast
