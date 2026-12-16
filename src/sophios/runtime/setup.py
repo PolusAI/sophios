@@ -29,6 +29,7 @@ class Settings:
     root_dir: Path
     bound: Yaml
     inputs_file_named: str = "--inputs_file"
+    extra_job: preflight.Job | None = None
     check: bool = False
     pull: bool = True
 
@@ -80,6 +81,17 @@ def prepare(
         return _prepare(lowered, Path(scratch), settings, empty_directory=empty_directory, needs=needs)
 
 
+def preflight_jobs(settings: Settings, output_targets: Collection[str]) -> tuple[preflight.Job, ...]:
+    """Build pre-flight jobs, separating workflow defaults from any file-backed `extra_job`."""
+    extra = settings.extra_job or inputs_job(settings.run.inputs_file, settings.inputs_file_named, output_targets)
+    bound = runner_job_inputs(settings.bound, output_targets)
+    wf_vals = {key: value for key, value in bound.items() if extra is None or key not in extra.values}
+    return (
+        *((preflight.Job(wf_vals, settings.root_dir, "the workflow"),) if wf_vals or extra is None else ()),
+        *((extra,) if extra is not None else ()),
+    )
+
+
 def _prepare(
     lowered: PreparedLowered,
     basepath: Path,
@@ -88,19 +100,10 @@ def _prepare(
     empty_directory: EmptyDirectory,
     needs: NeedsReader,
 ) -> Prepared:
-    inputs_file, root_dir = settings.run.inputs_file, settings.root_dir
+    inputs_file = settings.run.inputs_file
     write_here = partial(write, basepath=basepath, inputs_file=inputs_file, empty_directory=empty_directory)
     written = write_here(lowered)
-    extra = inputs_job(inputs_file, settings.inputs_file_named, lowered.output_targets)
-    bound = runner_job_inputs(settings.bound, lowered.output_targets)
-    jobs = (
-        preflight.Job(
-            {key: value for key, value in bound.items() if extra is None or key not in extra.values},
-            root_dir,
-            "the workflow",
-        ),
-        *((extra,) if extra else ()),
-    )
+    jobs = preflight_jobs(settings, lowered.output_targets)
     preflight.ready(
         written.documents,
         settings.run,

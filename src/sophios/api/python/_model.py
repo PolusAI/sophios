@@ -5,12 +5,13 @@ import math
 from pathlib import Path
 import re
 import sys
-from typing import Any, NoReturn, Self
+from typing import Any, NoReturn, Self, overload
 from ruamel.yaml.comments import TaggedScalar
 
 import graphviz
 
 from sophios import diagnostics, driver, runners
+from sophios.doors import legacy as legacy_door
 from sophios.doors.cwl import CwlImporter
 from sophios.doors.protocols import Artifact, sanitize_ident
 from sophios.kernel import abt, statics, types as ktypes
@@ -23,11 +24,15 @@ from ._specs import (
     Stage,
     StageText,
     _Capture,
+    inputs_wic_dict,
+    needs_wic_dict,
+    stage_wic_dict,
 )
 from .types import (
     CommandArg,
     Null,
     TypeLike,
+    _InputExpr,
     _SymExpr,
     _TypeSpec,
     _fail,
@@ -82,28 +87,28 @@ def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
             check_python_constant(raw, expected)
             return syntax.tagged("!ii", raw.as_posix())
         case _SymExpr():
-            if raw.pred_source is not None and raw.ref_name is None and raw.enum_label is None:
+            if raw._pred_source is not None and raw._ref_name is None and raw._enum_label is None:
                 _fail(
                     diagnostics.Code.E206,
                     "Predicate expression can only be used in `.when(...)` or `Step.choose`, not as a data value",
                     "Pass a port handle, step output, or constant value.",
                 )
-            if raw.enum_label is not None:
-                if expected is not None and isinstance(raw.typ, ktypes.SumT):
+            if raw._enum_label is not None:
+                if expected is not None and isinstance(raw._typ, ktypes.SumT):
                     _, cdiags = wic.coerce_expr(
-                        abt.InjExpr(raw.enum_label, abt.Lit(abt.UNIT_VAL), raw.typ),
-                        raw.typ,
+                        abt.InjExpr(raw._enum_label, abt.Lit(abt.UNIT_VAL), raw._typ),
+                        raw._typ,
                         expected,
                     )
                     if cdiags:
                         _raise_diags(cdiags)
-                return raw.enum_label
-            if raw.ref_name is not None:
+                return raw._enum_label
+            if raw._ref_name is not None:
                 if expected is not None:
-                    _, cdiags = wic.coerce_expr(abt.Var("_probe"), raw.typ, expected)
+                    _, cdiags = wic.coerce_expr(abt.Var("_probe"), raw._typ, expected)
                     if cdiags:
                         _raise_diags(cdiags)
-                return syntax.tagged("!*", raw.ref_name)
+                return syntax.tagged("!*", raw._ref_name)
     if expected is not None and _has_sym_expr(raw):
         match expected:
             case ktypes.SumT() if ktypes.is_opt(expected):
@@ -156,19 +161,23 @@ def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
     )
 
 
-def _read_wic_source(text_or_path: str | Path) -> tuple[str, str, Path]:
-    if isinstance(text_or_path, Path):
-        if not text_or_path.is_file():
-            _fail(diagnostics.Code.E104, f"Missing `.wic` file {str(text_or_path)!r}", "Check the `.wic` file path.")
-        resolved = text_or_path.resolve()
-        return resolved.read_text(encoding="utf-8"), str(resolved), resolved.parent
-    if "\n" not in text_or_path and (text_or_path.endswith(".wic") or Path(text_or_path).is_file()):
-        cand = Path(text_or_path)
-        if not cand.is_file():
-            _fail(diagnostics.Code.E104, f"Missing `.wic` file {text_or_path!r}", "Check the `.wic` file path.")
-        resolved = cand.resolve()
-        return resolved.read_text(encoding="utf-8"), str(resolved), resolved.parent
-    return text_or_path, "<string>", Path.cwd()
+def _find_v02_wic_file(
+    ref: str | Path,
+    *,
+    base_dir: Path | None,
+    search_dirs: Sequence[Path],
+    namespace_dirs: Mapping[str, Sequence[Path]] | None,
+) -> tuple[Path, str] | None:
+    """Resolve `ref` via `CompositeResolver.find_file`; return `(path, text)` if it is 0.2.0 `.wic`."""
+    ref_str = str(ref)
+    if "#" in ref_str:
+        return None
+    resolver = driver.CompositeResolver(base_dir=base_dir, search_dirs=search_dirs, namespace_dirs=namespace_dirs)
+    resolved = resolver.find_file(ref_str)
+    if resolved is None or resolved.suffix.lower() != ".wic":
+        return None
+    raw = resolved.read_text(encoding="utf-8")
+    return (resolved, raw) if legacy_door.peek_wic_dialect(raw, str(resolved)) == "0.2.0" else None
 
 
 class Tool:
@@ -202,8 +211,6 @@ class Tool:
         needs: Needs | None = None,
         stage: Sequence[Stage | StageText] = (),
         stdin: _SymExpr | None = None,
-        stdout: str | None = None,
-        stderr: str | None = None,
     ) -> None:
         """Build and statically validate a 0.2.0 `Tool`.
 
@@ -226,8 +233,6 @@ class Tool:
             needs: Hardware and scheduler requirements (`Needs(...)`).
             stage: Files, directories, or templated text materialized into the task workdir.
             stdin: Tool input port handle (`inp.<file_port>`) connected to standard input.
-            stdout: Filename in the workdir capturing standard output.
-            stderr: Filename in the workdir capturing standard error.
 
         Raises:
             TypeError: If `inputs`, `outputs`, `needs`, `stage`, `command`,
@@ -254,33 +259,33 @@ class Tool:
         data: wic.ToolDict = {"tool": name}
         if container is not None:
             data["container"] = container
-        if needs is not None and (nd := needs.to_wic_dict()):
+        if needs is not None and (nd := needs_wic_dict(needs)):
             data["needs"] = nd
         if env:
             env_d: dict[str, str] = {}
             for ek, ev in env.items():
                 if isinstance(ev, _SymExpr):
-                    if not ev.is_input_port or ev.ref_name is None:
+                    if not isinstance(ev, _InputExpr) or ev._ref_name is None:
                         _fail(diagnostics.Code.E102,
                               f"Invalid env handle for {ek!r}", "Use an input handle or template str.")
-                    env_d[ek] = f"{{{ev.ref_name}}}"
+                    env_d[ek] = f"{{{ev._ref_name}}}"
                 else:
                     env_d[ek] = str(ev)
             data["env"] = env_d
         if stdin is not None:
-            if not isinstance(stdin, _SymExpr) or not stdin.is_input_port or stdin.ref_name is None:
+            if not isinstance(stdin, _InputExpr) or stdin._ref_name is None:
                 _fail(diagnostics.Code.E102, "`stdin=` must be a Tool input port handle", "Pass `inp.<file_port>`.")
-            data["stdin"] = stdin.ref_name
-        eff_stdout = stdout
-        eff_stderr = stderr
+            data["stdin"] = stdin._ref_name
+        eff_stdout: str | None = None
+        eff_stderr: str | None = None
         if stage:
             st_list: list[schema.StageDict] = []
             for st_item in stage:
                 if not isinstance(st_item, (Stage, StageText)):
                     raise TypeError("`stage` items must be `Stage` or `StageText` instances")
-                st_list.append(st_item.to_wic_dict())
+                st_list.append(stage_wic_dict(st_item))
             data["stage"] = st_list
-        if inputs is not None and (in_d := inputs.wic_dict()):
+        if inputs is not None and (in_d := inputs_wic_dict(inputs)):
             data["inputs"] = in_d
         if outputs is not None and outputs._items:
             out_d: dict[str, str] = {}
@@ -359,47 +364,24 @@ class Tool:
         return inst
 
     @classmethod
-    def from_clt(cls, clt: Any, *, base_dir: Path | None = None) -> Self:
-        """Convert a CWL `CommandLineTool` into a 0.2.0 `Tool`.
-
-        Declarative CWL tools lift into portable Kernel `ExecTask` values that
-        compile to both CWL and Nextflow. Tools using CWL-only features such as
-        inline JavaScript stay `OpaqueTask('cwl')` and compile to CWL only.
-
-        Args:
-            clt: A `sophios.api.python.legacy.CommandLineTool`, a `cwl-utils`
-                `CommandLineTool` instance, or a raw CWL `CommandLineTool` mapping.
-            base_dir: Base directory for resolving relative paths referenced by `clt`.
-
-        Returns:
-            An immutable `Tool` wrapping the imported Kernel task.
-
-        Raises:
-            TypeError: If `clt` is not a recognized CWL `CommandLineTool` object or mapping.
-            SophiosError: With `E103` if `clt` is a CWL `Workflow` or fails CWL import.
-        """
+    def _load_clt(cls, clt: Any, *, base_dir: Path | None = None) -> Self:
         if hasattr(clt, "to_cwl_document") and callable(clt.to_cwl_document):
             raw_doc = clt.to_cwl_document()
             tool_name = sanitize_ident(str(getattr(clt, "name", None) or raw_doc.get("id") or "cwl_tool"))
         elif hasattr(clt, "save") and callable(clt.save) and type(clt).__name__ == "CommandLineTool":
             raw_doc = clt.save(top=True, relative_uris=False)
             tool_name = sanitize_ident(str(raw_doc.get("id") or "cwl_tool").rsplit("#", 1)[-1])
-        elif isinstance(clt, Mapping):
+        else:
             raw_doc = dict(clt)
             if raw_doc.get("class") == "Workflow":
                 _fail(
                     diagnostics.Code.E103,
-                    "CWL `Workflow` cannot be loaded with `Tool.from_clt`",
+                    "CWL `Workflow` cannot be loaded with `Tool.load`",
                     "Write the CWL Workflow to disk and call `Workflow.load(path)`.",
                 )
             if raw_doc.get("class") != "CommandLineTool":
-                raise TypeError("`Tool.from_clt` requires a CWL `CommandLineTool` mapping (`class: CommandLineTool`)")
+                raise TypeError("`Tool.load` requires a CWL `CommandLineTool` mapping (`class: CommandLineTool`)")
             tool_name = sanitize_ident(str(raw_doc.get("id") or "cwl_tool").rsplit("#", 1)[-1])
-        else:
-            raise TypeError(
-                "`Tool.from_clt` expects a `sophios.api.python.legacy.CommandLineTool`, "
-                "`cwl_utils` `CommandLineTool`, or CWL `CommandLineTool` mapping"
-            )
         yaml_text = syntax.dump_yaml(raw_doc)
         loaded, ds = CwlImporter().load_string(yaml_text, tool_name, base_dir=base_dir)
         if ds or loaded is None:
@@ -413,29 +395,71 @@ class Tool:
         return cls._from_task(tool_name, loaded, doc=doc)
 
     @classmethod
+    def _load_wic_tool(cls, raw_text: str, src_path: str, run_ref: str | None) -> Self:
+        doc, pdiags = wic.parse_wic(raw_text, src_path)
+        if pdiags or doc is None:
+            _raise_diags(pdiags)
+        if not isinstance(doc, wic.ToolWicDoc):
+            _fail(
+                diagnostics.Code.E203,
+                f"Document {src_path!r} declares `workflow:`, not `tool:`",
+                "Use `Workflow.load(...)` for workflow documents.",
+            )
+        task, ediags = wic.elaborate_tool(doc)
+        if ediags or task is None:
+            _raise_diags(ediags)
+        return cls._from_task(task.name, task, doc=doc, run_ref=run_ref)
+
+    @classmethod
     def load(
         cls,
-        ref: str | Path,
+        ref: Any = None,
         *,
+        text: str | None = None,
         base_dir: Path | None = None,
         search_dirs: Sequence[Path] = (),
         namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
     ) -> Self:
-        """Load a tool from `.wic`, `.cwl`, `.nf#PROCESS`, or built-in `std/`.
+        """Load a tool from `.wic`, `.cwl`, `.nf#PROCESS`, `std/`, raw `.wic` text, or a CWL `CommandLineTool`.
 
         Args:
-            ref: Path, stem, or Nextflow `path/to/module.nf#PROCESS` reference.
+            ref: Path, stem, Nextflow `path/to/module.nf#PROCESS`, `sophios.api.python.legacy.CommandLineTool`,
+                `cwl_utils` `CommandLineTool`, or raw CWL `CommandLineTool` mapping.
+            text: Raw 0.2.0 `tool:` `.wic` YAML text (mutually exclusive with `ref`).
             base_dir: Directory used to resolve relative references (defaults to CWD).
             search_dirs: Additional directories searched in order for relative references.
             namespace_dirs: Optional namespace-keyed search directories (from `sophios.toml`).
 
         Returns:
-            An immutable `Tool` referencing the loaded target.
+            An immutable `Tool` wrapping the loaded Kernel task.
 
         Raises:
-            SophiosError: With `E104` if not found, `E103` on foreign parse error, or
-                `E203` if `ref` resolves to a `Workflow` rather than a `Tool`.
+            TypeError: If neither or both of `ref` and `text` are given, or `ref` has an unsupported type.
+            SophiosError: With `E104` if not found, `E101`–`E103` on parse errors, or
+                `E203` if the target is a `Workflow` rather than a `Tool`.
         """
+        if text is not None:
+            if ref is not None:
+                raise TypeError("Pass either `ref` or `text=`, not both")
+            return cls._load_wic_tool(text, "<string>", None)
+        if ref is None:
+            raise TypeError("`Tool.load` requires a path/reference, CWL `CommandLineTool`, or `text=`")
+        is_clt = (
+            (hasattr(ref, "to_cwl_document") and callable(ref.to_cwl_document))
+            or (hasattr(ref, "save") and callable(ref.save) and type(ref).__name__ == "CommandLineTool")
+            or isinstance(ref, Mapping)
+        )
+        if is_clt:
+            return cls._load_clt(ref, base_dir=base_dir)
+        if not isinstance(ref, (str, Path)):
+            raise TypeError(
+                "`Tool.load` expects a path/reference, `sophios.api.python.legacy.CommandLineTool`, "
+                "`cwl_utils` `CommandLineTool`, or CWL `CommandLineTool` mapping"
+            )
+        found = _find_v02_wic_file(ref, base_dir=base_dir, search_dirs=search_dirs, namespace_dirs=namespace_dirs)
+        if found is not None:
+            wic_file, raw_wic = found
+            return cls._load_wic_tool(raw_wic, str(wic_file), str(ref))
         loaded = driver.load(ref, base_dir=base_dir, search_dirs=search_dirs, namespace_dirs=namespace_dirs)
         obj = loaded.kernel
         is_cwl_wf = (
@@ -451,37 +475,6 @@ class Tool:
                 "Use `Workflow.load(...)` instead of `Tool.load(...)`.",
             )
         return cls._from_task(loaded.name, obj, run_ref=str(ref))
-
-    @classmethod
-    def from_wic(cls, text_or_path: str | Path) -> Self:
-        """Parse and statically check a 0.2.0 `tool:` `.wic` document.
-
-        Args:
-            text_or_path: Either raw YAML text containing a `tool:` document or a
-                filesystem path to a `.wic` tool file.
-
-        Returns:
-            An immutable `Tool` elaborated from the document.
-
-        Raises:
-            SophiosError: With `E104` if a file path does not exist, `E101`/`E102` on
-                syntax/schema failure, or `E203` if the document declares `workflow:`.
-        """
-        raw_text, src_path, _ = _read_wic_source(text_or_path)
-        doc, pdiags = wic.parse_wic(raw_text, src_path)
-        if pdiags or doc is None:
-            _raise_diags(pdiags)
-        if not isinstance(doc, wic.ToolWicDoc):
-            _fail(
-                diagnostics.Code.E203,
-                f"Document {src_path!r} declares `workflow:`, not `tool:`",
-                "Use `Workflow.from_wic(...)` for workflow documents.",
-            )
-        task, ediags = wic.elaborate_tool(doc)
-        if ediags or task is None:
-            _raise_diags(ediags)
-        run_ref = None if src_path == "<string>" else str(text_or_path)
-        return cls._from_task(task.name, task, doc=doc, run_ref=run_ref)
 
     def to_kernel(self) -> abt.Task:
         """Return the statically checked Kernel `Task` (`ExecTask`, `ScriptTask`, or `OpaqueTask`).
@@ -500,7 +493,7 @@ class Tool:
     ) -> str:
         """Serialize this `Tool` to canonical 0.2.0 `.wic` YAML text, optionally writing `path`.
 
-        Tools constructed in Python or parsed via `Tool.from_wic` already have native
+        Tools constructed in Python or loaded from native 0.2.0 `.wic` already have native
         `.wic` text. Tools loaded from `.cwl` or `.nf` require `convert=True` to
         lift portable definitions into `.wic` (or `scaffold=True` for an editable stub).
 
@@ -557,25 +550,6 @@ class Tool:
 
 
 type _CallTarget = Tool | Workflow
-
-
-class _OutputProxy:
-    """Zero-string proxy exposing named Record output ports (`step.outputs.<port>`)."""
-
-    __slots__ = ("_owner", "_rec_t")
-
-    def __init__(self, owner: "Step", rec_t: ktypes.Type) -> None:
-        self._owner = owner
-        self._rec_t = rec_t
-
-    def __getattr__(self, port: str) -> _SymExpr:
-        pt = wic.project_output_type(self._rec_t, port)
-        if pt is None:
-            raise AttributeError(f"Unknown output port {port!r} on step {self._owner.name!r}")
-        return _SymExpr(pt, ref_name=f"{self._owner._binder()}.{port}")
-
-    def __getitem__(self, port: str) -> _SymExpr:
-        return self.__getattr__(port)
 
 
 _NAME_IN_PREDICATE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
@@ -658,7 +632,7 @@ def _declared_in(raw: object) -> tuple[tuple[str, _TypeSpec], ...]:
     """The workflow inputs a bound value reads, each with its own declaration."""
     match raw:
         case _SymExpr():
-            return raw.declared
+            return raw._declared
         case list() | tuple():
             return tuple(decl for item in raw for decl in _declared_in(item))
         case Mapping():
@@ -672,7 +646,7 @@ def _arm_value(body: object, expected: ktypes.Type | None) -> tuple[Any, ktypes.
     if isinstance(body, Step):
         raise TypeError(f"A branch names a `Tool` or `Workflow` to run, not the step {body.name!r}")
     if isinstance(body, _SymExpr):
-        return _arg_to_wic_val(body, expected), (expected or body.typ)
+        return _arg_to_wic_val(body, expected), (expected or body._typ)
     if expected is not None:
         return _arg_to_wic_val(body, expected), expected
     val_yaml = _arg_to_wic_val(body, None)
@@ -792,10 +766,34 @@ class Step:
         "name",
     )
 
+    @overload
+    def __init__(
+        self,
+        target: _CallTarget,
+        /,
+        *,
+        title: str | None = None,
+        tolerate: Sequence[int] | bool | None = None,
+        after: Sequence[Self] = (),
+    ) -> None: ...
+
+    @overload
     def __init__(
         self,
         name: str,
         target: _CallTarget,
+        /,
+        *,
+        title: str | None = None,
+        tolerate: Sequence[int] | bool | None = None,
+        after: Sequence[Self] = (),
+    ) -> None: ...
+
+    def __init__(
+        self,
+        first: str | _CallTarget,
+        target: _CallTarget | None = None,
+        /,
         *,
         title: str | None = None,
         tolerate: Sequence[int] | bool | None = None,
@@ -803,10 +801,13 @@ class Step:
     ) -> None:
         """Create a step that invokes `target`.
 
+        Pass `Step(target)` to default the step name to `target.name`, or
+        `Step(name, target)` to give the step an explicit name.
+
         Args:
-            name: Unique step identifier within its enclosing `Workflow`.
-            target: A `Tool` or sub-`Workflow` to run. Convert legacy CWL builders first
-                with `Tool.from_clt(clt)`.
+            first: Either the target (`Tool` or `Workflow`) or an explicit step name.
+            target: A `Tool` or sub-`Workflow` when an explicit `name` is given first.
+                Load legacy CWL builders first with `Tool.load(clt)`.
             title: Human-readable label shown in `Workflow.draw()` diagrams.
             tolerate: Failure-tolerance policy. Pass `True` to tolerate exit code `1`
                 (turning exit `1` into `Null` and wrapping the step's output in `Opt`),
@@ -821,17 +822,39 @@ class Step:
             SophiosError: With `E102` if `name` is reserved/invalid or `tolerate` contains
                 non-positive exit codes.
         """
-        _check_step_name(name)
-        if not isinstance(target, (Tool, Workflow)):
-            if hasattr(target, "to_cwl_document"):
-                raise TypeError("Convert a legacy `CommandLineTool` first: `Step(name, Tool.from_clt(clt))`")
-            raise TypeError(
-                f"A step runs a `Tool` or a `Workflow`, not {type(target).__name__} "
-                "(load a file with `Tool.load(...)` or `Workflow.load(...)`)"
-            )
-        spec = _meta_spec({"run": _run_value(target)}, title=title, tolerate=tolerate, after=after)
-        self._set(name=name, _target=target, _runs=(target,), _run_cases=(None,), _spec=spec, _loops=(), _items=(),
-                  _custom_type=None, _declared=())
+        if target is None:
+            if not isinstance(first, (Tool, Workflow)):
+                if hasattr(first, "to_cwl_document"):
+                    raise TypeError("Convert a legacy `CommandLineTool` first: `Step(Tool.load(clt))`")
+                raise TypeError(
+                    f"A step runs a `Tool` or a `Workflow`, not {type(first).__name__} "
+                    "(pass `Step(tool)` or `Step(name, tool)`)"
+                )
+            resolved_name = first.name
+            resolved_target = first
+        else:
+            resolved_name = _check_step_name(first)
+            if not isinstance(target, (Tool, Workflow)):
+                if hasattr(target, "to_cwl_document"):
+                    raise TypeError("Convert a legacy `CommandLineTool` first: `Step(name, Tool.load(clt))`")
+                raise TypeError(
+                    f"A step runs a `Tool` or a `Workflow`, not {type(target).__name__} "
+                    "(load a file with `Tool.load(...)` or `Workflow.load(...)`)"
+                )
+            resolved_target = target
+        _check_step_name(resolved_name)
+        spec = _meta_spec({"run": _run_value(resolved_target)}, title=title, tolerate=tolerate, after=after)
+        self._set(
+            name=resolved_name,
+            _target=resolved_target,
+            _runs=(resolved_target,),
+            _run_cases=(None,),
+            _spec=spec,
+            _loops=(),
+            _items=(),
+            _custom_type=None,
+            _declared=(),
+        )
 
     def _set(self, **fields: Any) -> Self:
         """Give a step being built its fields; once returned, a step does not change."""
@@ -883,14 +906,14 @@ class Step:
             label is None
             or match is None
             or not isinstance(raw, _SymExpr)
-            or raw.ref_name != str(match["on"].value)
-            or not isinstance(raw.typ, ktypes.SumT)
+            or raw._ref_name != str(match["on"].value)
+            or not isinstance(raw._typ, ktypes.SumT)
         ):
             return raw
-        payload = raw.typ.arms[label]
+        payload = raw._typ.arms[label]
         if payload == ktypes.UNIT:
             return raw
-        return _SymExpr(payload, ref_name=raw.ref_name)
+        return _SymExpr(payload, _ref_name=raw._ref_name)
 
     def _bind_in(self, port: str, raw: object) -> Self:
         """Bind `port` to `raw` on the step, checked in every branch that has the port as that branch reads it."""
@@ -923,7 +946,7 @@ class Step:
                 the wrong arity.
         """
         step = self
-        items = {str(item.ref_name) for item in self._items}
+        items = {str(item._ref_name) for item in self._items}
         for port, raw in values.items():
             if not any(port in _ports(target) for target in self._runs):
                 allowed = sorted({p for target in self._runs for p in _ports(target)})
@@ -967,7 +990,7 @@ class Step:
         level: dict[str, Any] = {}
         items: list[_SymExpr] = []
         declared: list[tuple[str, _TypeSpec]] = []
-        taken = {str(item.ref_name) for item in self._items}
+        taken = {str(item._ref_name) for item in self._items}
         for item_name, raw in lists.items():
             values = in_scope(raw, self._items)
             if not syntax.IDENT_RE.match(item_name) or item_name in syntax.RESERVED_PORT_NAMES:
@@ -977,19 +1000,19 @@ class Step:
             if item_name in self._spec.get("in", {}):
                 _fail(diagnostics.Code.E202, f"Port {item_name!r} is already bound",
                       "Bind the port or give it an item, not both.")
-            if not isinstance(values, _SymExpr) or not isinstance(values.typ, ktypes.ListT):
-                got = wic.format_type(values.typ) if isinstance(values, _SymExpr) else type(values).__name__
+            if not isinstance(values, _SymExpr) or not isinstance(values._typ, ktypes.ListT):
+                got = wic.format_type(values._typ) if isinstance(values, _SymExpr) else type(values).__name__
                 _fail(diagnostics.Code.E203, f"`.each({item_name}=...)` requires a List, got {got}",
                       "Pass a List handle.")
-            elem = values.typ.elem
+            elem = values._typ.elem
             if drop_nulls:
                 if (opt_inner := ktypes.opt_elem(elem)) is None:
-                    _fail(diagnostics.Code.E203, f"`drop_nulls` requires List(Opt(T)), got {wic.format_type(values.typ)}",
+                    _fail(diagnostics.Code.E203, f"`drop_nulls` requires List(Opt(T)), got {wic.format_type(values._typ)}",
                           "Use List(Opt(...)).")
                 elem = opt_inner
             level[item_name] = _arg_to_wic_val(values)
-            items.append(_SymExpr(elem, ref_name=item_name))
-            declared.extend(values.declared)
+            items.append(_SymExpr(elem, _ref_name=item_name))
+            declared.extend(values._declared)
         if drop_nulls:
             level["drop_nulls"] = True
         return self._evolve(loops=(*self._loops, level), items=tuple(items), declared=tuple(declared))
@@ -1018,7 +1041,7 @@ class Step:
             raise TypeError("`.when(...)` takes a Bool handle, a comparison, or a function of the loop items")
         spec = self._spec.copy()
         spec["when"] = holds._bool_src()
-        return self._evolve(spec=spec, declared=holds.declared)
+        return self._evolve(spec=spec, declared=holds._declared)
 
     def _binder(self) -> str:
         """The name a workflow reads this step's value by; a port is a field of it (`_out_<step>.<port>`)."""
@@ -1041,14 +1064,9 @@ class Step:
         return base
 
     @property
-    def outputs(self) -> _OutputProxy:
-        """Zero-string proxy for named Record output ports (`step.outputs.<port>`)."""
-        return _OutputProxy(self, self._result_type())
-
-    @property
-    def output(self) -> _SymExpr:
-        """Typed handle for this step's whole output value (relational/box/unbox or scalar `match`/`choose`)."""
-        return _SymExpr(self._result_type(), ref_name=self._binder())
+    def outputs(self) -> _SymExpr:
+        """Typed handle for this step's output value (access Record ports via `step.outputs.<port>`)."""
+        return _SymExpr(self._result_type(), _ref_name=self._binder())
 
     def _collect_targets(self, out: dict[str, abt.Task | abt.Workflow]) -> None:
         for target in self._runs:
@@ -1142,13 +1160,13 @@ class Step:
             SophiosError: With `E203` if `value` is not a sum type, or `E205` if a key
                 is not a valid case of `value`'s type (or cases are missing at check time).
         """
-        if not isinstance(value, _SymExpr) or not isinstance(value.typ, ktypes.SumT):
-            got = wic.format_type(value.typ) if isinstance(value, _SymExpr) else type(value).__name__
+        if not isinstance(value, _SymExpr) or not isinstance(value._typ, ktypes.SumT):
+            got = wic.format_type(value._typ) if isinstance(value, _SymExpr) else type(value).__name__
             _fail(diagnostics.Code.E203, f"`Step.match` requires an Enum, an Opt, a union or a Sum, got {got}",
                   "Match on a handle whose type has cases.")
         if not isinstance(table, Mapping) or not table:
             raise TypeError("`Step.match` takes a dict from cases to what runs, e.g. {Mode.Fast: quick}")
-        labels_of = [_case_label(member, value.typ) for member in table]
+        labels_of = [_case_label(member, value._typ) for member in table]
         bodies, running, runs, arm_t = _branches(list(table.values()))
         run_cases = tuple(label for label, runs_here in zip(labels_of, running) if runs_here)
         spec = _meta_spec(
@@ -1156,7 +1174,7 @@ class Step:
             title=title, tolerate=tolerate, after=after,
         )
         return cls._internal(
-            name, spec, custom_type=arm_t, runs=runs, run_cases=run_cases, declared=value.declared
+            name, spec, custom_type=arm_t, runs=runs, run_cases=run_cases, declared=value._declared
         )
 
     @classmethod
@@ -1191,7 +1209,7 @@ class Step:
         for branch in branches:
             if not isinstance(branch, tuple) or len(branch) != 2 or not isinstance(branch[0], _SymExpr):
                 raise TypeError("Each `Step.choose` branch must be a `(condition, tool)` pair")
-            declared.extend(branch[0].declared)
+            declared.extend(branch[0]._declared)
         bodies, running, runs, arm_t = _branches([body for _, body in branches] + [default])
         choose_arms: list[Any] = []
         for (pred, _), body, runs_here in zip(branches, bodies, running):
@@ -1236,7 +1254,7 @@ class Step:
             after: Ordering-only upstream step dependencies.
 
         Returns:
-            A `Step` whose `.output` has type `Any`.
+            A `Step` whose `.outputs` has type `Any`.
         """
         spec: wic.StepDict = {"box": _arg_to_wic_val(value, None)}
         return cls._value_step(name, spec, ktypes.ANY, _declared_in(value), title=title, after=after)
@@ -1261,18 +1279,18 @@ class Step:
             after: Ordering-only upstream step dependencies.
 
         Returns:
-            A `Step` whose `.output` has type `as_type`.
+            A `Step` whose `.outputs` has type `as_type`.
 
         Raises:
             SophiosError: With `E203` if `value` does not have type `Any`.
         """
-        if not isinstance(value, _SymExpr) or not isinstance(value.typ, ktypes.AnyT):
-            got = wic.format_type(value.typ) if isinstance(value, _SymExpr) else type(value).__name__
+        if not isinstance(value, _SymExpr) or not isinstance(value._typ, ktypes.AnyT):
+            got = wic.format_type(value._typ) if isinstance(value, _SymExpr) else type(value).__name__
             _fail(diagnostics.Code.E203,
-                  f"`unbox` requires an `Any` handle, got {got}", "Pass an `Any` port or `Step.box(...).output`.")
+                  f"`unbox` requires an `Any` handle, got {got}", "Pass an `Any` port or `Step.box(...).outputs`.")
         as_t = as_type_spec(as_type).typ
         spec: wic.StepDict = {"unbox": {"value": _arg_to_wic_val(value), "as": wic.format_type(as_t)}}
-        return cls._value_step(name, spec, as_t, value.declared, title=title, after=after)
+        return cls._value_step(name, spec, as_t, value._declared, title=title, after=after)
 
     @classmethod
     def flatten(
@@ -1292,18 +1310,18 @@ class Step:
             after: Ordering-only upstream step dependencies.
 
         Returns:
-            A `Step` whose `.output` has type `List(T)`.
+            A `Step` whose `.outputs` has type `List(T)`.
 
         Raises:
             SophiosError: With `E203` if `lists` is not a `List(List(T))`.
         """
         if not isinstance(lists, _SymExpr) or not (
-            isinstance(lists.typ, ktypes.ListT) and isinstance(lists.typ.elem, ktypes.ListT)
+            isinstance(lists._typ, ktypes.ListT) and isinstance(lists._typ.elem, ktypes.ListT)
         ):
-            got = wic.format_type(lists.typ) if isinstance(lists, _SymExpr) else type(lists).__name__
+            got = wic.format_type(lists._typ) if isinstance(lists, _SymExpr) else type(lists).__name__
             _fail(diagnostics.Code.E203, f"`flatten` requires List(List(T)), got {got}", "Pass a nested List handle.")
         spec: wic.StepDict = {"flatten": _arg_to_wic_val(lists)}
-        return cls._value_step(name, spec, lists.typ.elem, lists.declared, title=title, after=after)
+        return cls._value_step(name, spec, lists._typ.elem, lists._declared, title=title, after=after)
 
     @classmethod
     def product(
@@ -1322,7 +1340,7 @@ class Step:
             after: Ordering-only upstream step dependencies.
 
         Returns:
-            A `Step` whose `.output` has type `List(Record(_0=T0, _1=T1, ...))`.
+            A `Step` whose `.outputs` has type `List(Record(_0=T0, _1=T1, ...))`.
 
         Raises:
             SophiosError: With `E102` if no lists are given or `E203` if any operand is not a `List`.
@@ -1331,14 +1349,14 @@ class Step:
             _fail(diagnostics.Code.E102, "`product` requires at least one List", "Pass one or more List handles.")
         elem_ts: list[ktypes.Type] = []
         for item in lists:
-            if not isinstance(item, _SymExpr) or not isinstance(item.typ, ktypes.ListT):
-                got = wic.format_type(item.typ) if isinstance(item, _SymExpr) else type(item).__name__
+            if not isinstance(item, _SymExpr) or not isinstance(item._typ, ktypes.ListT):
+                got = wic.format_type(item._typ) if isinstance(item, _SymExpr) else type(item).__name__
                 _fail(
                     diagnostics.Code.E203,
                     f"`product` requires List operands, got {got}",
                     "Pass symbolic List handles.",
                 )
-            elem_ts.append(item.typ.elem)
+            elem_ts.append(item._typ.elem)
         rec_t = ktypes.RecordT({f"_{i}": t for i, t in enumerate(elem_ts)})
         spec: wic.StepDict = {"product": [_arg_to_wic_val(it) for it in lists]}
         return cls._value_step(
@@ -1365,7 +1383,7 @@ class Step:
             after: Ordering-only upstream step dependencies.
 
         Returns:
-            A `Step` whose `.output` has type `List(Record(key=K, items=List(Row)))`.
+            A `Step` whose `.outputs` has type `List(Record(key=K, items=List(Row)))`.
 
         Raises:
             SophiosError: With `E203` if `rows` is not `List(Record)` or the selected field
@@ -1376,7 +1394,7 @@ class Step:
         kt = _key_field(rec_t, field, "group_by")
         out_t = ktypes.ListT(ktypes.RecordT({"key": kt, "items": ktypes.ListT(rec_t)}))
         spec: wic.StepDict = {"group_by": {"over": _arg_to_wic_val(rows), "key": field}}
-        return cls._value_step(name, spec, out_t, rows.declared, title=title, after=after)
+        return cls._value_step(name, spec, out_t, rows._declared, title=title, after=after)
 
     @classmethod
     def join(
@@ -1401,7 +1419,7 @@ class Step:
             after: Ordering-only upstream step dependencies.
 
         Returns:
-            A `Step` whose `.output` has type `List(Record(key=K, left=LeftRow, right=RightRow))`.
+            A `Step` whose `.outputs` has type `List(Record(key=K, left=LeftRow, right=RightRow))`.
 
         Raises:
             SophiosError: With `E203` if either input is not `List(Record)`, key fields are
@@ -1416,30 +1434,30 @@ class Step:
         out_t = ktypes.ListT(ktypes.RecordT({"key": lkt, "left": lrec, "right": rrec}))
         on_spec: str | list[str] = lk if lk == rk else [lk, rk]
         spec: wic.StepDict = {"join": {"left": _arg_to_wic_val(left), "right": _arg_to_wic_val(right), "on": on_spec}}
-        declared = left.declared + right.declared
+        declared = left._declared + right._declared
         return cls._value_step(name, spec, out_t, declared, title=title, after=after)
 
 
 def _record_rows(rows: _SymExpr, op: str) -> ktypes.RecordT:
     """The row type of a `List(Record)` handle given to `op`."""
     if not isinstance(rows, _SymExpr) or not (
-        isinstance(rows.typ, ktypes.ListT) and isinstance(rows.typ.elem, ktypes.RecordT)
+        isinstance(rows._typ, ktypes.ListT) and isinstance(rows._typ.elem, ktypes.RecordT)
     ):
-        got = wic.format_type(rows.typ) if isinstance(rows, _SymExpr) else type(rows).__name__
+        got = wic.format_type(rows._typ) if isinstance(rows, _SymExpr) else type(rows).__name__
         _fail(diagnostics.Code.E203, f"`{op}` requires List(Record), got {got}", "Pass a List(Record) handle.")
-    return rows.typ.elem
+    return rows._typ.elem
 
 
 def _row_fields(select: object, row_types: Sequence[ktypes.RecordT], op: str) -> tuple[str, ...]:
     """The field of each row that `select`, a function of the rows, returns (a tuple when there are two rows)."""
-    rows = tuple(_SymExpr(row_t, ref_name=f"_row{idx}") for idx, row_t in enumerate(row_types))
+    rows = tuple(_SymExpr(row_t, _ref_name=f"_row{idx}") for idx, row_t in enumerate(row_types))
     selected = in_scope(select, rows)
     picked = selected if isinstance(selected, tuple) else (selected,)
     fields: list[str] = []
     for handle, row, row_t in zip(picked, rows, row_types):
-        if isinstance(handle, _SymExpr) and handle.ref_name is not None:
-            row_name, _, field = handle.ref_name.partition(".")
-            if row_name == row.ref_name and field in row_t.fields:
+        if isinstance(handle, _SymExpr) and handle._ref_name is not None:
+            row_name, _, field = handle._ref_name.partition(".")
+            if row_name == row._ref_name and field in row_t.fields:
                 fields.append(field)
     if len(picked) != len(rows) or len(fields) != len(rows):
         _fail(diagnostics.Code.E203, f"`{op}` takes a function that returns one field of each row",
@@ -1458,7 +1476,7 @@ def _key_field(rec_t: ktypes.RecordT, key: str, op: str) -> ktypes.Type:
 
 def _required_unbound(step: Step) -> dict[str, ktypes.Type]:
     """The ports with no default and not optional that `step` leaves unbound in some branch."""
-    bound = set(step._spec.get("in", {})) | {str(item.ref_name) for item in step._items}
+    bound = set(step._spec.get("in", {})) | {str(item._ref_name) for item in step._items}
     needed: dict[str, ktypes.Type] = {}
     for target in step._runs:
         for port in target.to_kernel().inputs:
@@ -1649,7 +1667,6 @@ class Workflow:
         inputs: Inputs | None = None,
         steps: Sequence[Step] = (),
         outputs: Outputs | None = None,
-        tool_registry: Mapping[str, _CallTarget] | None = None,
         infer: bool = True,
         strict_inference: bool = False,
         converters: Sequence[_CallTarget] = (),
@@ -1669,13 +1686,12 @@ class Workflow:
             steps: Ordered sequence of `Step` instances forming the DAG.
             outputs: Explicit workflow outputs (`Outputs(...)`). Omit to expose all
                 unread step outputs.
-            tool_registry: Optional name-to-`Tool`/`Workflow` map for resolving references.
             infer: Enable Stage-2a edge inference for unbound required step ports.
             strict_inference: Promote ambiguous or fallback `E208` notes to hard errors.
             converters: Optional `Tool`/`Workflow` pool for depth-1 converter synthesis.
 
         Raises:
-            TypeError: If `inputs`, `outputs`, `steps`, `converters`, or `tool_registry` has invalid types.
+            TypeError: If `inputs`, `outputs`, `steps`, or `converters` has invalid types.
             SophiosError: With `E102`/`E201`–`E208` if validation or static checking fails.
         """
         if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_IDENTS:
@@ -1686,10 +1702,6 @@ class Workflow:
             raise TypeError("`outputs` must be a `sophios.api.python.Outputs` instance, not a plain dict")
 
         targets: dict[str, abt.Task | abt.Workflow] = {}
-        for reg_name, reg_target in (tool_registry or {}).items():
-            if not isinstance(reg_target, (Tool, Workflow)):
-                raise TypeError("`tool_registry` values must be `Tool` or `Workflow` instances")
-            _register_target(targets, reg_name, reg_target.to_kernel())
 
         names: set[str] = set()
         for s in steps:
@@ -1718,7 +1730,7 @@ class Workflow:
         data: wic.WorkflowDict = {"workflow": name}
         if title is not None:
             data["title"] = title
-        if inputs is not None and (in_d := inputs.wic_dict()):
+        if inputs is not None and (in_d := inputs_wic_dict(inputs)):
             data["inputs"] = in_d
         if step_map:
             data["steps"] = step_map
@@ -1798,24 +1810,81 @@ class Workflow:
         return inst
 
     @classmethod
+    def _load_wic_workflow(
+        cls,
+        raw_text: str,
+        src_path: str,
+        eff_dir: Path,
+        run_ref: str | None,
+        *,
+        run_base_dir: Path | None = None,
+        search_dirs: Sequence[Path],
+        namespace_dirs: Mapping[str, Sequence[Path]] | None,
+        tool_registry: Mapping[str, _CallTarget] | None,
+        infer: bool,
+        strict_inference: bool,
+        converters: Sequence[_CallTarget],
+    ) -> Self:
+        doc, pdiags = wic.parse_wic(raw_text, src_path)
+        if pdiags or doc is None:
+            _raise_diags(pdiags)
+        if not isinstance(doc, wic.WorkflowWicDoc):
+            _fail(
+                diagnostics.Code.E203,
+                f"Document {src_path!r} declares `tool:`, not `workflow:`",
+                "Use `Tool.load(...)` for tool documents.",
+            )
+        policy = _inference_policy_from_kwargs(
+            infer=infer, strict_inference=strict_inference, converters=converters
+        )
+        disk_res = driver.CompositeResolver(
+            base_dir=eff_dir,
+            search_dirs=search_dirs,
+            namespace_dirs=namespace_dirs,
+            inference_policy=policy,
+        )
+        reg_map = {k: v.to_kernel() for k, v in (tool_registry or {}).items()}
+        resolver = _RecordingResolver(_OverlayResolver(reg_map, disk_res) if reg_map else disk_res)
+        wf, ediags = wic.elaborate_workflow(doc, resolver, policy=policy)
+        errors = [d for d in ediags if d.severity is diagnostics.Severity.ERROR]
+        if errors or wf is None:
+            _raise_diags(errors or ediags)
+        notes = tuple(d for d in ediags if d.severity is diagnostics.Severity.NOTE)
+        return cls._from_kernel(
+            wf.name,
+            wf,
+            doc=doc,
+            run_ref=run_ref,
+            base_dir=run_base_dir or eff_dir,
+            loaded=resolver.resolved,
+            notes=notes,
+            search_dirs=search_dirs,
+            namespace_dirs=namespace_dirs,
+        )
+
+    @classmethod
     def load(
         cls,
-        ref: str | Path,
+        ref: str | Path | None = None,
         *,
+        text: str | None = None,
         base_dir: Path | None = None,
         search_dirs: Sequence[Path] = (),
         namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
+        tool_registry: Mapping[str, _CallTarget] | None = None,
         infer: bool = True,
         strict_inference: bool = False,
         converters: Sequence[_CallTarget] = (),
     ) -> Self:
-        """Load a workflow from 0.2.0 `.wic`, legacy 0.0.1 `.wic`, `.cwl`, or `.nf`.
+        """Load a workflow from 0.2.0 `.wic`, legacy 0.0.1 `.wic`, `.cwl`, `.nf`, or raw `.wic` text.
 
         Args:
             ref: File path or relative stem of the workflow document.
+            text: Raw 0.2.0 `workflow:` `.wic` YAML text (mutually exclusive with `ref`).
             base_dir: Base directory for resolving relative references (defaults to CWD).
             search_dirs: Extra directories searched in order for subworkflows and tools.
             namespace_dirs: Optional namespace-keyed search directories (from `sophios.toml`).
+            tool_registry: In-memory `Tool`/`Workflow` objects resolved before disk lookup.
             infer: Enable Stage-2a edge inference for unbound required step ports.
             strict_inference: Promote ambiguous or fallback `E208` notes to hard errors.
             converters: Optional `Tool`/`Workflow` pool for depth-1 converter synthesis.
@@ -1824,9 +1893,48 @@ class Workflow:
             An immutable `Workflow` ready to compile, draw, run, or nest as a `Step`.
 
         Raises:
+            TypeError: If neither or both of `ref` and `text` are given.
             SophiosError: With `E104` if not found, `E101`–`E103` on parse errors, or
                 `E203` if `ref` resolves to a `Tool` rather than a `Workflow`.
         """
+        if text is not None:
+            if ref is not None:
+                raise TypeError("Pass either `ref` or `text=`, not both")
+            return cls._load_wic_workflow(
+                text,
+                "<string>",
+                base_dir or Path.cwd(),
+                None,
+                search_dirs=search_dirs,
+                namespace_dirs=namespace_dirs,
+                tool_registry=tool_registry,
+                infer=infer,
+                strict_inference=strict_inference,
+                converters=converters,
+            )
+        if ref is None:
+            raise TypeError("`Workflow.load` requires a path/reference or `text=`")
+        found = _find_v02_wic_file(ref, base_dir=base_dir, search_dirs=search_dirs, namespace_dirs=namespace_dirs)
+        if found is not None:
+            wic_file, raw_wic = found
+            eff_search = (
+                (base_dir, *search_dirs)
+                if base_dir is not None and base_dir.resolve() != wic_file.parent
+                else search_dirs
+            )
+            return cls._load_wic_workflow(
+                raw_wic,
+                str(wic_file),
+                wic_file.parent,
+                str(ref),
+                run_base_dir=base_dir or wic_file.parent,
+                search_dirs=eff_search,
+                namespace_dirs=namespace_dirs,
+                tool_registry=tool_registry,
+                infer=infer,
+                strict_inference=strict_inference,
+                converters=converters,
+            )
         policy = _inference_policy_from_kwargs(
             infer=infer, strict_inference=strict_inference, converters=converters
         )
@@ -1864,71 +1972,6 @@ class Workflow:
             diagnostics.Code.E203,
             f"Target {str(ref)!r} is a Tool, not a Workflow",
             "Use `Tool.load(...)` instead of `Workflow.load(...)`.",
-        )
-
-    @classmethod
-    def from_wic(
-        cls,
-        text_or_path: str | Path,
-        *,
-        base_dir: Path | None = None,
-        search_dirs: Sequence[Path] = (),
-        namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
-        tool_registry: Mapping[str, _CallTarget] | None = None,
-        infer: bool = True,
-        strict_inference: bool = False,
-        converters: Sequence[_CallTarget] = (),
-    ) -> Self:
-        """Parse and statically check a 0.2.0 `workflow:` `.wic` document.
-
-        Args:
-            text_or_path: Raw YAML text or a path to a `.wic` workflow file.
-            base_dir: Base directory for resolving relative `run:` references. Defaults
-                to the file's parent directory (or CWD for inline strings).
-            search_dirs: Additional directories searched for `run:` references.
-            namespace_dirs: Optional namespace-keyed search directories.
-            tool_registry: In-memory `Tool`/`Workflow` objects resolved before disk lookup.
-            infer: Enable Stage-2a edge inference for unbound required step ports.
-            strict_inference: Promote ambiguous or fallback `E208` notes to hard errors.
-            converters: Optional `Tool`/`Workflow` pool for depth-1 converter synthesis.
-
-        Returns:
-            An immutable `Workflow` elaborated from the document.
-
-        Raises:
-            SophiosError: With `E104` on missing files, `E101`/`E102` on syntax errors,
-                `E203` if the document declares `tool:`, or `E201`–`E208` on static errors.
-        """
-        raw_text, src_path, inferred_dir = _read_wic_source(text_or_path)
-        doc, pdiags = wic.parse_wic(raw_text, src_path)
-        if pdiags or doc is None:
-            _raise_diags(pdiags)
-        if not isinstance(doc, wic.WorkflowWicDoc):
-            _fail(
-                diagnostics.Code.E203,
-                f"Document {src_path!r} declares `tool:`, not `workflow:`",
-                "Use `Tool.from_wic(...)` for tool documents.",
-            )
-        eff_dir = base_dir or inferred_dir
-        policy = _inference_policy_from_kwargs(
-            infer=infer, strict_inference=strict_inference, converters=converters
-        )
-        disk_res = driver.CompositeResolver(
-            base_dir=eff_dir,
-            search_dirs=search_dirs,
-            namespace_dirs=namespace_dirs,
-            inference_policy=policy,
-        )
-        reg_map = {k: v.to_kernel() for k, v in (tool_registry or {}).items()}
-        resolver = _RecordingResolver(_OverlayResolver(reg_map, disk_res) if reg_map else disk_res)
-        wf, ediags = wic.elaborate_workflow(doc, resolver, policy=policy)
-        errors = [d for d in ediags if d.severity is diagnostics.Severity.ERROR]
-        if errors or wf is None:
-            _raise_diags(errors or ediags)
-        notes = tuple(d for d in ediags if d.severity is diagnostics.Severity.NOTE)
-        run_ref = None if src_path == "<string>" else str(text_or_path)
-        return cls._from_kernel(
-            wf.name, wf, doc=doc, run_ref=run_ref, base_dir=eff_dir, loaded=resolver.resolved, notes=notes
         )
 
     def to_kernel(self) -> abt.Workflow:
@@ -2066,26 +2109,24 @@ class Workflow:
     def _prepare_local_request(
         self,
         *,
-        inputs: Mapping[str, Any] | None,
+        inputs: runners.InputValues | None,
         runner: runners.Runner | None,
         target: str | None,
         config: runners.RunConfig | None,
-        policy: runners.RunPolicy | None,
         basepath: Path | str,
-        inputs_file: Path | str,
         generate_run_script: bool,
         env: Mapping[str, str] | None,
         check: bool = False,
     ) -> backends.RunRequest:
+        raw_inputs, source_file = runners.unwrap_inputs(inputs)
         return local.prepare_request(
             self._compiled,
-            inputs=inputs,
+            inputs=raw_inputs,
+            inputs_source=source_file,
             runner=runner,
             target=target,
             config=config,
-            policy=policy,
             basepath=basepath,
-            inputs_file=inputs_file,
             generate_run_script=generate_run_script,
             env=env,
             check=check,
@@ -2097,28 +2138,21 @@ class Workflow:
     def check(
         self,
         *,
-        inputs: Mapping[str, Any] | None = None,
+        inputs: runners.InputValues | None = None,
         runner: runners.Runner | None = None,
         target: str | None = None,
         config: runners.RunConfig | None = None,
-        policy: runners.RunPolicy | None = None,
         basepath: Path | str = "autogenerated",
-        inputs_file: Path | str = "",
         env: Mapping[str, str] | None = None,
     ) -> tuple[diagnostics.Diagnostic, ...]:
         """Compile and run local machine pre-flight checks without writing files or executing.
 
-        Verifies workflow compilation, input paths, output permissions, runner availability,
-        and container engine readiness.
-
         Args:
-            inputs: Runtime workflow input values overriding defaults.
+            inputs: Runtime workflow inputs built with `Inputs.of(...)` or `Inputs.load(path)`.
             runner: Explicit runner configuration (`Cwltool`, `Toil`, or `Nextflow`).
             target: Target name (`'cwl'` or `'nextflow'`), inferred from `runner` if given.
-            config: Output directory and run configuration (`runners.RunConfig`).
-            policy: Optional failure/retry policy (`runners.RunPolicy`).
+            config: Output directory, `RunPolicy`, and watch configuration (`runners.RunConfig`).
             basepath: Working directory where compiled files would be written.
-            inputs_file: Optional YAML/JSON job inputs file (CWL target only).
             env: Extra environment variables passed to the runner process.
 
         Returns:
@@ -2128,37 +2162,29 @@ class Workflow:
             SophiosError: With `E3xx`/`E4xx` diagnostics if compilation or pre-flight fails.
         """
         request = self._prepare_local_request(
-            inputs=inputs, runner=runner, target=target, config=config, policy=policy,
-            basepath=basepath, inputs_file=inputs_file, generate_run_script=False, env=env, check=True,
+            inputs=inputs, runner=runner, target=target, config=config,
+            basepath=basepath, generate_run_script=False, env=env, check=True,
         )
         return request.diagnostics
 
     def start(
         self,
         *,
-        inputs: Mapping[str, Any] | None = None,
+        inputs: runners.InputValues | None = None,
         runner: runners.Runner | None = None,
         target: str | None = None,
         config: runners.RunConfig | None = None,
-        policy: runners.RunPolicy | None = None,
         basepath: Path | str = "autogenerated",
-        inputs_file: Path | str = "",
         env: Mapping[str, str] | None = None,
     ) -> RunHandle:
         """Compile, pre-flight, pull images, and start this `Workflow` in a child process.
 
-        Returns immediately with a `RunHandle` supporting `.status()`, `.wait()`,
-        `.collect()`, `.logs()`, and `.cancel()`.
-
         Args:
-            inputs: Runtime workflow input values.
-            runner: Explicit runner (`Cwltool`, `Toil`, or `Nextflow`). Defaults to `Cwltool()`
-                for `'cwl'` and `Nextflow()` for `'nextflow'`.
+            inputs: Runtime workflow inputs built with `Inputs.of(...)` or `Inputs.load(path)`.
+            runner: Explicit runner (`Cwltool`, `Toil`, or `Nextflow`).
             target: Compilation target (`'cwl'` or `'nextflow'`).
-            config: Output folder and run settings (`runners.RunConfig`).
-            policy: Optional failure handling policy.
+            config: Output folder, `RunPolicy`, and watch settings (`runners.RunConfig`).
             basepath: Directory where compiled artifacts, logs, and default outdirs land.
-            inputs_file: Optional CWL job YAML/JSON file whose values override defaults.
             env: Additional environment variables for the runner subprocess.
 
         Returns:
@@ -2168,34 +2194,30 @@ class Workflow:
             SophiosError: With `E3xx`/`E4xx` if compilation, pre-flight, or image pull fails.
         """
         request = self._prepare_local_request(
-            inputs=inputs, runner=runner, target=target, config=config, policy=policy,
-            basepath=basepath, inputs_file=inputs_file, generate_run_script=False, env=env,
+            inputs=inputs, runner=runner, target=target, config=config,
+            basepath=basepath, generate_run_script=False, env=env,
         )
         return local.start(request)
 
     def run(
         self,
         *,
-        inputs: Mapping[str, Any] | None = None,
+        inputs: runners.InputValues | None = None,
         runner: runners.Runner | None = None,
         target: str | None = None,
         config: runners.RunConfig | None = None,
-        policy: runners.RunPolicy | None = None,
         basepath: Path | str = "autogenerated",
-        inputs_file: Path | str = "",
         generate_run_script: bool = False,
         env: Mapping[str, str] | None = None,
     ) -> RunResult:
         """Compile, pre-flight, and run this `Workflow` locally to completion.
 
         Args:
-            inputs: Runtime workflow input values.
+            inputs: Runtime workflow inputs built with `Inputs.of(...)` or `Inputs.load(path)`.
             runner: Explicit runner (`Cwltool`, `Toil`, or `Nextflow`).
             target: Compilation target (`'cwl'` or `'nextflow'`).
-            config: Output folder and run settings (`runners.RunConfig`).
-            policy: Optional failure handling policy.
+            config: Output folder, `RunPolicy`, and watch settings (`runners.RunConfig`).
             basepath: Directory where compiled artifacts, logs, and default outdirs land.
-            inputs_file: Optional CWL job YAML/JSON file whose values override defaults.
             generate_run_script: If `True`, write a standalone `run.sh` launcher instead
                 of executing the runner.
             env: Additional environment variables for the runner subprocess.
@@ -2208,8 +2230,8 @@ class Workflow:
             WorkflowRunError: If the runner exits non-zero or a step fails (`E501`/`E502`).
         """
         request = self._prepare_local_request(
-            inputs=inputs, runner=runner, target=target, config=config, policy=policy,
-            basepath=basepath, inputs_file=inputs_file, generate_run_script=generate_run_script, env=env,
+            inputs=inputs, runner=runner, target=target, config=config,
+            basepath=basepath, generate_run_script=generate_run_script, env=env,
         )
         if generate_run_script:
             return local.run_script_result(request)
@@ -2218,25 +2240,21 @@ class Workflow:
     async def run_async(
         self,
         *,
-        inputs: Mapping[str, Any] | None = None,
+        inputs: runners.InputValues | None = None,
         runner: runners.Runner | None = None,
         target: str | None = None,
         config: runners.RunConfig | None = None,
-        policy: runners.RunPolicy | None = None,
         basepath: Path | str = "autogenerated",
-        inputs_file: Path | str = "",
         env: Mapping[str, str] | None = None,
     ) -> RunResult:
         """Execute this `Workflow` asynchronously, cancelling the runner if the task is cancelled.
 
         Args:
-            inputs: Runtime workflow input values.
+            inputs: Runtime workflow inputs built with `Inputs.of(...)` or `Inputs.load(path)`.
             runner: Explicit runner (`Cwltool`, `Toil`, or `Nextflow`).
             target: Compilation target (`'cwl'` or `'nextflow'`).
-            config: Output folder and run settings (`runners.RunConfig`).
-            policy: Optional failure handling policy.
+            config: Output folder, `RunPolicy`, and watch settings (`runners.RunConfig`).
             basepath: Directory where compiled artifacts, logs, and default outdirs land.
-            inputs_file: Optional CWL job YAML/JSON file whose values override defaults.
             env: Additional environment variables for the runner subprocess.
 
         Returns:
@@ -2247,8 +2265,8 @@ class Workflow:
             WorkflowRunError: If execution fails (`E501`/`E502`).
         """
         handle = self.start(
-            inputs=inputs, runner=runner, target=target, config=config, policy=policy,
-            basepath=basepath, inputs_file=inputs_file, env=env,
+            inputs=inputs, runner=runner, target=target, config=config,
+            basepath=basepath, env=env,
         )
         try:
             return await asyncio.to_thread(handle.collect)

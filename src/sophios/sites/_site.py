@@ -22,6 +22,7 @@ from ..runners import (
     SHELL_PATH,
     URL_SCHEME,
     Cwltool,
+    InputValues,
     LogLevel,
     Nextflow,
     RunConfig,
@@ -29,8 +30,10 @@ from ..runners import (
     RunSettings,
     SlurmSettings,
     Toil,
+    answer_policy,
     build,
     read_config,
+    unwrap_inputs,
 )
 from ..runtime import backends, preflight, watch
 from ..runtime._bundle import (
@@ -164,7 +167,7 @@ class _Site:
         workflow: _WorkflowLike | abt.Workflow,
         config: RunConfig | None = None,
         *,
-        inputs: Mapping[str, Any] | None = None,
+        inputs: InputValues | None = None,
         target: str = 'cwl',
         runner: Runner | None = None,
     ) -> list[Diagnostic]:
@@ -193,7 +196,7 @@ class _Site:
         workflow: _WorkflowLike | abt.Workflow,
         config: RunConfig | None = None,
         *,
-        inputs: Mapping[str, Any] | None = None,
+        inputs: InputValues | None = None,
         target: str = 'cwl',
         runner: Runner | None = None,
     ) -> 'Run':
@@ -265,14 +268,16 @@ class _Site:
         config: RunConfig | None,
         target: str,
         runner: Runner | None,
-        raw_inputs: Mapping[str, Any] | None,
+        inputs: InputValues | None,
     ) -> tuple[list[Diagnostic], Json, dict[str, str]]:
         """Compile, lower, and remotely inspect `workflow` for `check` and `submit`."""
         if self.bin is None:
             raise ValueError(f'bin= names the folder on {host(self.url)} that holds the runners, which check() and '
                              f'submit() run: give it, as {type(self).__name__}(url, runs=..., bin=...)')
+        raw_inputs, _ = unwrap_inputs(inputs)
         outdir, relative_to, log_level, slurm = site_config(config)
-        watches = read_config(config, local=False).watches
+        read_cfg = read_config(config, local=False)
+        watches = read_cfg.watches
         if target not in ('cwl', 'nextflow'):
             raise ValueError(f'unknown target {target!r}; the targets are cwl, nextflow')
         given = runner is not None
@@ -283,6 +288,11 @@ class _Site:
                 raise ValueError(f'No backend runs {target} with {runner.name}: pass target={runner.target!r}')
         else:
             runner = build(target, DEFAULT_RUNNER[target], ())
+        pol_config: tuple[str, ...] = ()
+        if read_cfg.policy is not None:
+            pol_answer = answer_policy(read_cfg.policy, runner.name)
+            runner = runner.evolve(flags=(*pol_answer.flags, *runner.flags))
+            pol_config = pol_answer.config
         passed, read = self._read(runner)
         self._slurm(slurm, runner)
 
@@ -347,7 +357,7 @@ class _Site:
             asks.extend(w_asks)
             refused.extend(self._engine_refused(cw.runner, cw.lowered))
 
-        settings = RunSettings(self._engined(runner), outdir or f'{run}/out')
+        settings = RunSettings(self._engined(runner), outdir or f'{run}/out', config=pol_config)
         backend = backends.backend(build(target, Cwltool.name if target == 'cwl' else runner.name, ()))
         with tempfile.TemporaryDirectory(prefix='sophios-site-') as staging:
             written = backend.write(lowered, Path(staging), run=settings)
