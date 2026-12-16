@@ -30,8 +30,11 @@ from sophios.sites import _run, _site, _ssh, _states
 from sophios.sites._states import Decision
 
 from .. import fake_slurm
+from ..fake_runner import POSIX_ONLY
 from ..helpers import ADAPTERS, adapter_step, load_core_tool, observed
 from .test_sites_unit import _HOSTILE, _HOSTILE_FOLDER, _fake_slurm, _local  # noqa: F401
+
+pytestmark = POSIX_ONLY
 
 _RUNS = 'Runs.of_a-site+0/runs'
 type _Kind = type[sites.Machine | sites.Slurm]

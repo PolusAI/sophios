@@ -17,7 +17,6 @@ dependencies:
 # Binary packages taken from conda rather than pip, as in system_deps.yml.
   - scipy
   - numpy
-  - pandas
   - psutil
   - ruamel.yaml.clib
   - cryptography

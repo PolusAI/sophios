@@ -1,0 +1,138 @@
+name: Setup Sophios CI Environment
+description: Fresh Miniforge + Sophios install with optional sibling mm-workflows and image-workflows checkouts.
+
+inputs:
+  with-corpus:
+    description: Checkout and install sibling mm-workflows and image-workflows repos.
+    required: false
+    default: "false"
+  sophios-label:
+    description: Display label for the checked-out sophios ref in step summary.
+    required: false
+    default: ""
+  mm-workflows-owner:
+    description: GitHub owner of mm-workflows when overriding the default branch.
+    required: false
+    default: ""
+  mm-workflows-ref:
+    description: Branch/ref of mm-workflows (defaults to main).
+    required: false
+    default: "main"
+  image-workflows-owner:
+    description: GitHub owner of image-workflows when overriding the default branch.
+    required: false
+    default: ""
+  image-workflows-ref:
+    description: Branch/ref of image-workflows (defaults to main).
+    required: false
+    default: "main"
+  env-file:
+    description: Explicit conda environment YAML (defaults to system_deps*.yml by OS).
+    required: false
+    default: ""
+  env-name:
+    description: Conda environment name to create and activate.
+    required: false
+    default: "wic"
+  self-hosted-wipe:
+    description: Remove previous global config, conda env, and pkg cache before fresh install.
+    required: false
+    default: "false"
+  editable:
+    description: Install sophios (and mm-workflows) in editable mode (-e).
+    required: false
+    default: "true"
+  extra:
+    description: Optional pip extra for sophios.
+    required: false
+    default: "all_except_runner_src"
+
+runs:
+  using: composite
+  steps:
+    - name: Checkout mm-workflows
+      if: inputs.with-corpus == 'true'
+      uses: actions/checkout@v5
+      with:
+        repository: ${{ inputs.mm-workflows-owner || 'PolusAI' }}/mm-workflows
+        ref: ${{ inputs.mm-workflows-ref || 'main' }}
+        path: mm-workflows
+
+    - name: Checkout image-workflows
+      if: inputs.with-corpus == 'true'
+      uses: actions/checkout@v5
+      with:
+        repository: ${{ inputs.image-workflows-owner || 'PolusAI' }}/image-workflows
+        ref: ${{ inputs.image-workflows-ref || 'main' }}
+        path: image-workflows
+
+    - name: Name what this run tests
+      if: inputs.sophios-label != ''
+      shell: bash
+      env:
+        SOPHIOS: ${{ inputs.sophios-label }}
+        WITH_CORPUS: ${{ inputs.with-corpus }}
+        MM_WORKFLOWS: ${{ inputs.mm-workflows-owner || 'PolusAI' }}/mm-workflows@${{ inputs.mm-workflows-ref || 'main' }}
+        IMAGE_WORKFLOWS: ${{ inputs.image-workflows-owner || 'PolusAI' }}/image-workflows@${{ inputs.image-workflows-ref || 'main' }}
+      run: |
+        sophios_sha=$(git -C sophios rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+        {
+          echo '| checked out | commit |'
+          echo '|---|---|'
+          echo "| $SOPHIOS | $sophios_sha |"
+          if [ "$WITH_CORPUS" = "true" ]; then
+            mm_sha=$(git -C mm-workflows rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+            img_sha=$(git -C image-workflows rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+            echo "| $MM_WORKFLOWS | $mm_sha |"
+            echo "| $IMAGE_WORKFLOWS | $img_sha |"
+          fi
+        } | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: Wipe prior self-hosted environment for fresh install
+      if: inputs.self-hosted-wipe == 'true'
+      shell: bash
+      env:
+        ENV_NAME: ${{ inputs.env-name }}
+      run: |
+        rm -rf "/home/$(whoami)/wic/" "/home/$(whoami)/.toil/"
+        rm -rf "/home/$(whoami)/miniconda3/envs/${ENV_NAME}/" "/home/$(whoami)/conda_pkgs_dir/"
+
+    - name: Setup fresh Miniforge
+      uses: conda-incubator/setup-miniconda@v4.0.1
+      with:
+        miniforge-variant: Miniforge3
+        miniforge-version: 24.7.1-2
+        environment-file: ${{ inputs.env-file || (runner.os == 'Windows' && 'sophios/install/system_deps_windows.yml' || 'sophios/install/system_deps.yml') }}
+        activate-environment: ${{ inputs.env-name }}
+        use-mamba: true
+        channels: conda-forge
+        python-version: "3.12.*"
+        run-post: false
+
+    - name: Install Sophios
+      shell: bash -l {0}
+      env:
+        SETUPTOOLS_SCM_SUBPROCESS_TIMEOUT: "120"
+        EDITABLE: ${{ inputs.editable }}
+        EXTRA: ${{ inputs.extra }}
+      run: |
+        cd sophios/
+        if [ "$EDITABLE" = "true" ]; then
+          pip install -e ".[${EXTRA}]"
+        else
+          pip install ".[${EXTRA}]"
+        fi
+
+    - name: Install mm-workflows
+      if: inputs.with-corpus == 'true'
+      shell: bash -l {0}
+      env:
+        EDITABLE: ${{ inputs.editable }}
+      run: |
+        cd mm-workflows/
+        if [ "$EDITABLE" = "true" ]; then
+          pip install -e ".[test]"
+        else
+          pip install ".[test]"
+        fi
+        mm-workflows --generate_schemas
