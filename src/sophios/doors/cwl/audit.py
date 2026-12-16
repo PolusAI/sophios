@@ -1,9 +1,9 @@
 """Stage-3 capability, 53-bit integer domain, and opaque CWL packing audit."""
 from collections.abc import Mapping
-import contextlib
-import io
 import json
+import logging
 from pathlib import Path
+import threading
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -16,7 +16,7 @@ from sophios.doors.protocols import IntDomain, audit_workflow_common
 from sophios.kernel import abt
 from .codec import CWL_MAX_SAFE_INT, check_cwl_type, cwl_diag, load_cwl_yaml
 
-__all__ = ["audit_cwl_workflow"]
+__all__ = ["audit_cwl_workflow", "relocation_key"]
 
 _CWL_INTS = IntDomain(
     "cwl",
@@ -24,10 +24,17 @@ _CWL_INTS = IntDomain(
     CWL_MAX_SAFE_INT,
     "Use an integer within ±(2^53 - 1) or compile to a 64-bit target.",
 )
+_PACK_LOCK = threading.Lock()
+_QUIET_LOGGERS = ("cwltool", "salad", "rdflib")
+
+
+def relocation_key(payload: Mapping[str, Any]) -> tuple[str, str]:
+    """Content-addressed cache key for an `OpaqueTask('cwl')` payload."""
+    return str(payload.get("source_uri") or payload.get("path") or ""), str(payload.get("text") or "")
 
 
 def _relocation(payload: Mapping[str, Any]) -> Literal["resolve", "pack"] | None:
-    """Only an already foreign document can reach this point. Pack when referenced processes must travel with it."""
+    """Return how an opaque CWL payload's source-relative references must be relocated, or None."""
     doc = load_cwl_yaml(payload["text"])
     workflow = payload.get("is_workflow")
     graph = isinstance(doc, Mapping) and "$graph" in doc
@@ -39,10 +46,7 @@ def _relocation(payload: Mapping[str, Any]) -> Literal["resolve", "pack"] | None
             stack.extend(node)
         elif isinstance(node, Mapping):
             run = node.get("run")
-            if workflow and isinstance(run, str) and not run.startswith("#"):
-                return "pack"
-            if "$import" in node and workflow:
-                # An imported step may itself call another file.
+            if workflow and ((isinstance(run, str) and not run.startswith("#")) or "$import" in node):
                 return "pack"
             if "$include" in node or "$import" in node:
                 needs_resolution = True
@@ -57,6 +61,33 @@ def _relocation(payload: Mapping[str, Any]) -> Literal["resolve", "pack"] | None
     if needs_resolution:
         return "pack" if graph else "resolve"
     return None
+
+
+def _pack_quiet(payload: Mapping[str, Any], mode: Literal["resolve", "pack"]) -> str:
+    uri = payload.get("source_uri")
+    if uri is None and isinstance(raw_path := payload.get("path"), str):
+        uri = Path(raw_path).resolve().as_uri()
+    if not isinstance(uri, str):
+        raise ValueError("Source-relative references require the original document URI.")
+    with _PACK_LOCK:
+        saved_levels = {name: logging.getLogger(name).level for name in _QUIET_LOGGERS}
+        for name in _QUIET_LOGGERS:
+            logging.getLogger(name).setLevel(logging.CRITICAL)
+        try:
+            loader = default_loader()
+            loader.cache[uri] = payload["text"]
+            context = LoadingContext({"loader": loader, "skip_schemas": True, "do_update": False})
+            if mode == "pack":
+                document: Any = pack(context, uri)
+            else:
+                context, raw, uri = fetch_document(uri, context)
+                context, uri = resolve_and_validate_document(context, raw, uri, preprocess_only=True)
+                assert context.loader is not None
+                document, _ = context.loader.resolve_ref(uri)
+            return json.dumps(document, indent=2)
+        finally:
+            for name, level in saved_levels.items():
+                logging.getLogger(name).setLevel(level)
 
 
 def _check_cwl_after(
@@ -78,7 +109,7 @@ def _check_cwl_after(
 
 
 def audit_cwl_workflow(
-    wf: abt.Workflow, diags: list[diagnostics.Diagnostic], relocated: dict[int, str]
+    wf: abt.Workflow, diags: list[diagnostics.Diagnostic], relocated: dict[tuple[str, str], str]
 ) -> None:
     """Collect Stage-3 CWL capability diagnostics and resolve source-relative references in foreign CWL dependencies."""
 
@@ -100,31 +131,13 @@ def audit_cwl_workflow(
                 )
             )
             return
-        if id(task) in relocated:
+        rkey = relocation_key(payload)
+        if rkey in relocated:
             return
         try:
-            # The packer reads a bare path as a URL (`D:` is a scheme) and narrates each step it reads on stderr.
-            with contextlib.redirect_stderr(io.StringIO()):
-                mode = _relocation(payload)
-                if mode is None:
-                    return
-                uri = payload.get("source_uri")
-                if uri is None and isinstance(raw_path := payload.get("path"), str):
-                    uri = Path(raw_path).resolve().as_uri()
-                if not isinstance(uri, str):
-                    raise ValueError("Source-relative references require the original document URI.")
-                # Resolve against the declaring document before emitting under _tools/ or embedding it.
-                loader = default_loader()
-                loader.cache[uri] = payload["text"]
-                context = LoadingContext({"loader": loader, "skip_schemas": True, "do_update": False})
-                if mode == "pack":
-                    document: Any = pack(context, uri)
-                else:
-                    context, raw, uri = fetch_document(uri, context)
-                    context, uri = resolve_and_validate_document(context, raw, uri, preprocess_only=True)
-                    assert context.loader is not None
-                    document, _ = context.loader.resolve_ref(uri)
-                relocated[id(task)] = json.dumps(document, indent=2)
+            mode = _relocation(payload)
+            if mode is not None:
+                relocated[rkey] = _pack_quiet(payload, mode)
         except (Exception, SystemExit) as exc:  # noqa: BLE001 — loader and packer failures become E303
             out.append(
                 cwl_diag(
