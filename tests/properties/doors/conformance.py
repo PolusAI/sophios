@@ -499,6 +499,11 @@ def _fail_unbox_mismatch() -> tuple[abt.Workflow, dict[str, abt.Val]]:
     return _single_fail_wf("f_unbox", abt.UnboxExpr(abt.BoxExpr(abt.Lit(abt.IntVal(7))), types.STRING))
 
 
+def _fail_unbox_deep_mismatch() -> tuple[abt.Workflow, dict[str, abt.Val]]:
+    str_list = abt.Lit(abt.ListVal((abt.StringVal("x"),)), types.ListT(types.STRING))
+    return _single_fail_wf("f_unbox_deep", abt.UnboxExpr(abt.BoxExpr(str_list), types.ListT(types.INT)))
+
+
 def _fail_zip_length_mismatch() -> tuple[abt.Workflow, dict[str, abt.Val]]:
     return _single_fail_wf(
         "f_zip",
@@ -525,6 +530,7 @@ FAILURE_BUILDERS: tuple[
     ("capture_failed_ambiguous_glob", _fail_ambiguous_opt_glob, dynamics.CaptureFailed),
     ("capture_failed_over_64kib", _fail_over_64kib_text, dynamics.CaptureFailed),
     ("eval_error_unbox_mismatch", _fail_unbox_mismatch, dynamics.EvalError),
+    ("eval_error_unbox_deep_mismatch", _fail_unbox_deep_mismatch, dynamics.EvalError),
     ("eval_error_zip_mismatch", _fail_zip_length_mismatch, dynamics.EvalError),
     ("eval_error_pred_index_oob", _fail_pred_index_oob, dynamics.EvalError),
 )
