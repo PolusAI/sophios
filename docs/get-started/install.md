@@ -18,7 +18,7 @@ If you plan to contribute to Sophios itself, follow the [Contributing Guide](../
 Sophios is a Python 3.12+ package, and two helper programs that `pip` cannot install make the experience complete:
 
 - **Node.js** — used by `cwltool` when a CWL tool contains JavaScript expressions.
-- **Graphviz (`dot`)** — optional, used by `Workflow.draw()` and `--graphviz` to render workflow pictures.
+- **Graphviz (`dot`)** — optional, used by `Workflow.draw()` and `sophios draw` to render workflow pictures.
 
 Create and activate an isolated environment:
 
@@ -80,8 +80,8 @@ outputs:
 Check it and run it directly on your machine:
 
 ```bash
-sophios --yaml hello_host.wic --check
-sophios --yaml hello_host.wic --run_local --quiet
+sophios check hello_host.wic
+sophios run hello_host.wic --quiet
 ```
 
 Because `say_hello` names no `container:`, it runs your machine's `echo` directly and finishes in under a second with `Success! Runner outputs are under ...`.
@@ -109,7 +109,7 @@ When you want a tool to run inside a pinned software environment — or when you
 
 ### Podman or Singularity / Apptainer
 
-If your machine or cluster already has Podman or Singularity, skip Docker and pass `--container_engine podman` or `--container_engine singularity` (in Python: `Cwltool(container_engine="singularity")` or `Nextflow(container_engine="singularity")`).
+If your machine or cluster already has Podman or Singularity, skip Docker and pass `--engine podman` or `--engine singularity` (in Python: `Cwltool(container_engine="singularity")` or `Nextflow(container_engine="singularity")`).
 
 ### Verify with a containerized cookbook workflow
 
@@ -118,7 +118,7 @@ Clone the Sophios repository for its example workflows and sample tools:
 ```bash
 git clone https://github.com/PolusAI/sophios.git
 mkdir sophios-check && cd sophios-check
-sophios --yaml ../sophios/docs/cookbook/greeting.wic --run_local --quiet
+sophios run ../sophios/docs/cookbook/greeting.wic --quiet
 ```
 
 The first run pulls `debian:bookworm-slim`, runs three steps, and ends with `Success! Runner outputs are under ...` pointing to a folder containing `greeting.txt` (`Hello, Sophios`). Return to the parent folder (`cd ..`) and keep the `sophios/` clone for the [Quickstart](quickstart.md).
@@ -139,7 +139,7 @@ Reactivating ensures `JAVA_HOME` points at the Conda JDK. Verify with a portable
 
 ```bash
 mkdir sophios-nextflow-check && cd sophios-nextflow-check
-sophios --yaml ../sophios/docs/cookbook/named_output.wic --target nextflow --run_local
+sophios run ../sophios/docs/cookbook/named_output.wic -t nextflow
 ```
 
 Expect `Success! Runner outputs are under ...`. (Note: `greeting.wic` calls `append.cwl`, which uses CWL's `ShellCommandRequirement` for an unquoted `>>` redirect, so compiling it with `--target nextflow` refuses cleanly with `E301` — see [Portable vs. Opaque Tools](../concepts/portable-vs-opaque.md).)

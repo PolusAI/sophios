@@ -166,7 +166,7 @@ In Jupyter, placing `qc.draw()` as the last line of a cell renders the diagram i
 :sync: wic
 
 ```bash
-sophios --yaml cohort_qc.wic --graphviz --graph_label_edges
+sophios draw cohort_qc.wic --label-edges
 ```
 
 :::
@@ -191,7 +191,7 @@ Three common cohort-pipeline mistakes are caught statically on your laptop befor
 Look up any diagnostic code at any time with:
 
 ```bash
-sophios --explain E205
+sophios explain E205
 ```
 
 ---

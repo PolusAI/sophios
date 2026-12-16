@@ -38,7 +38,7 @@ When a step leaves a required input unbound, Sophios can wire it automatically f
 - **Scoped pipelines (`Step.pipe` / `pipe:`):** Group sequential `Step`s into a nested subworkflow scope so intermediate outputs stay private and never pollute outer inference. Tools never run directly—every element inside `pipe` is a named `Step` (`run:` in `.wic`).
 - **Exact sibling tie-breaking, bare scalars & duplicate-sink guard:** Within the winning producer, an exact port-name match settles rich sibling ties silently while untyped `File`/`Dir` siblings keep `E208` notes. Bare scalars (`Int`, `Float`, `Bool`, `String`) wire silently on exact name and as a last resort with an **`E208`** note when names differ. Two inputs of one step can never share an inferred untyped output (**`E208`** error).
 - **Depth-1 converters:** Pass `converters=[conv_tool]` on `Workflow(...)`, `converters: [...]` in `.wic`, or `[inference].converters` in `sophios.toml` to synthesize a single-hop converter step when formats differ.
-- **Inspect or freeze:** Disable with `infer=False` (`--inference_disable`), promote `E208` notes to hard errors with `strict_inference=True` (`--inference_strict`), inspect notes via `wf.notes`, or freeze every inferred edge and synthesized converter into explicit `.wic` with `wf.write(explicit=True)`.
+- **Inspect or freeze:** Disable with `infer=False` (`--infer off`), promote `E208` notes to hard errors with `strict_inference=True` (`--infer strict`), inspect notes via `wf.notes`, or freeze every inferred edge and synthesized converter into explicit `.wic` with `wf.write(explicit=True)`.
 
 ```python
 # Typed steps wire automatically; Step.pipe keeps intermediate outputs private:

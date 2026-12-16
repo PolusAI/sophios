@@ -122,38 +122,32 @@ def error_code_markdown() -> str:
 
 
 def cli_flag_markdown() -> str:
-    """Render one Markdown table per argument group from `sophios.cli`."""
-    from sophios.cli import neutral, parser, target_options
+    """Render one Markdown table per `sophios` subcommand from `sophios.cli`."""
+    from sophios.cli import SUBCOMMANDS
 
     def default(action: Any) -> str:
         value = action.default
         if action.nargs == 0:
             return "off"
-        if value in ("", None):
+        if value in ("", None, []):
             return ""
         if value == sys.maxsize:
             return "unlimited"
         return f"`{' '.join(map(str, value)) if isinstance(value, list) else value}`"
 
     lines: list[str] = []
-    for group in (neutral, *target_options.values()):
-        if group._group_actions:
-            lines += [
-                "",
-                f"### {group.title}",
-                "",
-                *_table(
-                    "Flag | Default | Effect",
-                    [
-                        (
-                            f"`{parser._get_formatter()._format_action_invocation(action)}`",
-                            default(action),
-                            " ".join((action.help or "").split()),
-                        )
-                        for action in group._group_actions
-                    ],
-                ),
-            ]
+    for name, sub in SUBCOMMANDS.items():
+        formatter = sub._get_formatter()
+        rows = [
+            (
+                f"`{formatter._format_action_invocation(action)}`",
+                default(action),
+                " ".join((action.help or "").split()),
+            )
+            for action in sub._actions
+            if action.dest != "help"
+        ]
+        lines += ["", f"### `sophios {name}`", "", *_table("Argument / Flag | Default | Effect", rows)]
     return "\n".join(lines) + "\n"
 
 

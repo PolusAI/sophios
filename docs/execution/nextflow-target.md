@@ -36,13 +36,13 @@ result = workflow().run(
 
 ```bash
 # Compile only
-sophios --yaml scatter.wic --target nextflow
+sophios compile scatter.wic -t nextflow
 
 # Compile, pre-flight, and run locally
-sophios --yaml scatter.wic --target nextflow --run_local
+sophios run scatter.wic -t nextflow
 
 # Forward Nextflow flags (such as -resume)
-sophios --yaml scatter.wic --target nextflow --run_local --passthrough_flags yes -resume
+sophios run scatter.wic -t nextflow -- -resume
 ```
 
 :::
@@ -79,7 +79,7 @@ Edit `nextflow_params.json` to re-run with different parameters. Sophios validat
 
 ### Container engines
 
-Nextflow pipelines target either **`docker`** (default) or **`singularity`** (`--container_engine singularity` or `Nextflow(container_engine="singularity")`). Other engines are refused (`E404`). Tools that name no container execute directly on the host.
+Nextflow pipelines target either **`docker`** (default) or **`singularity`** (`--engine singularity` or `Nextflow(container_engine="singularity")`). Other engines are refused (`E404`). Tools that name no container execute directly on the host.
 
 - **`command` tools:** Override the image's entrypoint cleanly (`--entrypoint ''` on Docker) so `command` runs directly.
 - **`entrypoint` tools:** Preserve the image's `ENTRYPOINT` on both Docker (inspecting `.Config.Entrypoint` via `beforeScript`) and Singularity (`/.singularity.d/runscript`).
@@ -134,5 +134,5 @@ The Nextflow target works seamlessly on all three execution backends:
 | `error [E303]` (colliding workflow inputs) | Nextflow normalizes `max-depth` and `maxDepth` to the same parameter name | Rename one of the colliding workflow inputs |
 | `note [E303]` (`Ignoring GPU runtime or capability`) | Nextflow has no native CUDA version/capability directive | Informational only; `accelerator` and `--gpus all` / `--nv` are still emitted |
 | `NXF_SYNTAX_PARSER=v1` error | Generated pipelines require Nextflow's v2 syntax parser | Unset `NXF_SYNTAX_PARSER` (Sophios sets `v2` automatically on managed runs) |
-| `-stub-run` refused | Generated pipelines disable Nextflow stub dry runs | Use `workflow.check(target="nextflow")` / `--check` instead |
-| `--inputs_file`, `--cachedir`, `--quiet`, `--cwl_runner` refused | CWL-only CLI flags | Use Python `inputs=...` or edit `nextflow_params.json`; use `Nextflow("-resume")` for caching |
+| `-stub-run` refused | Generated pipelines disable Nextflow stub dry runs | Use `workflow.check(target="nextflow")` / `sophios check -t nextflow` instead |
+| `--cache-dir`, `--quiet`, `--runner`, `--inline` refused | CWL-only CLI flags | Use `sophios run w.wic -t nextflow -- -resume` or `Nextflow("-resume")` for caching |

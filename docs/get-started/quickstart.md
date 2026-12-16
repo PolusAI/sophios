@@ -80,7 +80,7 @@ Create `notes.txt` and run it directly on your machine:
 
 ```bash
 echo "Hello from a host-native Sophios tool" > notes.txt
-sophios --yaml run_count.wic --run_local --quiet
+sophios run run_count.wic --quiet
 ```
 
 :::
@@ -168,7 +168,7 @@ workflow().check()
 
 ```bash
 cd sophios/docs/cookbook
-sophios --yaml greeting.wic --check
+sophios check greeting.wic
 ```
 
 :::
@@ -198,7 +198,7 @@ workflow().draw(label_edges=True)
 :sync: wic
 
 ```bash
-sophios --yaml greeting.wic --graphviz --graph_label_edges
+sophios draw greeting.wic --label-edges
 ```
 
 :::
@@ -229,7 +229,7 @@ print("Output folder:", result.outdir)
 :sync: wic
 
 ```bash
-sophios --yaml greeting.wic --run_local
+sophios run greeting.wic
 ```
 
 :::
@@ -273,8 +273,8 @@ nf_res = workflow().run(target="nextflow")
 :sync: wic
 
 ```bash
-sophios --yaml scatter.wic --run_local
-sophios --yaml scatter.wic --target nextflow --run_local
+sophios run scatter.wic
+sophios run scatter.wic -t nextflow
 ```
 
 :::

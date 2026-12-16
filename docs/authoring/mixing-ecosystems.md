@@ -67,10 +67,10 @@ Compile and execute this **exact** workflow on either target:
 
 ```bash
 # Run the BioCWL + Nextflow hybrid on cwltool / Toil
-sophios --yaml hybrid_portable_rnaseq.wic --target cwl --run_local
+sophios run hybrid_portable_rnaseq.wic -t cwl
 
 # Run the exact same hybrid as a standalone Nextflow DSL2 pipeline
-sophios --yaml hybrid_portable_rnaseq.wic --target nextflow --run_local
+sophios run hybrid_portable_rnaseq.wic -t nextflow
 ```
 
 In Python, loading the exact same files with `Tool.load(...)` builds the identical workflow:

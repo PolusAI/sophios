@@ -10,72 +10,68 @@
             "justMyCode": true
         },
         {
-            "name": "wic-debug-compile-only",
+            "name": "sophios-debug-compile",
             "type": "python",
             "request": "launch",
             "args": [
-                "--yaml",
+                "compile",
                 "${file}"
             ],
-            "module": "wic.main"
+            "module": "sophios.main"
         },
         {
-            "name": "wic-debug-run-toil-cwl-runner",
+            "name": "sophios-debug-run-toil",
             "type": "python",
             "request": "launch",
             "args": [
-                "--yaml",
+                "run",
                 "${file}",
-                "--run_local",
-                "--cwl_runner",
+                "--runner",
                 "toil-cwl-runner"
             ],
-            "module": "wic.main"
+            "module": "sophios.main"
         },
         {
-            "name": "wic-debug-run-cwltool",
+            "name": "sophios-debug-run-cwltool",
             "type": "python",
             "request": "launch",
             "args": [
-                "--yaml",
+                "run",
                 "${file}",
-                "--run_local",
-                "--cwl_runner",
+                "--runner",
                 "cwltool"
             ],
-            "module": "wic.main"
+            "module": "sophios.main"
         },
         {
-            "name": "wic-profile-run-toil-cwl-runner",
+            "name": "sophios-profile-run-toil",
             "type": "python",
             "request": "launch",
             "module": "cProfile",
             "args": [
                 "-o",
-                "wic-toil.prof",
+                "sophios-toil.prof",
                 "-m",
-                "wic.main",
-                "--yaml",
+                "sophios.main",
+                "run",
                 "${file}",
-                "--run_local",
-                "--cwl_runner",
+                "--runner",
                 "toil-cwl-runner"
             ]
         },
         {
-            "name": "wic-profile-run-cwltool",
+            "name": "sophios-profile-run-cwltool",
             "type": "python",
             "request": "launch",
             "module": "cProfile",
             "args": [
                 "-o",
-                "wic-cwltool.prof",
+                "sophios-cwltool.prof",
                 "-m",
-                "wic.main",
-                "--yaml",
+                "sophios.main",
+                "run",
                 "${file}",
-                "--run_local",
-                "--cwl_runner",
+                "--runner",
                 "cwltool"
             ]
         }

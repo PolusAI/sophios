@@ -5,7 +5,7 @@ This page is the complete syntax and schema reference for current `0.2.0` `.wic`
 Validate any `.wic` file without executing it:
 
 ```bash
-sophios --yaml my_workflow.wic --check
+sophios check my_workflow.wic
 ```
 
 ---

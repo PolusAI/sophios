@@ -15,7 +15,7 @@ doors (``sophios.doors.protocols``).
    :members: CompositeResolver, load
 
 .. automodule:: sophios.driver.draw
-   :members: GraphOptions, GraphSettings, draw_workflow, options_from_settings
+   :members: GraphOptions, draw_workflow
 
 .. automodule:: sophios.driver.targets
    :members: get_backdoor, write_artifact

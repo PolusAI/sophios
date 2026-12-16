@@ -68,7 +68,7 @@ To reuse the project's `sophios.toml` from Python programmatically, call `sophio
 Sophios ships a single-source Draft-07 JSON Schema for `0.2.0` `.wic` files (`src/sophios/surface/schema.py`). Generate it into your project for VS Code (with the Red Hat YAML extension) or JetBrains IDEs:
 
 ```bash
-sophios --generate_schemas
+sophios schema
 ```
 
 Point your editor's YAML schema association (`yaml.schemas` in `.vscode/settings.json`) at the generated schema for `*.wic` files to get live key completion, required-field hints, and typo squiggles as you type.
