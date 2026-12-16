@@ -3,7 +3,7 @@ from pathlib import Path
 
 from ruamel.yaml import YAML
 
-from sophios.contrib.ict.ict_spec.model import ICT
+from sophios.contrib.quarantine.ict.ict_spec.model import ICT
 
 
 def cast_to_ict(ict: Path | str | dict) -> ICT:

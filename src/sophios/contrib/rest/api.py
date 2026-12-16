@@ -1,193 +1,282 @@
-"""REST API compiling Workflow Builder (WFB) JSON payloads through `sophios.driver`."""
-import copy
-import io
-from pathlib import Path
-import sys
+"""Stateless FastAPI compiler service accepting self-contained 0.2.0 `.wic` workflows only."""
+from collections.abc import Awaitable, Callable, Sequence
+import hmac
+import os
 from typing import Any
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from ruamel.yaml import YAML
-import uvicorn
+from fastapi.responses import JSONResponse
+import graphviz
 
-from sophios import config as sophios_config, diagnostics, driver
-from sophios.contrib import converter
-from sophios.doors import legacy
+from sophios import __version__, compute, diagnostics, driver, runners
+from sophios.doors import legacy as legacy_door
+from sophios.doors.cwl import CwlBackdoor
+from sophios.doors.nextflow import NextflowBackdoor
+from sophios.doors.protocols import Lowered, Refused
 from sophios.kernel import abt
-from sophios.runtime._bundle import _authored_step, inline_cwl_artifact, lower_for_runtime, runner_job_inputs
-
-type Json = dict[str, Any]
-
-app = FastAPI()
-
-origins = ["*"]
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+from sophios.runtime._bundle import inline_cwl_artifact
+from sophios.std import read_std_tool
+from sophios.surface import wic
+from .schemas import (
+    CheckRequest,
+    CheckResponse,
+    CompileRequest,
+    CompileResponse,
+    DiagnosticItem,
+    DrawRequest,
+    DrawResponse,
+    HealthResponse,
+    ServiceBundleRequest,
+    ServiceBundleResponse,
 )
 
+__all__ = ["app", "create_app"]
 
-class _Tagged:
-    __slots__ = ("tag", "value")
-
-    def __init__(self, tag: str, value: Any) -> None:
-        self.tag = tag
-        self.value = value
-
-
-def _dump_wic_tagged(obj: Any) -> str:
-    dumper = YAML()
-
-    def _represent_tagged(representer: Any, item: _Tagged) -> Any:
-        node = representer.represent_data(item.value)
-        node.tag = item.tag
-        return node
-
-    dumper.representer.add_representer(_Tagged, _represent_tagged)
-    buf = io.StringIO()
-    dumper.dump(obj, buf)
-    return buf.getvalue()
+_DEFAULT_MAX_BYTES = 1_048_576
+_ENV_TOKEN = "SOPHIOS_REST_TOKEN"
+_ENV_MAX_BYTES = "SOPHIOS_REST_MAX_BYTES"
+_ENV_CORS_ORIGINS = "SOPHIOS_REST_CORS_ORIGINS"
 
 
-def _desugared_to_tagged(obj: Any) -> Any:
-    if isinstance(obj, dict):
-        if set(obj) == {"wic_anchor"}:
-            return _Tagged("!&", obj["wic_anchor"])
-        if set(obj) == {"wic_alias"}:
-            return _Tagged("!*", obj["wic_alias"])
-        if set(obj) == {"wic_inline_input"}:
-            return _Tagged("!ii", _desugared_to_tagged(obj["wic_inline_input"]))
-        return {k: _desugared_to_tagged(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_desugared_to_tagged(it) for it in obj]
-    return obj
+class _MemoryOnlyResolver:
+    """In-memory 0.2.0 resolver permitting only inline tools/subworkflows and packaged `std/*`."""
+
+    def resolve(
+        self, ref: str, span: diagnostics.SourceSpan
+    ) -> tuple[abt.Task | abt.Workflow | None, tuple[diagnostics.Diagnostic, ...]]:
+        if ref.startswith("std/"):
+            name = ref.removeprefix("std/")
+            src = read_std_tool(name)
+            if src is not None:
+                return wic.from_wic(src, resolver=self, path=f"std/{name}.wic")
+        return None, (
+            diagnostics.Diagnostic(
+                diagnostics.Severity.ERROR,
+                diagnostics.Code.E104,
+                f"External reference {ref!r} is not allowed; submit a self-contained 0.2.0 .wic workflow",
+                span=span,
+                fix="Inline external tools and subworkflows (e.g. via `workflow.write(convert=True)`) or use `std/*`.",
+            ),
+        )
 
 
-def _config_search_dirs(project_config: Json) -> tuple[list[Path], dict[str, list[Path]]]:
-    ns_dirs: dict[str, list[Path]] = {}
-    flat: list[Path] = []
-    for section in ("search_paths_cwl", "search_paths_wic"):
-        raw_sec = project_config.get(section) or {}
-        if isinstance(raw_sec, dict):
-            for ns, paths in raw_sec.items():
-                if isinstance(paths, list):
-                    for raw_p in paths:
-                        p = Path(str(raw_p))
-                        if p.is_dir():
-                            ns_dirs.setdefault(str(ns), []).append(p)
-                            if ns == "global":
-                                flat.append(p)
-    return flat, ns_dirs
+def _format_diags(diags: Sequence[diagnostics.Diagnostic]) -> list[DiagnosticItem]:
+    items: list[DiagnosticItem] = []
+    for d in diags:
+        loc = f"{d.span.path}:{d.span.line}:{d.span.col}" if d.span is not None else None
+        items.append(
+            DiagnosticItem(
+                severity=d.severity.value,
+                code=d.code.value,
+                message=d.message,
+                fix=d.fix,
+                location=loc,
+            )
+        )
+    return items
 
 
-def _authored_step_renames(workflow: abt.Workflow) -> dict[str, str]:
-    """Map emitted CWL step tags (`s1_touch`, `s2_append`) back to authored WFB step names (`touch`, `append@2`)."""
-    counts: dict[str, int] = {}
-    for b in workflow.bindings:
-        authored = _authored_step(b.meta.origin)
-        if authored is not None:
-            counts[authored[0]] = counts.get(authored[0], 0) + 1
-    renames: dict[str, str] = {}
-    for b in workflow.bindings:
-        authored = _authored_step(b.meta.origin)
-        if authored is not None:
-            base, index = authored
-            renames[b.meta.step_id] = f"{base}@{index}" if counts[base] > 1 else base
-    return renames
+def _has_errors(diags: Sequence[diagnostics.Diagnostic]) -> bool:
+    return any(d.severity is diagnostics.Severity.ERROR for d in diags)
 
 
-def _rewrite_step_source(raw: Any, renames: dict[str, str]) -> Any:
-    match raw:
-        case str() if "/" in raw:
-            step_id, port = raw.split("/", 1)
-            return f"{renames[step_id]}/{port}" if step_id in renames else raw
-        case list():
-            return [_rewrite_step_source(it, renames) for it in raw]
-        case dict():
-            return {k: _rewrite_step_source(v, renames) for k, v in raw.items()}
-        case _:
-            return raw
+def _load_stuffed_wic(text: str) -> tuple[abt.Workflow | None, tuple[diagnostics.Diagnostic, ...]]:
+    """Parse and statically check a self-contained 0.2.0 `.wic` workflow in memory (zero disk reads)."""
+    dialect = legacy_door.peek_wic_dialect(text, path="<request>.wic")
+    if dialect != "0.2.0":
+        return None, (
+            diagnostics.Diagnostic(
+                diagnostics.Severity.ERROR,
+                diagnostics.Code.E102,
+                f"Only self-contained 0.2.0 .wic workflows are accepted (detected {dialect!r})",
+                fix="Convert the workflow to 0.2.0 .wic with all steps inlined before submitting.",
+            ),
+        )
+    obj, diags = wic.from_wic(text, resolver=_MemoryOnlyResolver(), path="<request>.wic")
+    if obj is None or _has_errors(diags):
+        return None, diags
+    if not isinstance(obj, abt.Workflow):
+        return None, (
+            *diags,
+            diagnostics.Diagnostic(
+                diagnostics.Severity.ERROR,
+                diagnostics.Code.E102,
+                "Expected a 0.2.0 `workflow:` document, not a standalone `tool:`",
+                fix="Submit a `workflow:` document containing the tool inline under `steps:`.",
+            ),
+        )
+    return obj, diags
 
 
-def _apply_step_renames(cwl_tree: Json, renames: dict[str, str]) -> None:
-    raw_steps = cwl_tree.get("steps")
-    steps_dict: dict[str, Any] = {}
-    if isinstance(raw_steps, list):
-        for step in raw_steps:
-            step_copy = copy.deepcopy(step)
-            old_id = str(step_copy.pop("id"))
-            new_id = renames.get(old_id, old_id)
-            if "in" in step_copy:
-                step_copy["in"] = _rewrite_step_source(step_copy["in"], renames)
-            steps_dict[new_id] = step_copy
-        cwl_tree["steps"] = steps_dict
-    elif isinstance(raw_steps, dict):
-        for old_id, step in raw_steps.items():
-            step_copy = copy.deepcopy(step)
-            new_id = renames.get(str(old_id), str(old_id))
-            if "in" in step_copy:
-                step_copy["in"] = _rewrite_step_source(step_copy["in"], renames)
-            steps_dict[new_id] = step_copy
-        cwl_tree["steps"] = steps_dict
-
-    raw_outputs = cwl_tree.get("outputs")
-    if isinstance(raw_outputs, (dict, list)):
-        cwl_tree["outputs"] = _rewrite_step_source(raw_outputs, renames)
+def _compile_abt(
+    wf: abt.Workflow,
+    *,
+    target: str,
+    engine: str,
+    inline_cwl: bool,
+) -> tuple[Lowered | Refused, tuple[diagnostics.Diagnostic, ...]]:
+    if target == "cwl":
+        report = CwlBackdoor().compile(wf)
+        if isinstance(report, Lowered) and inline_cwl:
+            _, packed = inline_cwl_artifact(report.artifact)
+            report = Lowered(packed, report.notes)
+        return report, report.notes if isinstance(report, Lowered) else report.diagnostics
+    report = NextflowBackdoor(engine=engine).compile(wf)
+    return report, report.notes if isinstance(report, Lowered) else report.diagnostics
 
 
-@app.get("/", status_code=status.HTTP_200_OK)
-async def root() -> Json:
-    """Health/info route."""
-    return {"message": "The api has 1 route: compile"}
+def _read_max_bytes(override: int | None) -> int:
+    if override is not None:
+        return override
+    raw = os.environ.get(_ENV_MAX_BYTES, "").strip()
+    if not raw:
+        return _DEFAULT_MAX_BYTES
+    val = int(raw)
+    if val <= 0:
+        raise ValueError(f"{_ENV_MAX_BYTES} must be positive")
+    return val
 
 
-@app.post("/compile")
-async def compile_wf(request: Request) -> Json:
-    """Compile an incoming WFB payload into an inlined CWL workflow + `cwlJobInputs` JSON payload."""
-    req: Json = await request.json()
-    req = converter.update_payload_missing_inputs_outputs(req)
-    wfb_payload = converter.raw_wfb_to_lean_wfb(req)
-    workflow_temp = copy.deepcopy(converter.wfb_to_wic(wfb_payload, req["plugins"]))
-    wkflw_name = "workflow_"
+def _read_cors_origins(override: Sequence[str] | None) -> list[str]:
+    if override is not None:
+        return [o.strip() for o in override if o.strip()]
+    raw = os.environ.get(_ENV_CORS_ORIGINS, "")
+    return [o.strip() for o in raw.split(",") if o.strip()]
 
-    if workflow_temp.get("class") == "CommandLineTool":
-        step_id = str(workflow_temp.get("id") or wkflw_name)
-        workflow_temp = {"steps": [{"id": step_id, "run": workflow_temp}]}
 
-    project_config = sophios_config.load_config()
-    search_dirs, namespace_dirs = _config_search_dirs(project_config)
-    policy = legacy.InferencePolicy(
-        renaming_conventions=tuple(sophios_config.renamings_of(project_config)),
+def create_app(
+    *,
+    token: str | None = None,
+    max_bytes: int | None = None,
+    cors_origins: Sequence[str] | None = None,
+) -> FastAPI:
+    """Create the stateless Sophios compiler FastAPI application."""
+    eff_token = os.environ.get(_ENV_TOKEN, "").strip() if token is None else token.strip()
+    eff_max_bytes = _read_max_bytes(max_bytes)
+    eff_origins = _read_cors_origins(cors_origins)
+
+    fastapi_app = FastAPI(
+        title="Sophios Compiler API",
+        version=__version__,
+        description="Stateless compiler service for self-contained 0.2.0 `.wic` workflows (no execution).",
     )
 
-    wic_text = _dump_wic_tagged(_desugared_to_tagged(workflow_temp))
-    resolver = driver.CompositeResolver(
-        base_dir=Path.cwd(),
-        search_dirs=search_dirs,
-        namespace_dirs=namespace_dirs,
-        legacy_policy=policy,
-    )
-    obj, stage12_diags = resolver.resolve_wic_text(wic_text, f"{wkflw_name}.wic")
-    if obj is None or any(d.severity is diagnostics.Severity.ERROR for d in stage12_diags) or not isinstance(obj, abt.Workflow):
-        raise diagnostics.SophiosError(stage12_diags)
+    @fastapi_app.middleware("http")
+    async def _guards(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        if eff_token and not (request.method == "GET" and request.url.path == "/health"):
+            auth = request.headers.get("authorization", "")
+            prefix = "Bearer "
+            supplied = auth[len(prefix):] if auth.startswith(prefix) else ""
+            if not supplied or not hmac.compare_digest(supplied, eff_token):
+                return JSONResponse(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    content={"detail": "Unauthorized"},
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+        cl_hdr = request.headers.get("content-length")
+        if cl_hdr is not None:
+            try:
+                if int(cl_hdr) > eff_max_bytes:
+                    return JSONResponse(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        content={"detail": f"Request body exceeds limit of {eff_max_bytes} bytes"},
+                    )
+            except ValueError:
+                pass
+        if request.method in ("POST", "PUT", "PATCH"):
+            body = await request.body()
+            if len(body) > eff_max_bytes:
+                return JSONResponse(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    content={"detail": f"Request body exceeds limit of {eff_max_bytes} bytes"},
+                )
+        return await call_next(request)
 
-    lowered = lower_for_runtime(obj, target="cwl")
-    cwl_tree_run, _ = inline_cwl_artifact(lowered.artifact)
-    yaml_inputs = runner_job_inputs(lowered.bound_inputs, lowered.output_targets)
-    _apply_step_renames(cwl_tree_run, _authored_step_renames(obj))
+    if eff_origins:
+        # Registered after `_guards` so Starlette's LIFO stack puts CORS outermost (preflight + 401 ACAO).
+        fastapi_app.add_middleware(
+            CORSMiddleware,
+            allow_origins=eff_origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type"],
+        )
 
-    compute_workflow: Json = {
-        "name": wkflw_name,
-        "cwlJobInputs": yaml_inputs,
-        **cwl_tree_run,
-        "retval": "0",
-    }
-    return compute_workflow
+    @fastapi_app.get("/health", response_model=HealthResponse, status_code=status.HTTP_200_OK)
+    def health() -> HealthResponse:
+        """Liveness probe returning service status and Sophios version."""
+        return HealthResponse(status="ok", version=__version__)
+
+    @fastapi_app.post("/check", response_model=CheckResponse)
+    def check(req: CheckRequest) -> CheckResponse:
+        """Run Stage 1-3 static checks on a self-contained 0.2.0 `.wic` workflow."""
+        wf, diags = _load_stuffed_wic(req.wic)
+        if wf is None:
+            return CheckResponse(ok=False, diagnostics=_format_diags(diags))
+        report, target_diags = _compile_abt(wf, target=req.target, engine=req.engine, inline_cwl=False)
+        all_diags = (*diags, *target_diags)
+        return CheckResponse(ok=isinstance(report, Lowered), diagnostics=_format_diags(all_diags))
+
+    @fastapi_app.post("/compile", response_model=CompileResponse)
+    def compile_workflow(req: CompileRequest) -> CompileResponse:
+        """Compile a self-contained 0.2.0 `.wic` workflow to CWL v1.2 or Nextflow DSL2."""
+        wf, diags = _load_stuffed_wic(req.wic)
+        if wf is None:
+            return CompileResponse(ok=False, target=req.target, diagnostics=_format_diags(diags))
+        report, target_diags = _compile_abt(wf, target=req.target, engine=req.engine, inline_cwl=req.inline_cwl)
+        all_diags = (*diags, *target_diags)
+        if isinstance(report, Refused):
+            return CompileResponse(ok=False, target=req.target, diagnostics=_format_diags(all_diags))
+        return CompileResponse(
+            ok=True,
+            target=req.target,
+            entry=report.artifact.root_file,
+            files=dict(report.artifact.files),
+            diagnostics=_format_diags(all_diags),
+        )
+
+    @fastapi_app.post("/service-bundle", response_model=ServiceBundleResponse)
+    def service_bundle(req: ServiceBundleRequest) -> ServiceBundleResponse:
+        """Build a validated compute-service `POST /runs` JSON payload for `cwl` or `nextflow`."""
+        wf, diags = _load_stuffed_wic(req.wic)
+        if wf is None:
+            return ServiceBundleResponse(ok=False, diagnostics=_format_diags(diags))
+        cfg = runners.RunConfig(req.outdir) if req.outdir is not None else None
+        inp_vals = runners.InputValues(values=dict(req.inputs)) if req.inputs else None
+        try:
+            payload: dict[str, Any] = compute.build_request(wf, cfg, inputs=inp_vals, target=req.target)
+        except diagnostics.SophiosError as exc:
+            return ServiceBundleResponse(ok=False, diagnostics=_format_diags((*diags, *exc.diagnostics)))
+        return ServiceBundleResponse(ok=True, request=payload, diagnostics=_format_diags(diags))
+
+    @fastapi_app.post("/draw", response_model=DrawResponse)
+    def draw(req: DrawRequest) -> DrawResponse:
+        """Render a self-contained 0.2.0 `.wic` workflow as Graphviz DOT or SVG."""
+        wf, diags = _load_stuffed_wic(req.wic)
+        if wf is None:
+            return DrawResponse(ok=False, format=req.format, diagnostics=_format_diags(diags))
+        opts = driver.GraphOptions(
+            dark_theme=req.dark_theme,
+            label_edges=req.label_edges,
+            label_stepname=req.label_stepname,
+        )
+        graph = driver.draw_workflow(wf, options=opts, name=wf.name)
+        if req.format == "dot":
+            return DrawResponse(ok=True, format="dot", content=graph.source, diagnostics=_format_diags(diags))
+        try:
+            svg = graph.pipe(format="svg", encoding="utf-8")
+        except graphviz.ExecutableNotFound:
+            err = diagnostics.Diagnostic(
+                diagnostics.Severity.ERROR,
+                diagnostics.Code.E401,
+                "Graphviz `dot` binary is not installed in this environment",
+                fix="Install graphviz (or request format='dot' instead of 'svg').",
+            )
+            return DrawResponse(ok=False, format="svg", diagnostics=_format_diags((*diags, err)))
+        return DrawResponse(ok=True, format="svg", content=svg, diagnostics=_format_diags(diags))
+
+    return fastapi_app
 
 
-if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=3000)
+app = create_app()
