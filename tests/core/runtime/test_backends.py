@@ -474,7 +474,7 @@ def test_a_cwl_run_changes_only_the_job_and_only_as_its_runner_needs(tmp_path: P
 @pytest.mark.parametrize("form", _FOLDER_FORMS)
 @pytest.mark.parametrize("runner", [Cwltool(), Toil()], ids=lambda runner: runner.name)
 def test_a_cwl_runner_writes_the_files_it_prepares(tmp_path: Path, runner: Runner, form: _Form) -> None:
-    """`backend.write` and `backend.prepare` emit identical CWL and job artifacts, merging `--inputs_file` overrides."""
+    """`backend.write` and `backend.prepare` emit identical CWL and job artifacts, merging `--inputs` overrides."""
     root = tmp_path / "root"
     write_tree(
         root,

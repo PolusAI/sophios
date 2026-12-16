@@ -122,18 +122,8 @@ def python_process(*argv: str | Path, check: bool = False, **options: Any) -> su
 
 
 def run_local_process(workflow: Path, *flags: str, **options: Any) -> subprocess.CompletedProcess[str]:
-    """Run `sophios --run_local` on `workflow` in a fresh subprocess."""
-    return python_process(
-        "-m",
-        "sophios.main",
-        "--yaml",
-        workflow,
-        "--run_local",
-        "--ignore_docker_install",
-        "--ignore_docker_processes",
-        *flags,
-        **options,
-    )
+    """Run `sophios run` on `workflow` in a fresh subprocess."""
+    return python_process("-m", "sophios.main", "run", workflow, "--no-engine-check", *flags, **options)
 
 
 def tree(path: Path) -> Any:

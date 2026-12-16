@@ -34,9 +34,11 @@ class Case:
 def _compile_corpus_file(path: Path) -> None:
     registry = load_test_registry()
     text = path.read_text(encoding="utf-8")
-    if legacy.peek_wic_dialect(text, path=str(path)) != "0.0.1" and "tool:" in text:
-        Tool.load(path, search_dirs=registry.search_dirs, namespace_dirs=registry.namespace_dirs)
-        return
+    if legacy.peek_wic_dialect(text, path=str(path)) != "0.0.1":
+        doc, _ = wic.parse_wic(text, path=str(path))
+        if isinstance(doc, wic.ToolWicDoc):
+            Tool.load(path, search_dirs=registry.search_dirs, namespace_dirs=registry.namespace_dirs)
+            return
     driver.compile_workflow(
         path,
         target="cwl",
@@ -96,21 +98,8 @@ def _run_scatter(runner: str, size: int) -> None:
         job = Path(tmp) / "job.yml"
         job.write_text(f"maxval: {size}\n", encoding="utf-8")
         subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "sophios.main",
-                "--yaml",
-                str(_SCATTER),
-                "--run_local",
-                "--quiet",
-                "--cwl_runner",
-                runner,
-                "--inputs_file",
-                str(job),
-                "--basepath",
-                tmp,
-            ],
+            [sys.executable, "-m", "sophios.main", "run",
+                str(_SCATTER), "-q", "--runner", runner, "-i", str(job), "--basepath", tmp],
             cwd=tmp,
             check=True,
             capture_output=True,

@@ -1,4 +1,4 @@
-"""Hypothesis properties and fixture tests for `driver.draw_workflow`, `sophios import`, and `--inputs_file`."""
+"""Hypothesis properties and fixture tests for `driver.draw_workflow`, `sophios` CLI subcommands, and `--inputs`."""
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -8,7 +8,7 @@ from hypothesis import given, strategies as st
 import pytest
 from ruamel.yaml import YAML
 
-from sophios import diagnostics, driver
+from sophios import cli, diagnostics, driver
 from sophios.doors.nextflow import has_nextflow_jvm
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, text, types
 from sophios.api.python.legacy import (
@@ -159,7 +159,7 @@ def test_cli_graphviz_writes_artifacts_and_emits_e402_note_without_dot(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """`--graphviz` writes `.wic.gv`/`.png`/`.svg` when `dot` is available, and an `E402` note when `dot` is absent."""
+    """`sophios draw` writes `.wic.gv`/`.png`/`.svg` when `dot` is available, and an `E402` note when `dot` is absent."""
     wf_path = tmp_path / "hello.wic"
     search_config(tmp_path, [ADAPTERS])
     inp = Inputs(msg=types.String(default="hi"))
@@ -169,9 +169,7 @@ def test_cli_graphviz_writes_artifacts_and_emits_e402_note_without_dot(
 
     if shutil.which("dot"):
         out_with_dot = tmp_path / "with_dot"
-        code = run_cli(monkeypatch, "--yaml", wf_path, "--generate_cwl_workflow",
-                       "--graphviz", "--basepath", out_with_dot)
-        assert code in (0, None)
+        assert run_cli(monkeypatch, "draw", wf_path, "-o", out_with_dot) in (0, None)
         assert (out_with_dot / "hello.wic.gv").is_file()
         assert (out_with_dot / "hello.wic.gv.png").is_file()
         assert (out_with_dot / "hello.svg").is_file()
@@ -180,22 +178,10 @@ def test_cli_graphviz_writes_artifacts_and_emits_e402_note_without_dot(
     monkeypatch.setattr(shutil, "which", lambda cmd: None if cmd == "dot" else real_which(cmd))
     capsys.readouterr()
     out_no_dot = tmp_path / "no_dot"
-    code = run_cli(
-        monkeypatch,
-        "--yaml",
-        wf_path,
-        "--generate_cwl_workflow",
-        "--graphviz",
-        "--diagnostics",
-        "json",
-        "--basepath",
-        out_no_dot,
-    )
-    assert code in (0, None)
+    assert run_cli(monkeypatch, "draw", wf_path, "--diagnostics", "json", "-o", out_no_dot) in (0, None)
+    assert (out_no_dot / "hello.wic.gv").is_file()
     notes = printed(capsys.readouterr().err)
-    assert [n["code"] for n in notes] == [diagnostics.Code.E402.name]
-    assert [n["severity"] for n in notes] == ["note"]
-    assert (out_no_dot / "hello.cwl").is_file()
+    assert [(n["code"], n["severity"]) for n in notes] == [(diagnostics.Code.E402.name, "note")]
 
 
 @pytest.mark.fast
@@ -330,7 +316,7 @@ def test_cli_inputs_file_resolves_relative_paths_against_inputs_file_parent(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Relative `File` and `Dir` paths in `--inputs_file` resolve against the job YAML's parent directory."""
+    """Relative `File` and `Dir` paths in `-i/--inputs` resolve against the job YAML's parent directory."""
     wf_dir = tmp_path / "workflows"
     wf_dir.mkdir()
     wf_file = wf_dir / "file_reader.wic"
@@ -355,19 +341,32 @@ def test_cli_inputs_file_resolves_relative_paths_against_inputs_file_parent(
     monkeypatch.chdir(elsewhere)
 
     out_base = tmp_path / "built"
-    rc = run_cli(
-        monkeypatch,
-        "--yaml",
-        wf_file,
-        "--inputs_file",
-        job_yaml,
-        "--generate_cwl_workflow",
-        "--basepath",
-        out_base,
-    )
-    assert rc in (0, None)
+    assert run_cli(monkeypatch, "compile", wf_file, "-i", job_yaml, "-o", out_base) in (0, None)
     emitted_job = YAML(typ="safe").load((out_base / "file_reader_inputs.yml").read_text(encoding="utf-8"))
-    assert emitted_job["data"]["class"] == "File"
-    assert Path(emitted_job["data"]["path"]).resolve() == data_file.resolve()
-    assert emitted_job["folder"]["class"] == "Directory"
-    assert Path(emitted_job["folder"]["path"]).resolve() == folder_dir.resolve()
+    assert emitted_job["data"]["class"] == "File" and Path(emitted_job["data"]["path"]).resolve() == data_file.resolve()
+    assert emitted_job["folder"]["class"] == "Directory" and Path(
+        emitted_job["folder"]["path"]).resolve() == folder_dir.resolve()
+
+
+@pytest.mark.fast
+def test_cli_subcommand_grammar_and_target_guards() -> None:
+    """Subcommands, `--` runner passthrough, `--infer`/legacy flags, and CWL-only target guards work cleanly."""
+    args, extra = cli.parse_argv(["run", "w.wic", "-t", "nextflow", "-i", "job.yml", "--", "-resume"])
+    assert (args.command, args.target, args.inputs, extra) == ("run", "nextflow", "job.yml", ["-resume"])
+
+    inf_args, _ = cli.parse_argv(
+        ["compile", "w.wic", "--infer", "strict", "--no_inference_naming_conventions", "--insert_steps_automatically"]
+    )
+    pol = cli.legacy_policy_from_args(inf_args)
+    assert (pol.disabled, pol.strict, pol.use_naming_conventions,
+            pol.insert_steps_automatically) == (False, True, False, True)
+
+    for bad in (
+        ["compile", "w.wic", "--", "-resume"],
+        ["run", "w.wic", "-t", "nextflow", "--inline"],
+        ["run", "w.wic", "-t", "nextflow", "--no-engine-check"],
+        ["check", "w.wic", "-t", "nextflow", "--runner", "toil-cwl-runner"],
+    ):
+        with pytest.raises(SystemExit) as exited:
+            cli.parse_argv(bad)
+        assert exited.value.code == 2

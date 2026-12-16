@@ -1,1 +1,1 @@
-"""Driver DOT projection, `sophios import`, and CLI `--inputs_file` path-resolution tests."""
+"""Driver DOT projection, `sophios` CLI subcommands, and `-i/--inputs` path-resolution tests."""
