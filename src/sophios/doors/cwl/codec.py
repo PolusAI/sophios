@@ -28,6 +28,7 @@ __all__ = [
     "dump_cwl",
     "encode_cwl",
     "load_cwl_yaml",
+    "parse_cwl_main_doc",
     "read_cwl_file",
     "to_cwl_type",
     "wire_kind",
@@ -137,6 +138,21 @@ def load_cwl_yaml(text: str) -> Any:
     return YAML(typ="safe", pure=True).load(text)
 
 
+def parse_cwl_main_doc(raw_text: str) -> Mapping[str, Any] | None:
+    """Parse raw CWL YAML and return the root document (or `#main`/`Workflow` entry of `$graph`), or None."""
+    try:
+        parsed = load_cwl_yaml(raw_text)
+    except Exception:  # noqa: BLE001 — callers already validated syntax
+        return None
+    if not isinstance(parsed, Mapping):
+        return None
+    if isinstance(graph := parsed.get("$graph"), list):
+        for entry in graph:
+            if isinstance(entry, Mapping) and (entry.get("id") == "#main" or entry.get("class") == "Workflow"):
+                return entry
+    return parsed
+
+
 def dump_cwl(doc: Mapping[str, Any]) -> str:
     """Serialize a CWL document mapping to standard block-style YAML."""
     yml = YAML(typ="rt")
@@ -179,27 +195,61 @@ def wire_kind(typ: types.Type) -> str | None:
             assert_never(typ)
 
 
-def wire_test_js(expr: str, typ: types.Type) -> str:
-    """Render a CWL JavaScript runtime tag test checking whether `expr` inhabits `typ`'s wire kind."""
-    wk = wire_kind(typ)
-    if wk == "boolean":
-        return f"(typeof ({expr}) === 'boolean')"
-    if wk in ("long", "double"):
-        return f"(typeof ({expr}) === 'number')"
-    if wk == "string":
-        return f"(typeof ({expr}) === 'string')"
-    if wk == "File":
-        return f"(({expr}) !== null && typeof ({expr}) === 'object' && ({expr})['class'] === 'File')"
-    if wk == "Directory":
-        return f"(({expr}) !== null && typeof ({expr}) === 'object' && ({expr})['class'] === 'Directory')"
-    if wk == "array":
-        return f"Array.isArray({expr})"
-    if wk == "record":
-        return (
-            f"(({expr}) !== null && typeof ({expr}) === 'object' && !Array.isArray({expr})"
-            f" && ({expr})['class'] !== 'File' && ({expr})['class'] !== 'Directory')"
-        )
-    return f"(({expr}) === null)"
+def wire_test_js(expr: str, typ: types.Type, _depth: int = 0) -> str:
+    """Render a deep ES5-safe CWL JavaScript runtime check testing whether `expr` inhabits `typ`."""
+    v = f"_v{_depth}"
+    match typ:
+        case types.BoolT():
+            return f"(typeof ({expr}) === 'boolean')"
+        case types.IntT():
+            return f"(function({v}){{return typeof {v}==='number'&&isFinite({v})&&Math.floor({v})==={v};}})({expr})"
+        case types.FloatT():
+            return f"(function({v}){{return typeof {v}==='number'&&isFinite({v});}})({expr})"
+        case types.StringT():
+            return f"(typeof ({expr}) === 'string')"
+        case types.FileT():
+            return f"(function({v}){{return {v}!==null&&typeof {v}==='object'&&{v}['class']==='File';}})({expr})"
+        case types.DirT():
+            return f"(function({v}){{return {v}!==null&&typeof {v}==='object'&&{v}['class']==='Directory';}})({expr})"
+        case types.ListT(elem):
+            it = f"_e{_depth}"
+            sub = wire_test_js(it, elem, _depth + 1)
+            return f"(Array.isArray({expr})&&({expr}).every(function({it}){{return {sub};}}))"
+        case types.MapT(val_t):
+            k = f"_k{_depth}"
+            o = f"_o{_depth}"
+            sub = wire_test_js(f"{o}[{k}]", val_t, _depth + 1)
+            return (
+                f"(function({v}){{if(typeof {v}!=='string')return false;"
+                f"try{{var {o}=JSON.parse({v});"
+                f"if(!{o}||typeof {o}!=='object'||Array.isArray({o}))return false;"
+                f"return Object.keys({o}).every(function({k}){{return {sub};}});}}catch(_e){{return false;}}}})({expr})"
+            )
+        case types.RecordT(items):
+            if not items:
+                return f"(({expr}) === null)"
+            checks = [
+                f"Object.prototype.hasOwnProperty.call({v},{json.dumps(fn)})"
+                f"&&{wire_test_js(f'{v}[{json.dumps(fn)}]', ft, _depth + 1)}"
+                for fn, ft in items
+            ]
+            hdr = (
+                f"{v}!==null&&typeof {v}==='object'&&!Array.isArray({v})"
+                f"&&{v}['class']!=='File'&&{v}['class']!=='Directory'&&Object.keys({v}).length==={len(items)}"
+            )
+            return f"(function({v}){{return {hdr}&&{'&&'.join(checks)};}})({expr})"
+        case types.SumT(items) as st:
+            if types.is_opt(st):
+                return f"(function({v}){{return {v}===null||{wire_test_js(v, st.arms['Some'], _depth + 1)};}})({expr})"
+            if types.is_enum(st):
+                lits = json.dumps([lbl for lbl, _ in items])
+                return f"(typeof ({expr})==='string'&&{lits}.indexOf({expr})!==-1)"
+            arms_js = "||".join(wire_test_js(v, at, _depth + 1) for _, at in items) or "false"
+            return f"(function({v}){{return {arms_js};}})({expr})"
+        case types.AnyT():
+            return "true"
+        case _:
+            assert_never(typ)
 
 
 def _can_encode_null(typ: types.Type) -> bool:
@@ -251,10 +301,7 @@ def check_cwl_type(typ: types.Type, origin: object | None = None) -> tuple[diagn
                 )
             return check_cwl_type(val_t, origin)
         case types.RecordT(items):
-            diags: list[diagnostics.Diagnostic] = []
-            for _, ft in items:
-                diags.extend(check_cwl_type(ft, origin))
-            return tuple(diags)
+            return tuple(d for _, ft in items for d in check_cwl_type(ft, origin))
         case types.SumT(items) as st:
             if types.is_opt(st):
                 inner = st.arms["Some"]
@@ -270,7 +317,7 @@ def check_cwl_type(typ: types.Type, origin: object | None = None) -> tuple[diagn
                 return check_cwl_type(inner, origin)
             if types.is_enum(st):
                 return ()
-            diags = []
+            diags: list[diagnostics.Diagnostic] = []
             seen_kinds: dict[str, str] = {}
             for lbl, arm_t in items:
                 diags.extend(check_cwl_type(arm_t, origin))
@@ -492,10 +539,12 @@ def decode_cwl(raw: Any, typ: types.Type) -> abt.Val:
         case types.StringT():
             return abt.StringVal(str(raw))
         case types.FileT():
-            assert isinstance(raw, Mapping)
+            if not isinstance(raw, Mapping):
+                raise ValueError(f"Expected CWL File mapping, got {raw!r}")
             return _file_val_from_cwl(raw)
         case types.DirT():
-            assert isinstance(raw, Mapping)
+            if not isinstance(raw, Mapping):
+                raise ValueError(f"Expected CWL Directory mapping, got {raw!r}")
             return _dir_val_from_cwl(raw)
         case types.ListT(elem):
             return abt.ListVal(tuple(decode_cwl(it, elem) for it in (raw or ())))
@@ -505,7 +554,8 @@ def decode_cwl(raw: Any, typ: types.Type) -> abt.Val:
         case types.RecordT(items):
             if not items:
                 return abt.UNIT_VAL
-            assert isinstance(raw, Mapping)
+            if not isinstance(raw, Mapping):
+                raise ValueError(f"Expected CWL Record mapping, got {raw!r}")
             return abt.RecordVal({fn: decode_cwl(raw.get(fn), ft) for fn, ft in items})
         case types.SumT(items) as st:
             if types.is_opt(st):
