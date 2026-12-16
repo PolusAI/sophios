@@ -265,7 +265,7 @@ def test_watch_works_with_run_sh_run_async_cli_and_remote_sites(
     watch_yml = tmp_path / "obs.watch.yml"
     watch_yml.write_text(f"observer: {ADAPTERS / 'cat.cwl'}\nlive: {{file: greeting.txt}}\n", encoding="utf-8")
     watched_wic = str(REPO_ROOT / "docs/cookbook/watched.wic")
-    assert int(run_cli(monkeypatch, "--yaml", watched_wic, "--watch", str(watch_yml), "--check") or 0) == 0
+    assert int(run_cli(monkeypatch, "check", watched_wic, "--watch", str(watch_yml)) or 0) == 0
 
     # 4. Remote sites.Slurm stages watch/ files and runs Toil observer leader-local (`single_machine`)
     site = sites.Slurm("ssh://cluster", runs="/runs", bin="/bin", container_engine="singularity")

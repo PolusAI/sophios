@@ -60,22 +60,11 @@ def test_quiet_changes_only_what_cwltool_is_told(project: Path, monkeypatch: pyt
     own = Step("own", Tool.load(project / "tools" / "own.cwl"))
     inline = Step("inline", Tool.load(project / "local" / "local.cwl"))
     for quiet in (True, False):
-        flags = ["--quiet"] if quiet else []
-        for mode, base in (("--generate_cwl_workflow", "compiled"), ("--generate_run_script", "run")):
-            assert (
-                run_cli(
-                    monkeypatch,
-                    "--yaml",
-                    "w.wic",
-                    mode,
-                    *flags,
-                    "--cwl_runner",
-                    runner,
-                    "--basepath",
-                    f"{base}_{quiet}",
-                )
-                is None
-            )
+        qflags = ["--quiet"] if quiet else []
+        assert run_cli(monkeypatch, "compile", "w.wic", "-o", f"compiled_{quiet}") is None
+        assert run_cli(
+            monkeypatch, "run", "w.wic", "--script-only", *qflags, "--runner", runner, "--basepath", f"run_{quiet}"
+        ) is None
         workflow = Workflow("w", steps=[say, own, inline], outputs=Outputs())
         workflow.run(basepath=f"py_{quiet}", runner=build("cwl", runner, (), quiet=quiet), generate_run_script=True)
         inlined_doc, _ = inline_cwl_artifact(lower_for_runtime(workflow.to_kernel(), target="cwl").artifact)

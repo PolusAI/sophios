@@ -31,7 +31,7 @@
       failed.']
 - id: toil-names-no-step
   why: The job lines Toil relays from its workers name Toil's own jobs, not the workflow's steps (ToilBackend).
-  flags: [--cwl_runner, toil-cwl-runner]
+  flags: [--runner, toil-cwl-runner]
   stderr: ['[job fails.cwl.exits_3._:0f66dde2-813e-4d1b-a20d-385dbcf1f906] exited with status: 3',
       '[job fails.cwl.exits_3._:0f66dde2-813e-4d1b-a20d-385dbcf1f906] completed permanentFail']
   exit: 1
@@ -39,7 +39,7 @@
 - id: toil-writes-the-output-object-it-prints
   why: Toil prints the output object instead of writing a summary; it is echoed,
       and written where cwltool's is (ToilBackend).
-  flags: [--cwl_runner, toil-cwl-runner]
+  flags: [--runner, toil-cwl-runner]
   stdout: [INFO a line before, '{', '    "echo~stdout": {', '        "class": "File",', '        "path": "/out/stdout"',
       '    }', '}']
   exit: 0

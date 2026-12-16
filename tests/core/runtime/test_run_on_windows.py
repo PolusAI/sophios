@@ -51,7 +51,7 @@ def test_each_door_says_to_run_in_wsl(
     assert preflight.PLATFORM_LACKS_RUNNERS == WINDOWS
     if door.startswith("command line"):
         runner = door.split()[-1]
-        assert run_cli(monkeypatch, "--yaml", HELLOWORLD, "--run_local", "--cwl_runner", runner) == 1
+        assert run_cli(monkeypatch, "run", HELLOWORLD, "--runner", runner) == 1
         assert _refused(runner) in capsys.readouterr().err
     elif door.startswith("compute"):
         with pytest.raises(compute.ServiceUnavailable) as unavailable:
