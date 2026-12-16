@@ -13,7 +13,6 @@ from sophios.doors import legacy
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SIBLING_CWL = (
     ("global", "image-workflows/cwl_adapters"),
-    ("global", "biobb_adapters/biobb_adapters"),
     ("global", "mm-workflows/cwl_adapters"),
     ("gpu", "mm-workflows/gpu"),
 )

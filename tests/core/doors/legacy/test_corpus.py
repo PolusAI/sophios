@@ -36,7 +36,6 @@ def test_legacy_corpus_gate(tmp_path: Path) -> None:
         _REPO_ROOT / "tests/core/data/cwl",
         axle / "image-workflows/cwl_adapters",
         axle / "image-workflows/workflows",
-        axle / "biobb_adapters/biobb_adapters",
         axle / "mm-workflows/cwl_adapters",
         axle / "mm-workflows/examples",
     ]

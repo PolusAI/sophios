@@ -1,0 +1,43 @@
+name: Report CI Results to Sender
+description: Mint an installation GitHub App token and reply to a cross-repo repository_dispatch sender.
+
+inputs:
+  event-type:
+    required: true
+  sender-repo:
+    required: true
+  operating-system:
+    required: true
+  commit-message:
+    required: true
+  mm-workflows-ref:
+    required: true
+  workflow-success:
+    required: true
+  app-id:
+    required: true
+  app-private-key:
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Generate app token
+      id: token
+      uses: actions/create-github-app-token@v3
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.app-private-key }}
+        owner: ${{ github.repository_owner }}
+
+    - name: Reply CI results to sender
+      uses: ./sophios/.github/my_actions/reply_sender/
+      with:
+        github_repository: ${{ github.repository }}
+        event_type: ${{ inputs.event-type }}
+        sender_repo: ${{ inputs.sender-repo }}
+        operating_system: ${{ inputs.operating-system }}
+        commit_message: ${{ inputs.commit-message }}
+        mm_workflows_ref: ${{ inputs.mm-workflows-ref }}
+        workflow_success: ${{ inputs.workflow-success }}
+        access_token: ${{ steps.token.outputs.token }}
