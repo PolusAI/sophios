@@ -58,14 +58,18 @@ Homepage = "https://github.com/PolusAI/sophios"
 
 [project.optional-dependencies]
 
-contrib = [
-    "pydantic>=2.6",
-    "pydantic[email]",
+rest = [
     "fastapi",
     "uvicorn",
 ]
+contrib = [
+    "sophios[rest]",
+    "pydantic>=2.6",
+    "pydantic[email]",
+]
 test = [
     "sophios[contrib]",
+    "httpx",
     "networkx",
     "pre-commit",
     "pytest",
@@ -273,6 +277,12 @@ type = "forbidden"
 source_modules = ["sophios", "sophios.*"]
 forbidden_modules = ["sophios.contrib"]
 ignore_imports = ["sophios.contrib.** -> sophios.contrib.**"]
+
+[[tool.importlinter.contracts]]
+name = "REST service never imports contrib quarantine"
+type = "forbidden"
+source_modules = ["sophios.contrib.rest"]
+forbidden_modules = ["sophios.contrib.quarantine"]
 
 [[tool.importlinter.contracts]]
 name = "Peer doors never import one another"

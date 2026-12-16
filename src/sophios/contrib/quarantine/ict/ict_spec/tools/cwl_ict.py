@@ -3,14 +3,14 @@
 from collections.abc import Iterable
 from typing import Any, TYPE_CHECKING, overload
 
-from sophios.contrib.ict.ict_spec.hardware import HardwareRequirements
-from sophios.contrib.ict.ict_spec.io import IO
-from sophios.contrib.ict.ict_spec.ui import UIItem
+from sophios.contrib.quarantine.ict.ict_spec.hardware import HardwareRequirements
+from sophios.contrib.quarantine.ict.ict_spec.io import IO
+from sophios.contrib.quarantine.ict.ict_spec.ui import UIItem
 
 CWL_VERSION = "v1.2"
 
 if TYPE_CHECKING:
-    from sophios.contrib.ict.ict_spec.model import ICT
+    from sophios.contrib.quarantine.ict.ict_spec.model import ICT
 
 
 def requirements(ict_: "ICT", network_access: bool) -> dict[str, Any]:

@@ -7,11 +7,11 @@ from typing import Any, TypeVar
 from pydantic import model_validator
 from ruamel.yaml import YAML
 
-from sophios.contrib.ict.ict_spec.hardware import HardwareRequirements
-from sophios.contrib.ict.ict_spec.io import IO
-from sophios.contrib.ict.ict_spec.metadata import Metadata
-from sophios.contrib.ict.ict_spec.tools import clt_dict, ict_dict
-from sophios.contrib.ict.ict_spec.ui import UIItem
+from sophios.contrib.quarantine.ict.ict_spec.hardware import HardwareRequirements
+from sophios.contrib.quarantine.ict.ict_spec.io import IO
+from sophios.contrib.quarantine.ict.ict_spec.metadata import Metadata
+from sophios.contrib.quarantine.ict.ict_spec.tools import clt_dict, ict_dict
+from sophios.contrib.quarantine.ict.ict_spec.ui import UIItem
 
 StrPath = TypeVar("StrPath", str, Path)
 

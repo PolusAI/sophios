@@ -1,0 +1,192 @@
+"""REST API compiling Workflow Builder (WFB) JSON payloads through `sophios.driver`."""
+import copy
+import io
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from ruamel.yaml import YAML
+import uvicorn
+
+from sophios import config as sophios_config, diagnostics, driver
+from sophios.contrib.quarantine import converter
+from sophios.doors import legacy
+from sophios.kernel import abt
+from sophios.runtime._bundle import _authored_step, inline_cwl_artifact, lower_for_runtime, runner_job_inputs
+
+type Json = dict[str, Any]
+
+app = FastAPI()
+
+origins = ["*"]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class _Tagged:
+    __slots__ = ("tag", "value")
+
+    def __init__(self, tag: str, value: Any) -> None:
+        self.tag = tag
+        self.value = value
+
+
+def _dump_wic_tagged(obj: Any) -> str:
+    dumper = YAML()
+
+    def _represent_tagged(representer: Any, item: _Tagged) -> Any:
+        node = representer.represent_data(item.value)
+        node.tag = item.tag
+        return node
+
+    dumper.representer.add_representer(_Tagged, _represent_tagged)
+    buf = io.StringIO()
+    dumper.dump(obj, buf)
+    return buf.getvalue()
+
+
+def _desugared_to_tagged(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        if set(obj) == {"wic_anchor"}:
+            return _Tagged("!&", obj["wic_anchor"])
+        if set(obj) == {"wic_alias"}:
+            return _Tagged("!*", obj["wic_alias"])
+        if set(obj) == {"wic_inline_input"}:
+            return _Tagged("!ii", _desugared_to_tagged(obj["wic_inline_input"]))
+        return {k: _desugared_to_tagged(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_desugared_to_tagged(it) for it in obj]
+    return obj
+
+
+def _config_search_dirs(project_config: Json) -> tuple[list[Path], dict[str, list[Path]]]:
+    ns_dirs: dict[str, list[Path]] = {}
+    flat: list[Path] = []
+    for section in ("search_paths_cwl", "search_paths_wic"):
+        raw_sec = project_config.get(section) or {}
+        if isinstance(raw_sec, dict):
+            for ns, paths in raw_sec.items():
+                if isinstance(paths, list):
+                    for raw_p in paths:
+                        p = Path(str(raw_p))
+                        if p.is_dir():
+                            ns_dirs.setdefault(str(ns), []).append(p)
+                            if ns == "global":
+                                flat.append(p)
+    return flat, ns_dirs
+
+
+def _authored_step_renames(workflow: abt.Workflow) -> dict[str, str]:
+    """Map emitted CWL step tags (`s1_touch`, `s2_append`) back to authored WFB step names (`touch`, `append@2`)."""
+    counts: dict[str, int] = {}
+    for b in workflow.bindings:
+        authored = _authored_step(b.meta.origin)
+        if authored is not None:
+            counts[authored[0]] = counts.get(authored[0], 0) + 1
+    renames: dict[str, str] = {}
+    for b in workflow.bindings:
+        authored = _authored_step(b.meta.origin)
+        if authored is not None:
+            base, index = authored
+            renames[b.meta.step_id] = f"{base}@{index}" if counts[base] > 1 else base
+    return renames
+
+
+def _rewrite_step_source(raw: Any, renames: dict[str, str]) -> Any:
+    match raw:
+        case str() if "/" in raw:
+            step_id, port = raw.split("/", 1)
+            return f"{renames[step_id]}/{port}" if step_id in renames else raw
+        case list():
+            return [_rewrite_step_source(it, renames) for it in raw]
+        case dict():
+            return {k: _rewrite_step_source(v, renames) for k, v in raw.items()}
+        case _:
+            return raw
+
+
+def _apply_step_renames(cwl_tree: Json, renames: dict[str, str]) -> None:
+    raw_steps = cwl_tree.get("steps")
+    steps_dict: dict[str, Any] = {}
+    if isinstance(raw_steps, list):
+        for step in raw_steps:
+            step_copy = copy.deepcopy(step)
+            old_id = str(step_copy.pop("id"))
+            new_id = renames.get(old_id, old_id)
+            if "in" in step_copy:
+                step_copy["in"] = _rewrite_step_source(step_copy["in"], renames)
+            steps_dict[new_id] = step_copy
+        cwl_tree["steps"] = steps_dict
+    elif isinstance(raw_steps, dict):
+        for old_id, step in raw_steps.items():
+            step_copy = copy.deepcopy(step)
+            new_id = renames.get(str(old_id), str(old_id))
+            if "in" in step_copy:
+                step_copy["in"] = _rewrite_step_source(step_copy["in"], renames)
+            steps_dict[new_id] = step_copy
+        cwl_tree["steps"] = steps_dict
+
+    raw_outputs = cwl_tree.get("outputs")
+    if isinstance(raw_outputs, (dict, list)):
+        cwl_tree["outputs"] = _rewrite_step_source(raw_outputs, renames)
+
+
+@app.get("/", status_code=status.HTTP_200_OK)
+async def root() -> Json:
+    """Health/info route."""
+    return {"message": "The api has 1 route: compile"}
+
+
+@app.post("/compile")
+async def compile_wf(request: Request) -> Json:
+    """Compile an incoming WFB payload into an inlined CWL workflow + `cwlJobInputs` JSON payload."""
+    req: Json = await request.json()
+    req = converter.update_payload_missing_inputs_outputs(req)
+    wfb_payload = converter.raw_wfb_to_lean_wfb(req)
+    workflow_temp = copy.deepcopy(converter.wfb_to_wic(wfb_payload, req["plugins"]))
+    wkflw_name = "workflow_"
+
+    if workflow_temp.get("class") == "CommandLineTool":
+        step_id = str(workflow_temp.get("id") or wkflw_name)
+        workflow_temp = {"steps": [{"id": step_id, "run": workflow_temp}]}
+
+    project_config = sophios_config.load_config()
+    search_dirs, namespace_dirs = _config_search_dirs(project_config)
+    policy = legacy.InferencePolicy(
+        renaming_conventions=tuple(sophios_config.renamings_of(project_config)),
+    )
+
+    wic_text = _dump_wic_tagged(_desugared_to_tagged(workflow_temp))
+    resolver = driver.CompositeResolver(
+        base_dir=Path.cwd(),
+        search_dirs=search_dirs,
+        namespace_dirs=namespace_dirs,
+        legacy_policy=policy,
+    )
+    obj, stage12_diags = resolver.resolve_wic_text(wic_text, f"{wkflw_name}.wic")
+    if obj is None or any(d.severity is diagnostics.Severity.ERROR for d in stage12_diags) or not isinstance(obj, abt.Workflow):
+        raise diagnostics.SophiosError(stage12_diags)
+
+    lowered = lower_for_runtime(obj, target="cwl")
+    cwl_tree_run, _ = inline_cwl_artifact(lowered.artifact)
+    yaml_inputs = runner_job_inputs(lowered.bound_inputs, lowered.output_targets)
+    _apply_step_renames(cwl_tree_run, _authored_step_renames(obj))
+
+    compute_workflow: Json = {
+        "name": wkflw_name,
+        "cwlJobInputs": yaml_inputs,
+        **cwl_tree_run,
+        "retval": "0",
+    }
+    return compute_workflow
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=3000)

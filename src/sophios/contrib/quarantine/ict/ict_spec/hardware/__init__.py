@@ -1,6 +1,6 @@
 """Hardware Requirements for ICT."""
 
-from sophios.contrib.ict.ict_spec.hardware.objects import (
+from sophios.contrib.quarantine.ict.ict_spec.hardware.objects import (
     CPU,
     GPU,
     HardwareRequirements,

@@ -1,5 +1,4 @@
-"""Contrib zone: peripheral surfaces (ICT, Workflow Builder, REST).
+"""Contrib zone: stateless REST compiler service (`rest`) and quarantined legacy WFB/ICT adapters (`quarantine`).
 
-Supported and kept working, but deliberately outside the core compiler.
-contrib may import core; core may never import contrib.
+Core never imports `contrib`, and `contrib.rest` never imports `contrib.quarantine` (enforced by `lint-imports`).
 """

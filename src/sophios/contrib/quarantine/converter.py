@@ -6,9 +6,9 @@ from typing import Any
 import json
 from jsonschema import Draft202012Validator
 
-from sophios.contrib.ict.ict_spec.cast import cast_to_ict
-from sophios.contrib.ict.ict_spec.model import ICT
-from sophios.contrib.wfb_util import PluginNodeConfig, get_node_config
+from sophios.contrib.quarantine.ict.ict_spec.cast import cast_to_ict
+from sophios.contrib.quarantine.ict.ict_spec.model import ICT
+from sophios.contrib.quarantine.wfb_util import PluginNodeConfig, get_node_config
 
 type Cwl = dict[str, Any]
 type Json = dict[str, Any]
