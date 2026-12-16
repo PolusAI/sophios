@@ -129,7 +129,7 @@ def test_a_branch_that_gives_a_record_runs_nothing(value_first: bool, present: b
 @pytest.mark.fast
 def test_inside_a_clause_the_port_name_is_its_value(tmp_path: Path) -> None:
     """`{label: --label {label}}` gives the value of an `Opt`, `{tags: --tag {tags}}` each item of a `List`."""
-    tool_t = Tool.from_wic(FIXTURES / "tag_clauses.wic").to_kernel()
+    tool_t = Tool.load(FIXTURES / "tag_clauses.wic").to_kernel()
     args: dict[str, abt.Val] = {
         "tags": abt.ListVal((abt.StringVal("a"), abt.StringVal("b"))),
         "label": abt.InjVal("Some", abt.StringVal("x")),
@@ -157,25 +157,23 @@ def test_the_ending_of_a_reference_decides_the_file(ref: str, found: bool) -> No
 @pytest.mark.fast
 @given(
     stream=st.sampled_from(("stdout", "stderr")),
-    kw_name=st.sampled_from((None, "a.log", "b.log")),
     cap1=st.sampled_from((None, "a.log", "b.log")),
     cap2=st.sampled_from((None, "a.log", "b.log")),
 )
 def test_stream_filename_coherence(
-    stream: str, kw_name: str | None, cap1: str | None, cap2: str | None,
+    stream: str, cap1: str | None, cap2: str | None,
 ) -> None:
-    """`Tool` accepts 0 or 1 distinct filename across `stdout`/`stderr` captures & kwargs and refuses conflicts (`E102`)."""
+    """`Tool` accepts 0 or 1 distinct filename across `stdout`/`stderr` captures and refuses conflicts (`E102`)."""
     cap = stdout if stream == "stdout" else stderr
     out1 = cap(cap1) if cap1 is not None else cap
     out2 = text(cap(cap2) if cap2 is not None else cap)
-    names = {n for n in (kw_name, cap1, cap2) if n is not None}
-    kw: dict[str, Any] = {stream: kw_name} if kw_name is not None else {}
+    names = {n for n in (cap1, cap2) if n is not None}
     if len(names) > 1:
         with pytest.raises(diagnostics.SophiosError) as exc:
-            Tool("t", outputs=Outputs(a=out1, b=out2), command=["true"], **kw)
+            Tool("t", outputs=Outputs(a=out1, b=out2), command=["true"])
         assert [d.code for d in exc.value.diagnostics] == [diagnostics.Code.E102]
     else:
-        kernel = Tool("t", outputs=Outputs(a=out1, b=out2), command=["true"], **kw).to_kernel()
+        kernel = Tool("t", outputs=Outputs(a=out1, b=out2), command=["true"]).to_kernel()
         assert isinstance(kernel, abt.ExecTask)
         expected = (next(iter(names)),) if names else None
         assert getattr(kernel, stream) == expected

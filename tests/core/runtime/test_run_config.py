@@ -31,10 +31,11 @@ def test_one_run_config_serves_every_place_and_says_only_what_its_setters_set() 
         "Step", "Tool", "Workflow", "glob", "path", "stderr", "stdout", "text",
     }
     public = {name for name in dir(RunConfig) if not name.startswith("_")}
-    assert public == {"relative_to", "slurm_settings", "log_level", "watch"}
+    assert public == {"relative_to", "slurm_settings", "log_level", "watch", "policy"}
     assert list(inspect.signature(RunConfig).parameters) == ["workflow_out_dir"]
     config = RunConfig("results")
     assert config.relative_to("/lab").slurm_settings(SlurmSettings()).log_level("INFO") is config
+    assert config.policy(runners.RunPolicy()) is config
     assert [(field.name, field.default) for field in fields(SlurmSettings)] == [
         (name, None) for name in ("partition", "time", "memory", "steps_partition", "steps_time", "gpu_partition")
     ]

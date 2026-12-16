@@ -16,6 +16,7 @@ from urllib.parse import unquote, urlsplit
 import pytest
 
 import sophios
+from sophios.runners import InputValues
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, types
 from sophios.main import main
 from sophios.runtime import preflight
@@ -215,7 +216,7 @@ def autoseg(
     models: str,
     on_workflow: bool,
     gpu: bool = True,
-) -> tuple[Workflow, dict[str, Any]]:
+) -> tuple[Workflow, InputValues]:
     """Build the segmentation workflow shape (container, writable output dir, staged `./models`, optional GPU/scatter)."""
     tool = load_core_tool("autoseg" if gpu else "autoseg_host")
 
@@ -226,7 +227,7 @@ def autoseg(
             output=types.List(types.Dir),
             model=types.Dir,
         )
-        job: dict[str, Any] = {"input": plate, "output": folder, "model": models}
+        job = Inputs.of(input=plate, output=folder, model=models)
         mapped = Step("autoseg_map", tool).bind(input=inp.input, model=inp.model).each(output=inp.output)
         wf = Workflow(
             "autoseg",
@@ -240,7 +241,7 @@ def autoseg(
             output=types.Dir,
             model=types.Dir,
         )
-        job = {"input": plate, "output": folder, "model": models}
+        job = Inputs.of(input=plate, output=folder, model=models)
         step = Step("autoseg", tool).bind(input=inp.input, output=inp.output, model=inp.model)
         wf = Workflow(
             "autoseg",

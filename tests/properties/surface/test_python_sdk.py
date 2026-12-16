@@ -68,19 +68,19 @@ def _build_relational_workflow(sink: Tool) -> Workflow:
         mode=_Mode(default=_Mode.Fast),
     )
     flat = Step.flatten("flat", wf_in.nested)
-    prod = Step.product("prod", flat.output, wf_in.extra)
+    prod = Step.product("prod", flat.outputs, wf_in.extra)
     grouped = Step.group_by("grouped", wf_in.left, key=lambda r: r.k)
     joined = Step.join("joined", wf_in.left, wf_in.right, on=lambda a, b: (a.k, b.k))
     boxed = Step.box("boxed", wf_in.raw_num)
-    unboxed = Step.unbox("unboxed", boxed.output, T.Int)
-    guarded = Step("guarded", sink, title="Summarize\nRows").bind(n=unboxed.output, pairs_n=wf_in.raw_num)
+    unboxed = Step.unbox("unboxed", boxed.outputs, T.Int)
+    guarded = Step("guarded", sink, title="Summarize\nRows").bind(n=unboxed.outputs, pairs_n=wf_in.raw_num)
     guarded = guarded.when((wf_in.nums[0] > 0) & wf_in.flags["go"])
     outputs = Outputs(
-        flat=flat.output,
-        prod=prod.output,
-        grouped=grouped.output,
-        joined=joined.output,
-        unboxed=unboxed.output,
+        flat=flat.outputs,
+        prod=prod.outputs,
+        grouped=grouped.outputs,
+        joined=joined.outputs,
+        unboxed=unboxed.outputs,
         summary=guarded.outputs.total,
     )
     return Workflow(
@@ -129,7 +129,7 @@ def test_relational_any_index_and_defaults_property(
     """Relational steps, `box`/`unbox`, `PIndex`, titles, and defaults round-trip through `.wic` and match Python."""
     sink = _make_sink_tool()
     wf = _build_relational_workflow(sink)
-    reloaded = Workflow.from_wic(wf.write())
+    reloaded = Workflow.load(text=wf.write())
     assert abt.alpha_equiv(wf.to_kernel(), reloaded.to_kernel())
     assert any(b.meta.step_id == "guarded" and b.meta.title == "Summarize\nRows" for b in reloaded.to_kernel().bindings)
 
@@ -166,8 +166,8 @@ def test_unbox_mismatch_and_index_bounds_dynamics() -> None:
     """`unbox` type mismatch and out-of-range/missing `PIndex` fail cleanly with `EvalError` at runtime."""
     wf_in = Inputs(text=T.String, xs=T.List(T.Int), flags=T.Map(T.Bool))
     boxed = Step.box("boxed", wf_in.text)
-    bad_unbox = Step.unbox("bad_unbox", boxed.output, T.Int)
-    wf_unbox = Workflow("bad_u", inputs=wf_in, steps=[boxed, bad_unbox], outputs=Outputs(n=bad_unbox.output))
+    bad_unbox = Step.unbox("bad_unbox", boxed.outputs, T.Int)
+    wf_unbox = Workflow("bad_u", inputs=wf_in, steps=[boxed, bad_unbox], outputs=Outputs(n=bad_unbox.outputs))
     base_args: dict[str, abt.Val] = {
         "text": abt.StringVal("nope"),
         "xs": abt.ListVal(()),
@@ -217,7 +217,7 @@ def test_step_target_and_predicate_refusals() -> None:
     clt = legacy.CommandLineTool("echo_clt", inputs=legacy.Inputs(), outputs=legacy.Outputs()).base_command("echo")
     for bad_target in ("sink_count", Path("echo.cwl"), Step("s", sink), clt):
         with pytest.raises(TypeError):
-            Step("s", bad_target)  # type: ignore[arg-type]
+            Step("s", bad_target)  # type: ignore[call-overload]
 
     wf_in = Inputs(a=T.String, b=T.String, m=_Mode, opt_n=T.Opt(T.Int))
     for op in ("__lt__", "__le__", "__gt__", "__ge__"):
@@ -233,7 +233,7 @@ def test_step_target_and_predicate_refusals() -> None:
 @pytest.mark.fast
 @pytest.mark.needs_cwltool
 def test_legacy_clt_and_cross_door_composition(tmp_path: Path) -> None:
-    """`legacy.CommandLineTool` + `Tool.from_clt` compose with `.cwl`, `std/*`, and `0.0.1` titled `.wic`."""
+    """`legacy.CommandLineTool` + `Tool.load` compose with `.cwl`, `std/*`, and `0.0.1` titled `.wic`."""
     decl_clt = (
         legacy.CommandLineTool(
             "prep_msg",
@@ -244,7 +244,7 @@ def test_legacy_clt_and_cross_door_composition(tmp_path: Path) -> None:
         .stdout("prep.txt")
     )
     assert decl_clt.validate().path.name == "prep_msg.cwl"
-    decl_tool = Tool.from_clt(decl_clt)
+    decl_tool = Tool.load(decl_clt)
     assert isinstance(decl_tool.to_kernel(), abt.ExecTask)
 
     js_in = legacy.Inputs(tag=legacy.Input(legacy.cwl.string, position=1, value_from="${ return inputs.tag; }"))
@@ -259,13 +259,13 @@ def test_legacy_clt_and_cross_door_composition(tmp_path: Path) -> None:
         .stdout("gpu.txt")
     )
     assert js_clt.validate().path.name == "gpu_eval.cwl"
-    opaque_tool = Tool.from_clt(js_clt)
+    opaque_tool = Tool.load(js_clt)
     opaque_k = opaque_tool.to_kernel()
     assert isinstance(opaque_k, abt.OpaqueTask) and opaque_k.dialect == "cwl"
     with pytest.raises(diagnostics.SophiosError) as exc_lift:
         opaque_tool.write(scaffold=False)
     assert exc_lift.value.diagnostic.code is diagnostics.Code.E301
-    stub = Tool.from_wic(opaque_tool.write(scaffold=True))
+    stub = Tool.load(text=opaque_tool.write(scaffold=True))
     assert isinstance(stub.to_kernel(), abt.ScriptTask)
 
     cwl_tool = Tool.load(FIXTURES / "echo_tag.cwl")
@@ -295,21 +295,21 @@ def _from_text(path: Path) -> Tool | Workflow:
     """What a `.wic` fixture holds, read from its text so that it counts as built in this session."""
     text = path.read_text(encoding="utf-8")
     if text.startswith("tool:"):
-        return Tool.from_wic(text)
-    return Workflow.from_wic(text, base_dir=path.parent)
+        return Tool.load(text=text)
+    return Workflow.load(text=text, base_dir=path.parent)
 
 
 def _from_clt(path: Path) -> Tool:
-    """A CWL fixture brought in through `Tool.from_clt`, so it exists only in memory."""
+    """A CWL fixture brought in through `Tool.load(mapping)`, so it exists only in memory."""
     document, _ = syntax.parse_yaml(path.read_text(encoding="utf-8"), str(path))
-    return Tool.from_clt(document)
+    return Tool.load(document)
 
 
 def _calling(piece: Tool | Workflow) -> Workflow:
     """A workflow of one step, `call`, that runs `piece` on its own input and returns the step's whole value."""
     wf_in = Inputs(greeting=T.String)
     call = Step("call", piece).bind(**{piece.to_kernel().inputs[0].name: wf_in.greeting})
-    return Workflow("outer", inputs=wf_in, steps=[call], outputs=Outputs(out=call.output))
+    return Workflow("outer", inputs=wf_in, steps=[call], outputs=Outputs(out=call.outputs))
 
 
 def _references(node: object) -> set[str]:
@@ -327,7 +327,7 @@ _PIECES = (
     (_from_text, "shout.wic", (), True),
     (_from_text, "calls_echo.wic", ("echo_tag.cwl",), True),
     (_from_clt, "echo_tag.cwl", (), True),
-    (Tool.from_wic, "shout.wic", ("shout",), True),
+    (Tool.load, "shout.wic", ("shout",), True),
     (Tool.load, "echo_tag.cwl", ("echo_tag.cwl",), True),
     (Workflow.load, "legacy_titled.wic", ("legacy_titled",), True),
     (Tool.load, "needs_js.cwl", ("needs_js.cwl",), False),
@@ -346,7 +346,7 @@ def test_write_holds_what_was_built_and_names_what_was_read(
     assert isinstance(written, wic.WorkflowWicDoc)
     assert isinstance(written.data["steps"]["call"]["run"], dict) is (fixture.removesuffix(".wic") not in files)
     assert {Path(ref).name for ref in _references(written.data)} == set(files)
-    assert abt.alpha_equiv(Workflow.from_wic(text, base_dir=FIXTURES).to_kernel(), built.to_kernel())
+    assert abt.alpha_equiv(Workflow.load(text=text, base_dir=FIXTURES).to_kernel(), built.to_kernel())
 
     if not converts:
         with pytest.raises(diagnostics.SophiosError) as refused:
@@ -356,7 +356,7 @@ def test_write_holds_what_was_built_and_names_what_was_read(
     converted_text = built.write(convert=True)
     converted, _ = wic.parse_wic(converted_text)
     assert isinstance(converted, wic.WorkflowWicDoc) and not _references(converted.data)
-    reloaded = Workflow.from_wic(converted_text, base_dir=tmp_path).to_kernel()
+    reloaded = Workflow.load(text=converted_text, base_dir=tmp_path).to_kernel()
     assert statics.check_workflow(reloaded).output_types == statics.check_workflow(built.to_kernel()).output_types
 
 
@@ -368,7 +368,7 @@ def test_something_loaded_is_written_only_by_converting_it(loader: Any, fixture:
     with pytest.raises(diagnostics.SophiosError) as refused:
         loaded.write()
     assert refused.value.diagnostic.code is diagnostics.Code.E301
-    assert type(loaded).from_wic(loaded.write(convert=True)).to_kernel().name == loaded.name
+    assert type(loaded).load(text=loaded.write(convert=True)).to_kernel().name == loaded.name
 
 
 @pytest.mark.fast
@@ -386,7 +386,7 @@ def test_an_explicit_null_argument_survives_the_lift() -> None:
     before = Workflow("demo", steps=[Step("s", tool).bind(x=T.Null)]).to_kernel()
     doc, diags = lift.to_wic_doc(before)
     assert doc is not None and not diags
-    assert abt.alpha_equiv(before, Workflow.from_wic(wic.write_wic(doc)).to_kernel())
+    assert abt.alpha_equiv(before, Workflow.load(text=wic.write_wic(doc)).to_kernel())
 
 
 @pytest.mark.fast
@@ -398,8 +398,8 @@ def test_each_workflow_reads_a_shared_step_on_its_own() -> None:
     wf_in = Inputs(n=T.Int)
     shared = Step("s", tool).bind(n=wf_in.n)
     by_port = Workflow("a", inputs=wf_in, steps=[shared], outputs=Outputs(x=shared.outputs.o))
-    by_value = Workflow("b", inputs=wf_in, steps=[shared], outputs=Outputs(rec=shared.output))
-    both = Workflow("c", inputs=wf_in, steps=[shared], outputs=Outputs(x=shared.outputs.o, rec=shared.output))
+    by_value = Workflow("b", inputs=wf_in, steps=[shared], outputs=Outputs(rec=shared.outputs))
+    both = Workflow("c", inputs=wf_in, steps=[shared], outputs=Outputs(x=shared.outputs.o, rec=shared.outputs))
     assert not by_port.check() and not by_value.check() and not both.check()
 
 
@@ -432,7 +432,7 @@ def _pair_tool(name: str = "pair", **extra: Any) -> Tool:
 
 def _run(wf: Workflow, **inputs: abt.Val) -> abt.Val:
     """Evaluate `wf` after a round trip through its written `.wic`, which must hold the same workflow."""
-    reloaded = Workflow.from_wic(wf.write()).to_kernel()
+    reloaded = Workflow.load(text=wf.write()).to_kernel()
     assert abt.alpha_equiv(wf.to_kernel(), reloaded)
     res = dynamics.evaluate_workflow(reloaded, inputs, ArgsExec())
     assert isinstance(res, dynamics.Ok)
@@ -559,7 +559,7 @@ def test_tool_emit_and_uniform_write_with_handle_captures(tmp_path: Path) -> Non
 
     wic_path = tmp_path / "align.wic"
     assert tool.write(wic_path) == wic_path.read_text(encoding="utf-8")
-    assert Tool.from_wic(wic_path).to_kernel() == tool.to_kernel()
+    assert Tool.load(wic_path).to_kernel() == tool.to_kernel()
 
     cwl_root = tool.emit("cwl").write(tmp_path / "cwl_tool")
     assert cwl_root.name == "align.cwl" and cwl_root.is_file()
@@ -573,7 +573,103 @@ def test_tool_emit_and_uniform_write_with_handle_captures(tmp_path: Path) -> Non
     wf = Workflow("align_wf", inputs=wf_in, steps=[step], outputs=Outputs(counts=step.outputs.counts))
     wf_path = tmp_path / "align_wf.wic"
     wf.write(wf_path)
-    assert abt.alpha_equiv(Workflow.from_wic(wf_path).to_kernel(), wf.to_kernel())
+    assert abt.alpha_equiv(Workflow.load(wf_path).to_kernel(), wf.to_kernel())
     compiled_root = wf.compile(target="cwl").write(tmp_path / "wf_cwl")
     assert compiled_root.is_file()
     assert not hasattr(T, "Inputs") and not hasattr(T, "Label") and not hasattr(T, "Labels")
+
+
+@pytest.mark.fast
+def test_regularized_python_api_surface(tmp_path: Path) -> None:
+    """Regularized SDK: single `.load()`, optional `Step` name, unified `.outputs`, typed `Inputs.of`/`load`."""
+    from sophios import runners
+    from sophios.api.python import Needs, Stage, StageText
+
+    assert not hasattr(Inputs, "wic_dict") and not hasattr(Needs, "to_wic_dict")
+    assert not hasattr(Stage, "to_wic_dict") and not hasattr(StageText, "to_wic_dict")
+    assert not hasattr(Tool, "from_wic") and not hasattr(Tool, "from_clt")
+    assert not hasattr(Workflow, "from_wic") and not hasattr(Step, "output")
+    assert "RunConfig" in runners.__all__ and "read_config" not in runners.__all__
+
+    with pytest.raises(TypeError):
+        T.File(format="bio/fastq")  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        T.Dir(format="image/zarr")  # type: ignore[call-arg]
+
+    echo = Tool.load("std/echo")
+    default_step = Step(echo).bind(message="hi")
+    assert default_step.name == "echo"
+    wf = Workflow("demo", steps=[default_step], outputs=Outputs(out=default_step.outputs.stdout))
+    with pytest.raises(TypeError):
+        wf.check(inputs={"x": 1})  # type: ignore[arg-type]
+
+    job = tmp_path / "job.yml"
+    job.write_text("msg: hello\n", encoding="utf-8")
+    loaded_inputs = Inputs.load(job)
+    assert loaded_inputs.values == {"msg": "hello"} and loaded_inputs.source_file == job
+    assert Inputs.of(msg="hello").values == {"msg": "hello"}
+    cfg = runners.RunConfig("out").policy(runners.RunPolicy(retries=2))
+    assert runners.read_config(cfg, local=True).policy == runners.RunPolicy(retries=2)
+
+    names = ("opt", "flag", "repeat", "typ", "declared", "is_null", "ref_name")
+    col = Step("s", Tool("colliding", outputs=Outputs(**{n: stdout for n in names}), command=["echo", "ok"]))
+    wf_col = Workflow("wf_col", steps=[col], outputs=Outputs(**{n: getattr(col.outputs, n) for n in names}))
+    assert tuple(n for n, _ in wf_col.to_kernel().outputs) == names
+    maybe_in = Inputs(maybe=T.Opt(T.Int))
+    guarded = Step("g", echo).bind(message="ok").when(maybe_in.maybe.is_null())
+    assert Workflow("wf_opt", inputs=maybe_in, steps=[guarded]).to_kernel().name == "wf_opt"
+
+
+@pytest.mark.fast
+def test_load_resolves_base_dir_and_inputs_load_anchors_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`.load` resolves `base_dir`/`search_dirs` (preserving run root); `Inputs.load` anchors paths at its file."""
+    from sophios import runners
+    from sophios.runtime import preflight
+    from sophios.runtime._bundle import lower_for_runtime
+
+    echo = Tool.load("std/echo")
+    wf_cases = (
+        ("cwd/w.wic", "wf_cwd"),
+        ("base/w.wic", "wf_base"),
+        ("extra/lib.wic", "wf_extra"),
+        ("base/sub/w.wic", "wf_sub"),
+    )
+    for rel, name in wf_cases:
+        dest = tmp_path / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        Workflow(name, steps=[Step("s", echo).bind(message="hi")]).write(dest)
+    Tool("t_cwd", command=["echo", "hi"]).write(tmp_path / "cwd/t.wic")
+    Tool("t_base", command=["echo", "hi"]).write(tmp_path / "base/t.wic")
+    monkeypatch.chdir(tmp_path / "cwd")
+
+    base = tmp_path / "base"
+    assert Workflow.load("w.wic", base_dir=base).name == "wf_base"
+    assert Tool.load("t.wic", base_dir=base).name == "t_base"
+    assert Workflow.load("lib.wic", base_dir=base, search_dirs=[tmp_path / "extra"]).name == "wf_extra"
+    assert Workflow.load("sub/w.wic", base_dir=base)._base_dir == base
+
+    jobs = tmp_path / "jobs"
+    jobs.mkdir()
+    data_file = jobs / "data.txt"
+    data_file.write_text("hello\n", encoding="utf-8")
+    inp = Inputs(data=T.File)
+    wf = Workflow("cat_wf", inputs=inp, steps=[Step("cat", Tool.load("std/cat")).bind(file=inp.data)])
+    for body in ("data: data.txt\n", "data:\n  class: File\n  path: data.txt\n"):
+        job_file = jobs / "job.yml"
+        job_file.write_text(body, encoding="utf-8")
+        raw, src = runners.unwrap_inputs(Inputs.load(job_file))
+        assert raw is not None and src is not None
+        for target in ("cwl", "nextflow"):
+            low = lower_for_runtime(
+                wf.to_kernel(), target=target, inputs=raw, root_dir=tmp_path / "cwd",
+                inputs_root_dir=src.parent, resolve_relative=True,
+            )
+            val = low.job_inputs["data"]
+            assert Path(val["path"] if isinstance(val, dict) else val) == data_file.resolve()
+            job = preflight.Job(low.bound_inputs, src.parent, str(src))
+            assert preflight.path_problems((job,)) == []
+    data_file.unlink()
+    probs = preflight.path_problems((preflight.Job(low.bound_inputs, job_file.parent, str(job_file)),))
+    assert probs[0].code is diagnostics.Code.E401 and "job.yml" in probs[0].message

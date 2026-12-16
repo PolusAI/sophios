@@ -41,7 +41,7 @@ def _workflow(
     out: str = "results/run7",
     model: str = "models/sam3.pt",
     name: str = "segment",
-) -> tuple[Workflow, dict[str, typing.Any]]:
+) -> tuple[Workflow, compute.InputValues]:
     inp = Inputs(out=types.Dir, model=types.File)
     tool = _writer_tool()
     step = Step("write", tool).bind(out=inp.out, model=inp.model)
@@ -51,7 +51,7 @@ def _workflow(
         steps=[step],
         outputs=Outputs(out=step.outputs.out),
     )
-    return wf, {"out": out, "model": model}
+    return wf, Inputs.of(out=out, model=model)
 
 
 def _sent(**fields: typing.Any) -> dict[str, typing.Any]:
@@ -229,7 +229,7 @@ def test_an_output_folder_is_a_folder_its_tool_stages_writable_and_returns_by_a_
     inp = Inputs(count_data=types.Dir)
     step = Step("count", tool).bind(data=inp.count_data)
     workflow = Workflow("count", inputs=inp, steps=[step], outputs=Outputs(out=step.outputs.out))
-    inputs = {"count_data": folder}
+    inputs = Inputs.of(count_data=folder)
     assert compute.build_request(workflow, inputs=inputs)["inputs"] == {
         "count_data": {"class": "Directory", "location": folder}
     }
@@ -263,7 +263,7 @@ def test_a_nextflow_request_sends_an_input_only_a_steps_when_reads() -> None:
         steps=[gated, told],
         outputs=Outputs(told=told.outputs.out),
     )
-    req = compute.build_request(workflow, inputs={"go": "yes", "gated_word": "hi"}, target="nextflow")
+    req = compute.build_request(workflow, inputs=Inputs.of(go="yes", gated_word="hi"), target="nextflow")
     assert req["inputs"] == {"go": "yes", "gated_word": "hi"}
 
 
@@ -362,6 +362,9 @@ def test_a_request_is_refused_or_sent_as_the_vendored_schema_says(tmp_path: Path
     )
     with pytest.raises(compute.RequestRefused, match="Watch"):
         compute.build_request(wf, watch_cfg, inputs=inputs)
+    pol_cfg = RunConfig("results").relative_to("/shared").policy(runners.RunPolicy(retries=2))
+    with pytest.raises(compute.RequestRefused, match="policy"):
+        compute.build_request(wf, pol_cfg, inputs=inputs)
 
     properties = compute.SCHEMA["properties"]
     defs = compute.SCHEMA["$defs"]
@@ -502,7 +505,7 @@ def test_a_run_makes_of_the_services_answers_what_its_contract_says(
     inp = Inputs(n=types.Int)
     wf = Workflow("count", inputs=inp, steps=[Step("count", count_tool).bind(n=inp.n)])
     with pytest.raises(SophiosError) as raised:
-        compute.Service("unix:///api.sock").submit(wf, inputs={"n": "not an int"})
+        compute.Service("unix:///api.sock").submit(wf, inputs=Inputs.of(n="not an int"))
     assert [diagnostic.code for diagnostic in raised.value.diagnostics] == [Code.E203]
     assert not calls
 

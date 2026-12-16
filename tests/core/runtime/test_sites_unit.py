@@ -277,7 +277,7 @@ _QUEUE_CASES: list[tuple[Folder, str, str, RunState, str | None]] = [
     (Folder('7', False, 137), '', '', _FAILED, 'no longer lists its job'),
     (Folder('7', False, None), '', '7|CANCELLED by 1000|1000', RunState.CANCELLED, 'cut short'),
     *(
-        (Folder('', False, None), f'7|PENDING|{w}|sophios:r|r', '', *((_FAILED, t[0]) if t else (_QUEUED, w)))
+        (Folder('', False, None), f'7|PENDING|{w}|sophios:r|r', '', _FAILED if t else _QUEUED, t[0] if t else w)
         for w, t in _PENDING.items()
     ),
     *(
@@ -285,7 +285,8 @@ _QUEUE_CASES: list[tuple[Folder, str, str, RunState, str | None]] = [
             Folder('7', False, None),
             f'7|RUNNING|None|sophios:r|r\n9|PENDING|{w}|sophios:r|toil|9',
             '',
-            *((_FAILED, t[1]) if t else (_RUNNING, None)),
+            _FAILED if t else _RUNNING,
+            t[1] if t else None,
         )
         for w, t in _PENDING.items()
     ),

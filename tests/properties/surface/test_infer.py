@@ -62,7 +62,7 @@ def test_conservativity_and_explicit_equivalence_laws(fmts: list[str]) -> None:
     assert [name for name, _ in inferred.to_kernel().outputs] == ["out"]
 
     explicit_wic = inferred.write(explicit=True)
-    reloaded = Workflow.from_wic(explicit_wic, infer=False)
+    reloaded = Workflow.load(text=explicit_wic, infer=False)
     assert abt.alpha_equiv(inferred.to_kernel(), reloaded.to_kernel())
 
     seed_val = abt.FileVal("seed.dat", "seed.dat", fmt=fmts[0])
@@ -142,7 +142,7 @@ def test_format_set_lattice_inference_law(src_fmts: frozenset[str], dst_fmts: fr
     if src_fmts <= dst_fmts:
         wf = Workflow("fmt_ok", inputs=wf_in, steps=[Step("b", user)])
         assert wf.notes == () and statics.check_workflow(wf.to_kernel()).ok
-        reloaded = Workflow.from_wic(wf.write(explicit=True), infer=False)
+        reloaded = Workflow.load(text=wf.write(explicit=True), infer=False)
         assert abt.alpha_equiv(wf.to_kernel(), reloaded.to_kernel())
     else:
         with pytest.raises(diagnostics.SophiosError) as exc:
@@ -313,7 +313,7 @@ def test_depth_1_converters_multi_input_and_ties() -> None:
     )
     assert wf.notes == ()
     assert any(getattr(b.meta.origin, "synthesized", False) for b in wf.to_kernel().bindings)
-    explicit_wf = Workflow.from_wic(wf.write(explicit=True), infer=False)
+    explicit_wf = Workflow.load(text=wf.write(explicit=True), infer=False)
     assert abt.alpha_equiv(wf.to_kernel(), explicit_wf.to_kernel())
 
     # Depth-1 cap: two-hop A -> M -> C must NOT chain.

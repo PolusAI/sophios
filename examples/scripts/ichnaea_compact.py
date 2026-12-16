@@ -50,11 +50,11 @@ def workflow(workflow_name: str = "autoseg_workflow") -> Workflow:
 
 def main() -> int:
     """Build the workflow and its request; run it on the compute service when `SERVICE_URL` is set."""
-    job_inputs = {
-        'autoseg_input': 'input_directory',
-        'autoseg_output': 'segmentation_compact',
-        'autoseg_model': 'model_directory',
-    }
+    job_inputs = Inputs.of(
+        autoseg_input='input_directory',
+        autoseg_output='segmentation_compact',
+        autoseg_model='model_directory',
+    )
     autoseg_workflow = workflow("autoseg_workflow")
     config = RunConfig('results_compact').relative_to(BASEPATH).slurm_settings(
         SlurmSettings(steps_partition='normal', gpu_partition='normal_gpu')
