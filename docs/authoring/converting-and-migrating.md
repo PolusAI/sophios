@@ -1,6 +1,6 @@
 # Converting & Migrating
 
-Sophios treats `.wic` and Python as two spellings of the same workflow, can import foreign `.cwl` and `.nf` tools into readable `.wic`, and continues to run legacy `0.0.1` `.wic` workflows while giving you a one-command upgrade path.
+Sophios treats `.wic` and Python as two spellings of the same workflow and can import foreign `.cwl` and `.nf` tools into readable `0.2.0` `.wic`.
 
 ---
 
@@ -28,8 +28,8 @@ How `.write()` handles steps and tools:
 
 | Method | What it reads | When to use it |
 |---|---|---|
-| `Workflow.load(ref, search_dirs=..., tool_registry=..., text=...)` | 0.2.0 `.wic`, legacy 0.0.1 `.wic`, `.cwl` Workflow, `.nf` workflow, or inline `.wic` string | Loading any workflow regardless of format (with optional `tool_registry` overlays) |
-| `Tool.load(ref, search_dirs=..., text=...)` | 0.2.0 `.wic` tool, `.cwl` `CommandLineTool`, `.nf#PROCESS`, `std/*`, inline `.wic` string, or legacy `CommandLineTool` | Loading any tool regardless of format |
+| `Workflow.load(ref, search_dirs=..., tool_registry=..., text=...)` | 0.2.0 `.wic`, `.cwl` Workflow, `.nf` workflow, or inline `.wic` string | Loading any workflow regardless of format (with optional `tool_registry` overlays) |
+| `Tool.load(ref, search_dirs=..., text=...)` | 0.2.0 `.wic` tool, `.cwl` `CommandLineTool`, `.nf#PROCESS`, `std/*`, inline `.wic` string, or CWL mapping | Loading any tool regardless of format |
 
 ```python
 from pathlib import Path
@@ -41,9 +41,9 @@ compiled = greeting.compile()
 
 ---
 
-## Importing `.cwl`, `.nf`, or legacy `.wic` via the CLI (`sophios import`)
+## Importing `.cwl` or `.nf` via the CLI (`sophios import`)
 
-Use `sophios import` to lift a portable CWL tool, a Nextflow process/workflow, or a legacy 0.0.1 `.wic` file into canonical 0.2.0 `.wic`:
+Use `sophios import` to lift a portable CWL tool or a Nextflow process/workflow into canonical 0.2.0 `.wic`:
 
 ```bash
 # Print lifted 0.2.0 .wic to stdout
@@ -51,42 +51,12 @@ sophios import path/to/samtools_faidx.cwl
 
 # Write to a file
 sophios import path/to/hisat2_align_pe.nf#HISAT2_ALIGN -o hisat2_align.wic
-
-# Upgrade a legacy 0.0.1 workflow with all inferred edges made explicit
-sophios import path/to/legacy_workflow.wic -o workflow_v2.wic
 ```
 
-If the source file uses an opaque engine-specific construct that 0.2.0 `.wic` cannot express losslessly (such as inline CWL JavaScript, a legacy `cwl_subinterpreter` real-time analysis, or Groovy channel closures), `sophios import` refuses cleanly with **`E301`** and names the exact feature rather than silently dropping semantics.
+If the source file uses an opaque engine-specific construct that 0.2.0 `.wic` cannot express losslessly (such as inline CWL JavaScript or Groovy channel closures), `sophios import` refuses cleanly with **`E301`** and names the exact feature rather than silently dropping semantics.
 
 ---
 
-## Migrating from legacy `0.0.1` `.wic`
+## Legacy `0.0.1` `.wic` removal
 
-Sophios `v0.7.0` shipped the `0.0.1` `.wic` dialect, which relied on implicit edge inference (`wic:` blocks, `- id:` step lists, and automatic output-to-input matching). Sophios still reads and executes those files through the quarantined legacy door (`doors/legacy/`), so existing workflows keep working without forced rewrites.
-
-### How to tell `0.0.1` and `0.2.0` apart
-
-| Clue | Legacy `0.0.1` | Current `0.2.0` |
-|---|---|---|
-| Top-level header | No `workflow:` or `tool:` key; starts with `steps:` (often a list) | Starts with `workflow: <name>` or `tool: <name>` |
-| Step connections | Implicitly inferred by CWL type/format/name (`wic:` block) | Explicit `!&` / `!*` lexical bindings **and** typed Stage-2a edge inference (`E208` notes/errors) |
-| Subworkflow boundary | Auto-bubbles inner outputs across levels | Strict typed `inputs:` / `outputs:` interface (zero auto-bubbling) |
-
-### Cross-version coexistence rule (`E207`)
-
-A **0.2.0 workflow may call a legacy 0.0.1 workflow** as a step, so you can migrate incrementally from the top down (or bottom up). A **legacy 0.0.1 workflow may NOT call a 0.2.0 workflow** — attempting to do so fails with **`E207` (`version_direction`)** to keep legacy inference strictly quarantined.
-
-### What `sophios import` does to a `0.0.1` workflow
-
-When you run `sophios import old_workflow.wic -o new_workflow.wic`:
-
-1. Sophios runs the legacy edge-inference engine once and freezes every inferred connection into explicit `!&` / `!*` bindings.
-2. Each step gets an explicit, unique step name (for example `s1_touch`, `s2_append`) and an explicit `run:` target.
-3. Every step output is exposed under `outputs:` so nothing is lost; prune any intermediate outputs you don't need afterwards.
-4. Sophios's own property tests verify that lifting a legacy workflow and re-reading the generated `0.2.0` `.wic` produces the exact same Kernel workflow (`alpha_equiv`).
-
-:::{admonition} Migrating legacy `cwl_subinterpreter` steps
-:class: note
-
-Legacy `0.0.1` `cwl_subinterpreter` steps have been removed (`E301`). Move the observer workflow/tool to `RunConfig.watch(Watch(...))` or `--watch <file.yml>` (see {ref}`Live observation <local-realtime>`).
-:::
+The `0.0.1` `.wic` dialect (top-level `steps:` lists, `wic:` blocks, and implicit untyped edge inference) was removed prior to `0.8.0` after 14/14 corpus cutover verification. All `.wic` files must declare a top-level `workflow: <name>` or `tool: <name>` header (older files fail cleanly with `E102`). Live observation uses `RunConfig.watch(Watch(...))` or `--watch <file.yml>` (see {ref}`Live observation <local-realtime>`).

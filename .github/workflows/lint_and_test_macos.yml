@@ -61,4 +61,4 @@ jobs:
       - name: PyTest CWL Corpus Forms
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 20
-        run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k test_corpus_ -n auto
+        run: cd sophios/ && pytest tests/core/corpus/test_examples.py -k test_corpus_ -n auto

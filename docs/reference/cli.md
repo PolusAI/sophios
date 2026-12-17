@@ -24,10 +24,9 @@ sophios run workflow.wic --script-only
 # Render Graphviz diagrams (.wic.gv, .wic.gv.png, .svg)
 sophios draw workflow.wic --label-edges
 
-# Import .cwl, .nf, or legacy 0.0.1 .wic into current 0.2.0 .wic
+# Import .cwl or .nf into current 0.2.0 .wic
 sophios import tool.cwl -o tool.wic
 sophios import module.nf#PROCESS -o process.wic
-sophios import legacy_workflow.wic -o modern_workflow.wic
 
 # Explain any diagnostic code (E101-E504)
 sophios explain E203

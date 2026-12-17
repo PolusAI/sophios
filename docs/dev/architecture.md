@@ -14,7 +14,7 @@ STAGE 1: LOAD & ELABORATE     STAGE 2: CHECK            STAGE 3: LOWER
 surface/wic.py                kernel/statics.py         doors/cwl/backdoor.py
 doors/cwl/importer.py    ──>  check_workflow(wf)  ──>   doors/nextflow/backdoor.py
 doors/nextflow/importer       (names, types,            surface/lift.py (.wic)
-doors/legacy/ (0.0.1)         exhaustiveness)           driver/draw.py (DOT)
+                              exhaustiveness)           driver/draw.py (DOT)
       E101 - E104                E201 - E208                E301 - E303
 ```
 
@@ -29,13 +29,13 @@ Nothing in Stage 3 runs if Stage 2 emitted an error. Back doors receive an alrea
 | `diagnostics.py` | Pure-stdlib leaf holding all 23 `Code` values (`E101`–`E504`), `Diagnostic`, `SourceSpan`, `Locator`, and `SophiosError`. |
 | `kernel/` | Pure-stdlib ~2.6k-LOC core: `types.py` (strict type equality), `abt.py` (lexical ABTs + `alpha_equiv`), `statics.py` (single static gate), `dynamics.py` (executable reference oracle), `step_outputs.py`. |
 | `surface/` | Current 0.2.0 `.wic` language: `syntax.py`, `schema.py` (Draft-07 JSON Schema), `values.py` (shared structural coercer), `elaborate.py`, `lift.py` (Kernel → `.wic`), `wic.py`. |
-| `doors/` | Independent language doors (`doors/protocols.py` defines `Importer`, `Backdoor`, `Artifact`, and shared Stage-3 capability auditing): `doors/cwl/`, `doors/nextflow/`, `doors/legacy/` (read-only 0.0.1 quarantine). |
+| `doors/` | Independent language doors (`doors/protocols.py` defines `Importer`, `Backdoor`, `Artifact`, and shared Stage-3 capability auditing): `doors/cwl/`, `doors/nextflow/`. |
 | `std/` | Built-in portable `.wic` tools (`touch`, `append`, `cat`, `echo`, `list_files`, `locate`). |
 | `driver/` | `frontdoor.py` (`CompositeResolver` + `load`), `compile.py`, `targets.py`, `draw.py`. |
 | `config.py`, `runners/`, `settings.py` | `sophios.toml` loader, runner models (`Cwltool`, `Toil`, `Nextflow`, `RunConfig`, `SlurmSettings`, `Watch`), shared validation. |
 | `runtime/` | Local execution: `preflight.py`, `backends.py`, `_bundle.py`, `_job_folders.py`, `local.py`, `status.py`, `watch.py`, `_watch_agent.py`. |
 | `sites/`, `compute.py` | Zero-install SSH/Slurm sites (`Machine`, `Slurm`) and `PolusAI/compute` Unix-socket client. |
-| `api/python/`, `cli.py`, `main.py` | Public Python SDK (`Workflow`, `Step`, `Tool`, `types`, `legacy`), CLI parser, entry point. |
+| `api/python/`, `cli.py`, `main.py` | Public Python SDK (`Workflow`, `Step`, `Tool`, `types`), CLI parser, entry point. |
 | `contrib/` | Isolated optional integrations (FastAPI `/compile`, ICT converter, WFB payload helpers). |
 
 ---
@@ -53,13 +53,13 @@ TOP   contrib | main                    Graphical builders; CLI entrypoint
       config  | runners                 sophios.toml; runner models
       utils                             Small formatting & path helpers
       driver                            Resolution, compile driver, Graphviz
-      surface | doors | std             0.2.0 .wic; CWL/NF/Legacy doors; std
+      surface | doors | std             0.2.0 .wic; CWL/NF doors; std
 BASE  (_version) | diagnostics | kernel Pure-stdlib leaves (allowlisted only)
 ```
 
 1. **Strict downward layers:** Modules import only from layers strictly below them; siblings separated by `|` never import one another.
 2. **Pure-stdlib base:** `sophios.kernel` and `sophios.diagnostics` may import only an explicit allowlist of Python stdlib modules (`collections`, `dataclasses`, `enum`, `itertools`, `json`, `math`, `sys`, `types`, `typing`).
-3. **Door independence:** `doors.cwl`, `doors.nextflow`, and `doors.legacy` never import one another.
+3. **Door independence:** `doors.cwl` and `doors.nextflow` never import one another.
 4. **Contrib & quarantine walls:** Nothing outside `sophios.contrib` may import `sophios.contrib`, and `sophios.contrib.rest` may never import `sophios.contrib.quarantine`.
 
 ---

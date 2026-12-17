@@ -37,10 +37,10 @@ When a `0.2.0` workflow contains `run: my_tool` or `run: samtools.cwl`:
 3. Each directory listed under `search_paths_wic.global` / `search_paths_cwl.global` in `sophios.toml` (plus any explicit `search_dirs` passed in Python).
 4. Built-in standard tools (`touch`, `append`, `cat`, `echo`, `list_files`, `locate` in `sophios.std`).
 
-:::{admonition} No hidden recursive directory walks in `0.2.0`
+:::{admonition} No hidden recursive directory walks
 :class: note
 
-Current `0.2.0` workflows check each listed search directory directly (no silent recursive traversal), so you always know which file a `run:` reference resolved to. Only legacy `0.0.1` workflows retain recursive directory indexing inside the quarantined legacy door.
+Sophios checks each listed search directory directly (no silent recursive traversal), so you always know which file a `run:` reference resolved to.
 :::
 
 ---
