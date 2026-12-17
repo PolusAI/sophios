@@ -2,6 +2,7 @@
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 import hmac
 import os
+import sys
 from typing import Any
 
 from fastapi import FastAPI, Request, Response, status
@@ -303,9 +304,11 @@ def create_app(
         if wf is None:
             return DrawResponse(ok=False, format=req.format, diagnostics=_format_diags(diags))
         opts = driver.GraphOptions(
-            dark_theme=req.dark_theme,
+            dark=req.dark,
             label_edges=req.label_edges,
-            label_stepname=req.label_stepname,
+            label_steps=req.label_steps,
+            depth=sys.maxsize if req.depth is None else req.depth,
+            background=req.background,
         )
         graph = driver.draw_workflow(wf, options=opts, name=wf.name)
         if req.format == "dot":

@@ -1,8 +1,7 @@
 """Stage 3 target back-door registry and multi-file artifact writer."""
 from pathlib import Path
-import subprocess
 
-from sophios.doors.cwl import CwlBackdoor
+from sophios.doors.cwl import CwlBackdoor, inline_cwl_artifact
 from sophios.doors.nextflow import NextflowBackdoor
 from sophios.doors.protocols import Artifact, Backdoor
 
@@ -25,30 +24,17 @@ def get_backdoor(target: str) -> Backdoor | None:
     return registry.get(target)
 
 
-def write_artifact(artifact: Artifact, out_dir: Path, *, pack: bool = False) -> Path:
-    """Write all files in `artifact` under `out_dir`, preserving executable bits on Nextflow `bin/`.
+def write_artifact(artifact: Artifact, out: Path, *, inline: bool = False) -> Path:
+    """Write all files in `artifact` under `out`, preserving executable bits on Nextflow `bin/`.
 
     Args:
         artifact: Compiled target `Artifact` mapping relative paths to UTF-8 text.
-        out_dir: Destination directory (created if missing).
-        pack: When `True` and `artifact.target == 'cwl'`, invoke `cwltool --pack` and
-            return the packed `.cwl` file path instead of the root workflow file.
+        out: Destination directory (created if missing).
+        inline: When `True` and `artifact.target == 'cwl'`, inline all step tools and
+            subworkflows into one self-contained `<workflow>.cwl` file.
 
     Returns:
-        Path to the written root artifact (or packed CWL file when `pack=True`).
-
-    Raises:
-        subprocess.CalledProcessError: If `pack=True` and `cwltool --pack` fails.
+        Path to the written root artifact file.
     """
-    root_path = artifact.write(out_dir)
-    if pack and artifact.target == "cwl":
-        packed = subprocess.run(
-            ["cwltool", "--pack", str(root_path)],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-        packed_path = out_dir / f"{root_path.stem}_packed.cwl"
-        packed_path.write_text(packed, encoding="utf-8")
-        return packed_path
-    return root_path
+    eff = inline_cwl_artifact(artifact)[1] if (inline and artifact.target == "cwl") else artifact
+    return eff.write(out)

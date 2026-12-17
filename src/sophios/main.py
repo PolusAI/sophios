@@ -266,7 +266,7 @@ def _cmd_execute(args: argparse.Namespace, passthrough: list[str], *, check: boo
         return
     script_wrap = (
         (lambda cmd, wp=watch_prep: watch.run_script_lines(cmd, wp))
-        if eff_run.generate_run_script and watch_prep.manifest_path is not None
+        if eff_run.script_only and watch_prep.manifest_path is not None
         else None
     )
     request = backends.RunRequest(prepared.name, basepath, watch_prep.run,

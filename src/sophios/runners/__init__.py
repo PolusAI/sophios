@@ -109,11 +109,11 @@ class Cwltool(_CwlRunner):
         ignore_processes: Do not check that the engine runs few enough processes.
         provenance: Have cwltool write its record of the run under the base path.
         remove_entrypoints: Run the workflow's images without their entrypoints.
-        cachedir: Where cwltool caches a job whose tool and inputs are unchanged; '' for no cache.
+        cache_dir: Where cwltool caches a job whose tool and inputs are unchanged; '' for no cache.
         quiet: Pass cwltool `--quiet`, which hides its own log; each tool's own messages still print.
     """
 
-    cachedir: str
+    cache_dir: str
     quiet: bool
     name: ClassVar[str] = 'cwltool'
     program: ClassVar[str] = 'cwltool_filterlog'
@@ -121,23 +121,23 @@ class Cwltool(_CwlRunner):
 
     def __init__(self, *flags: str, container_engine: str = 'docker', pull_dir: str = '', ignore_install: bool = False,
                  ignore_processes: bool = False, provenance: bool = True, remove_entrypoints: bool = False,
-                 cachedir: str = '', quiet: bool = True) -> None:
+                 cache_dir: str = '', quiet: bool = True) -> None:
         super().__init__(*flags, container_engine=container_engine, pull_dir=pull_dir, ignore_install=ignore_install,
                          ignore_processes=ignore_processes, provenance=provenance,
                          remove_entrypoints=remove_entrypoints)
-        object.__setattr__(self, 'cachedir', cachedir)
+        object.__setattr__(self, 'cache_dir', cache_dir)
         object.__setattr__(self, 'quiet', quiet)
 
 
 @dataclass(frozen=True, init=False)
 class Toil(_CwlRunner):
-    """Toil's CWL runner, `toil-cwl-runner`: the settings of `Cwltool` but `cachedir` and `quiet`, which Toil does
+    """Toil's CWL runner, `toil-cwl-runner`: the settings of `Cwltool` but `cache_dir` and `quiet`, which Toil does
     not read."""
 
     name: ClassVar[str] = 'toil-cwl-runner'
     program: ClassVar[str] = 'toil-cwl-runner'
     install: ClassVar[str] = 'install Toil (pip install "toil[cwl]")'
-    cachedir: ClassVar[str] = ''
+    cache_dir: ClassVar[str] = ''
     quiet: ClassVar[bool] = False
 
 
@@ -162,7 +162,7 @@ class Nextflow(_Runner):
     ignore_processes: ClassVar[bool] = False
     provenance: ClassVar[bool] = False
     remove_entrypoints: ClassVar[bool] = False
-    cachedir: ClassVar[str] = ''
+    cache_dir: ClassVar[str] = ''
     quiet: ClassVar[bool] = False
 
     def __init__(self, *flags: str, container_engine: str = 'docker') -> None:
@@ -211,7 +211,7 @@ def named(target: str, name: str) -> type[Runner]:
 def build(target: str, name: str | None, flags: Iterable[str], **settings: Any) -> Runner:
     """Instantiate a `Runner` for `target`, keeping only settings that runner understands.
 
-    `cachedir` and `quiet` apply only to `Cwltool`; `Nextflow` accepts only
+    `cache_dir` and `quiet` apply only to `Cwltool`; `Nextflow` accepts only
     `container_engine`.
 
     Args:
@@ -240,14 +240,14 @@ class RunSettings:
         outdir: The outputs folder, a CWL runner's `--outdir` or Nextflow's `-output-dir`; '' for
             `<basepath>/outdir_<runner>_<name>_<time>`.
         inputs_file: A job file whose values win over the workflow's, or ''.
-        generate_run_script: Write `run.sh` with the runner's command instead of running it.
+        script_only: Write `<basepath>/run.sh` with the runner's command instead of running it.
         config: Lines added to the `nextflow.config` a Nextflow run reads; a CWL runner has none.
     """
 
     runner: Runner
     outdir: str = ''
     inputs_file: str = ''
-    generate_run_script: bool = False
+    script_only: bool = False
     config: tuple[str, ...] = ()
 
 

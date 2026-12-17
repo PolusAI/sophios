@@ -19,11 +19,11 @@ _CWL_ONLY: dict[str, tuple[str, Any]] = {
     "runner": ("--runner", _CWL_RUNNERS[0]),
     "inline": ("--inline", False),
     "no_provenance": ("--no-provenance", not _CWL.provenance),
-    "cache_dir": ("--cache-dir", _CWL.cachedir),
+    "cache_dir": ("--cache-dir", _CWL.cache_dir),
     "pull_dir": ("--pull-dir", _CWL.pull_dir),
     "strip_entrypoints": ("--strip-entrypoints", _CWL.remove_entrypoints),
     "no_engine_check": ("--no-engine-check", False),
-    "quiet": ("--quiet", False),
+    "quiet": ("--no-quiet", _CWL.quiet),
 }
 
 
@@ -109,13 +109,16 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
                          help="Inline CWL step `run:` targets into one `<workflow>.cwl` document.")
     cwl_run.add_argument("--no-provenance", action="store_true", default=not _CWL.provenance,
                          help="Disable `--provenance` on CWL runners.")
-    cwl_run.add_argument("--cache-dir", default=_CWL.cachedir, metavar="DIR",
+    cwl_run.add_argument("--cache-dir", default=_CWL.cache_dir, metavar="DIR",
                          help="Cache directory for `cwltool` step outputs.")
     cwl_run.add_argument("--pull-dir", default=_CWL.pull_dir, metavar="DIR",
                          help="Directory where Singularity images are pulled.")
     cwl_run.add_argument("--strip-entrypoints", action="store_true", default=_CWL.remove_entrypoints,
                          help="Rebuild pulled images with `ENTRYPOINT []`.")
-    cwl_run.add_argument("-q", "--quiet", action="store_true", help="Pass `--quiet` to `cwltool`.")
+    cwl_run.add_argument("-q", "--quiet", dest="quiet", action="store_true", default=_CWL.quiet,
+                         help="Pass `--quiet` to `cwltool` (default).")
+    cwl_run.add_argument("--no-quiet", dest="quiet", action="store_false",
+                         help="Show verbose `cwltool` runner logs.")
     p_run.epilog = "Pass extra flags to the underlying runner after `--` (e.g. `sophios run w.wic -t nextflow -- -resume`)."
 
     p_compile = subs.add_parser(
@@ -207,10 +210,10 @@ def parse_argv(argv: Sequence[str] | None = None) -> tuple[argparse.Namespace, l
 def graph_options_from_args(args: argparse.Namespace) -> GraphOptions:
     """Convert parsed `sophios draw` flags into `GraphOptions`."""
     return GraphOptions(
-        dark_theme=bool(args.dark),
+        dark=bool(args.dark),
         label_edges=bool(args.label_edges),
-        label_stepname=bool(args.label_steps),
-        inline_depth=int(args.depth),
+        label_steps=bool(args.label_steps),
+        depth=int(args.depth),
     )
 
 
@@ -228,8 +231,8 @@ def run_settings_from_args(args: argparse.Namespace, passthrough: list[str]) -> 
         ignore_processes=skip,
         provenance=not getattr(args, "no_provenance", not _CWL.provenance),
         remove_entrypoints=getattr(args, "strip_entrypoints", _CWL.remove_entrypoints),
-        cachedir=getattr(args, "cache_dir", _CWL.cachedir),
-        quiet=bool(getattr(args, "quiet", False)),
+        cache_dir=getattr(args, "cache_dir", _CWL.cache_dir),
+        quiet=bool(getattr(args, "quiet", _CWL.quiet)),
     )
     return RunSettings(
         runner,

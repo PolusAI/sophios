@@ -9,6 +9,7 @@ from typing import Any, assert_never
 from sophios import diagnostics
 from sophios.doors.protocols import Artifact, Lowered, Refused, TargetReport, child_exprs, sanitize_ident
 from sophios.kernel import abt, statics, types
+from ._bundle import flatten_cwl_artifact
 from .audit import audit_cwl_workflow, relocation_key
 from .codec import (
     CWL_MAX_SAFE_INT,
@@ -1421,4 +1422,4 @@ class CwlBackdoor:
             return Refused(tuple(diags))
         files: dict[str, str] = {}
         root_file = _CwlBundle(files, relocated).emit_workflow(workflow, is_root=True)
-        return Lowered(Artifact("cwl", root_file, files))
+        return Lowered(flatten_cwl_artifact(Artifact("cwl", root_file, files)))

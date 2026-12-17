@@ -15,17 +15,17 @@ class GraphOptions:
     """Typed rendering options for `draw_workflow`.
 
     Attributes:
-        dark_theme: Use white foreground text and lines for dark backgrounds.
+        dark: Use white foreground text and lines for dark backgrounds.
         label_edges: Annotate edges with source output port names.
-        label_stepname: Label nodes with qualified step identifiers instead of titles.
-        inline_depth: Maximum subworkflow nesting depth expanded inline as subgraphs.
+        label_steps: Label nodes with qualified step identifiers instead of titles.
+        depth: Maximum subworkflow nesting depth expanded inline as subgraphs.
         background: Explicit Graphviz background color (defaults to transparent).
     """
 
-    dark_theme: bool = False
+    dark: bool = False
     label_edges: bool = False
-    label_stepname: bool = False
-    inline_depth: int = sys.maxsize
+    label_steps: bool = False
+    depth: int = sys.maxsize
     background: str | None = None
 
 
@@ -37,11 +37,11 @@ def _dot_label(text: str) -> str:
 
 
 def _fg(opts: GraphOptions) -> str:
-    return "white" if opts.dark_theme else "black"
+    return "white" if opts.dark else "black"
 
 
 def _explicit_color(opts: GraphOptions) -> str:
-    return "lightskyblue" if opts.dark_theme else "blue"
+    return "lightskyblue" if opts.dark else "blue"
 
 
 def _extract_projected_port(expr: abt.Expr, step_var: str) -> str | None:
@@ -305,7 +305,7 @@ def _render_cluster(
             and not has_guard
             and not has_tolerate
         )
-        if is_pure_subwf and depth < opts.inline_depth:
+        if is_pure_subwf and depth < opts.depth:
             assert isinstance(core, abt.CallExpr) and isinstance(core.target, abt.Workflow)
             sub_wf = core.target
             sub_in: dict[str, tuple[_Producer, ...]] = {}
@@ -340,7 +340,7 @@ def _render_cluster(
             env[var] = tuple(flat_sub_prods)
             continue
 
-        if opts.label_stepname:
+        if opts.label_steps:
             box_label = qual_id
         elif b.meta.title is not None:
             box_label = b.meta.title

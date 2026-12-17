@@ -101,9 +101,11 @@ class DrawRequest(_StrictRequest):
 
     wic: str = Field(..., min_length=1, description="Self-contained 0.2.0 `.wic` workflow source.")
     format: DrawFormat = "dot"
-    dark_theme: bool = False
+    dark: bool = False
     label_edges: bool = False
-    label_stepname: bool = False
+    label_steps: bool = False
+    depth: int | None = None
+    background: str | None = None
 
 
 class DrawResponse(BaseModel):
