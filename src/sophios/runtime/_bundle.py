@@ -532,43 +532,7 @@ def lower_for_runtime(
     )
 
 
-def _authored_step(origin: object) -> tuple[str, int] | None:
-    """Authored 0.0.1 step name and index, when the origin handle carries them."""
-    if getattr(origin, "synthesized", False):
-        return None
-    name = getattr(origin, "authored_name", None)
-    index = getattr(origin, "index", None)
-    if isinstance(name, str) and isinstance(index, int):
-        return name, index
-    return None
-
-
-def _step_display_and_children(
-    workflow: abt.Workflow | None,
-) -> tuple[dict[str, str], dict[str, abt.Workflow]]:
-    if workflow is None:
-        return {}, {}
-    counts: dict[str, int] = {}
-    for b in workflow.bindings:
-        authored = _authored_step(b.meta.origin)
-        if authored is not None:
-            counts[authored[0]] = counts.get(authored[0], 0) + 1
-    renames: dict[str, str] = {}
-    children: dict[str, abt.Workflow] = {}
-    for b in workflow.bindings:
-        authored = _authored_step(b.meta.origin)
-        if authored is not None:
-            base, index = authored
-            renames[b.meta.step_id] = f"{base}@{index}" if counts[base] > 1 else base
-        expr = b.expr
-        while isinstance(expr, abt.MapExpr):
-            expr = expr.body
-        if isinstance(expr, abt.CallExpr) and isinstance(expr.target, abt.Workflow):
-            children[b.meta.step_id] = expr.target
-    return renames, children
-
-
-def _flatten_cwl_artifact(artifact: Artifact, workflow: abt.Workflow) -> dict[str, str]:
+def _flatten_cwl_artifact(artifact: Artifact) -> dict[str, str]:
     """Flatten multi-file `artifact` into `<root>.cwl` + `<root>~<step_address>.cwl` for isolated provenance."""
     if len(artifact.files) <= 1:
         return dict(artifact.files)
@@ -580,10 +544,9 @@ def _flatten_cwl_artifact(artifact: Artifact, workflow: abt.Workflow) -> dict[st
 
     out_files: dict[str, str] = {}
 
-    def _emit_flat(doc: dict[str, Any], cur_rel: str, prefix: str, cur_wf: abt.Workflow | None, dest_name: str) -> None:
+    def _emit_flat(doc: dict[str, Any], cur_rel: str, prefix: str, dest_name: str) -> None:
         node = copy.deepcopy(doc)
         cur_parent = PurePosixPath(cur_rel).parent
-        renames, child_wfs = _step_display_and_children(cur_wf)
         for sid, sdoc in _iter_cwl_steps(node):
             run_ref = sdoc.get("run")
             if not isinstance(run_ref, str):
@@ -592,15 +555,14 @@ def _flatten_cwl_artifact(artifact: Artifact, workflow: abt.Workflow) -> dict[st
             norm_rel = PurePosixPath(cand_rel).as_posix()
             if norm_rel not in parsed_files:
                 continue
-            step_label = renames.get(sid, sid)
-            child_prefix = f"{prefix}~{step_label}"
+            child_prefix = f"{prefix}~{sid}"
             child_dest = f"{child_prefix}.cwl"
             sdoc["run"] = child_dest
-            _emit_flat(parsed_files[norm_rel], norm_rel, child_prefix, child_wfs.get(sid), child_dest)
+            _emit_flat(parsed_files[norm_rel], norm_rel, child_prefix, child_dest)
         out_files[dest_name] = dump_cwl(node)
 
     root_stem = Path(artifact.root_file).stem
-    _emit_flat(parsed_files[root_key], root_key, root_stem, workflow, Path(artifact.root_file).name)
+    _emit_flat(parsed_files[root_key], root_key, root_stem, Path(artifact.root_file).name)
     return out_files
 
 
@@ -613,7 +575,7 @@ def write_cwl_bundle(
 ) -> Path:
     """Write CWL `lowered.artifact` and merged `<stem>_inputs.yml` into `basepath`."""
     basepath.mkdir(parents=True, exist_ok=True)
-    flat_files = _flatten_cwl_artifact(lowered.artifact, lowered.workflow)
+    flat_files = _flatten_cwl_artifact(lowered.artifact)
     for rel, text in flat_files.items():
         dest = basepath / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -763,9 +725,7 @@ def workflow_resource_summary(
 
     def _walk_wf(wf: abt.Workflow, prefix: str = "") -> None:
         for b in wf.bindings:
-            authored = getattr(b.meta.origin, "authored_name", None)
-            local = authored if isinstance(authored, str) else b.meta.step_id
-            qual = f"{prefix}~{local}" if prefix else local
+            qual = f"{prefix}~{b.meta.step_id}" if prefix else b.meta.step_id
             _walk_expr(b.expr, qual, _span_of(b.meta.origin))
 
     _walk_wf(workflow)

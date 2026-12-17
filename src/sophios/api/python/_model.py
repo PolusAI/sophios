@@ -11,7 +11,6 @@ from ruamel.yaml.comments import TaggedScalar
 import graphviz
 
 from sophios import diagnostics, driver, runners
-from sophios.doors import legacy as legacy_door
 from sophios.doors.cwl import CwlImporter
 from sophios.doors.protocols import Artifact, sanitize_ident
 from sophios.kernel import abt, statics, types as ktypes
@@ -168,7 +167,7 @@ def _find_v02_wic_file(
     search_dirs: Sequence[Path],
     namespace_dirs: Mapping[str, Sequence[Path]] | None,
 ) -> tuple[Path, str] | None:
-    """Resolve `ref` via `CompositeResolver.find_file`; return `(path, text)` if it is 0.2.0 `.wic`."""
+    """Resolve `ref` via `CompositeResolver.find_file`; return `(path, text)` if it is `.wic`."""
     ref_str = str(ref)
     if "#" in ref_str:
         return None
@@ -176,8 +175,7 @@ def _find_v02_wic_file(
     resolved = resolver.find_file(ref_str)
     if resolved is None or resolved.suffix.lower() != ".wic":
         return None
-    raw = resolved.read_text(encoding="utf-8")
-    return (resolved, raw) if legacy_door.peek_wic_dialect(raw, str(resolved)) == "0.2.0" else None
+    return resolved, resolved.read_text(encoding="utf-8")
 
 
 class Tool:
@@ -365,10 +363,7 @@ class Tool:
 
     @classmethod
     def _load_clt(cls, clt: Any, *, base_dir: Path | None = None) -> Self:
-        if hasattr(clt, "to_cwl_document") and callable(clt.to_cwl_document):
-            raw_doc = clt.to_cwl_document()
-            tool_name = sanitize_ident(str(getattr(clt, "name", None) or raw_doc.get("id") or "cwl_tool"))
-        elif hasattr(clt, "save") and callable(clt.save) and type(clt).__name__ == "CommandLineTool":
+        if hasattr(clt, "save") and callable(clt.save) and type(clt).__name__ == "CommandLineTool":
             raw_doc = clt.save(top=True, relative_uris=False)
             tool_name = sanitize_ident(str(raw_doc.get("id") or "cwl_tool").rsplit("#", 1)[-1])
         else:
@@ -423,8 +418,8 @@ class Tool:
         """Load a tool from `.wic`, `.cwl`, `.nf#PROCESS`, `std/`, raw `.wic` text, or a CWL `CommandLineTool`.
 
         Args:
-            ref: Path, stem, Nextflow `path/to/module.nf#PROCESS`, `sophios.api.python.legacy.CommandLineTool`,
-                `cwl_utils` `CommandLineTool`, or raw CWL `CommandLineTool` mapping.
+            ref: Path, stem, Nextflow `path/to/module.nf#PROCESS`, `cwl_utils`
+                `CommandLineTool`, or raw CWL `CommandLineTool` mapping.
             text: Raw 0.2.0 `tool:` `.wic` YAML text (mutually exclusive with `ref`).
             base_dir: Directory used to resolve relative references (defaults to CWD).
             search_dirs: Additional directories searched in order for relative references.
@@ -445,16 +440,14 @@ class Tool:
         if ref is None:
             raise TypeError("`Tool.load` requires a path/reference, CWL `CommandLineTool`, or `text=`")
         is_clt = (
-            (hasattr(ref, "to_cwl_document") and callable(ref.to_cwl_document))
-            or (hasattr(ref, "save") and callable(ref.save) and type(ref).__name__ == "CommandLineTool")
+            (hasattr(ref, "save") and callable(ref.save) and type(ref).__name__ == "CommandLineTool")
             or isinstance(ref, Mapping)
         )
         if is_clt:
             return cls._load_clt(ref, base_dir=base_dir)
         if not isinstance(ref, (str, Path)):
             raise TypeError(
-                "`Tool.load` expects a path/reference, `sophios.api.python.legacy.CommandLineTool`, "
-                "`cwl_utils` `CommandLineTool`, or CWL `CommandLineTool` mapping"
+                "`Tool.load` expects a path/reference, `cwl_utils` `CommandLineTool`, or CWL `CommandLineTool` mapping"
             )
         found = _find_v02_wic_file(ref, base_dir=base_dir, search_dirs=search_dirs, namespace_dirs=namespace_dirs)
         if found is not None:

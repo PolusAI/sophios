@@ -1,7 +1,6 @@
 """Graphviz DOT projection over Kernel `abt.Workflow` (`sophios draw` and `Workflow.draw`)."""
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 import sys
 
 import graphviz
@@ -258,30 +257,6 @@ def _primary_bindings(wf: abt.Workflow) -> tuple[list[abt.Binding], dict[str, tu
     return primary, projections
 
 
-def _step_names_for_workflow(primary: list[abt.Binding]) -> dict[str, tuple[str, str]]:
-    """Return `binding_var -> (local_dot_id, authored_display_name)` for each primary step."""
-    stems: list[tuple[str, str, str, int | None]] = []
-    counts: dict[str, int] = {}
-    for b in primary:
-        origin = b.meta.origin
-        authored = getattr(origin, "authored_name", None)
-        idx = getattr(origin, "index", None)
-        if isinstance(authored, str) and isinstance(idx, int):
-            stem = Path(authored).stem
-            counts[stem] = counts.get(stem, 0) + 1
-            stems.append((b.var, stem, authored, idx))
-        else:
-            sid = b.meta.step_id
-            counts[sid] = counts.get(sid, 0) + 1
-            stems.append((b.var, sid, sid, None))
-
-    result: dict[str, tuple[str, str]] = {}
-    for var, stem, authored, idx in stems:
-        local_id = f"{stem}@{idx}" if (idx is not None and counts[stem] > 1) else stem
-        result[var] = (local_id, authored)
-    return result
-
-
 def _render_cluster(
     wf: abt.Workflow,
     *,
@@ -300,7 +275,6 @@ def _render_cluster(
     cluster.attr(color="lightblue")
 
     primary, projections = _primary_bindings(wf)
-    names_map = _step_names_for_workflow(primary)
 
     env: dict[str, tuple[_Producer, ...]] = dict(incoming_env)
     sub_outputs: dict[str, dict[str, tuple[_Producer, ...]]] = {}
@@ -319,7 +293,7 @@ def _render_cluster(
             continue
 
         b = primary_by_var[var]
-        local_id, authored_name = names_map[var]
+        local_id = b.meta.step_id
         qual_id = f"{prefix}~{local_id}" if prefix else local_id
         core, has_map, has_guard, has_tolerate, after_deps = _unwrap_step_expr(b.expr)
         inferred_ports = frozenset(getattr(b.meta.origin, "inferred_ports", ()) or ())
@@ -346,11 +320,7 @@ def _render_cluster(
             sub_title = (
                 b.meta.title
                 if b.meta.title is not None
-                else (
-                    sub_wf.title
-                    if sub_wf.title is not None
-                    else (local_id if opts.label_stepname else authored_name)
-                )
+                else (sub_wf.title if sub_wf.title is not None else local_id)
             )
             sub_digraph, sub_out_map = _render_cluster(
                 sub_wf,
@@ -377,7 +347,7 @@ def _render_cluster(
         elif isinstance(core, abt.CallExpr) and isinstance(core.target, abt.Workflow) and core.target.title is not None:
             box_label = core.target.title
         else:
-            box_label = f"{authored_name}{_step_kind_suffix(core)}"
+            box_label = f"{local_id}{_step_kind_suffix(core)}"
 
         styles = ["rounded"]
         if has_map:

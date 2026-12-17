@@ -15,7 +15,6 @@ import graphviz
 
 from . import cli, config, diagnostics, driver
 from .diagnostics import Code, Diagnostic, Severity, SophiosError, explain_code, report
-from .doors import legacy
 from .runners import Cwltool, RunSettings
 from .runtime import backends, local, preflight, setup, watch
 from .runtime._bundle import PreparedLowered, lower_for_runtime, read_inputs_yaml
@@ -63,17 +62,10 @@ def _compile_source(
     wf_file: Path,
     *,
     target: str,
-    exclude_dir: Path | None,
-    legacy_policy: legacy.InferencePolicy,
+    infer_mode: str = "auto",
 ) -> tuple[driver.CompileResult, list[Path], dict[str, list[Path]]]:
     project_config = config.load_config(wf_file)
     search_dirs, namespace_dirs = _search_paths_from_config(project_config)
-    format_rules = tuple((str(fmt), str(rule)) for fmt, rule in (project_config.get("inference_rules") or {}).items())
-    policy = replace(
-        legacy_policy,
-        renaming_conventions=tuple(config.renamings_of(project_config)),
-        format_rules=format_rules,
-    )
     conv_targets: list[Any] = []
     if raw_convs := project_config.get("converters"):
         resolver = driver.CompositeResolver(
@@ -87,8 +79,8 @@ def _compile_source(
                 raise SophiosError(cds)
             conv_targets.append(ctarget)
     infer_policy = surface_infer.InferencePolicy(
-        disabled=policy.disabled,
-        strict=policy.strict,
+        disabled=infer_mode == "off",
+        strict=infer_mode == "strict",
         converters=tuple(conv_targets),
     )
     res = driver.compile_workflow(
@@ -96,9 +88,7 @@ def _compile_source(
         target=target,
         search_dirs=search_dirs,
         namespace_dirs=namespace_dirs,
-        legacy_policy=policy,
         inference_policy=infer_policy,
-        exclude_dir=exclude_dir.resolve() if exclude_dir is not None else None,
     )
     if not res.ok or res.workflow is None:
         raise SophiosError(res.diagnostics)
@@ -215,7 +205,7 @@ def _cmd_draw(args: argparse.Namespace) -> None:
     wf_file = _require_files(args.workflow)
     out_dir = Path(args.out)
     _ensure_writable(out_dir, "workflow drawings", "-o/--out")
-    res, _, _ = _compile_source(wf_file, target="cwl", exclude_dir=out_dir, legacy_policy=legacy.InferencePolicy())
+    res, _, _ = _compile_source(wf_file, target="cwl")
     assert res.workflow is not None
     report(res.diagnostics, args.diagnostics)
     graph = driver.draw_workflow(res.workflow, options=cli.graph_options_from_args(args), name=args.workflow)
@@ -235,8 +225,7 @@ def _cmd_compile(args: argparse.Namespace) -> None:
     out_dir = Path(args.out)
     _ensure_writable(out_dir, "the compiled workflow", "-o/--out")
     run = cli.run_settings_from_args(args, [])
-    res, _, _ = _compile_source(wf_file, target=args.target, exclude_dir=out_dir,
-                                legacy_policy=cli.legacy_policy_from_args(args))
+    res, _, _ = _compile_source(wf_file, target=args.target, infer_mode=args.infer)
     report(res.diagnostics, args.diagnostics)
     lowered = _lower(
         res, target=args.target, root_dir=wf_file.parent.resolve(), inputs_file=args.inputs,
@@ -251,9 +240,7 @@ def _cmd_execute(args: argparse.Namespace, passthrough: list[str], *, check: boo
     if not check:
         _ensure_writable(basepath, "the compiled workflow", "--basepath")
     run = cli.run_settings_from_args(args, passthrough)
-    res, search_dirs, namespace_dirs = _compile_source(
-        wf_file, target=args.target, exclude_dir=basepath, legacy_policy=cli.legacy_policy_from_args(args)
-    )
+    res, search_dirs, namespace_dirs = _compile_source(wf_file, target=args.target, infer_mode=args.infer)
     root_dir = wf_file.parent.resolve()
     raw_watches = [w for wf_path in args.watch for w in watch.load_watch_file(Path(wf_path))]
     compiled_watches = watch.compile_watches(

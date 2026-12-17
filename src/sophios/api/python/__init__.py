@@ -3,8 +3,7 @@
 Authoring nouns (`Tool`, `Step`, `Workflow`), port tables (`Inputs`, `Outputs`),
 tool output captures (`stdout`, `stderr`, `path`, `glob`, `text`), and execution
 specs (`Needs`, `Stage`, `StageText`, `Runtime`) live here. Pure data types live
-in `sophios.api.python.types`. The quarantined CWL v1.2 `CommandLineTool` builder
-lives in `sophios.api.python.legacy`.
+in `sophios.api.python.types`.
 """
 from ._model import Step, Tool, Workflow
 from ._specs import (
