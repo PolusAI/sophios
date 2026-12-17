@@ -170,7 +170,7 @@ class _Site:
         inputs: InputValues | None = None,
         target: str = 'cwl',
         runner: Runner | None = None,
-    ) -> list[Diagnostic]:
+    ) -> tuple[Diagnostic, ...]:
         """Compile and pre-flight `workflow` against this site without writing or launching.
 
         Args:
@@ -182,14 +182,14 @@ class _Site:
                 for `'cwl'` and `Nextflow()` for `'nextflow'`).
 
         Returns:
-            List of `Diagnostic` records (errors and informational notes).
+            Tuple of `Diagnostic` records (errors and informational notes; empty when ready).
 
         Raises:
             ValueError: If `self.bin` is missing, `config` is invalid, or `target`/`runner`
                 do not match.
             SophiosError: With `E503` if the site cannot be reached over SSH.
         """
-        return self._prepare(workflow, config, target, runner, inputs)[0]
+        return tuple(self._prepare(workflow, config, target, runner, inputs)[0])
 
     def submit(
         self,

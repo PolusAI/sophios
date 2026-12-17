@@ -199,8 +199,8 @@ class CwltoolBackend(_Cwl):
             "--outdir",
             outdir,
         ]
-        if runner.cachedir:
-            argv += ["--cachedir", runner.cachedir]
+        if runner.cache_dir:
+            argv += ["--cachedir", runner.cache_dir]
         argv += [*runner.flags, *_documents(basepath, request)]
         return Launch(tuple(argv), dict(request.env), None, outdir)
 

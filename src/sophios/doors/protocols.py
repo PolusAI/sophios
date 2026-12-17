@@ -419,18 +419,18 @@ class Artifact:
     root_file: str
     files: Mapping[str, str]
 
-    def write(self, out_dir: Path | str) -> Path:
-        """Write all files in this artifact under `out_dir`, returning the root path.
+    def write(self, out: Path | str) -> Path:
+        """Write all files in this artifact under `out`, returning the root path.
 
         Executable bits are preserved on Nextflow `bin/` helper scripts.
 
         Args:
-            out_dir: Destination directory (created if missing).
+            out: Destination directory (created if missing).
 
         Returns:
-            Path to the written root artifact file inside `out_dir`.
+            Path to the written root artifact file inside `out`.
         """
-        dest_root = Path(out_dir)
+        dest_root = Path(out)
         dest_root.mkdir(parents=True, exist_ok=True)
         for rel, text in self.files.items():
             dest = dest_root / rel

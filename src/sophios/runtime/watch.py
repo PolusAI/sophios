@@ -660,8 +660,8 @@ def prepare_local(
     search_roots = [str(live_root)]
     if outdir:
         search_roots.append(str(Path(outdir).resolve()))
-    if isinstance(updated_runner, Cwltool) and updated_runner.cachedir:
-        search_roots.append(str(Path(updated_runner.cachedir).resolve()))
+    if isinstance(updated_runner, Cwltool) and updated_runner.cache_dir:
+        search_roots.append(str(Path(updated_runner.cache_dir).resolve()))
 
     done_file = watch_dir / DONE_FILENAME
     done_file.unlink(missing_ok=True)
@@ -687,7 +687,7 @@ def prepare_local(
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     updated_run = replace(settings.run, runner=updated_runner)
-    if settings.run.generate_run_script:
+    if settings.run.script_only:
         return PreparedWatches(updated_run, nullcontext(), cleanup_work, watch_dir, manifest_path, agent_path)
 
     context = run_agent_beside(agent_path, manifest_path, done_file, cleanup_work, env=env)

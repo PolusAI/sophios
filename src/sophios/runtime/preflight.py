@@ -298,7 +298,7 @@ def _program_problems(found: Needs, run: RunSettings) -> list[Diagnostic]:
     """A program the run calls that is not here, or a runner that cannot run on this platform."""
     problems = []
     runner = run.runner
-    if run.generate_run_script:
+    if run.script_only:
         if shutil.which(runner.program) is None:
             problems.append(_missing(f'run.sh calls {runner.program}, which is not on PATH: {runner.install}'))
     elif PLATFORM_LACKS_RUNNERS is not None:
@@ -321,7 +321,7 @@ def nextflow_problems(run: RunSettings) -> list[Diagnostic]:
     the one `runner_program` finds.
     """
     runner = run.runner
-    if run.generate_run_script:
+    if run.script_only:
         program, missing = shutil.which(runner.program), f'run.sh calls {runner.program}, which is not on PATH'
     elif PLATFORM_LACKS_RUNNERS is not None:
         return [_missing('nextflow cannot run here (Nextflow needs a POSIX system, which Windows is not): run '

@@ -521,14 +521,14 @@ class Tool:
         """Emit a standalone target artifact for this `Tool` through the registered back door.
 
         On `'cwl'`, returns a standalone CWL v1.2 `CommandLineTool` (`<name>.cwl`).
-        On `'nextflow'`, returns a standalone Nextflow DSL2 bundle. Call `.write(out_dir)`
+        On `'nextflow'`, returns a standalone Nextflow DSL2 bundle. Call `.write(out)`
         on the returned `Artifact` to save it to disk.
 
         Args:
             target: Target backend name: `'cwl'` (default) or `'nextflow'`.
 
         Returns:
-            A compiled target `Artifact` with `.root_file`, `.files`, and `.write(out_dir)`.
+            A compiled target `Artifact` with `.root_file`, `.files`, and `.write(out)`.
 
         Raises:
             ValueError: If `target` is not `'cwl'` or `'nextflow'`.
@@ -2035,21 +2035,21 @@ class Workflow:
         self,
         *,
         target: str = "cwl",
-        out_dir: Path | str | None = None,
-        pack: bool = False,
+        out: Path | str | None = None,
+        inline: bool = False,
     ) -> driver.CompileResult:
         """Compile this `Workflow` to standalone CWL v1.2 or Nextflow DSL2 artifacts.
 
         Args:
             target: Backend target name: `'cwl'` (default) or `'nextflow'`.
-            out_dir: Directory where generated target files are written. When `None`,
+            out: Directory where generated target files are written. When `None`,
                 files are returned in memory on `CompileResult.artifact` without disk I/O.
-            pack: When `True` and `target == 'cwl'`, also invoke `cwltool --pack` to
-                produce a single packed `.cwl` file.
+            inline: When `True` and `target == 'cwl'`, inline child tools and subworkflows
+                into a single self-contained `.cwl` file.
 
         Returns:
             A `CompileResult` containing the compiled `Artifact`, any informational notes,
-            and `root_path` if `out_dir` was given.
+            and `root_path` if `out` was given.
 
         Raises:
             ValueError: If `target` is not `'cwl'` or `'nextflow'`.
@@ -2058,8 +2058,8 @@ class Workflow:
         """
         if target not in ("cwl", "nextflow"):
             raise ValueError(f"unknown target {target!r}; the targets are cwl, nextflow")
-        dest = Path(out_dir) if out_dir is not None else None
-        res = driver.compile_workflow(self._compiled, target=target, out_dir=dest, pack=pack)
+        dest = Path(out) if out is not None else None
+        res = driver.compile_workflow(self._compiled, target=target, out=dest, inline=inline)
         if not res.ok:
             _raise_diags(res.diagnostics)
         if self._notes:
@@ -2070,34 +2070,53 @@ class Workflow:
 
     def draw(
         self,
+        path: Path | str | None = None,
         *,
-        dark_theme: bool = False,
+        dark: bool = False,
         label_edges: bool = False,
-        label_stepname: bool = False,
-        inline_depth: int = sys.maxsize,
+        label_steps: bool = False,
+        depth: int = sys.maxsize,
         background: str | None = None,
+        dpi: int = 220,
     ) -> graphviz.Digraph:
-        """Render this `Workflow` as a Graphviz `Digraph` for notebooks, PNG/SVG export, or DOT.
+        """Render this `Workflow` as a Graphviz `Digraph`, optionally saving directly to `path`.
 
         Args:
-            dark_theme: Render white foreground lines/text for dark backgrounds.
+            path: Optional destination file (`.png`, `.svg`, `.pdf`, `.gv`, or `.dot`).
+                When set, renders and writes a copy at `dpi` without mutating the returned
+                `Digraph`, so Jupyter inline display stays crisp.
+            dark: Render white foreground lines/text for dark backgrounds.
             label_edges: Annotate edges with output port names.
-            label_stepname: Label nodes with qualified step identifiers instead of titles.
-            inline_depth: Maximum subworkflow nesting depth expanded as subgraphs.
+            label_steps: Label nodes with qualified step identifiers instead of titles.
+            depth: Maximum subworkflow nesting depth expanded as subgraphs.
             background: Explicit Graphviz background color (defaults to transparent).
+            dpi: Resolution used when rendering `path` to a Graphviz output format.
 
         Returns:
             A `graphviz.Digraph` that displays inline in Jupyter notebooks and supports
             `.render(...)` and `.pipe(format='png')`.
         """
         opts = driver.GraphOptions(
-            dark_theme=dark_theme,
+            dark=dark,
             label_edges=label_edges,
-            label_stepname=label_stepname,
-            inline_depth=inline_depth,
+            label_steps=label_steps,
+            depth=depth,
             background=background,
         )
-        return driver.draw_workflow(self._compiled, options=opts, name=self.name)
+        graph = driver.draw_workflow(self._compiled, options=opts, name=self.name)
+        if path is not None:
+            dest = Path(path)
+            fmt = dest.suffix.lower().lstrip(".")
+            if not fmt:
+                raise ValueError("draw path needs a file extension such as .png, .svg, .pdf, or .gv")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if fmt in ("gv", "dot"):
+                dest.write_text(graph.source, encoding="utf-8")
+            else:
+                saved = graph.copy()
+                saved.graph_attr["dpi"] = str(dpi)
+                dest.write_bytes(saved.pipe(format=fmt))
+        return graph
 
     def _prepare_local_request(
         self,
@@ -2107,7 +2126,7 @@ class Workflow:
         target: str | None,
         config: runners.RunConfig | None,
         basepath: Path | str,
-        generate_run_script: bool,
+        script_only: bool,
         env: Mapping[str, str] | None,
         check: bool = False,
     ) -> backends.RunRequest:
@@ -2120,7 +2139,7 @@ class Workflow:
             target=target,
             config=config,
             basepath=basepath,
-            generate_run_script=generate_run_script,
+            script_only=script_only,
             env=env,
             check=check,
             base_dir=self._base_dir,
@@ -2149,15 +2168,15 @@ class Workflow:
             env: Extra environment variables passed to the runner process.
 
         Returns:
-            Tuple of informational `Diagnostic` notes (empty when clean).
-
-        Raises:
-            SophiosError: With `E3xx`/`E4xx` diagnostics if compilation or pre-flight fails.
+            Tuple of `Diagnostic` findings (empty when clean).
         """
-        request = self._prepare_local_request(
-            inputs=inputs, runner=runner, target=target, config=config,
-            basepath=basepath, generate_run_script=False, env=env, check=True,
-        )
+        try:
+            request = self._prepare_local_request(
+                inputs=inputs, runner=runner, target=target, config=config,
+                basepath=basepath, script_only=False, env=env, check=True,
+            )
+        except diagnostics.SophiosError as exc:
+            return exc.diagnostics
         return request.diagnostics
 
     def start(
@@ -2188,7 +2207,7 @@ class Workflow:
         """
         request = self._prepare_local_request(
             inputs=inputs, runner=runner, target=target, config=config,
-            basepath=basepath, generate_run_script=False, env=env,
+            basepath=basepath, script_only=False, env=env,
         )
         return local.start(request)
 
@@ -2200,7 +2219,7 @@ class Workflow:
         target: str | None = None,
         config: runners.RunConfig | None = None,
         basepath: Path | str = "autogenerated",
-        generate_run_script: bool = False,
+        script_only: bool = False,
         env: Mapping[str, str] | None = None,
     ) -> RunResult:
         """Compile, pre-flight, and run this `Workflow` locally to completion.
@@ -2211,8 +2230,7 @@ class Workflow:
             target: Compilation target (`'cwl'` or `'nextflow'`).
             config: Output folder, `RunPolicy`, and watch settings (`runners.RunConfig`).
             basepath: Directory where compiled artifacts, logs, and default outdirs land.
-            generate_run_script: If `True`, write a standalone `run.sh` launcher instead
-                of executing the runner.
+            script_only: If `True`, write `<basepath>/run.sh` instead of executing the runner.
             env: Additional environment variables for the runner subprocess.
 
         Returns:
@@ -2224,9 +2242,9 @@ class Workflow:
         """
         request = self._prepare_local_request(
             inputs=inputs, runner=runner, target=target, config=config,
-            basepath=basepath, generate_run_script=generate_run_script, env=env,
+            basepath=basepath, script_only=script_only, env=env,
         )
-        if generate_run_script:
+        if script_only:
             return local.run_script_result(request)
         return local.start(request).collect()
 

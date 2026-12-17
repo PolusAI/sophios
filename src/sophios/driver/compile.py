@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sophios import diagnostics
+from sophios.doors.cwl import inline_cwl_artifact
 from sophios.doors.protocols import Artifact, Lowered, Refused
 from sophios.kernel import abt, statics
 from sophios.surface import infer, wic
@@ -22,7 +23,7 @@ class CompileResult:
             Stage 1 failed.
         artifact: Lowered target `Artifact` bundle, or `None` if compilation failed.
         diagnostics: All diagnostics (errors and notes) accumulated across Stages 1–3.
-        root_path: Written root artifact path when `out_dir` was supplied, else `None`.
+        root_path: Written root artifact path when `out` was supplied, else `None`.
     """
 
     workflow: abt.Workflow | None
@@ -37,13 +38,13 @@ class CompileResult:
             d.severity is diagnostics.Severity.ERROR for d in self.diagnostics
         )
 
-    def write(self, out_dir: Path | str, *, pack: bool = False) -> Path:
-        """Write the compiled target artifact to `out_dir`, returning the root path.
+    def write(self, out: Path | str, *, inline: bool = False) -> Path:
+        """Write the compiled target artifact to `out`, returning the root path.
 
         Args:
-            out_dir: Destination directory (created if missing).
-            pack: When `True` and `artifact.target == 'cwl'`, invoke `cwltool --pack`
-                and return the packed `.cwl` file path.
+            out: Destination directory (created if missing).
+            inline: When `True` and `artifact.target == 'cwl'`, inline all step tools
+                and subworkflows into one self-contained `<workflow>.cwl` file.
 
         Returns:
             Path to the written root artifact file.
@@ -54,7 +55,10 @@ class CompileResult:
         if self.artifact is None:
             errors = [d for d in self.diagnostics if d.severity is diagnostics.Severity.ERROR]
             raise diagnostics.SophiosError(errors or self.diagnostics)
-        return write_artifact(self.artifact, Path(out_dir), pack=pack)
+        dest = Path(out)
+        if self.artifact.target == "nextflow" and self.workflow is not None:
+            dest = dest / f"nextflow_{self.workflow.name}"
+        return write_artifact(self.artifact, dest, inline=inline)
 
 
 def _workflow_of_task(task: abt.Task) -> abt.Workflow:
@@ -94,7 +98,7 @@ def compile_task(task: abt.Task, *, target: str = "cwl") -> CompileResult:
     if target == "cwl":
         tool_files = [
             rel for rel in res.artifact.files
-            if rel != res.artifact.root_file and rel.startswith("_tools/") and rel.endswith(".cwl")
+            if rel != res.artifact.root_file and rel.endswith(".cwl")
         ]
         if len(tool_files) == 1:
             root_name = f"{task.name}.cwl"
@@ -110,8 +114,8 @@ def compile_workflow(
     search_dirs: Sequence[Path] = (),
     namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
     inference_policy: infer.InferencePolicy | None = None,
-    out_dir: Path | None = None,
-    pack: bool = False,
+    out: Path | None = None,
+    inline: bool = False,
 ) -> CompileResult:
     """Compile a workflow file or Kernel `abt.Workflow` to `target` across Stages 1–3.
 
@@ -122,10 +126,10 @@ def compile_workflow(
         search_dirs: Additional directories searched when resolving relative `run:` refs.
         namespace_dirs: Optional namespace-keyed search directories (from `sophios.toml`).
         inference_policy: Optional 0.2.0 edge-inference policy.
-        out_dir: Directory where generated target files are written. When `None`, files
+        out: Directory where generated target files are written. When `None`, files
             stay in memory on `CompileResult.artifact`.
-        pack: When `True` and `target == 'cwl'`, also emit a single packed CWL file via
-            `cwltool --pack`.
+        inline: When `True` and `target == 'cwl'`, inline all step tools and
+            subworkflows into a single self-contained `<workflow>.cwl` file.
 
     Returns:
         A `CompileResult` whose `.ok` is `True` iff an artifact was produced with zero
@@ -198,5 +202,9 @@ def compile_workflow(
         case Refused(diags):
             return CompileResult(wf, None, (*notes, *diags))
         case Lowered(artifact, door_notes):
-            written = write_artifact(artifact, out_dir, pack=pack) if out_dir is not None else None
-            return CompileResult(wf, artifact, (*notes, *door_notes), written)
+            eff_artifact = inline_cwl_artifact(artifact)[1] if (inline and target == "cwl") else artifact
+            written: Path | None = None
+            if out is not None:
+                dest = out / f"nextflow_{wf.name}" if target == "nextflow" else out
+                written = write_artifact(eff_artifact, dest)
+            return CompileResult(wf, eff_artifact, (*notes, *door_notes), written)
