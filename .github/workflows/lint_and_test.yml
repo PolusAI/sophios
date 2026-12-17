@@ -134,15 +134,10 @@ jobs:
           image-workflows-owner: ${{ inputs.image-workflows_owner }}
           image-workflows-ref: ${{ inputs.image-workflows_ref }}
 
-      - name: PyTest CWL Corpus Forms
+      - name: PyTest CWL Corpus Forms & Census
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 15
-        run: cd sophios/ && pytest tests/core/doors/legacy/test_examples.py -k test_corpus_ -n auto
-
-      - name: PyTest CWL Door Corpus Census
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        timeout-minutes: 15
-        run: cd sophios/ && pytest tests/properties/doors tests/core/doors/cwl tests/core/doors/legacy/test_corpus.py tests/core/corpus -m "cwl_corpus and not slow" -n auto
+        run: cd sophios/ && pytest tests/properties/doors tests/core/doors/cwl tests/core/corpus -m "cwl_corpus and not slow" -n auto
 
   test-nextflow:
     runs-on: ubuntu-latest
@@ -208,10 +203,7 @@ jobs:
       - name: PyTest CWL Corpus Forms and Census
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         timeout-minutes: 20
-        run: |
-          cd sophios/
-          pytest tests/core/doors/legacy/test_examples.py -k test_corpus_ -n auto
-          pytest tests/properties/doors tests/core/doors/cwl tests/core/doors/legacy/test_corpus.py tests/core/corpus -m "cwl_corpus and not slow" -n auto
+        run: cd sophios/ && pytest tests/properties/doors tests/core/doors/cwl tests/core/corpus -m "cwl_corpus and not slow" -n auto
 
   report:
     needs: [lint-and-docs, test-core, test-corpus, test-nextflow, test-windows]

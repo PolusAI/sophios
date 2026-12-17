@@ -33,9 +33,6 @@ and Google-style ``Args`` / ``Returns`` / ``Raises`` docstrings in ``src/sophios
    * - :doc:`sites-and-compute`
      - Experimental
      - ``sophios.sites`` (``Machine``, ``Slurm``, ``Run``) and ``sophios.compute`` (``Service``, ``Run``)
-   * - :doc:`legacy-cwl`
-     - Escape hatch
-     - ``sophios.api.python.legacy`` CWL v1.2 ``CommandLineTool`` builder
    * - :doc:`driver-and-doors`
      - Developer API
      - ``sophios.driver`` (``compile_workflow``, ``load``, ``draw_workflow``) and ``sophios.doors.protocols`` (``Importer``, ``Backdoor``, ``Artifact``)
@@ -48,5 +45,4 @@ and Google-style ``Args`` / ``Returns`` / ``Raises`` docstrings in ``src/sophios
    runners
    diagnostics
    sites-and-compute
-   legacy-cwl
    driver-and-doors

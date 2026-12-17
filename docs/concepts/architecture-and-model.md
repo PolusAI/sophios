@@ -9,12 +9,11 @@ FRONT DOORS (parse & elaborate)  NEUTRAL KERNEL (~2.6k LOC)    BACK DOORS (lower
 -------------------------------  --------------------------    ------------------
 0.2.0 .wic    (surface/)     ─┐                              ┌─> CWL v1.2   (doors/cwl)
 Python SDK    (api/python/)  ─┼─> Abstract Binding Tree     ─┼─> Nextflow   (doors/nf)
-0.0.1 .wic    (doors/legacy) ─┤   + Static checker (statics) └─> 0.2.0 .wic (lift.py)
-CWL v1.0-v1.2 (doors/cwl/)   ─┤   + Reference oracle             + Graphviz (draw.py)
-Nextflow DSL2 (doors/nf/)    ─┘
+CWL v1.0-v1.2 (doors/cwl/)   ─┤   + Static checker (statics) └─> 0.2.0 .wic (lift.py)
+Nextflow DSL2 (doors/nf/)    ─┘   + Reference oracle             + Graphviz (draw.py)
 ```
 
-A front door never talks to a back door, and peer doors (`doors/cwl/`, `doors/nextflow/`, `doors/legacy/`) never import one another. Adding a new target language (such as WDL or Flyte) or a new authoring surface requires zero edits to the Kernel.
+A front door never talks to a back door, and peer doors (`doors/cwl/`, `doors/nextflow/`) never import one another. Adding a new target language (such as WDL or Flyte) or a new authoring surface requires zero edits to the Kernel.
 
 ---
 
@@ -51,7 +50,7 @@ Four invariants hold uniformly across `.wic`, the Python SDK, and both execution
    In Python, `Step.match` accepts `Mode.Fast` for an `Enum`, `types.Some`/`types.Null` for `Opt`, `types.File`/`types.Dir` for a union, and `MySum.arm` for a declared `Sum`. Any missing or invalid case fails statically with `E205`.
 
 3. **Everything Sophios reads either lifts losslessly to `0.2.0` `.wic` or refuses loudly with `E301`.**
-   Any portable `.wic` (0.2.0 or 0.0.1), `.cwl` tool, or `.nf` process round-trips through `.write()` / `sophios import` into a `0.2.0` `.wic` file that elaborates back to the alpha-equivalent Kernel workflow. Anything that relies on engine-specific opaque semantics refuses with `E301` naming the exact construct rather than silently approximating it.
+   Any portable `.wic`, `.cwl` tool, or `.nf` process round-trips through `.write()` / `sophios import` into a `0.2.0` `.wic` file that elaborates back to the alpha-equivalent Kernel workflow. Anything that relies on engine-specific opaque semantics refuses with `E301` naming the exact construct rather than silently approximating it.
 
 4. **A value lives in one place.**
    An in-place literal bound to a tool's output directory (such as `outDir: results`) stays a literal on the step in the workflow. Only when running on `cwltool` or `Toil` does Sophios mirror it in the runner's job file — because those runners require a job entry to create an empty directory — while Nextflow creates the directory inside the task workdir automatically.

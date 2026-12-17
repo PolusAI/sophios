@@ -221,10 +221,9 @@ def wic_schema_markdown() -> str:
 
 def config_schema_markdown() -> str:
     """Render live `sophios.toml` keys and shipped defaults from `sophios.config`."""
-    from sophios.config import CONFIG_FILENAME, SHIPPED_RENAMINGS, empty_config
+    from sophios.config import CONFIG_FILENAME, empty_config
 
     defaults = empty_config()
-    renamings_fmt = ", ".join(f"`{a}` -> `{b}`" for a, b in SHIPPED_RENAMINGS)
     rows = [
         (
             "`search_paths_cwl.<namespace>`",
@@ -239,18 +238,6 @@ def config_schema_markdown() -> str:
             f"`{defaults['search_paths_wic']}`",
             "Directories searched for `.wic` and `.nf` workflows/tools; `"
             "global` is searched by default.",
-        ),
-        (
-            "`inference_rules.<format_or_port>`",
-            "table of string -> string",
-            f"`{defaults['inference_rules']}`",
-            "Legacy 0.0.1 edge-inference rules (ignored by 0.2.0 workflows).",
-        ),
-        (
-            "`renaming_conventions`",
-            "list of `[before, after]` pairs",
-            renamings_fmt,
-            "Legacy 0.0.1 filename prefix renamings (ignored by 0.2.0 workflows).",
         ),
         (
             "`converters` / `[inference].converters`",

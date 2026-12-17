@@ -108,7 +108,7 @@ jobs:
 
       - name: cwl-docker-extract (recursively docker pull)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cd sophios/ && pytest tests/core/corpus tests/core/doors/legacy/test_examples.py -k test_cwl_docker_extract -n "${PYTEST_WORKERS}" --basetemp="$RUNNER_TEMP/pytest-extract" --durations=0
+        run: cd sophios/ && pytest tests/core/corpus -k test_cwl_docker_extract -n "${PYTEST_WORKERS}" --basetemp="$RUNNER_TEMP/pytest-extract" --durations=0
 
       - name: PyTest Contrib (Docker)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
@@ -123,7 +123,6 @@ jobs:
           paths=(
             tests/core/corpus
             tests/properties/doors/test_nextflow_importer.py
-            tests/core/doors/legacy/test_examples.py
           )
           expr="test_run_workflows_on_push or test_verbatim_portable_hybrid_executes_on_cwl_and_nextflow or test_verbatim_nfcore_subworkflow_hybrid_and_rnaseq_nf_execute"
           if [ "${{ inputs.event_type }}" = "push" ]; then
