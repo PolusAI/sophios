@@ -16,7 +16,7 @@ Marking a step with `tolerate` changes both its runtime behavior and its **stati
     non-zero exit:     aborts the workflow (E501)
 
   WITH tolerate:
-    step output type:  Opt(Record(bam: File))      (inside each: List(Opt(File)))
+    step output type:  Opt(Record(bam: File))  (in each: List(Opt(File)))
     tolerated exit:    step yields Null; remaining items continue uninterrupted
     untolerated exit:  still aborts the workflow immediately
 ```
@@ -46,7 +46,11 @@ from sophios.api.python.types import Float, List
 
 TUTORIALS = Path("docs/tutorials")
 
-wf_in = Inputs(probabilities=List(Float)(default=[0.9, 0.91, 0.92, 0.93, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.0]))
+wf_in = Inputs(
+    probabilities=List(Float)(
+        default=[0.9, 0.91, 0.92, 0.93, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.0]
+    )
+)
 fail = Step("fail", Tool.load(TUTORIALS / "fail.wic"), tolerate=True).each(
     with_probability=wf_in.probabilities
 )

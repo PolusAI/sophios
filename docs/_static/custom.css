@@ -7,10 +7,21 @@
     font-weight: 600;
 }
 
+.sd-tab-content {
+    min-width: 0;
+    overflow-x: auto;
+}
+
 table.table {
     font-size: 0.94rem;
 }
 
+div.highlight {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
 .highlight pre {
     line-height: 1.48;
+    overflow-x: auto;
 }

@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 import functools
 import operator
 from pathlib import Path
+import sys
 from types import FunctionType
 from typing import Any
 
@@ -561,7 +562,7 @@ def test_tool_emit_and_uniform_write_with_handle_captures(tmp_path: Path) -> Non
 @pytest.mark.fast
 def test_regularized_python_api_surface(tmp_path: Path) -> None:
     """Regularized SDK: single `.load()`, optional `Step` name, unified `.outputs`, typed `Inputs.of`/`load`."""
-    from sophios import runners
+    from sophios import runners, sites
     from sophios.api.python import Needs, Stage, StageText
 
     assert not hasattr(Inputs, "wic_dict") and not hasattr(Needs, "to_wic_dict")
@@ -583,6 +584,13 @@ def test_regularized_python_api_surface(tmp_path: Path) -> None:
         wf.check(inputs={"x": 1})  # type: ignore[arg-type]
     missing_diags = wf.check(runner=runners.Cwltool(), target="cwl", inputs=Inputs.of(unknown="v"))
     assert any(d.severity is diagnostics.Severity.ERROR for d in missing_diags)
+    if sys.platform != "win32":
+        site = sites.Machine("ssh://h", runs="/r", bin="/b")
+        site_diags = site.check(wf, inputs=Inputs.of(unknown="v"))
+        assert [d.code for d in site_diags] == [d.code for d in missing_diags]
+        with pytest.raises(diagnostics.SophiosError) as raised:
+            site.submit(wf, inputs=Inputs.of(unknown="v"))
+        assert [d.code for d in raised.value.diagnostics] == [d.code for d in site_diags]
 
     job = tmp_path / "job.yml"
     job.write_text("msg: hello\n", encoding="utf-8")

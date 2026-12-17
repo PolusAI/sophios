@@ -4,10 +4,13 @@ from sophios.api.python.types import String
 
 
 def workflow() -> Workflow:
-    """Write the workflow input ``message`` into greeting.txt, and read it back."""
+    """Write input ``message`` into greeting.txt and read it back."""
     inp = Inputs(message=String)
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
-    append = Step('append', Tool.load('std/append')).bind(file=touch.outputs.file, str=inp.message)
+    append = (
+        Step('append', Tool.load('std/append'))
+        .bind(file=touch.outputs.file, str=inp.message)
+    )
     cat = Step('cat', Tool.load('std/cat')).bind(file=append.outputs.file)
     return Workflow(
         'greeting_input',

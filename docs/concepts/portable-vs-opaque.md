@@ -6,14 +6,14 @@ Sophios guarantees **native execution within each ecosystem** and **portable dua
 - **Across ecosystems (exact lifting, zero silent approximation):** Declarative tools from `.cwl` or `.nf` lift into portable Kernel `ExecTask`/`ScriptTask` values that compile identically to **both** CWL and Nextflow. Engine-specific features (CWL JavaScript expressions, CWL workflows, `nf-core` Groovy closures and channel plumbing) stay typed `OpaqueTask(dialect)` nodes — preserved verbatim on their home target, and refused loudly with `E301` only if you cross-compile them to the opposite target or mix opposite-engine opaque tasks in one workflow.
 
 ```text
-IMPORTED / AUTHORED STEP          STAGE 1 (IMPORTER)            --target cwl   --target nextflow
-------------------------          ------------------            ------------   -----------------
-Native 0.2.0 .wic / Tool     ──>  ExecTask / ScriptTask    ──>  YES            YES
-Declarative .cwl CLT         ──>  ExecTask (portable)      ──>  YES            YES
-Declarative .nf process      ──>  ExecTask / ScriptTask    ──>  YES            YES
+IMPORTED / AUTHORED        STAGE 1 (IMPORTER)        cwl        nextflow
+-------------------------  ------------------------  ---------  -----------
+Native 0.2.0 .wic / Tool   ExecTask / ScriptTask     YES        YES
+Declarative .cwl CLT       ExecTask (portable)       YES        YES
+Declarative .nf process    ExecTask / ScriptTask     YES        YES
 
-.cwl with JS / Workflow      ──>  OpaqueTask('cwl')        ──>  YES (native)   E301 (cross)
-.nf with Groovy / nf-core    ──>  OpaqueTask('nextflow')   ──>  E301 (cross)   YES (native)
+.cwl with JS / Workflow    OpaqueTask('cwl')         YES (nat)  E301 (cross)
+.nf with Groovy / nf-core  OpaqueTask('nextflow')    E301       YES (nat)
 ```
 
 ---

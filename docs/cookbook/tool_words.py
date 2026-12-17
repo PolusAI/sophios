@@ -1,11 +1,19 @@
-"""A tool built in Python: a word before an optional value, a word before each item of a list, and every kind of
-output source."""
-from sophios.api.python import Inputs, Outputs, Tool, glob, path, stderr, stdout, text
+"""A tool built in Python: optional flags, repeated flags, and every output."""
+from sophios.api.python import (
+    Inputs,
+    Outputs,
+    Tool,
+    glob,
+    path,
+    stderr,
+    stdout,
+    text,
+)
 from sophios.api.python.types import File, List, Opt, String
 
 
 def tool() -> Tool:
-    """`report --label L --tag A --tag B file1 file2`, with its outputs taken from five places."""
+    """`report --label L --tag A --tag B files...` with five output kinds."""
     inputs = Inputs(label=Opt(String), tags=List(String), files=List(File))
     outputs = Outputs(
         log=stdout,

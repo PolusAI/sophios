@@ -1,4 +1,4 @@
-"""Build a 0.2.0 Tool for the ichnaea segmentation plugin: SAM2.1 OME-Zarr autosegmentation."""
+"""Build a 0.2.0 Tool for SAM2.1 OME-Zarr autosegmentation."""
 from pathlib import Path
 
 from sophios.api.python import Inputs, Needs, Outputs, Stage, Tool, glob
@@ -22,7 +22,13 @@ def build_tool() -> Tool:
             Stage(inputs.output, "{output.basename}", writable=True),
             Stage(inputs.model, "models"),
         ],
-        needs=Needs(cores=4, memory="64000 MiB", gpus=1, gpu_runtime="12.6", gpu_capability="3.0"),
+        needs=Needs(
+            cores=4,
+            memory="64000 MiB",
+            gpus=1,
+            gpu_runtime="12.6",
+            gpu_capability="3.0",
+        ),
     )
 
 

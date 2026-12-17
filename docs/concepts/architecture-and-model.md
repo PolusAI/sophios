@@ -5,12 +5,12 @@ Most workflow tools grow out of one execution engine — a YAML wrapper bolted o
 Sophios takes a classic programming-languages compiler architecture instead: **everything enters one small, pure, typed Kernel in the middle, and every backend lowers strictly downward from that Kernel.**
 
 ```text
-FRONT DOORS (parse & elaborate)  NEUTRAL KERNEL (~2.6k LOC)    BACK DOORS (lower)
--------------------------------  --------------------------    ------------------
-0.2.0 .wic    (surface/)     ─┐                              ┌─> CWL v1.2   (doors/cwl)
-Python SDK    (api/python/)  ─┼─> Abstract Binding Tree     ─┼─> Nextflow   (doors/nf)
-CWL v1.0-v1.2 (doors/cwl/)   ─┤   + Static checker (statics) └─> 0.2.0 .wic (lift.py)
-Nextflow DSL2 (doors/nf/)    ─┘   + Reference oracle             + Graphviz (draw.py)
+FRONT DOORS (parse/elab)    NEUTRAL KERNEL (~2.6k)    BACK DOORS (lower)
+------------------------    ----------------------    ------------------------
+0.2.0 .wic   (surface/)  ─┐                        ┌─> CWL v1.2   (doors/cwl)
+Python SDK   (api/py/)   ─┼─> Abstract Binding Tree┼─> Nextflow   (doors/nf)
+CWL v1.0-1.2 (doors/cwl) ─┤   + Static checker     └─> 0.2.0 .wic (lift.py)
+Nextflow 2   (doors/nf/) ─┘   + Reference oracle       + Graphviz (draw.py)
 ```
 
 A front door never talks to a back door, and peer doors (`doors/cwl/`, `doors/nextflow/`) never import one another. Adding a new target language (such as WDL or Flyte) or a new authoring surface requires zero edits to the Kernel.

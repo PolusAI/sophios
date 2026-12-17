@@ -42,9 +42,16 @@ When a step leaves a required input unbound, Sophios can wire it automatically f
 
 ```python
 # Typed steps wire automatically; Step.pipe keeps intermediate outputs private:
-prep = Step.pipe("prep", [Step("select", select_tool), Step("to_pdbqt", convert_tool)])
-wf = Workflow("pipeline", steps=[prep, Step("dock", dock_tool)], strict_inference=True)
-explicit_wic = wf.write(explicit=True)  # freezes every inferred edge into !& / !*
+prep = Step.pipe(
+    "prep",
+    [Step("select", select_tool), Step("to_pdbqt", convert_tool)],
+)
+wf = Workflow(
+    "pipeline",
+    steps=[prep, Step("dock", dock_tool)],
+    strict_inference=True,
+)
+explicit_wic = wf.write(explicit=True)  # freeze inferred edges into !& / !*
 ```
 
 ### Automatic interface derivation in Python

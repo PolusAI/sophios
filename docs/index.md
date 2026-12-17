@@ -5,7 +5,7 @@
 ```text
 AUTHOR / IMPORT           CHECK & INSPECT            COMPILE & RUN
 ---------------           ---------------            -------------
-Python   Tool / Workflow ─┐                        ┌─> CWL v1.2      (cwltool, Toil)
+Python   Tool / Workflow ─┐                     ┌─> CWL v1.2   (cwltool, Toil)
 .wic     tool / workflow ─┼─> Typed Kernel (ABT)  ─┴─> Nextflow DSL2 (nextflow)
 CWL      .cwl            ─┤   Types · No cycles
 Nextflow .nf / nf-core   ─┘   E101-E504 · draw()       Host OR Docker / Podman /

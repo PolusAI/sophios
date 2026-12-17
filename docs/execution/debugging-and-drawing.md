@@ -18,7 +18,7 @@ from greeting_graph import workflow
 # In a Jupyter notebook, leaving draw() as the last expression renders inline
 drawing = workflow().draw(label_edges=True)
 
-# Save directly to PNG/SVG/PDF/DOT in one call (keeps the returned Digraph clean for Jupyter)
+# Save directly to PNG/SVG/PDF/DOT in one call (keeps Jupyter Digraph clean)
 drawing = workflow().draw("greeting_graph.png", label_edges=True)
 
 # Or get PNG bytes in memory
@@ -68,17 +68,17 @@ Writes `<workflow>.wic.gv`, `<workflow>.wic.gv.png`, and `<workflow>.svg` into `
 Every problem Sophios reports carries a **stage-indexed code**, a precise location (file/line/column or `workflow.step.port`), and a concrete fix suggestion:
 
 ```text
-  CODE RANGE   STAGE        WHEN IT FIRES
-  ----------   ----------   ---------------------------------------------------------
-  E101 - E104  Syntax       YAML syntax, .wic schema, foreign .cwl/.nf parse, missing file
-  E201 - E208  Static       Unbound/duplicate names, type mismatch, missing input,
-                            non-exhaustive match, bad predicate, version direction
-  E301 - E303  Target       Opaque foreign step on wrong target, reserved feature,
-                            target representation/capability limit
-  E401 - E404  Pre-flight   Missing/unwritable path, missing runner/Docker/image,
-                            Slurm/policy violation, invalid (target, runner) pair
-  E501 - E504  Runtime      Step non-zero exit, runner failure, SSH/site error,
-                            dynamic `unbox` failure
+  CODE RANGE   STAGE       WHEN IT FIRES
+  -----------  ----------  ----------------------------------------------------
+  E101 - E104  Syntax      YAML syntax, .wic schema, foreign parse, missing ref
+  E201 - E208  Static      Unbound/duplicate names, type mismatch, missing in,
+                           non-exhaustive match, bad predicate, version dir
+  E301 - E303  Target      Opaque foreign step on wrong target, reserved
+                           feature, target representation/capability limit
+  E401 - E404  Pre-flight  Missing/unwritable path, missing runner/Docker/img,
+                           Slurm/policy violation, invalid target/runner pair
+  E501 - E504  Runtime     Step non-zero exit, runner failure, SSH/site error,
+                           dynamic `unbox` failure
 ```
 
 ### Explaining any code
@@ -99,7 +99,11 @@ sophios check broken.wic --diagnostics json
 ```
 
 ```json
-{"severity": "error", "kind": "static", "code": "E203", "slug": "type_mismatch", "message": "...", "fix": "...", "span": {"path": "broken.wic", "line": 12, "col": 11}}
+{
+  "severity": "error", "kind": "static", "code": "E203",
+  "slug": "type_mismatch", "message": "...", "fix": "...",
+  "span": {"path": "broken.wic", "line": 12, "col": 11}
+}
 ```
 
 In Python, catch `sophios.diagnostics.SophiosError` and inspect `exc.diagnostics` (a tuple of `Diagnostic` dataclasses with `.code`, `.kind`, `.severity`, `.message`, `.fix`, `.span`, `.locator`, and `.to_dict()`).
@@ -111,7 +115,8 @@ In Python, catch `sophios.diagnostics.SophiosError` and inspect `exc.diagnostics
 When a container or step exits non-zero during a local run, Sophios prints a concise summary line for each failing step and preserves the complete runner transcript in `<basepath>/run_<workflow>.log`:
 
 ```text
-Failure! step 'align' exited with status 137 (killed, usually out of memory). Its own messages are above, under its name.
+Failure! step 'align' exited with status 137 (killed, usually out of memory).
+Its own messages are above, under its name.
 ```
 
 Common exit codes to recognize immediately:

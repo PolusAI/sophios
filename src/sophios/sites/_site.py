@@ -218,7 +218,7 @@ class _Site:
                 `E503` if SSH submission fails.
         """
         diagnostics, record, files = self._prepare(workflow, config, target, runner, inputs)
-        if any(diagnostic.severity is Severity.ERROR for diagnostic in diagnostics):
+        if not record or any(diagnostic.severity is Severity.ERROR for diagnostic in diagnostics):
             raise SophiosError(diagnostics)
         report(diagnostics)
         run = Run(self, record)
@@ -301,55 +301,59 @@ class _Site:
         run = _run_folder(self.runs, run_id)
 
         nf_engine = 'docker' if runner.name == Nextflow.name and self.container_engine not in NF_ENGINE_CONFIG else self.container_engine
-        lowered = lower_for_runtime(
-            abt_wf,
-            target=target,
-            inputs=raw_inputs,
-            root_dir=Path(relative_to or '/'),
-            resolve_relative=False,
-            inline_cwl=(target == 'cwl'),
-            container_engine=nf_engine,
-        )
-        found: list[Diagnostic] = [*lowered.notes]
-        folders = set(lowered.output_targets)
-        made, problems = self._made(lowered.bound_inputs, folders, run, target)
-        inputs_diags, asks = self._inputs(
-            {name: value for name, value in lowered.bound_inputs.items() if name not in folders},
-            relative_to,
-            outdir,
-        )
-        found += [*problems, *inputs_diags, *self._apart(outdir)]
-        if problems:
-            return found, {}, {}
-
-        if made and target == 'nextflow':
-            merged_in = dict(raw_inputs or {}) | made
+        found: list[Diagnostic] = []
+        try:
             lowered = lower_for_runtime(
                 abt_wf,
                 target=target,
-                inputs=merged_in,
+                inputs=raw_inputs,
                 root_dir=Path(relative_to or '/'),
-                resolve_relative=True,
-                container_engine=nf_engine,
-            )
-        elif relative_to is not None:
-            lowered = lower_for_runtime(
-                abt_wf,
-                target=target,
-                inputs=dict(raw_inputs or {}) | made,
-                root_dir=Path(relative_to),
-                resolve_relative=True,
+                resolve_relative=False,
                 inline_cwl=(target == 'cwl'),
                 container_engine=nf_engine,
             )
+            found.extend(lowered.notes)
+            folders = set(lowered.output_targets)
+            made, problems = self._made(lowered.bound_inputs, folders, run, target)
+            inputs_diags, asks = self._inputs(
+                {name: value for name, value in lowered.bound_inputs.items() if name not in folders},
+                relative_to,
+                outdir,
+            )
+            found += [*problems, *inputs_diags, *self._apart(outdir)]
+            if problems:
+                return found, {}, {}
 
-        refused = self._engine_refused(runner, lowered)
-        compiled_watches = watch.compile_watches(
-            watches,
-            default_runner=self._engined(runner),
-            root_dir=Path(relative_to or '/'),
-            resolve_relative=(relative_to is not None),
-        )
+            if made and target == 'nextflow':
+                merged_in = dict(raw_inputs or {}) | made
+                lowered = lower_for_runtime(
+                    abt_wf,
+                    target=target,
+                    inputs=merged_in,
+                    root_dir=Path(relative_to or '/'),
+                    resolve_relative=True,
+                    container_engine=nf_engine,
+                )
+            elif relative_to is not None:
+                lowered = lower_for_runtime(
+                    abt_wf,
+                    target=target,
+                    inputs=dict(raw_inputs or {}) | made,
+                    root_dir=Path(relative_to),
+                    resolve_relative=True,
+                    inline_cwl=(target == 'cwl'),
+                    container_engine=nf_engine,
+                )
+
+            refused = self._engine_refused(runner, lowered)
+            compiled_watches = watch.compile_watches(
+                watches,
+                default_runner=self._engined(runner),
+                root_dir=Path(relative_to or '/'),
+                resolve_relative=(relative_to is not None),
+            )
+        except SophiosError as exc:
+            return [*found, *exc.diagnostics], {}, {}
         for cw in compiled_watches:
             found.extend(cw.notes)
             w_diags, w_asks = self._inputs(cw.lowered.bound_inputs, relative_to, outdir)

@@ -2,7 +2,16 @@
 import json
 import sys
 
-from sophios.api.python import Inputs, Needs, Outputs, Stage, Step, Tool, Workflow, glob
+from sophios.api.python import (
+    Inputs,
+    Needs,
+    Outputs,
+    Stage,
+    Step,
+    Tool,
+    Workflow,
+    glob,
+)
 from sophios.api.python.types import Dir
 from sophios.compute import RunConfig, Service, SlurmSettings, build_request
 from sophios.runtime.status import RunState
@@ -25,7 +34,13 @@ def build_autoseg_tool() -> Tool:
             Stage(inputs.output, "{output.basename}", writable=True),
             Stage(inputs.model, "models"),
         ],
-        needs=Needs(cores=4, memory="64000 MiB", gpus=1, gpu_runtime="12.6", gpu_capability="3.0"),
+        needs=Needs(
+            cores=4,
+            memory="64000 MiB",
+            gpus=1,
+            gpu_runtime="12.6",
+            gpu_capability="3.0",
+        ),
     )
 
 
@@ -38,7 +53,9 @@ def workflow(workflow_name: str = "autoseg_workflow") -> Workflow:
         autoseg_model=Dir,
     )
     autoseg = Step("autoseg", autoseg_tool).bind(
-        input=wf_in.autoseg_input, output=wf_in.autoseg_output, model=wf_in.autoseg_model
+        input=wf_in.autoseg_input,
+        output=wf_in.autoseg_output,
+        model=wf_in.autoseg_model,
     )
     return Workflow(
         workflow_name,
@@ -49,7 +66,7 @@ def workflow(workflow_name: str = "autoseg_workflow") -> Workflow:
 
 
 def main() -> int:
-    """Build the workflow and its request; run it on the compute service when `SERVICE_URL` is set."""
+    """Build the workflow request; submit when `SERVICE_URL` is set."""
     job_inputs = Inputs.of(
         autoseg_input='input_directory',
         autoseg_output='segmentation_compact',
@@ -66,7 +83,9 @@ def main() -> int:
         print("Set SERVICE_URL to run it.")
         return 0
 
-    run = Service(SERVICE_URL).submit(autoseg_workflow, config, inputs=job_inputs)
+    run = Service(SERVICE_URL).submit(
+        autoseg_workflow, config, inputs=job_inputs
+    )
     if run.wait().state is not RunState.COMPLETED:
         print(run.logs(), file=sys.stderr)
         return 1

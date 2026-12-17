@@ -247,7 +247,12 @@ infer = Tool(
     ),
     env={"OMP_NUM_THREADS": "4", "MODEL_NAME": inputs.model.basename},
     stage=[Stage(inputs.model, as_path="weights.pt")],
-    command=["segment", "--weights", "weights.pt", "--in", inputs.images, "--out", "masks"],
+    command=[
+        "segment",
+        "--weights", "weights.pt",
+        "--in", inputs.images,
+        "--out", "masks",
+    ],
 )
 ```
 
