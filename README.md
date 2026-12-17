@@ -85,10 +85,17 @@ word_count = Tool(
 def workflow() -> Workflow:
     """Create a file, write a line into it, and count its words."""
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
-    append = Step('append', Tool.load('std/append')).bind(file=touch.outputs.file, str='Hello, Sophios')
+    append = (
+        Step('append', Tool.load('std/append'))
+        .bind(file=touch.outputs.file, str='Hello, Sophios')
+    )
     count = Step('word_count', word_count).bind(text=append.outputs.file)
     outputs = Outputs(counts=count.outputs.counts)
-    return Workflow('count_words', steps=[touch, append, count], outputs=outputs)
+    return Workflow(
+        'count_words',
+        steps=[touch, append, count],
+        outputs=outputs,
+    )
 
 
 if __name__ == '__main__':
@@ -102,7 +109,7 @@ Omit `container='debian:bookworm-slim'` and `word_count` runs your host's local 
 
 ## 2. Write a workflow in `.wic` or Python — they are the same language
 
-Both files below live in `docs/cookbook/` and elaborate to the exact same workflow (verified in CI). You can round-trip freely between them with `workflow().write()` and `Workflow.from_wic(...)`:
+Both files below live in `docs/cookbook/` and elaborate to the exact same workflow (verified in CI). You can round-trip freely between them with `workflow().write()` and `Workflow.load(...)`:
 
 ```yaml
 # greeting.wic
@@ -141,7 +148,10 @@ from sophios.api.python import Outputs, Step, Tool, Workflow
 def workflow() -> Workflow:
     """The same three steps as greeting.wic."""
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
-    append = Step('append', Tool.load('std/append')).bind(file=touch.outputs.file, str='Hello, Sophios')
+    append = (
+        Step('append', Tool.load('std/append'))
+        .bind(file=touch.outputs.file, str='Hello, Sophios')
+    )
     cat = Step('cat', Tool.load('std/cat')).bind(file=append.outputs.file)
     outputs = Outputs(greeting=append.outputs.file, message=cat.outputs.stdout)
     return Workflow('greeting', steps=[touch, append, cat], outputs=outputs)
@@ -154,10 +164,10 @@ if __name__ == '__main__':
 From `docs/cookbook/`, check, draw, or run either form:
 
 ```bash
-sophios check greeting.wic                # check types, paths & machine without running
-sophios draw  greeting.wic                # render DAG diagram
-sophios run   greeting.wic                # run with cwltool (or add -t nextflow)
-python greeting.py                         # run the identical workflow from Python
+sophios check greeting.wic  # check types, paths & machine without running
+sophios draw  greeting.wic  # render DAG diagram
+sophios run   greeting.wic  # run with cwltool (or add -t nextflow)
+python greeting.py          # run the identical workflow from Python
 ```
 
 ---

@@ -2,7 +2,15 @@
 from pathlib import Path
 import sys
 
-from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, text
+from sophios.api.python import (
+    Inputs,
+    Outputs,
+    Step,
+    Tool,
+    Workflow,
+    stdout,
+    text,
+)
 from sophios.api.python.types import File, String
 
 MESSAGE = "hello from tool_builder"
@@ -20,32 +28,39 @@ def build_emit_text_tool(python_executable: str | None = None) -> Tool:
         "emit_text",
         inputs=inputs,
         outputs=outputs,
-        command=[interpreter, "-c", "import sys; print(sys.argv[1])", inputs.message],
+        command=[
+            interpreter,
+            "-c",
+            "import sys; print(sys.argv[1])",
+            inputs.message,
+        ],
     )
 
 
 def build_read_text_tool(python_executable: str | None = None) -> Tool:
-    """Create a Tool that reads a text file and returns its contents as a string."""
+    """Create a Tool that reads a text file and returns its contents."""
     interpreter = python_executable or sys.executable
     inputs = Inputs(text_file=File)
     outputs = Outputs(result=text(stdout("stdout.txt")))
+    script = (
+        "from pathlib import Path; import sys; "
+        "print(Path(sys.argv[1]).read_text(encoding='utf-8').strip())"
+    )
     return Tool(
         "read_text_file",
         inputs=inputs,
         outputs=outputs,
-        command=[
-            interpreter,
-            "-c",
-            "from pathlib import Path; import sys; print(Path(sys.argv[1]).read_text(encoding='utf-8').strip())",
-            inputs.text_file,
-        ],
+        command=[interpreter, "-c", script, inputs.text_file],
     )
 
 
 def build_workflow(message: str = "hello from tool_builder") -> Workflow:
     """Create a workflow that chains two built tools entirely in memory."""
     emit_step = Step("emit_text", build_emit_text_tool()).bind(message=message)
-    read_step = Step("read_text", build_read_text_tool()).bind(text_file=emit_step.outputs.text_file)
+    read_step = (
+        Step("read_text", build_read_text_tool())
+        .bind(text_file=emit_step.outputs.text_file)
+    )
     return Workflow(
         "tool_builder_workflow_demo",
         steps=[emit_step, read_step],

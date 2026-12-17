@@ -10,7 +10,11 @@ def workflow() -> Workflow:
     echo = Step('echo', Tool.load('std/echo')).bind(message='Hello')
     concat = Step('concat', Tool.load(Path(__file__).with_name('concat.cwl')))
     concat = concat.bind(files=[touch.outputs.file, echo.outputs.stdout])
-    return Workflow('record', steps=[touch, echo, concat], outputs=Outputs(joined=concat.outputs.joined))
+    return Workflow(
+        'record',
+        steps=[touch, echo, concat],
+        outputs=Outputs(joined=concat.outputs.joined),
+    )
 
 
 if __name__ == '__main__':

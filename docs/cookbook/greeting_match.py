@@ -1,4 +1,4 @@
-"""A match: count the greeting's words or its lines, as the workflow input ``count`` says."""
+"""A match: count words or lines based on the ``count`` input."""
 from pathlib import Path
 
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow
@@ -18,9 +18,18 @@ def workflow() -> Workflow:
     """Write the greeting, then run word_count.cwl or line_count.cwl on it."""
     inp = Inputs(count=Count(default=Count.Words))
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
-    append = Step('append', Tool.load('std/append')).bind(file=touch.outputs.file, str='Hello, Sophios')
-    tools = {Count.Words: Tool.load(HERE / 'word_count.cwl'), Count.Lines: Tool.load(HERE / 'line_count.cwl')}
-    measure = Step.match('measure', inp.count, tools).bind(text=append.outputs.file)
+    append = (
+        Step('append', Tool.load('std/append'))
+        .bind(file=touch.outputs.file, str='Hello, Sophios')
+    )
+    tools = {
+        Count.Words: Tool.load(HERE / 'word_count.cwl'),
+        Count.Lines: Tool.load(HERE / 'line_count.cwl'),
+    }
+    measure = (
+        Step.match('measure', inp.count, tools)
+        .bind(text=append.outputs.file)
+    )
     return Workflow(
         'greeting_match',
         inputs=inp,

@@ -800,7 +800,6 @@ class Step:
         Args:
             first: Either the target (`Tool` or `Workflow`) or an explicit step name.
             target: A `Tool` or sub-`Workflow` when an explicit `name` is given first.
-                Load legacy CWL builders first with `Tool.load(clt)`.
             title: Human-readable label shown in `Workflow.draw()` diagrams.
             tolerate: Failure-tolerance policy. Pass `True` to tolerate exit code `1`
                 (turning exit `1` into `Null` and wrapping the step's output in `Opt`),
@@ -817,8 +816,6 @@ class Step:
         """
         if target is None:
             if not isinstance(first, (Tool, Workflow)):
-                if hasattr(first, "to_cwl_document"):
-                    raise TypeError("Convert a legacy `CommandLineTool` first: `Step(Tool.load(clt))`")
                 raise TypeError(
                     f"A step runs a `Tool` or a `Workflow`, not {type(first).__name__} "
                     "(pass `Step(tool)` or `Step(name, tool)`)"
@@ -828,8 +825,6 @@ class Step:
         else:
             resolved_name = _check_step_name(first)
             if not isinstance(target, (Tool, Workflow)):
-                if hasattr(target, "to_cwl_document"):
-                    raise TypeError("Convert a legacy `CommandLineTool` first: `Step(name, Tool.load(clt))`")
                 raise TypeError(
                     f"A step runs a `Tool` or a `Workflow`, not {type(target).__name__} "
                     "(load a file with `Tool.load(...)` or `Workflow.load(...)`)"
@@ -1869,7 +1864,7 @@ class Workflow:
         strict_inference: bool = False,
         converters: Sequence[_CallTarget] = (),
     ) -> Self:
-        """Load a workflow from 0.2.0 `.wic`, legacy 0.0.1 `.wic`, `.cwl`, `.nf`, or raw `.wic` text.
+        """Load a workflow from 0.2.0 `.wic`, `.cwl`, `.nf`, or raw `.wic` text.
 
         Args:
             ref: File path or relative stem of the workflow document.
@@ -1991,7 +1986,7 @@ class Workflow:
         Args:
             path: Optional file path to write the UTF-8 `.wic` text to.
             convert: Convert loaded tools/workflows and inline them into the output `.wic`.
-                Required for workflows loaded from legacy 0.0.1 `.wic`, `.cwl`, or `.nf`.
+                Required for workflows loaded from `.cwl` or `.nf`.
             scaffold: Emit editable `.wic` stubs where an opaque foreign tool cannot be
                 converted losslessly.
             explicit: Materialize every inferred edge and synthesized converter step
@@ -2001,7 +1996,7 @@ class Workflow:
             Canonical UTF-8 `.wic` YAML text.
 
         Raises:
-            SophiosError: With `E301` if a foreign/legacy target cannot be written without
+            SophiosError: With `E301` if a foreign target cannot be written without
                 `convert=True` or `scaffold=True`.
         """
         if scaffold:

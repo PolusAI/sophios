@@ -1,4 +1,4 @@
-"""A tool, not a workflow: count the words of a file. The .wic beside it says the same."""
+"""A standalone Tool (not a Workflow): count the words of a file."""
 from sophios.api.python import Inputs, Outputs, Tool, stdout
 from sophios.api.python.types import File
 

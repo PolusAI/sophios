@@ -48,21 +48,15 @@ def import_python_file(name: str, path: Path) -> ModuleType:
     return module
 
 
-def search_config(path: Path, cwl: Iterable[Path | str], wic: Iterable[Path | str] = (), **extra: Any) -> Path:
+def search_config(path: Path, cwl: Iterable[Path | str], wic: Iterable[Path | str] = ()) -> Path:
     """Write a `sophios.toml` config naming CWL and `.wic` search paths and return its path."""
     target = path / "sophios.toml" if path.is_dir() or path.suffix != ".toml" else path
-    lines: list[str] = []
-    if "renaming_conventions" in extra:
-        pairs = ", ".join(json.dumps(list(pair)) for pair in extra["renaming_conventions"])
-        lines.append(f"renaming_conventions = [{pairs}]")
-    lines.append("[search_paths_cwl]")
-    lines.append(f"global = {json.dumps([str(p) for p in cwl])}")
-    lines.append("[search_paths_wic]")
-    lines.append(f"global = {json.dumps([str(p) for p in wic])}")
-    if "inference_rules" in extra:
-        lines.append("[inference_rules]")
-        for key, value in extra["inference_rules"].items():
-            lines.append(f"{json.dumps(str(key))} = {json.dumps(str(value))}")
+    lines = [
+        "[search_paths_cwl]",
+        f"global = {json.dumps([str(p) for p in cwl])}",
+        "[search_paths_wic]",
+        f"global = {json.dumps([str(p) for p in wic])}",
+    ]
     target.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return target
 

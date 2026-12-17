@@ -12,7 +12,7 @@ Every workflow passes through strict stage barriers orchestrated by `src/sophios
 STAGE 1: LOAD & ELABORATE     STAGE 2: CHECK            STAGE 3: LOWER
 -------------------------     --------------            --------------
 surface/wic.py                kernel/statics.py         doors/cwl/backdoor.py
-doors/cwl/importer.py    ──>  check_workflow(wf)  ──>   doors/nextflow/backdoor.py
+doors/cwl/importer.py   ──> check_workflow(wf) ──> doors/nextflow/backdoor.py
 doors/nextflow/importer       (names, types,            surface/lift.py (.wic)
                               exhaustiveness)           driver/draw.py (DOT)
       E101 - E104                E201 - E208                E301 - E303

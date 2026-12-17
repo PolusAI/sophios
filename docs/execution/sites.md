@@ -9,16 +9,17 @@
 A **site** is any remote macOS/Linux workstation, cloud VM (`Machine`), or Slurm cluster login node (`Slurm`) you can reach with `ssh`.
 
 ```text
-  YOUR LAPTOP                          REMOTE SITE (NO SOPHIOS INSTALLED, NO DAEMON)
-  -----------                          ---------------------------------------------
+  YOUR LAPTOP                        REMOTE SITE (NO SOPHIOS, NO DAEMON)
+  -----------                        -------------------------------------
   1. Compile locally (CWL or NF)
-  2. Pre-flight over 1 SSH call  ───>  Check inputs, bin/, container engine, Slurm
-  3. Upload workflow files ONLY  ───>  <runs>/<run-id>/  (never copies your data)
-  4. Launch detached leader      ───>  Machine: background process group
-                                       Slurm:   sbatch job.sh (leader)
-                                                  ├─ Toil / NF step job 1
-                                                  └─ Toil / NF step job 2 ...
-  5. Detach / attach anywhere    <───  Run folder IS the state record (run.json, leader, exit)
+  2. Pre-flight over 1 SSH call  ──> Check inputs, bin/, engine, Slurm
+  3. Upload workflow files ONLY  ──> <runs>/<run-id>/ (never copies data)
+  4. Launch detached leader      ──> Machine: background process group
+                                     Slurm:   sbatch job.sh (leader)
+                                                ├─ Toil / NF step job 1
+                                                └─ Toil / NF step job 2 ...
+  5. Detach / attach anywhere    <── Run folder IS the state record
+                                     (run.json, leader, exit)
 ```
 
 Before submitting to a site, three things must be true on the remote machine:
@@ -49,9 +50,14 @@ status = run.wait()  # Ctrl-C detaches cleanly; the remote run keeps going
 `submit()` prints the run ID, runner, concurrency cap, output folder, and the exact one-liner to reattach from any computer:
 
 ```text
-Submitting segment-20261125T040118-82bd5020 to my-ec2: toil-cwl-runner (a site's default for cwl), at most 64 at once (Sophios's default).
+Submitting segment-20261125T040118-82bd5020 to my-ec2:
+  toil-cwl-runner (a site's default for cwl), at most 64 at once.
 Outputs: /data/project/results (RunConfig(...))
-From anywhere, Machine(url='ssh://me@my-ec2', runs='/data/runs', bin='/data/envs/run/bin', container_engine='docker').attach('segment-20261125T040118-82bd5020') follows it.
+From anywhere, attach with:
+  Machine(
+      url='ssh://me@my-ec2', runs='/data/runs', bin='/data/envs/run/bin',
+      container_engine='docker',
+  ).attach('segment-20261125T040118-82bd5020')
 ```
 
 | `Machine(...)` argument | Contract |
@@ -116,7 +122,10 @@ process {
     queue = { task.accelerator ? 'gpu' : 'normal' }
     time = '43200s'
     memory = '4 GB'
-    clusterOptions = { '--comment=sophios:<run-id> --account=lab' + (task.accelerator ? ' --gres=gpu:' + task.accelerator.request : '') }
+    clusterOptions = {
+        '--comment=sophios:<run-id> --account=lab'
+        + (task.accelerator ? ' --gres=gpu:' + task.accelerator.request : '')
+    }
 }
 ```
 
@@ -195,10 +204,10 @@ Minimum runner versions checked in `bin/`: `cwltool >= 3.1.20241217163858`, `Toi
 
 ```text
 <runs>/<id>/
-├── run.json                Immutable run record (site, target, runner, Slurm placement, outdir)
-├── job.sh                  Generated launcher script (with #SBATCH header on Slurm)
-├── <workflow>.cwl          Packed CWL document + <workflow>_inputs.yml (CWL target)
-├── nextflow_<workflow>/    workflow.nf, nextflow.config, work/ (Nextflow target)
+├── run.json              Immutable run record (site, target, runner, outdir)
+├── job.sh                Generated launcher script (#SBATCH on Slurm)
+├── <workflow>.cwl        Inlined CWL + <workflow>_inputs.yml (CWL target)
+├── nextflow_<workflow>/  workflow.nf, nextflow.config, work/ (NF target)
 ├── leader                  Symlink to PID / Slurm job ID / `cancelled` / `none`
 ├── run.log                 Combined job + runner log
 ├── stdout                  Runner stdout (parsed for outputs)

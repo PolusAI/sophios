@@ -81,7 +81,10 @@ When an upstream step used `when:` or `on_failure: tolerate` inside a loop, its 
 :sync: python
 
 ```python
-summarize = Step("summarize", report_tool).each(bam=align.outputs.bam, drop_nulls=True)
+summarize = (
+    Step("summarize", report_tool)
+    .each(bam=align.outputs.bam, drop_nulls=True)
+)
 ```
 
 :::
@@ -268,8 +271,12 @@ Bioinformatics and imaging pipelines frequently need to pair sample metadata wit
 ```python
 from sophios.api.python import Step
 
-by_patient = Step.group_by("by_patient", wf_in.samples, key=lambda r: r.patient_id)
-matched = Step.join("matched", wf_in.bams, wf_in.clinical, on=lambda a, b: (a.sample_id, b.id))
+by_patient = Step.group_by(
+    "by_patient", wf_in.samples, key=lambda r: r.patient_id
+)
+matched = Step.join(
+    "matched", wf_in.bams, wf_in.clinical, on=lambda a, b: (a.sample_id, b.id)
+)
 flat_reports = Step.flatten("flat_reports", nested_qc.outputs.report)
 ```
 

@@ -8,14 +8,14 @@ You do not need to rewrite existing bioinformatics or imaging tools to adopt Sop
 - **`E301` applies only when cross-compiling or cross-mixing opaque features:** asking `--target cwl` to run Groovy/`nf-core` logic, asking `--target nextflow` to run CWL JavaScript or CWL subworkflows, or combining both kinds of opaque step in one workflow.
 
 ```text
-WORKFLOW CONTENTS                                    --target cwl      --target nextflow
----------------------------------------------------  ----------------  -----------------
-Native Python / .wic tools only                      YES               YES
-Nextflow / nf-core + native (+ portable .cwl)        E301*             YES (guaranteed)
-CWL (any, incl. JS/Workflow) + native (+ port. .nf)  YES (guaranteed)  E301*
-Portable .cwl + portable .nf + native                YES               YES
-Opaque .cwl (JS/Workflow) + opaque .nf (nf-core)     E301              E301
-                                                     (*only if an opaque step is present)
+WORKFLOW CONTENTS                             --target cwl   --target nextflow
+--------------------------------------------  -------------  -----------------
+Native Python / .wic tools only               YES            YES
+Nextflow / nf-core + native (+ port. .cwl)    E301*          YES (guaranteed)
+CWL (any, incl. JS/WF) + native (+ port. .nf) YES (guar.)    E301*
+Portable .cwl + portable .nf + native         YES            YES
+Opaque .cwl (JS/WF) + opaque .nf (nf-core)    E301           E301
+                                              (*only if opaque step present)
 ```
 
 ---
@@ -49,13 +49,13 @@ This verbatim fixture from Sophios's CI suite wires two unmodified `common-workf
   reads_1, reads_2 ──> [ cutadapt-paired.cwl ]  (upstream bio-cwl-tools)
                               │  trimmed_reads_1, trimmed_reads_2
                               ▼
-  index_zip ─────────> [ hisat2_align_pe.nf#HISAT2_ALIGN ]  (upstream Seqera training)
+  index_zip ────> [ hisat2_align_pe.nf#HISAT2_ALIGN ]  (Seqera training)
                               │  aligned_bam
                               ▼
                        [ fastqc_2.cwl ]  (upstream bio-cwl-tools)
                               │
                               ▼
-                       outputs: aligned_bam, fastqc_html, fastqc_summary, reports
+                  outputs: aligned_bam, fastqc_html, fastqc_summary, reports
 ```
 
 ```{literalinclude} ../../tests/properties/doors/fixtures/third_party/hybrid_portable_rnaseq.wic
@@ -84,15 +84,26 @@ align_tool = Tool.load("./seqera_training/hisat2_align_pe.nf#HISAT2_ALIGN")
 qc_tool = Tool.load("./bio_cwl_tools/fastqc_2.cwl")
 
 wf_in = Inputs(reads_1=File, reads_2=File, index_zip=File)
-trim = Step("trim", trim_tool).bind(reads_1=wf_in.reads_1, reads_2=wf_in.reads_2, minimum_length=20)
+trim = Step("trim", trim_tool).bind(
+    reads_1=wf_in.reads_1,
+    reads_2=wf_in.reads_2,
+    minimum_length=20,
+)
 align = Step("align", align_tool).bind(
     read1=trim.outputs.trimmed_reads_1,
     read2=trim.outputs.trimmed_reads_2,
     index_zip=wf_in.index_zip,
 )
-bam_qc = Step("bam_qc", qc_tool).bind(reads_file=align.outputs.bam, format_enum="bam")
+bam_qc = Step("bam_qc", qc_tool).bind(
+    reads_file=align.outputs.bam,
+    format_enum="bam",
+)
 
-flow = Workflow("hybrid_portable_rnaseq", inputs=wf_in, steps=[trim, align, bam_qc])
+flow = Workflow(
+    "hybrid_portable_rnaseq",
+    inputs=wf_in,
+    steps=[trim, align, bam_qc],
+)
 flow.compile(target="cwl")
 flow.compile(target="nextflow")
 ```
@@ -106,8 +117,8 @@ Real `nf-core` modules and subworkflows often use Groovy `task.ext.args`, tuple 
 Because the BioCWL steps (`samtools_faidx.cwl`, `samtools_index.cwl`, `deeptools_plotCoverage.cwl`) are declarative, they lift to portable tasks and lower straight into Nextflow right alongside the unmodified `nf-core` subworkflows!
 
 ```text
-  ref_fasta ──> [ bio-cwl-tools: samtools_faidx.cwl ]  (portable -> lowered to NF)
-  reads ──────> [ seqera: hisat2_align_pe.nf ]          (portable -> lowered to NF)
+  ref_fasta ─> [ bio-cwl-tools: samtools_faidx.cwl ]  (portable -> NF)
+  reads ─────> [ seqera: hisat2_align_pe.nf ]         (portable -> NF)
                       │
                       ▼
                 [ nf-core: BAM_SORT_STATS_SAMTOOLS ]    (opaque NF subworkflow)
@@ -116,7 +127,7 @@ Because the BioCWL steps (`samtools_faidx.cwl`, `samtools_index.cwl`, `deeptools
                 [ match: Some -> opt_sorted_bam.bam | Null -> raw_bam ]
                       │
                       ▼
-                [ bio-cwl-tools: samtools_index.cwl ]   (portable -> lowered to NF)
+               [ bio-cwl-tools: samtools_index.cwl ]  (portable -> NF)
                       │
                       ▼
                 [ bio-cwl-tools: deeptools_plotCoverage.cwl ]

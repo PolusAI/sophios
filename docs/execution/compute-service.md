@@ -15,7 +15,9 @@ from sophios.runtime.status import RunState
 config = (
     RunConfig("results")
     .relative_to("/shared/lab")
-    .slurm_settings(SlurmSettings(time="2:00:00", memory="4G", steps_time="30:00"))
+    .slurm_settings(
+        SlurmSettings(time="2:00:00", memory="4G", steps_time="30:00")
+    )
 )
 
 with Service("ssh://login.cluster.example.org") as service:

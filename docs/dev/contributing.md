@@ -73,7 +73,8 @@ CI enforces these gates across `src/`, `examples/`, `tests/`, and `docs/cookbook
 ```bash
 mypy
 lint-imports
-autopep8 --exit-code --recursive --diff --max-line-length 120 examples/ src/ tests/
+autopep8 --exit-code --recursive --diff \
+  --max-line-length 120 examples/ src/ tests/
 shellcheck -e SC1017 $(find . -name "*.sh")
 ```
 

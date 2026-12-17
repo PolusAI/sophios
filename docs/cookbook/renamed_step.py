@@ -10,7 +10,10 @@ def workflow() -> Workflow:
     return Workflow(
         'renamed_step',
         steps=[hello, goodbye],
-        outputs=Outputs(hello=hello.outputs.stdout, goodbye=goodbye.outputs.stdout),
+        outputs=Outputs(
+            hello=hello.outputs.stdout,
+            goodbye=goodbye.outputs.stdout,
+        ),
     )
 
 

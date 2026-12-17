@@ -7,7 +7,12 @@ def workflow() -> Workflow:
     """Print the workflow input `data`."""
     inp = Inputs(data=File)
     cat = Step('cat', Tool.load('std/cat')).bind(file=inp.data)
-    return Workflow('cat_file', inputs=inp, steps=[cat], outputs=Outputs(contents=cat.outputs.stdout))
+    return Workflow(
+        'cat_file',
+        inputs=inp,
+        steps=[cat],
+        outputs=Outputs(contents=cat.outputs.stdout),
+    )
 
 
 if __name__ == '__main__':

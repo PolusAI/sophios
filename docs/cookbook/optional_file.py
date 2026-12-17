@@ -1,4 +1,4 @@
-"""Count the words of a file when one is given, and run nothing when it is not."""
+"""Count words when a file is given; run nothing when omitted."""
 from pathlib import Path
 
 from sophios.api.python import Inputs, Step, Tool, Workflow
@@ -8,10 +8,14 @@ HERE = Path(__file__).resolve().parent
 
 
 def workflow() -> Workflow:
-    """A match on an optional file: `Some` runs word_count.cwl on the file, `Null` runs nothing."""
+    """Match an optional file: `Some` runs word_count, `Null` skips it."""
     inputs = Inputs(text=Opt(File))
-    count = Step.match('count', inputs.text, {Some: Tool.load(HERE / 'word_count.cwl'), Null: Null})
-    return Workflow('optional_file', steps=[count.bind(text=inputs.text)])
+    cases = {
+        Some: Tool.load(HERE / 'word_count.cwl'),
+        Null: Null,
+    }
+    count = Step.match('count', inputs.text, cases).bind(text=inputs.text)
+    return Workflow('optional_file', steps=[count])
 
 
 if __name__ == '__main__':

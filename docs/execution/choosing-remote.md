@@ -5,17 +5,18 @@ Sophios supports four ways to run the exact same `Workflow` object, all sharing 
 ```text
   YOUR LAPTOP / SCRIPT
     │
-    ├── 1. Local             workflow.run(config=cfg)          Small runs, dev & debugging
+    ├── 1. Local           workflow.run(config=cfg)
+    │                      Small runs, dev & debugging
     │
-    ├── 2. sites.Machine     Machine('ssh://box', ...).submit  Workstation / EC2 over plain SSH
-    │                                                          (zero Sophios install on remote)
+    ├── 2. sites.Machine   Machine('ssh://box', ...).submit(...)
+    │                      Workstation / EC2 over plain SSH (no remote install)
     │
-    ├── 3. sites.Slurm       Slurm('ssh://login', ...).submit  Any Slurm cluster over plain SSH
-    │                                                          (runs as YOU, zero daemon)
+    ├── 3. sites.Slurm     Slurm('ssh://login', ...).submit(...)
+    │                      Any Slurm cluster over plain SSH (as YOU, no daemon)
     │
-    └── 4. compute.Service   Service('ssh://svc').submit       Cluster running PolusAI/compute
-                                                               (shared service account, in-place
-                                                                TB outputs, per-step Slurm API)
+    └── 4. compute.Service Service('ssh://svc').submit(...)
+                           PolusAI/compute host (shared account, TB in-place,
+                           per-step Slurm API)
 ```
 
 ---

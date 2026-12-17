@@ -37,4 +37,9 @@ def random_subset_rows(input_file: str, num_of_samples: int,
 
 
 if __name__ == '__main__':
-    random_subset_rows(args.input_file, args.num_of_samples, args.random_seed, args.output_file)
+    random_subset_rows(
+        args.input_file,
+        args.num_of_samples,
+        args.random_seed,
+        args.output_file,
+    )

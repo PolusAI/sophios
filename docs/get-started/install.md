@@ -131,7 +131,8 @@ The first run pulls `debian:bookworm-slim`, runs three steps, and ends with `Suc
 Install Nextflow and OpenJDK into the same Conda environment if you want to compile and run workflows with `--target nextflow` or import `.nf` / `nf-core` modules:
 
 ```bash
-conda install --channel conda-forge --channel bioconda nextflow=26.10.5 openjdk=17
+conda install --channel conda-forge --channel bioconda \
+  nextflow=26.10.5 openjdk=17
 conda activate sophios
 ```
 

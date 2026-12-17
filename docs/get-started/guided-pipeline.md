@@ -18,11 +18,11 @@ This walkthrough builds a multi-sample quality-control pipeline using Sophios's 
     samples  = list of { id: text, reads: file }
     mode     = Fast  or  Careful
 
-  samples ──> [ clean ]  (run once per sample; skip if id == "blank"; tolerate failures)
+  samples ──> [ clean ]  (per sample; skip id == "blank"; tolerate failures)
                  │
-                 │  gives back one optional file per sample (present or missing)
+                 │  gives back one optional file per sample (present/missing)
                  ▼
-              [ check ]  (drop the skipped/failed samples; run `quick` if Fast, `careful` if Careful)
+              [ check ]  (drop skipped/failed; `quick` or `careful` by mode)
                  │
                  ▼
               reports    (list of final QC reports for every surviving sample)
@@ -56,7 +56,7 @@ class Mode(Enum):
     Careful = symbol()
 
 
-# Load your three tools (each can be a host-native .wic tool, containerized .wic, .cwl, or .nf)
+# Load three tools (host-native .wic, containerized .wic, .cwl, or .nf)
 trim = Tool.load("trim.wic")
 quick = Tool.load("quick.wic")
 careful = Tool.load("careful.wic")
@@ -81,12 +81,23 @@ clean = (
 
 # Step 2: Drop skipped/failed samples and run either `quick` or `careful`
 check = (
-    Step.match("check", wf_in.mode, {Mode.Fast: quick, Mode.Careful: careful}, title="QC check")
+    Step.match(
+        "check",
+        wf_in.mode,
+        {Mode.Fast: quick, Mode.Careful: careful},
+        title="QC check",
+    )
     .each(reads=clean.outputs.trimmed, drop_nulls=True)
 )
 
 outputs = Outputs(reports=check.outputs.report)
-qc = Workflow("cohort_qc", title="Cohort Read QC", inputs=wf_in, steps=[clean, check], outputs=outputs)
+qc = Workflow(
+    "cohort_qc",
+    title="Cohort Read QC",
+    inputs=wf_in,
+    steps=[clean, check],
+    outputs=outputs,
+)
 ```
 
 :::

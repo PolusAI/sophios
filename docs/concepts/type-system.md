@@ -7,20 +7,20 @@ Sophios uses **strict structural type equality** (`τ₁ == τ₂` in `src/sophi
 ## Complete type grammar
 
 ```text
-τ ::= Bool | Int | Float | String              strict scalars (no silent Int <-> Float or Str coercion)
-    | File(fmt?, enc?, companions)             hierarchical format, compression, sidecar suffixes
-    | Dir(fmt? | of: τ?)                       directory format OR homogeneous element type (not both)
-    | List(τ)                                  ordered homogeneous sequence
-    | Map(τ)                                   string-keyed homogeneous dictionary
-    | Record({f₁: τ₁, ..., fₙ: τₙ})            closed labeled product   (Unit := Record({}))
-    | Sum({l₁: τ₁, ..., lₙ: τₙ})               closed labeled sum (n >= 1, distinct labels)
-    | Any                                      explicit dynamic boundary (box / unbox)
+τ ::= Bool | Int | Float | String   strict scalars (no silent coercion)
+    | File(fmt?, enc?, companions)  format, compression, sidecar suffixes
+    | Dir(fmt? | of: τ?)            dir format OR element type (not both)
+    | List(τ)                       ordered homogeneous sequence
+    | Map(τ)                        string-keyed homogeneous dictionary
+    | Record({f₁: τ₁, ..., fₙ: τₙ}) closed labeled product (Unit:=Record({}))
+    | Sum({l₁: τ₁, ..., lₙ: τₙ})    closed labeled sum (n>=1, unique labels)
+    | Any                           explicit dynamic boundary (box / unbox)
 
 Surface shorthands (elaborated directly to Record / Sum):
-  Unit               :=  Record({})
-  Opt(τ)             :=  Sum({Null: Unit, Some: τ})
-  Enum(C₁, ..., Cₙ)  :=  Sum({C₁: Unit, ..., Cₙ: Unit})
-  τ₁ | ... | τₙ      :=  Sum({l₁: τ₁, ..., lₙ: τₙ})    (distinct type-word labels)
+  Unit              := Record({})
+  Opt(τ)            := Sum({Null: Unit, Some: τ})
+  Enum(C₁, ..., Cₙ) := Sum({C₁: Unit, ..., Cₙ: Unit})
+  τ₁ | ... | τₙ     := Sum({l₁: τ₁, ..., lₙ: τₙ}) (distinct type labels)
 ```
 
 ---

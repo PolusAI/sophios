@@ -1,4 +1,4 @@
-"""Map and Cartesian product: run a step once per combination of list elements."""
+"""Map and Cartesian product: run a step once per combination."""
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout
 from sophios.api.python.types import List, String
 
@@ -18,10 +18,22 @@ def workflow() -> Workflow:
         targets=List(String, default=['sun', 'moon']),
     )
     pairs = Step.product('pairs', inputs.greetings, inputs.targets)
-    mapped = Step('echo_3', echo_3).each(pair=pairs.outputs)
-    mapped = mapped.bind(message1=lambda p: p._0, message2=lambda p: p._1, message3='and stars')
+    mapped = (
+        Step('echo_3', echo_3)
+        .each(pair=pairs.outputs)
+        .bind(
+            message1=lambda p: p._0,
+            message2=lambda p: p._1,
+            message3='and stars',
+        )
+    )
     outputs = Outputs(lines=mapped.outputs.stdout)
-    return Workflow('scatter', inputs=inputs, steps=[pairs, mapped], outputs=outputs)
+    return Workflow(
+        'scatter',
+        inputs=inputs,
+        steps=[pairs, mapped],
+        outputs=outputs,
+    )
 
 
 if __name__ == '__main__':

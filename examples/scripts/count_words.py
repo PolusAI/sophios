@@ -16,10 +16,17 @@ word_count = Tool(
 def workflow() -> Workflow:
     """Create a file, write a line into it, and count its words."""
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
-    append = Step('append', Tool.load('std/append')).bind(file=touch.outputs.file, str='Hello, Sophios')
+    append = (
+        Step('append', Tool.load('std/append'))
+        .bind(file=touch.outputs.file, str='Hello, Sophios')
+    )
     count = Step('word_count', word_count).bind(text=append.outputs.file)
     outputs = Outputs(counts=count.outputs.counts)
-    return Workflow('count_words', steps=[touch, append, count], outputs=outputs)
+    return Workflow(
+        'count_words',
+        steps=[touch, append, count],
+        outputs=outputs,
+    )
 
 
 if __name__ == '__main__':
