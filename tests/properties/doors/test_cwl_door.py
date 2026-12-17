@@ -468,7 +468,7 @@ def test_gpu_scheduler_strings_lower_on_cwl_and_note_on_nextflow(
 def test_cwl_v10_tool_keeps_network_access() -> None:
     """A v1.0 tool had network with no NetworkAccess, as cwltool's upgrade keeps it; a v1.2 tool does not."""
     old = Tool.load("network/fetch_v10.cwl", base_dir=_CWL_FIX).to_kernel()
-    new = Tool.load("legacy/synth/mk_file.cwl", base_dir=DOORS_FIXTURES).to_kernel()
+    new = Tool.load("echo_tag.cwl", base_dir=DOORS_FIXTURES.parents[1] / "surface/fixtures").to_kernel()
     assert isinstance(old, abt.ExecTask) and old.needs.network is True
     assert isinstance(new, abt.ExecTask) and new.needs.network is None
 

@@ -1,4 +1,0 @@
-steps:
-  caller_v02.wic:
-    in:
-      text: !ii hi

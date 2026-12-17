@@ -397,14 +397,10 @@ _READ_FILES = sorted(
     for suffix in ("wic", "cwl", "nf")
     for path in (REPO_ROOT / folder).rglob(f"*.{suffix}")
 )
-#: Workflows a door reads that 0.2.0 cannot say yet: a loop over a list written in place, a required port fed an Opt.
+#: Workflows a door reads that 0.2.0 cannot say yet: a loop over a list written in place.
 _NO_020_FORM = frozenset({
-    "tests/core/data/infer/formats/a_scatter_lifts_both_sides/workflow.wic",
-    "tests/core/data/infer/values/a_list_literal_under_scatter_is_unchanged/workflow.wic",
-    "tests/properties/doors/fixtures/legacy/scatter/sc.wic",
     "tests/properties/doors/fixtures/nextflow/v1_scatter/scatter_pipe.nf",
     "tests/properties/doors/fixtures/nextflow_cases/lift_shapes/main.nf",
-    "tests/properties/doors/fixtures/legacy/opt_unwrap/opt_unwrap.wic",
 })
 
 

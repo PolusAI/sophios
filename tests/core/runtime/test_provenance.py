@@ -36,16 +36,6 @@ def test_every_step_file_is_in_the_provenance_snapshot(monkeypatch: pytest.Monke
 
 @pytest.mark.needs_cwltool
 @EACH_RUNNER
-def test_a_wic_with_its_own_edam_schemas_entry_runs_with_provenance(monkeypatch: pytest.MonkeyPatch,
-                                                                    tmp_path: Path, runner: str) -> None:
-    """The root's `$schemas` is the `.wic`'s, so no second `EDAM_dev.owl` meets it in the provenance record."""
-    monkeypatch.chdir(tmp_path)
-    run_local_process(PROJECT / 'edam_root.wic', '--runner', runner, check=True)   # exits on a failed run
-    assert 'edam_root.cwl' in _snapshot('edam_root')
-
-
-@pytest.mark.needs_cwltool
-@EACH_RUNNER
 def test_an_embedded_tool_with_its_own_edam_schemas_entry_runs_with_provenance(monkeypatch: pytest.MonkeyPatch,
                                                                                tmp_path: Path, runner: str) -> None:
     """Embedded, a tool's `$schemas` moves up to the one document, which holds no other `EDAM_dev.owl`."""

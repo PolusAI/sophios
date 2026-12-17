@@ -1,3 +1,0 @@
-command: echo {x}
-inputs: { x: string }
-outputs: {}

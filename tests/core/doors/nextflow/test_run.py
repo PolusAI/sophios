@@ -27,7 +27,6 @@ from properties.doors.test_nextflow_door import (
 from sophios import diagnostics, driver
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, text
 from sophios.api.python import types as T
-from sophios.doors import legacy
 from sophios.doors.nextflow import (
     NextflowBackdoor,
     ServiceBundle,
@@ -82,17 +81,6 @@ def test_nextflow_one_way_failure_conformance(
     wf, inputs = builder()
     ora = assert_one_way_conformance(NEXTFLOW_ADAPTER, wf, inputs, tmp_path)
     assert isinstance(ora, dynamics.Fail) and isinstance(ora.error, expected_cls)
-
-
-@pytest.mark.nextflow
-@pytest.mark.skipif(not _HAS_NEXTFLOW, reason="nextflow CLI required")
-@pytest.mark.parametrize("rel_wic", ("impls/root.wic", "scatter/sc.wic"))
-def test_nextflow_legacy_001_one_way_conformance(rel_wic: str, tmp_path: Path) -> None:
-    """Elaborated 0.0.1 workflows (implementations/overrides + flat_crossproduct scatter) conform one-way on Nextflow."""
-    leg_fix = DOORS_FIXTURES / "legacy"
-    res = driver.compile_workflow(leg_fix / rel_wic, search_dirs=[leg_fix / "unix_tools"])
-    assert res.ok and res.workflow is not None, res.diagnostics
-    assert isinstance(assert_one_way_conformance(NEXTFLOW_ADAPTER, res.workflow, {}, tmp_path), dynamics.Ok)
 
 
 @pytest.mark.nextflow
@@ -291,13 +279,13 @@ def test_nextflow_bundled_opaque_tuple_abi_and_scatter(tmp_path: Path) -> None:
 
 @pytest.mark.fast
 @pytest.mark.parametrize("rel_wic", _CORPUS_WICS)
-def test_legacy_corpus_compiles_to_nextflow(rel_wic: str) -> None:
-    """Legacy 0.0.1 corpus workflows compile through driver.compile_workflow(target='nextflow')."""
+def test_corpus_compiles_to_nextflow(rel_wic: str) -> None:
+    """Corpus workflows compile through driver.compile_workflow(target='nextflow')."""
     wic_path = _CHECKOUTS / rel_wic
     if not wic_path.is_file():
         pytest.skip(f"Sibling corpus checkout not present: {wic_path}")
     res = driver.compile_workflow(
-        wic_path, target="nextflow", search_dirs=_corpus_search_dirs(), legacy_policy=legacy.InferencePolicy()
+        wic_path, target="nextflow", search_dirs=_corpus_search_dirs()
     )
     assert res.ok and res.artifact is not None, res.diagnostics
     assert "workflow.nf" in res.artifact.files and "nextflow.config" in res.artifact.files
@@ -314,7 +302,7 @@ def test_nextflow_corpus_runs_through_new_driver(rel_wic: str, tmp_path: Path) -
         pytest.skip(f"Sibling corpus checkout not present: {wic_path}")
     pkg_dir = tmp_path / "pkg"
     res = driver.compile_workflow(
-        wic_path, target="nextflow", search_dirs=_corpus_search_dirs(), legacy_policy=legacy.InferencePolicy(), out_dir=pkg_dir
+        wic_path, target="nextflow", search_dirs=_corpus_search_dirs(), out_dir=pkg_dir
     )
     assert res.ok and res.root_path is not None, res.diagnostics
     out_dir = tmp_path / "out"

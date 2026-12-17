@@ -1,5 +1,0 @@
-steps:
-  echo:
-    when: $(inputs.ok)
-    in:
-      message: !ii hi

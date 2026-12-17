@@ -82,20 +82,14 @@ def test_what_the_cli_generates_under_a_search_path_is_not_read_as_a_tool(
     project: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`exclude_dir` prevents generated CWL files under `-o` from shadowing `.wic` sources on recompile."""
+    """Generated CWL files under `-o` never shadow `.wic` sources on recompile."""
     assert run_cli(monkeypatch, "compile", "w.wic", "-o", "out") is None
     assert run_cli(monkeypatch, "compile", "w.wic", "-o", "out") is None
     assert (project / "out" / "w.cwl").is_file()
 
-    excluded = driver.CompositeResolver(base_dir=project, search_dirs=(project,), exclude_dir=project / "out")
-    obj_excl, diags_excl = excluded.resolve("w")
-    assert not diags_excl and obj_excl is not None
-
-    caller = project / "uses_w.wic"
-    caller.write_text("steps:\n  - id: w\n", encoding="utf-8")
-    unexcluded = driver.CompositeResolver(base_dir=project, search_dirs=(project,))
-    found, _diags = unexcluded.resolve(caller.name)
-    assert found is not None
+    resolver = driver.CompositeResolver(base_dir=project, search_dirs=(project,))
+    obj, diags = resolver.resolve("w")
+    assert not diags and obj is not None
 
 
 @pytest.mark.fast

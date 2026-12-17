@@ -1,4 +1,4 @@
-"""Property, parameterized, and fixture tests for `sophios.api.python` (0.2.0 SDK and legacy CLT bridge)."""
+"""Property, parameterized, and fixture tests for `sophios.api.python` (0.2.0 Python SDK)."""
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
@@ -14,7 +14,7 @@ import pytest
 from core.budgets import budget
 from properties.doors.harness import ArgsExec
 from sophios import diagnostics
-from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, glob, legacy, path, stdout, text
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, glob, path, stdout, text
 from sophios.api.python import types as T
 from sophios.doors.nextflow import has_nextflow_jvm
 from sophios.kernel import abt, dynamics, statics
@@ -214,8 +214,7 @@ def test_call_site_literal_refusals(port_name: str, bad_arg: Any) -> None:
 def test_step_target_and_predicate_refusals() -> None:
     """A step runs a `Tool` or `Workflow` only; `String` ordering and `Enum`/`Opt` literal comparisons emit `E206`."""
     sink = _make_sink_tool()
-    clt = legacy.CommandLineTool("echo_clt", inputs=legacy.Inputs(), outputs=legacy.Outputs()).base_command("echo")
-    for bad_target in ("sink_count", Path("echo.cwl"), Step("s", sink), clt):
+    for bad_target in ("sink_count", Path("echo.cwl"), Step("s", sink), {"class": "CommandLineTool"}):
         with pytest.raises(TypeError):
             Step("s", bad_target)  # type: ignore[call-overload]
 
@@ -232,34 +231,12 @@ def test_step_target_and_predicate_refusals() -> None:
 
 @pytest.mark.fast
 @pytest.mark.needs_cwltool
-def test_legacy_clt_and_cross_door_composition(tmp_path: Path) -> None:
-    """`legacy.CommandLineTool` + `Tool.load` compose with `.cwl`, `std/*`, and `0.0.1` titled `.wic`."""
-    decl_clt = (
-        legacy.CommandLineTool(
-            "prep_msg",
-            inputs=legacy.Inputs(text=legacy.Input(legacy.cwl.string, position=1)),
-            outputs=legacy.Outputs(out=legacy.Output.stdout()),
-        )
-        .base_command("echo", "-n")
-        .stdout("prep.txt")
-    )
-    assert decl_clt.validate().path.name == "prep_msg.cwl"
-    decl_tool = Tool.load(decl_clt)
+def test_cwl_mapping_and_cross_door_composition(tmp_path: Path) -> None:
+    """`Tool.load(mapping)` + `.cwl` + `std/*` + `0.2.0` subworkflows compose and compile cleanly to CWL."""
+    decl_tool = _from_clt(FIXTURES / "echo_tag.cwl")
     assert isinstance(decl_tool.to_kernel(), abt.ExecTask)
 
-    js_in = legacy.Inputs(tag=legacy.Input(legacy.cwl.string, position=1, value_from="${ return inputs.tag; }"))
-    js_clt = (
-        legacy.CommandLineTool("gpu_eval", inputs=js_in, outputs=legacy.Outputs(done=legacy.Output.stdout()))
-        .base_command("echo")
-        .edam()
-        .inline_javascript()
-        .docker("alpine:3.20")
-        .gpu(cuda_version_min="11.7", compute_capability="3.0", device_count_min=1)
-        .initial_workdir([{"entryname": "note.txt", "entry": "hello"}])
-        .stdout("gpu.txt")
-    )
-    assert js_clt.validate().path.name == "gpu_eval.cwl"
-    opaque_tool = Tool.load(js_clt)
+    opaque_tool = _from_clt(FIXTURES / "needs_js.cwl")
     opaque_k = opaque_tool.to_kernel()
     assert isinstance(opaque_k, abt.OpaqueTask) and opaque_k.dialect == "cwl"
     with pytest.raises(diagnostics.SophiosError) as exc_lift:
@@ -270,21 +247,18 @@ def test_legacy_clt_and_cross_door_composition(tmp_path: Path) -> None:
 
     cwl_tool = Tool.load(FIXTURES / "echo_tag.cwl")
     std_cat = Tool.load("std/cat")
-
-    legacy_wf = Workflow.load(FIXTURES / "legacy_titled.wic")
-    titles = [b.meta.title for b in legacy_wf.to_kernel().bindings if isinstance(b.expr, abt.CallExpr)]
-    assert titles == ["Greet\nUser", "Override\nSub"]
+    sub_wf = Workflow.load(FIXTURES / "calls_echo.wic")
 
     wf_in = Inputs(greeting=T.String)
-    s_clt = Step("s_clt", decl_tool).bind(text=wf_in.greeting)
+    s_clt = Step("s_clt", decl_tool).bind(msg=wf_in.greeting)
     s_cwl = Step("s_cwl", cwl_tool).bind(msg=wf_in.greeting)
     s_cat = Step("s_cat", std_cat).bind(file=s_cwl.outputs.out)
-    s_leg = Step("s_leg", legacy_wf, title="Legacy\nCall").bind(greeting=wf_in.greeting)
+    s_sub = Step("s_sub", sub_wf, title="Sub\nCall").bind(msg=wf_in.greeting)
     composed = Workflow(
         "cross_door",
         inputs=wf_in,
-        steps=[s_clt, s_cwl, s_cat, s_leg],
-        outputs=Outputs(prep=s_clt.outputs.out, cat_out=s_cat.outputs.stdout, leg=s_leg.outputs.first_out),
+        steps=[s_clt, s_cwl, s_cat, s_sub],
+        outputs=Outputs(prep=s_clt.outputs.out, cat_out=s_cat.outputs.stdout, sub=s_sub.outputs.out),
     )
     assert not composed.check()
     compiled = composed.compile(target="cwl", out_dir=tmp_path / "cwl_out")
@@ -329,7 +303,6 @@ _PIECES = (
     (_from_clt, "echo_tag.cwl", (), True),
     (Tool.load, "shout.wic", ("shout",), True),
     (Tool.load, "echo_tag.cwl", ("echo_tag.cwl",), True),
-    (Workflow.load, "legacy_titled.wic", ("legacy_titled",), True),
     (Tool.load, "needs_js.cwl", ("needs_js.cwl",), False),
 )
 
@@ -361,7 +334,7 @@ def test_write_holds_what_was_built_and_names_what_was_read(
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize(("loader", "fixture"), ((Tool.load, "echo_tag.cwl"), (Workflow.load, "legacy_titled.wic")))
+@pytest.mark.parametrize(("loader", "fixture"), ((Tool.load, "echo_tag.cwl"),))
 def test_something_loaded_is_written_only_by_converting_it(loader: Any, fixture: str) -> None:
     """What was loaded has no `.wic` text of its own: plain `write()` refuses, `convert=True` writes text that loads."""
     loaded = loader(FIXTURES / fixture)
@@ -406,19 +379,19 @@ def test_each_workflow_reads_a_shared_step_on_its_own() -> None:
 @pytest.mark.nextflow
 @pytest.mark.skipif(not has_nextflow_jvm(), reason="Java 17+ and Nextflow 26+ required")
 def test_cross_door_nextflow_composition(tmp_path: Path) -> None:
-    """`Tool.load('.nf#PROC')` composes with `0.0.1` titled `.wic` and compiles to CWL."""
+    """`Tool.load('.nf#PROC')` composes with a `0.2.0` subworkflow and compiles to CWL."""
     nf_tool = Tool.load(f"{FIXTURES / 'upper_proc.nf'}#UPPER")
     assert isinstance(nf_tool.to_kernel(), abt.ScriptTask)
-    legacy_wf = Workflow.load(FIXTURES / "legacy_titled.wic")
+    sub_wf = Workflow.load(FIXTURES / "calls_echo.wic")
 
     wf_in = Inputs(greeting=T.String)
     s_nf = Step("s_nf", nf_tool).bind(msg=wf_in.greeting)
-    s_leg = Step("s_leg", legacy_wf, title="Legacy\nCall").bind(greeting=s_nf.outputs.out)
+    s_sub = Step("s_sub", sub_wf, title="Sub\nCall").bind(msg=s_nf.outputs.out)
     composed = Workflow(
         "cross_door_nf",
         inputs=wf_in,
-        steps=[s_nf, s_leg],
-        outputs=Outputs(leg=s_leg.outputs.first_out),
+        steps=[s_nf, s_sub],
+        outputs=Outputs(sub=s_sub.outputs.out),
     )
     assert not composed.check()
     compiled = composed.compile(target="cwl", out_dir=tmp_path / "cwl_out")

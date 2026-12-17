@@ -16,9 +16,6 @@ from core.test_setup import load_test_registry, workflow_paths
 
 from sophios import driver
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, text, types
-from sophios.doors import legacy
-from sophios.doors.legacy.parse import parse_legacy_wic
-from sophios.kernel import abt
 from sophios.surface import wic
 
 
@@ -33,18 +30,15 @@ class Case:
 
 def _compile_corpus_file(path: Path) -> None:
     registry = load_test_registry()
-    text = path.read_text(encoding="utf-8")
-    if legacy.peek_wic_dialect(text, path=str(path)) != "0.0.1":
-        doc, _ = wic.parse_wic(text, path=str(path))
-        if isinstance(doc, wic.ToolWicDoc):
-            Tool.load(path, search_dirs=registry.search_dirs, namespace_dirs=registry.namespace_dirs)
-            return
+    doc, _ = wic.parse_wic(path.read_text(encoding="utf-8"), path=str(path))
+    if isinstance(doc, wic.ToolWicDoc):
+        Tool.load(path, search_dirs=registry.search_dirs, namespace_dirs=registry.namespace_dirs)
+        return
     driver.compile_workflow(
         path,
         target="cwl",
         search_dirs=registry.search_dirs,
         namespace_dirs=registry.namespace_dirs,
-        legacy_policy=registry.legacy_policy,
     )
 
 
@@ -65,19 +59,13 @@ def _build_deep_nesting(depth: int) -> Workflow:
     return curr
 
 
-def _compile_wide_legacy_inference() -> None:
-    registry = load_test_registry()
-    lines = ["steps:"]
-    for _ in range(100):
-        lines.extend(["- id: touch", "  in:", "    filename: !ii item.txt"])
-    resolver = driver.CompositeResolver(
-        search_dirs=registry.search_dirs,
-        namespace_dirs=registry.namespace_dirs,
-        legacy_policy=registry.legacy_policy,
-    )
-    wf, _ = resolver.resolve_wic_text("\n".join(lines) + "\n", virtual_name="wide.wic")
-    assert isinstance(wf, abt.Workflow)
-    driver.compile_workflow(wf, target="cwl")
+def _compile_wide_inference() -> None:
+    lines = ["workflow: wide", "steps:"]
+    for idx in range(100):
+        lines.append(f"  s{idx}: {{run: std/echo, in: {{message: item_{idx}}}}}")
+    wf, diags = driver.CompositeResolver().resolve_wic_text("\n".join(lines) + "\n", virtual_name="wide.wic")
+    assert wf is not None and not diags
+    driver.compile_workflow(wf, target="cwl")  # type: ignore[arg-type]
 
 
 _CORPUS: Final = sorted(path for paths in workflow_paths().values() for path in paths.values())
@@ -86,11 +74,7 @@ _SCATTER: Final = Path(__file__).with_name("scattering_scaling.wic")
 
 def _parse_corpus() -> None:
     for path in _CORPUS:
-        text = path.read_text(encoding="utf-8")
-        if legacy.peek_wic_dialect(text, path=str(path)) == "0.0.1":
-            parse_legacy_wic(text, path=str(path))
-        else:
-            wic.parse_wic(text, path=str(path))
+        wic.parse_wic(path.read_text(encoding="utf-8"), path=str(path))
 
 
 def _run_scatter(runner: str, size: int) -> None:
@@ -123,12 +107,12 @@ CASES: Final[tuple[Case, ...]] = (
         ),
         Case(
             "wide_inference",
-            "100-step workflow exercising backward edge-inference scanning.",
-            run=_compile_wide_legacy_inference,
+            "100-step 0.2.0 workflow exercising elaboration and backward edge-inference scanning.",
+            run=_compile_wide_inference,
         ),
         Case(
             "parse_only",
-            "Surface/legacy YAML parsing across the corpus without elaboration or lowering.",
+            "Surface YAML parsing across the corpus without elaboration or lowering.",
             run=_parse_corpus,
         ),
     )

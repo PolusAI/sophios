@@ -1,6 +1,9 @@
-# Two levels down, with an edge inference made.
+# Two levels down, with an edge inferred automatically from touch.file to cat.file.
+workflow: inner
 steps:
-- id: touch
-  in:
-    filename: !ii b.txt
-- id: cat
+  touch:
+    run: std/touch
+    in:
+      filename: b.txt
+  cat:
+    run: std/cat
