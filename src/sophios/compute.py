@@ -65,7 +65,7 @@ from .runners import (  # SlurmSettings is re-exported
     unwrap_inputs,
 )
 from .runtime._bundle import (
-    coerce_runtime_val,
+    bind_workflow_inputs,
     inline_cwl_artifact,
     lower_for_runtime,
     runner_job_inputs,
@@ -176,19 +176,8 @@ def build_request(
     abt_wf = workflow if isinstance(workflow, abt.Workflow) else workflow.to_kernel()
 
     if target == 'nextflow':
-        ports = {p.name: p for p in abt_wf.inputs}
-        given_raw = dict(raw_inputs or {})
-        unknown = sorted(set(given_raw) - set(ports))
-        if unknown:
-            raise diagnostics.SophiosError.error(
-                diagnostics.Code.E201,
-                f"Unknown workflow input(s): {', '.join(unknown)}",
-            )
-        coerced = {
-            k: coerce_runtime_val(v, ports[k].typ, port_name=k)
-            for k, v in given_raw.items()
-        }
-        svc = NextflowBackdoor().compile_service(abt_wf, inputs=coerced)
+        bound, _ = bind_workflow_inputs(abt_wf, raw_inputs, target='nextflow', require_all=True)
+        svc = NextflowBackdoor().compile_service(abt_wf, inputs=bound)
         if isinstance(svc, Refused):
             raise diagnostics.SophiosError(svc.diagnostics)
         compiled: Json = {'files': {'main.nf': svc.script}}
@@ -199,6 +188,7 @@ def build_request(
             target='cwl',
             inputs=raw_inputs,
             resolve_relative=False,
+            require_inputs=True,
         )
         inlined_doc, _ = inline_cwl_artifact(lowered.artifact)
         compiled = inlined_doc

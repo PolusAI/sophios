@@ -1,5 +1,5 @@
 """Stateless FastAPI compiler service accepting self-contained 0.2.0 `.wic` workflows only."""
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 import hmac
 import os
 from typing import Any
@@ -13,7 +13,7 @@ from sophios import __version__, compute, diagnostics, driver, runners
 from sophios.doors import legacy as legacy_door
 from sophios.doors.cwl import CwlBackdoor
 from sophios.doors.nextflow import NextflowBackdoor
-from sophios.doors.protocols import Lowered, Refused
+from sophios.doors.protocols import Lowered, Refused, child_exprs
 from sophios.kernel import abt
 from sophios.runtime._bundle import inline_cwl_artifact
 from sophios.std import read_std_tool
@@ -37,6 +37,51 @@ _DEFAULT_MAX_BYTES = 1_048_576
 _ENV_TOKEN = "SOPHIOS_REST_TOKEN"
 _ENV_MAX_BYTES = "SOPHIOS_REST_MAX_BYTES"
 _ENV_CORS_ORIGINS = "SOPHIOS_REST_CORS_ORIGINS"
+_REMOTE_URI_PREFIXES: tuple[str, ...] = ("http://", "https://", "s3://", "gs://", "az://")
+
+
+def _local_locs_in_val(val: abt.Val) -> Iterator[str]:
+    match val:
+        case abt.FileVal(loc=loc, companions=comps):
+            if not loc.lower().startswith(_REMOTE_URI_PREFIXES):
+                yield loc
+            for _, comp in comps:
+                yield from _local_locs_in_val(comp)
+        case abt.DirVal(loc=loc):
+            if not loc.lower().startswith(_REMOTE_URI_PREFIXES):
+                yield loc
+        case abt.ListVal(items):
+            for item in items:
+                yield from _local_locs_in_val(item)
+        case abt.MapVal(items) | abt.RecordVal(items):
+            for _, item in items:
+                yield from _local_locs_in_val(item)
+        case abt.InjVal(_, payload) | abt.DynVal(payload):
+            yield from _local_locs_in_val(payload)
+
+
+def _local_locs_in_wf(wf: abt.Workflow) -> Iterator[str]:
+    def _expr(e: abt.Expr) -> Iterator[str]:
+        if isinstance(e, abt.Lit):
+            yield from _local_locs_in_val(e.value)
+            return
+        if isinstance(e, abt.CallExpr):
+            if isinstance(e.target, abt.Workflow):
+                yield from _local_locs_in_wf(e.target)
+            else:
+                for p in e.target.inputs:
+                    if p.default is not None:
+                        yield from _local_locs_in_val(p.default)
+        for child in child_exprs(e):
+            yield from _expr(child)
+
+    for p in wf.inputs:
+        if p.default is not None:
+            yield from _local_locs_in_val(p.default)
+    for b in wf.bindings:
+        yield from _expr(b.expr)
+    for _, out_e in wf.outputs:
+        yield from _expr(out_e)
 
 
 class _MemoryOnlyResolver:
@@ -106,6 +151,18 @@ def _load_stuffed_wic(text: str) -> tuple[abt.Workflow | None, tuple[diagnostics
                 fix="Submit a `workflow:` document containing the tool inline under `steps:`.",
             ),
         )
+    local_paths = tuple(dict.fromkeys(_local_locs_in_wf(obj)))
+    if local_paths:
+        errs = tuple(
+            diagnostics.Diagnostic(
+                diagnostics.Severity.ERROR,
+                diagnostics.Code.E303,
+                f"Stateless compilation cannot resolve local path {loc!r}",
+                fix="Declare a workflow input or pass a remote URI (http://, https://, s3://, gs://, az://).",
+            )
+            for loc in local_paths
+        )
+        return None, (*diags, *errs)
     return obj, diags
 
 

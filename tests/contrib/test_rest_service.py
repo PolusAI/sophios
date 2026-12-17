@@ -1,4 +1,6 @@
 """Tests for the stateless 0.2.0 `.wic` compiler REST service (`sophios.contrib.rest`)."""
+from concurrent.futures import ThreadPoolExecutor
+import os
 import shutil
 
 from fastapi.testclient import TestClient
@@ -93,6 +95,12 @@ def test_health_openapi_check_compile_and_draw() -> None:
         svg = client.post("/draw", json={"wic": _STUFFED_WIC, "format": "svg"})
         assert svg.status_code == 200 and svg.json()["ok"] is True and "<svg" in svg.json()["content"]
 
+    wics = (_STUFFED_WIC, _INLINE_TOOL_WIC) * 4
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda src: client.post("/compile", json={"wic": src, "target": "cwl"}).json(), wics))
+    assert all(r["ok"] is True for r in results)
+    assert [r["entry"] for r in results] == ["greet_rest.cwl", "inline_rest.cwl"] * 4
+
 
 @pytest.mark.fast
 @pytest.mark.contrib
@@ -114,6 +122,19 @@ def test_service_bundle_routes_cwl_and_nextflow() -> None:
     assert bad_in.status_code == 200
     bad_body = bad_in.json()
     assert bad_body["ok"] is False and any(d["code"] == "E201" for d in bad_body["diagnostics"])
+
+    for tgt in ("cwl", "nextflow"):
+        miss = client.post("/service-bundle", json={"wic": _STUFFED_WIC, "target": tgt, "inputs": {}}).json()
+        assert miss["ok"] is False and any(d["code"] == "E201" for d in miss["diagnostics"])
+
+    for loc, ok in (
+        ("observations.tsv", False), ("/tmp/atomselect.py", False), ("file:///tmp/atomselect.py", False),
+        ("FILE:///tmp/atomselect.py", False), ("rel/a://b", False), ("s3://bucket/a.tsv", True), ("http://[x", True),
+    ):
+        local_wic = f"workflow: rw\nsteps:\n  c:\n    run: std/cat\n    in: {{file: {loc!r}}}\n    out: !& r\noutputs: {{t: !* r.stdout}}\n"
+        loc_res = client.post("/compile", json={"wic": local_wic, "target": "cwl"}).json()
+        assert loc_res["ok"] is ok and (ok or any(d["code"] == "E303" for d in loc_res["diagnostics"]))
+        assert os.getcwd() not in str(loc_res["diagnostics"])
 
 
 @pytest.mark.fast

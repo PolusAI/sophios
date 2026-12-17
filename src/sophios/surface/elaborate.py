@@ -101,12 +101,12 @@ def _scalar_val(val: Any) -> tuple[abt.Val, types.Type] | None:
 
 
 def _located(loc: str, span: diagnostics.SourceSpan | None) -> str:
-    """A path written in a document, made absolute from the folder of that document and spelled with `/`, as
-    the Python API writes it."""
+    """Resolve a path written in a disk document; leave URIs, absolute paths, and non-disk spans verbatim."""
     if "://" in loc or Path(loc).is_absolute():
         return loc
-    folder = Path(span.path).parent if span is not None else Path()
-    return (folder / loc).resolve().as_posix()
+    if span is None or not Path(span.path).is_absolute():
+        return loc
+    return (Path(span.path).parent / loc).resolve().as_posix()
 
 
 def file_input(given: abt.FileVal, port: types.FileT) -> abt.FileVal:
