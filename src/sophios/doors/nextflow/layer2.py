@@ -739,10 +739,8 @@ class Layer2Compiler:
         self, bindings: tuple[abt.Binding, ...], env: dict[str, _Ch], lines: list[str], ctx: _Ctx
     ) -> None:
         for b in bindings:
-            authored = getattr(b.meta.origin, "authored_name", None)
             prev_label = self._cur_step_label
-            local_lbl = authored if isinstance(authored, str) else b.meta.step_id
-            self._cur_step_label = f"{prev_label}~{local_lbl}" if prev_label else local_lbl
+            self._cur_step_label = f"{prev_label}~{b.meta.step_id}" if prev_label else b.meta.step_id
             env[b.var] = self._lower_expr(b.expr, env, lines, ctx)
             self._cur_step_label = prev_label
 

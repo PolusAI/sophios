@@ -290,7 +290,6 @@ type = "independence"
 modules = [
     "sophios.doors.cwl",
     "sophios.doors.nextflow",
-    "sophios.doors.legacy",
 ]
 
 [[tool.importlinter.contracts]]

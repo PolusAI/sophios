@@ -10,7 +10,6 @@ from fastapi.responses import JSONResponse
 import graphviz
 
 from sophios import __version__, compute, diagnostics, driver, runners
-from sophios.doors import legacy as legacy_door
 from sophios.doors.cwl import CwlBackdoor
 from sophios.doors.nextflow import NextflowBackdoor
 from sophios.doors.protocols import Lowered, Refused, child_exprs
@@ -128,16 +127,6 @@ def _has_errors(diags: Sequence[diagnostics.Diagnostic]) -> bool:
 
 def _load_stuffed_wic(text: str) -> tuple[abt.Workflow | None, tuple[diagnostics.Diagnostic, ...]]:
     """Parse and statically check a self-contained 0.2.0 `.wic` workflow in memory (zero disk reads)."""
-    dialect = legacy_door.peek_wic_dialect(text, path="<request>.wic")
-    if dialect != "0.2.0":
-        return None, (
-            diagnostics.Diagnostic(
-                diagnostics.Severity.ERROR,
-                diagnostics.Code.E102,
-                f"Only self-contained 0.2.0 .wic workflows are accepted (detected {dialect!r})",
-                fix="Convert the workflow to 0.2.0 .wic with all steps inlined before submitting.",
-            ),
-        )
     obj, diags = wic.from_wic(text, resolver=_MemoryOnlyResolver(), path="<request>.wic")
     if obj is None or _has_errors(diags):
         return None, diags

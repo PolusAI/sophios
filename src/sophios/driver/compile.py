@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sophios import diagnostics
-from sophios.doors import legacy
 from sophios.doors.protocols import Artifact, Lowered, Refused
 from sophios.kernel import abt, statics
 from sophios.surface import infer, wic
@@ -110,9 +109,7 @@ def compile_workflow(
     target: str = "cwl",
     search_dirs: Sequence[Path] = (),
     namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
-    legacy_policy: legacy.InferencePolicy | None = None,
     inference_policy: infer.InferencePolicy | None = None,
-    exclude_dir: Path | None = None,
     out_dir: Path | None = None,
     pack: bool = False,
 ) -> CompileResult:
@@ -124,8 +121,7 @@ def compile_workflow(
         target: Registered back-door target name (`'cwl'` or `'nextflow'`).
         search_dirs: Additional directories searched when resolving relative `run:` refs.
         namespace_dirs: Optional namespace-keyed search directories (from `sophios.toml`).
-        legacy_policy: Optional inference policy for quarantined 0.0.1 `.wic` files.
-        exclude_dir: Optional directory excluded from recursive legacy file discovery.
+        inference_policy: Optional 0.2.0 edge-inference policy.
         out_dir: Directory where generated target files are written. When `None`, files
             stay in memory on `CompileResult.artifact`.
         pack: When `True` and `target == 'cwl'`, also emit a single packed CWL file via
@@ -141,9 +137,7 @@ def compile_workflow(
             base_dir=source.parent,
             search_dirs=search_dirs,
             namespace_dirs=namespace_dirs,
-            legacy_policy=legacy_policy,
             inference_policy=inference_policy,
-            exclude_dir=exclude_dir,
         )
         obj, stage12_diags = resolver.resolve(source.name)
         if obj is None or any(d.severity is diagnostics.Severity.ERROR for d in stage12_diags):
@@ -166,7 +160,7 @@ def compile_workflow(
                         diagnostics.Severity.ERROR,
                         diagnostics.Code.E102,
                         f"Expected workflow document, got tool {obj.name!r}",
-                        fix="Pass a `workflow:` or legacy `steps:` file to compile_workflow.",
+                        fix="Pass a `workflow:` file to compile_workflow.",
                     ),
                 ),
             )

@@ -5,7 +5,6 @@ import sys
 from typing import Any
 
 from . import __version__, diagnostics, runners
-from .doors import legacy
 from .doors.nextflow import NF_ENGINE_CONFIG
 from .driver import GraphOptions
 from .runners import Cwltool, RunSettings, runners_of
@@ -67,21 +66,6 @@ def _add_compile_flags(sub: argparse.ArgumentParser) -> None:
         choices=("auto", "strict", "off"),
         default="auto",
         help="Edge inference mode: `auto`, `strict` (treat `E208` as error), or `off`.",
-    )
-    # 0.0.1 legacy-only flags (deleted when doors/legacy is removed).
-    leg = sub.add_argument_group("legacy 0.0.1 options")
-    leg.add_argument(
-        "--no_inference_naming_conventions",
-        dest="inference_use_naming_conventions",
-        default=True,
-        action="store_false",
-        help="Disable port naming and prefix-renaming tie-breakers during legacy 0.0.1 inference.",
-    )
-    leg.add_argument(
-        "--insert_steps_automatically",
-        default=False,
-        action="store_true",
-        help="Auto-insert legacy 0.0.1 converter steps when direct formats differ.",
     )
     _add_diagnostics(sub)
 
@@ -161,8 +145,8 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
     _add_diagnostics(p_draw)
 
     p_import = subs.add_parser(
-        "import", help="Lift a `.cwl`, `.nf` (`file.nf#PROC`), or `0.0.1` `.wic` file into `0.2.0` `.wic`.", allow_abbrev=False)
-    p_import.add_argument("source", help="Path to `.cwl`, `.nf` (`file.nf#PROCESS`), or `0.0.1` `.wic` file.")
+        "import", help="Lift a `.cwl` or `.nf` (`file.nf#PROC`) file into `0.2.0` `.wic`.", allow_abbrev=False)
+    p_import.add_argument("source", help="Path to `.cwl` or `.nf` (`file.nf#PROCESS`) file.")
     p_import.add_argument("-o", "--out", default="", metavar="PATH",
                           help="Output `.wic` file or directory (stdout if omitted).")
     p_import.add_argument("--scaffold", action="store_true",
@@ -218,16 +202,6 @@ def parse_argv(argv: Sequence[str] | None = None) -> tuple[argparse.Namespace, l
                 f"-t nextflow supports {' or '.join(NF_ENGINE_CONFIG)}, not --engine {args.engine}"
             )
     return args, passthrough
-
-
-def legacy_policy_from_args(args: argparse.Namespace) -> legacy.InferencePolicy:
-    """Convert parsed CLI inference flags into `legacy.InferencePolicy`."""
-    return legacy.InferencePolicy(
-        disabled=args.infer == "off",
-        strict=args.infer == "strict",
-        use_naming_conventions=bool(args.inference_use_naming_conventions),
-        insert_steps_automatically=bool(args.insert_steps_automatically),
-    )
 
 
 def graph_options_from_args(args: argparse.Namespace) -> GraphOptions:
