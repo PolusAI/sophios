@@ -19,17 +19,14 @@ def test_sophios_toml_walks_upward_and_resolves_relative_paths(
     nested.mkdir(parents=True)
     config_file = project / 'sophios.toml'
     config_file.write_text(
-        'renaming_conventions = [["a_", "b_"]]\n'
         '[search_paths_cwl]\n'
         'global = ["tools"]\n'
         '[search_paths_wic]\n'
-        'global = ["workflows"]\n'
-        '[inference_rules]\n'
-        '"edam:format_3881" = "continue"\n',
+        'global = ["workflows"]\n',
         encoding='utf-8',
     )
     workflow = nested / 'w.wic'
-    workflow.write_text('steps: []\n', encoding='utf-8')
+    workflow.write_text('workflow: w\nsteps: {}\n', encoding='utf-8')
     other_cwd = tmp_path / 'elsewhere'
     other_cwd.mkdir()
     monkeypatch.chdir(other_cwd)
@@ -38,8 +35,6 @@ def test_sophios_toml_walks_upward_and_resolves_relative_paths(
     loaded = sophios_config.load_config(workflow)
     assert loaded['search_paths_cwl']['global'] == [str(project / 'tools')]
     assert loaded['search_paths_wic']['global'] == [str(project / 'workflows')]
-    assert loaded['inference_rules'] == {'edam:format_3881': 'continue'}
-    assert sophios_config.renamings_of(loaded) == [('a_', 'b_')]
 
     for tag in ('search_paths_cwl', 'search_paths_wic'):
         config_file.write_text(f'[{tag}]\nglobal = "/not/a/list"\n', encoding='utf-8')
@@ -61,7 +56,6 @@ def test_empty_home_and_missing_sophios_toml_work_without_writing_home(
     monkeypatch.chdir(workdir)
     assert sophios_config.find_config(workdir) is None
     assert sophios_config.load_config(workdir) == sophios_config.empty_config()
-    assert sophios_config.renamings_of(sophios_config.empty_config()) == list(sophios_config.SHIPPED_RENAMINGS)
 
     shutil.copy(ADAPTERS / 'echo.cwl', workdir / 'echo.cwl')
     (workdir / 'hello.wic').write_text(

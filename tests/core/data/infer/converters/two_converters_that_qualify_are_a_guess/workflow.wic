@@ -1,4 +1,0 @@
-# Both converters qualify: the first by name is inserted and the choice is a E208 note.
-steps:
-- id: mk_zip
-- id: use_amber

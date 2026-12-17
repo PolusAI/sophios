@@ -5,51 +5,51 @@
   palette: black
   clusters:
     cluster_drawn.wic: {label: My Pipeline}
-    cluster_sub@4: {label: Called}
-    cluster_sub@4~inner: {label: inner.wic}
-    cluster_sub@5: {label: Own}
-    cluster_sub@5~inner: {label: inner.wic}
-    cluster_plain: {label: plain.wic}
+    cluster_sub1: {label: Called}
+    cluster_sub1~inner: {label: inner}
+    cluster_sub2: {label: Own}
+    cluster_sub2~inner: {label: inner}
+    cluster_plain: {label: plain}
   boxes:
     touch: [Make\nit, rounded]
     echo: [echo, rounded]
     cat: [cat, rounded]
-    sub@4~cat: [cat, rounded]
-    sub@4~inner~touch: [touch, rounded]
-    sub@4~inner~cat: [cat, rounded]
-    sub@5~cat: [cat, rounded]
-    sub@5~inner~touch: [touch, rounded]
-    sub@5~inner~cat: [cat, rounded]
+    sub1~cat: [cat, rounded]
+    sub1~inner~touch: [touch, rounded]
+    sub1~inner~cat: [cat, rounded]
+    sub2~cat: [cat, rounded]
+    sub2~inner~touch: [touch, rounded]
+    sub2~inner~cat: [cat, rounded]
     plain~echo: [echo, rounded]
-  absent: [sub@4, sub@5, plain, sub@4~inner, sub@5~inner]
+  absent: [sub1, sub2, plain, sub1~inner, sub2~inner]
   edges:
   - [touch, cat, {color: blue}]
-  - [touch, sub@4~cat, {color: blue}]
-  - [sub@4~inner~touch, sub@4~inner~cat, {color: black}]
-  - [touch, sub@5~cat, {color: blue}]
-  - [sub@5~inner~touch, sub@5~inner~cat, {color: black}]
+  - [touch, sub1~cat, {color: blue}]
+  - [sub1~inner~touch, sub1~inner~cat, {color: black}]
+  - [touch, sub2~cat, {color: blue}]
+  - [sub2~inner~touch, sub2~inner~cat, {color: black}]
 - flags: [--label-steps]
   palette: black
-  boxes: {touch: [touch, rounded], cat: [cat, rounded], sub@4~cat: [sub@4~cat, rounded]}
+  boxes: {touch: [touch, rounded], cat: [cat, rounded], sub1~cat: [sub1~cat, rounded]}
 - flags: [--label-edges, --dark]
   palette: white
   edges:
   - [touch, cat, {label: file, color: lightskyblue, fontcolor: white}]
-  - [touch, sub@4~cat, {label: file, color: lightskyblue, fontcolor: white}]
-  - [sub@4~inner~touch, sub@4~inner~cat, {label: file, color: white, fontcolor: white}]
-  - [touch, sub@5~cat, {label: file, color: lightskyblue, fontcolor: white}]
-  - [sub@5~inner~touch, sub@5~inner~cat, {label: file, color: white, fontcolor: white}]
+  - [touch, sub1~cat, {label: file, color: lightskyblue, fontcolor: white}]
+  - [sub1~inner~touch, sub1~inner~cat, {label: file, color: white, fontcolor: white}]
+  - [touch, sub2~cat, {label: file, color: lightskyblue, fontcolor: white}]
+  - [sub2~inner~touch, sub2~inner~cat, {label: file, color: white, fontcolor: white}]
 - flags: [--depth, '0']
   palette: black
   clusters: {cluster_drawn.wic: {label: My Pipeline}}
-  boxes: {sub@4: [Called, rounded], sub@5: [Own, rounded], plain: [plain.wic, rounded]}
-  absent: [sub@4~cat, sub@5~cat, plain~echo]
+  boxes: {sub1: [Called, rounded], sub2: [Own, rounded], plain: [plain, rounded]}
+  absent: [sub1~cat, sub2~cat, plain~echo]
   edges:
   - [touch, cat, {color: blue}]
-  - [touch, sub@4, {color: blue}]
-  - [touch, sub@5, {color: blue}]
+  - [touch, sub1, {color: blue}]
+  - [touch, sub2, {color: blue}]
 - flags: [--depth, '1']
   palette: black
-  clusters: {cluster_drawn.wic: {}, cluster_sub@4: {}, cluster_sub@5: {}, cluster_plain: {}}
-  boxes: {sub@4~inner: [inner.wic, rounded], sub@5~inner: [inner.wic, rounded]}
-  absent: [sub@4~inner~touch, sub@5~inner~touch]
+  clusters: {cluster_drawn.wic: {}, cluster_sub1: {}, cluster_sub2: {}, cluster_plain: {}}
+  boxes: {sub1~inner: [inner, rounded], sub2~inner: [inner, rounded]}
+  absent: [sub1~inner~touch, sub2~inner~touch]

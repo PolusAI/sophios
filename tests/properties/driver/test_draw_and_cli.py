@@ -11,14 +11,6 @@ from ruamel.yaml import YAML
 from sophios import cli, diagnostics, driver
 from sophios.doors.nextflow import has_nextflow_jvm
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, text, types
-from sophios.api.python.legacy import (
-    CommandLineTool,
-    Input as LegacyInput,
-    Inputs as LegacyInputs,
-    Output as LegacyOutput,
-    Outputs as LegacyOutputs,
-    cwl,
-)
 from sophios.driver import GraphOptions, draw_workflow
 from sophios.kernel import abt, types as ktypes
 from sophios.surface import wic
@@ -197,19 +189,14 @@ def test_sophios_import_roundtrips_emitted_cwl_tools(
 ) -> None:
     """`sophios import` lifts any emitted CWL CommandLineTool back into parseable, compilable 0.2.0 `.wic`."""
     work = tmp_path_factory.mktemp("import_prop")
-    clt = (
-        CommandLineTool(
-            f"tool_{tool_idx}",
-            LegacyInputs(
-                verbose=LegacyInput(cwl.boolean, default=flag_default, prefix="-v", position=1),
-                msg=LegacyInput(cwl.string, position=2),
-            ),
-            LegacyOutputs(out=LegacyOutput.stdout()),
-        )
-        .base_command("echo")
-        .stdout("out.txt")
+    cwl_path = work / "emitted.cwl"
+    cwl_path.write_text(
+        f"cwlVersion: v1.2\nclass: CommandLineTool\nid: tool_{tool_idx}\nbaseCommand: echo\n"
+        f"inputs:\n  verbose: {{type: boolean, default: {str(flag_default).lower()}, inputBinding: {{prefix: -v, position: 1}}}}\n"
+        "  msg: {type: string, inputBinding: {position: 2}}\n"
+        "outputs:\n  out: {type: stdout}\nstdout: out.txt\n",
+        encoding="utf-8",
     )
-    cwl_path = clt.write_cwl(work / "emitted.cwl")
 
     out_wic = work / "lifted.wic"
     with pytest.MonkeyPatch.context() as mp:
@@ -233,30 +220,24 @@ def test_sophios_import_roundtrips_emitted_cwl_tools(
             wic.ToolWicDoc,
             marks=pytest.mark.nextflow,
         ),
-        (SURFACE_FIXTURES / "legacy_titled.wic", "", wic.WorkflowWicDoc),
     ],
 )
-def test_sophios_import_lifts_cwl_nextflow_and_legacy_wic(
+def test_sophios_import_lifts_cwl_and_nextflow(
     source_path: Path,
     frag: str,
     expect_kind: type[wic.WicDoc],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`sophios import` lifts `.cwl`, `.nf#PROC`, and `0.0.1` `.wic` sources, named with a folder in front."""
+    """`sophios import` lifts `.cwl` and `.nf#PROC` sources, named with a folder in front."""
     if frag == "#UPPER" and not has_nextflow_jvm():
         pytest.skip("Java 17+ and Nextflow 26+ required")
-    out_dest = tmp_path / "out" if expect_kind is wic.WorkflowWicDoc else tmp_path / "lifted.wic"
+    out_dest = tmp_path / "lifted.wic"
     monkeypatch.chdir(source_path.parents[1])
     rc = run_cli(monkeypatch, "import", f"{source_path.parent.name}/{source_path.name}{frag}", "-o", out_dest)
     assert rc in (0, None)
-    target_wic = out_dest / "legacy_titled.wic" if expect_kind is wic.WorkflowWicDoc else out_dest
-    doc, diags = wic.parse_wic(target_wic.read_text(encoding="utf-8"), path=str(target_wic))
+    doc, diags = wic.parse_wic(out_dest.read_text(encoding="utf-8"), path=str(out_dest))
     assert not diags and isinstance(doc, expect_kind)
-    if isinstance(doc, wic.WorkflowWicDoc):
-        assert doc.data["workflow"] == "legacy_titled"
-        res = driver.compile_workflow(target_wic, target="cwl", search_dirs=(out_dest,))
-        assert res.ok, res.diagnostics
 
 
 @pytest.mark.fast
@@ -280,35 +261,6 @@ def test_sophios_import_refuses_opaque_cwl_with_e301_unless_scaffold_requested(
     doc, diags = wic.parse_wic(text, path=str(scaffold_path))
     assert not diags and isinstance(doc, wic.ToolWicDoc)
     assert "script:" in text
-
-
-@pytest.mark.fast
-def test_a_legacy_cwl_subinterpreter_step_is_refused_with_e301(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """`sophios import` and `Workflow.load` refuse removed legacy `cwl_subinterpreter` steps with `E301`."""
-    search_config(tmp_path, [ADAPTERS])
-    legacy_watched = tmp_path / "legacy_watched.wic"
-    legacy_watched.write_text(
-        "steps:\n"
-        "- id: touch\n"
-        "  in: {filename: !ii greeting.txt}\n"
-        "- id: cwl_subinterpreter\n"
-        "  in: {file_pattern: !ii greeting.txt, cwl_tool: !ii cat, max_times: !ii 3, config: !ii {in: {file: greeting.txt}}}\n",
-        encoding="utf-8",
-    )
-    capsys.readouterr()
-    rc = run_cli(monkeypatch, "import", legacy_watched, "-o", tmp_path / "watched.wic", "--diagnostics", "json")
-    assert rc == 1
-    refused_cli = [(e["code"], e["locator"]["step_id"]) for e in printed(capsys.readouterr().err)]
-    assert refused_cli == [(diagnostics.Code.E301.name, "cwl_subinterpreter")]
-    assert not (tmp_path / "watched.wic").exists()
-    with pytest.raises(diagnostics.SophiosError) as refused:
-        Workflow.load(legacy_watched, search_dirs=[ADAPTERS])
-    refused_api = [(d.code, d.locator.step_id if d.locator else None) for d in refused.value.diagnostics]
-    assert refused_api == [(diagnostics.Code.E301, "cwl_subinterpreter")]
 
 
 @pytest.mark.fast
@@ -350,22 +302,20 @@ def test_cli_inputs_file_resolves_relative_paths_against_inputs_file_parent(
 
 @pytest.mark.fast
 def test_cli_subcommand_grammar_and_target_guards() -> None:
-    """Subcommands, `--` runner passthrough, `--infer`/legacy flags, and CWL-only target guards work cleanly."""
+    """Subcommands, `--` runner passthrough, `--infer`, and CWL-only target guards work cleanly."""
     args, extra = cli.parse_argv(["run", "w.wic", "-t", "nextflow", "-i", "job.yml", "--", "-resume"])
     assert (args.command, args.target, args.inputs, extra) == ("run", "nextflow", "job.yml", ["-resume"])
 
-    inf_args, _ = cli.parse_argv(
-        ["compile", "w.wic", "--infer", "strict", "--no_inference_naming_conventions", "--insert_steps_automatically"]
-    )
-    pol = cli.legacy_policy_from_args(inf_args)
-    assert (pol.disabled, pol.strict, pol.use_naming_conventions,
-            pol.insert_steps_automatically) == (False, True, False, True)
+    inf_args, _ = cli.parse_argv(["compile", "w.wic", "--infer", "strict"])
+    assert inf_args.infer == "strict"
 
     for bad in (
         ["compile", "w.wic", "--", "-resume"],
         ["run", "w.wic", "-t", "nextflow", "--inline"],
         ["run", "w.wic", "-t", "nextflow", "--no-engine-check"],
         ["check", "w.wic", "-t", "nextflow", "--runner", "toil-cwl-runner"],
+        ["compile", "w.wic", "--no_inference_naming_conventions"],
+        ["compile", "w.wic", "--insert_steps_automatically"],
     ):
         with pytest.raises(SystemExit) as exited:
             cli.parse_argv(bad)

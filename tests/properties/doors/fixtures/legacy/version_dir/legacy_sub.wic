@@ -1,6 +1,0 @@
-inputs:
-  msg: string
-steps:
-  echo:
-    in:
-      message: msg

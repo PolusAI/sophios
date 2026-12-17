@@ -8,7 +8,6 @@ from typing import Any
 import pytest
 
 from sophios import config as sophios_config
-from sophios.doors import legacy
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SIBLING_CWL = (
@@ -31,7 +30,6 @@ class CorpusRegistry:
     workflows: dict[str, dict[str, Path]]
     search_dirs: tuple[Path, ...]
     namespace_dirs: dict[str, tuple[Path, ...]]
-    legacy_policy: legacy.InferencePolicy
 
 
 def corpus_config() -> dict[str, Any]:
@@ -97,24 +95,11 @@ def load_test_registry() -> CorpusRegistry:
                     ns_dirs.setdefault(ns, []).append(p)
     dedup_ns = {ns: tuple(dict.fromkeys(dirs)) for ns, dirs in ns_dirs.items()}
     search_dirs = dedup_ns.get("global", ())
-    renamings = tuple(
-        (str(pair[0]), str(pair[1]))
-        for pair in cfg.get("renaming_conventions", ())
-        if isinstance(pair, (list, tuple)) and len(pair) == 2
-    )
-    format_rules = tuple(
-        (str(fmt), str(action)) for fmt, action in cfg.get("inference_rules", {}).items()
-    )
-    policy = legacy.InferencePolicy(
-        renaming_conventions=renamings or legacy.InferencePolicy().renaming_conventions,
-        format_rules=format_rules,
-    )
     return CorpusRegistry(
         tools=_discover(cfg["search_paths_cwl"], ".cwl"),
         workflows=workflow_paths(),
         search_dirs=search_dirs,
         namespace_dirs=dedup_ns,
-        legacy_policy=policy,
     )
 
 

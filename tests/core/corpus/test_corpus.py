@@ -10,13 +10,11 @@ Layout contract per sibling repo (`mm-workflows`, `image-workflows`):
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
-from unittest.mock import patch
 
 import pytest
 
 from properties.doors.harness import assert_no_proprietary_keys, checkouts_root, validate_cwl
 from sophios import diagnostics, driver, runners
-from sophios.doors import legacy
 from sophios.kernel import abt, types
 from sophios.runners import RunSettings
 from sophios.runtime import backends, local, setup
@@ -34,10 +32,6 @@ class WeeklyCase:
     case_id: str
     workflow_path: Path
     inputs_path: Path | None = None
-
-
-def _is_native_wic(path: Path) -> bool:
-    return legacy.peek_wic_dialect(path.read_text(encoding="utf-8"), str(path)) == "0.2.0"
 
 
 def _iter_wic(root: Path) -> list[Path]:
@@ -77,15 +71,12 @@ def _discover_corpus() -> tuple[
             tools.append((_repo_label(repo_root, path), path))
 
         for path in _iter_wic(repo_root / "subworkflows"):
-            if _is_native_wic(path):
-                subworkflows.append((_repo_label(repo_root, path), path))
+            subworkflows.append((_repo_label(repo_root, path), path))
 
         wf_root = repo_root / "workflows"
         weekly_root = wf_root / "weekly"
         repo_workflows: list[Path] = []
         for path in _iter_wic(wf_root):
-            if not _is_native_wic(path):
-                continue
             repo_workflows.append(path)
             if "weekly" not in path.relative_to(wf_root).parts:
                 push_workflows.append((_repo_label(repo_root, path), path))
@@ -103,8 +94,6 @@ def _discover_corpus() -> tuple[
 
         seen_weekly: set[str] = set()
         for path in _iter_wic(weekly_root):
-            if not _is_native_wic(path):
-                continue
             seen_weekly.add(path.stem)
             weekly_cases.append(WeeklyCase(_repo_label(repo_root, path), path, inputs_by_stem.get(path.stem)))
 
@@ -126,9 +115,7 @@ _ALL_WORKFLOWS: Final[list[tuple[str, Path]]] = [
 
 
 def _compile_native(source: Path, out_dir: Path | None = None) -> driver.CompileResult:
-    ban = AssertionError(f"{source.name} fell back to the legacy 0.0.1 door")
-    with patch.object(legacy, "load_legacy_wic", side_effect=ban):
-        result = driver.compile_workflow(source, target="cwl", out_dir=out_dir)
+    result = driver.compile_workflow(source, target="cwl", out_dir=out_dir)
     assert result.ok and result.artifact is not None and result.workflow is not None, (source, result.diagnostics)
     return result
 
@@ -170,10 +157,8 @@ def _run_native(
 @pytest.mark.cwl_corpus
 @pytest.mark.parametrize("label, path", [pytest.param(lbl, p, id=lbl) for lbl, p in _TOOLS])
 def test_native_tool_loads(label: str, path: Path) -> None:
-    """Every `.wic` tool under `tools/` loads through the native 0.2.0 door."""
-    ban = AssertionError(f"{label} fell back to the legacy 0.0.1 door")
-    with patch.object(legacy, "load_legacy_wic", side_effect=ban):
-        loaded = driver.load(path.name, base_dir=path.parent)
+    """Every `.wic` tool under `tools/` loads through the 0.2.0 surface."""
+    loaded = driver.load(path.name, base_dir=path.parent)
     assert isinstance(loaded.to_kernel(), (abt.ExecTask, abt.ScriptTask, abt.OpaqueTask)), label
 
 
@@ -220,7 +205,7 @@ def test_native_workflow_compiles_and_is_self_contained(label: str, path: Path, 
 def test_weekly_inputs_override_matches_workflow(label: str, repo_root: Path, inputs_path: Path) -> None:
     """Every `workflows/weekly/<name>.inputs.yml` pairs with a unique workflow and coerces cleanly."""
     stem = inputs_path.name.removesuffix(".inputs.yml")
-    matches = [p for p in _iter_wic(repo_root / "workflows") if p.stem == stem and _is_native_wic(p)]
+    matches = [p for p in _iter_wic(repo_root / "workflows") if p.stem == stem]
     assert len(matches) == 1, f"{label} matched {len(matches)} workflows: {matches}"
     overrides = read_inputs_yaml(inputs_path)
     assert overrides, f"{label} must override at least one input"
