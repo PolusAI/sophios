@@ -70,7 +70,7 @@ def main() -> int:
     workflow = build_workflow(message=MESSAGE)
 
     if not RUN_WORKFLOW:
-        workflow.compile(out_dir=BASEPATH)
+        workflow.compile(out=BASEPATH)
         print(f"Compiled workflow {workflow.name} to {BASEPATH}/")
         return 0
 

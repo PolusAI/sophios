@@ -114,8 +114,8 @@ _ALL_WORKFLOWS: Final[list[tuple[str, Path]]] = [
 ]
 
 
-def _compile_native(source: Path, out_dir: Path | None = None) -> driver.CompileResult:
-    result = driver.compile_workflow(source, target="cwl", out_dir=out_dir)
+def _compile_native(source: Path, out: Path | None = None) -> driver.CompileResult:
+    result = driver.compile_workflow(source, target="cwl", out=out)
     assert result.ok and result.artifact is not None and result.workflow is not None, (source, result.diagnostics)
     return result
 
@@ -166,7 +166,7 @@ def test_native_tool_loads(label: str, path: Path) -> None:
 @pytest.mark.parametrize("label, path", [pytest.param(lbl, p, id=lbl) for lbl, p in _SUBWORKFLOWS])
 def test_native_subworkflow_compiles(label: str, path: Path, tmp_path: Path) -> None:
     """Every `.wic` fragment under `subworkflows/` compiles cleanly without legacy fallback."""
-    result = _compile_native(path, out_dir=tmp_path / "nested")
+    result = _compile_native(path, out=tmp_path / "nested")
     assert result.artifact is not None and result.root_path is not None
     assert_no_proprietary_keys(result.artifact.files)
     validate_cwl(result.root_path)
@@ -176,7 +176,7 @@ def test_native_subworkflow_compiles(label: str, path: Path, tmp_path: Path) -> 
 @pytest.mark.parametrize("label, path", [pytest.param(lbl, p, id=lbl) for lbl, p in _ALL_WORKFLOWS])
 def test_native_workflow_compiles_and_is_self_contained(label: str, path: Path, tmp_path: Path) -> None:
     """Every entrypoint under `workflows/` compiles cleanly, has no unbound required inputs, and validates inlined."""
-    result = _compile_native(path, out_dir=tmp_path / "nested")
+    result = _compile_native(path, out=tmp_path / "nested")
     assert result.artifact is not None and result.workflow is not None and result.root_path is not None
     assert_no_proprietary_keys(result.artifact.files)
 
@@ -241,7 +241,7 @@ def test_native_inference_reconstructs_modeling_workflow(tmp_path: Path) -> None
     errors = [d for d in diags if d.severity is diagnostics.Severity.ERROR]
     assert not errors and isinstance(inferred_obj, abt.Workflow), diags
 
-    compiled = driver.compile_workflow(inferred_obj, target="cwl", out_dir=tmp_path / "inferred")
+    compiled = driver.compile_workflow(inferred_obj, target="cwl", out=tmp_path / "inferred")
     assert compiled.ok and compiled.root_path is not None and compiled.artifact is not None, compiled.diagnostics
     assert_no_proprietary_keys(compiled.artifact.files)
     validate_cwl(compiled.root_path)

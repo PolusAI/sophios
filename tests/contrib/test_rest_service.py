@@ -89,7 +89,10 @@ def test_health_openapi_check_compile_and_draw() -> None:
     assert nf_data["ok"] is True and nf_data["entry"] == "workflow.nf"
     assert "_sophios_runtime.nf" not in nf_data["files"]
 
-    dot = client.post("/draw", json={"wic": _STUFFED_WIC, "format": "dot"})
+    dot = client.post(
+        "/draw",
+        json={"wic": _STUFFED_WIC, "format": "dot", "dark": True, "label_steps": True, "depth": 1},
+    )
     assert dot.status_code == 200 and dot.json()["ok"] is True and "digraph" in dot.json()["content"]
     if shutil.which("dot") is not None:
         svg = client.post("/draw", json={"wic": _STUFFED_WIC, "format": "svg"})

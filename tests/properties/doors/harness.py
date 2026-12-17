@@ -443,7 +443,7 @@ def assert_one_way_conformance(
     assert checked.ok, checked.errors
     oracle = dynamics.evaluate_workflow(wf, inputs, LocalOracleExec(tmp_dir / "ora"))
     pkg_dir = tmp_dir / f"pkg_{adapter.target}"
-    res = driver.compile_workflow(wf, target=adapter.target, out_dir=pkg_dir)
+    res = driver.compile_workflow(wf, target=adapter.target, out=pkg_dir)
     if not res.ok:
         errs = [d for d in res.diagnostics if d.severity is diagnostics.Severity.ERROR]
         assert errs and all(d.code in _STAGE3_CODES and d.target == adapter.target for d in errs), errs

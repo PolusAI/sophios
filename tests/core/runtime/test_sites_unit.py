@@ -432,7 +432,7 @@ _CHECKED: list[tuple[dict[str, Any], str]] = [
         for runner in (
             Cwltool(pull_dir='/p'),
             Toil(provenance=False),
-            Cwltool(cachedir='c'),
+            Cwltool(cache_dir='c'),
             Cwltool(remove_entrypoints=True),
             Cwltool(ignore_install=True),
             Cwltool(ignore_processes=True),

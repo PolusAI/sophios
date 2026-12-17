@@ -50,7 +50,7 @@ _PASSTHROUGH: dict[str, list[tuple[tuple[str, ...], str, Any]]] = {
 }
 _DEFAULTS: dict[str, Any] = {
     "outdir": "",
-    "cachedir": "",
+    "cache_dir": "",
     "quiet": True,
     "provenance": True,
     "container_engine": "docker",
@@ -71,7 +71,7 @@ _REQUESTS = st.tuples(
         {},
         optional={
             "outdir": st.one_of(st.just(""), _PATHS),
-            "cachedir": st.one_of(st.just(""), _PATHS),
+            "cache_dir": st.one_of(st.just(""), _PATHS),
             "quiet": st.booleans(),
             "provenance": st.booleans(),
             "container_engine": st.sampled_from(["docker", "singularity", "podman", "udocker"]),
@@ -93,7 +93,7 @@ _REQUESTS = st.tuples(
 @example(("wf", "exec", ("toil-cwl-runner", []), {"outdir": "workflow_output"}))
 @example(("bbbc", "base", ("cwltool", []), {}))
 @example(("bbbc", "base", ("toil-cwl-runner", []), {}))
-@example(("wf", "base", ("cwltool", []), {"quiet": False, "cachedir": "cache"}))
+@example(("wf", "base", ("cwltool", []), {"quiet": False, "cache_dir": "cache"}))
 @example(("wf", "base", ("toil-cwl-runner", [(("--batchSystem", "slurm"), "batchSystem", "slurm")]), {}))
 @example(("wf", "base", ("toil-cwl-runner", [(("--batchSystem=slurm",), "batchSystem", "slurm")]), {}))
 @example(("wf", "base", ("cwltool", []), {"env": {"SOPHIOS_TEST_KEPT": "new"}, "container_engine": "podman"}))
@@ -109,7 +109,7 @@ def test_each_cwl_runner_reads_its_command_line_as_the_request_says(
         os.environ, {"SOPHIOS_TEST_KEPT": "kept", "SOPHIOS_TEST_ELSE": "else"}
     ):
         settings = {key: fields[key]
-                    for key in ("container_engine", "provenance", "cachedir", "quiet") if key in fields}
+                    for key in ("container_engine", "provenance", "cache_dir", "quiet") if key in fields}
         run = RunSettings(build("cwl", runner, arguments, **settings), fields.get("outdir", ""))
         request = RunRequest(name, Path(basepath), run, fields.get("documents"), fields.get("env", {}))
         launch = local.launch(request, backends.backend(run.runner))
@@ -130,7 +130,7 @@ def test_each_cwl_runner_reads_its_command_line_as_the_request_says(
     assert read.quiet is (is_cwltool and asked["quiet"])
     assert getattr(read, "pull_image", True) is not is_cwltool
     assert (read.cachedir or None) == (
-        str(Path(asked["cachedir"]).absolute()) if is_cwltool and asked["cachedir"] else None)
+        str(Path(asked["cache_dir"]).absolute()) if is_cwltool and asked["cache_dir"] else None)
     assert read.provenance == (
         f"{base}/provenance/{name}" if asked["provenance"] and "slurm" not in arguments else None)
     docker = read.user_space_docker_cmd or ("podman" if read.podman else "docker")
@@ -514,7 +514,7 @@ def test_compiling_asks_no_input_for_a_folder_written_in_place() -> None:
 @pytest.mark.parametrize("target", ["cwl", "nextflow"])
 def test_a_folder_written_in_place_keeps_its_name_as_written(tmp_path: Path, wic: Path, target: str) -> None:
     """No compiled file names the folder by a path the reader made from the `.wic` file's folder."""
-    driver.compile_workflow(wic, target=target, search_dirs=[wic.parent], out_dir=tmp_path)
+    driver.compile_workflow(wic, target=target, search_dirs=[wic.parent], out=tmp_path)
     texts = [path.read_text(encoding="utf-8") for path in tmp_path.rglob("*") if path.is_file()]
     assert not any(str(wic.parent / "made") in text for text in texts)
 

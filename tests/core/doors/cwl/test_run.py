@@ -47,14 +47,14 @@ def test_cwl_opaque_include_packing_and_errors(tmp_path: Path) -> None:
     wf_in = Inputs(x=String)
     s = Step("s", t).bind(x=wf_in.x)
     wf = Workflow("inc_wf", inputs=wf_in, steps=[s], outputs=Outputs(out=s.outputs.out))
-    res = driver.compile_workflow(wf.to_kernel(), target="cwl", out_dir=tmp_path / "out")
+    res = driver.compile_workflow(wf.to_kernel(), target="cwl", out=tmp_path / "out")
     assert res.ok and res.root_path is not None, res.diagnostics
     if HAS_CWLTOOL:
         rc, out, logs = run_cwltool(res.root_path, {"x": "world"}, tmp_path / "run")
         assert rc == 0 and out is not None and out["out"] == "hi:world", logs
 
     (tmp_path / "lib.js").unlink()
-    res_bad = driver.compile_workflow(wf.to_kernel(), target="cwl", out_dir=tmp_path / "out_bad")
+    res_bad = driver.compile_workflow(wf.to_kernel(), target="cwl", out=tmp_path / "out_bad")
     assert not res_bad.ok and any(d.code is diagnostics.Code.E303 for d in res_bad.diagnostics)
 
 
@@ -71,18 +71,18 @@ def test_cwl_mixed_targets_and_step_default_folding(tmp_path: Path) -> None:
     s2 = Step("read_it", cat_t).bind(file=s1.outputs["out-file"])
     s3 = Step("step_v2", t2).bind(x=s2.outputs.stdout)
     wf_py = Workflow("mixed_py", inputs=wf_in, steps=[s1, s2, s3], outputs=Outputs(res=s3.outputs.y))
-    res_py = driver.compile_workflow(wf_py.to_kernel(), target="cwl", out_dir=tmp_path / "out_py")
+    res_py = driver.compile_workflow(wf_py.to_kernel(), target="cwl", out=tmp_path / "out_py")
     assert res_py.ok and res_py.root_path is not None and res_py.artifact is not None
     assert_no_proprietary_keys(res_py.artifact.files)
     validate_cwl(res_py.root_path)
 
-    res_sub = driver.compile_workflow(_CWL_FIX / "v1/call_sub.wic", target="cwl", out_dir=tmp_path / "out_sub")
+    res_sub = driver.compile_workflow(_CWL_FIX / "v1/call_sub.wic", target="cwl", out=tmp_path / "out_sub")
     assert res_sub.ok and res_sub.root_path is not None
     validate_cwl(res_sub.root_path)
 
-    res_def = driver.compile_workflow(_CWL_FIX / "defaults/call_def.wic", target="cwl", out_dir=tmp_path / "out_def")
+    res_def = driver.compile_workflow(_CWL_FIX / "defaults/call_def.wic", target="cwl", out=tmp_path / "out_def")
     assert res_def.ok and res_def.artifact is not None and res_def.root_path is not None
-    assert not any(k.startswith(("_tools/lit_", "_tools/null_")) for k in res_def.artifact.files)
+    assert not any("~lit_" in k or "~null_" in k for k in res_def.artifact.files)
     validate_cwl(res_def.root_path)
     if HAS_CWLTOOL:
         rc, out, logs = run_cwltool(res_def.root_path, {}, tmp_path / "run_def")
@@ -91,7 +91,7 @@ def test_cwl_mixed_targets_and_step_default_folding(tmp_path: Path) -> None:
 
 def test_cwl_opaque_narrow_numeric_bridge(tmp_path: Path) -> None:
     """Calling an Opaque('cwl') tool with int?/float ports passes cwltool --validate and executes."""
-    res = driver.compile_workflow(_CWL_FIX / "scale/use_scale.wic", target="cwl", out_dir=tmp_path / "out")
+    res = driver.compile_workflow(_CWL_FIX / "scale/use_scale.wic", target="cwl", out=tmp_path / "out")
     assert res.ok and res.root_path is not None and res.artifact is not None
     assert_no_proprietary_keys(res.artifact.files)
     validate_cwl(res.root_path)

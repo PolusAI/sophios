@@ -15,7 +15,7 @@ def test_cookbook_compile_and_validate(tmp_path: Path) -> None:
     search_dirs = [cookbook_dir]
     compiled = 0
     for wf in sorted(cookbook_dir.glob("*.wic")):
-        res = driver.compile_workflow(wf, search_dirs=search_dirs, out_dir=tmp_path / wf.stem)
+        res = driver.compile_workflow(wf, search_dirs=search_dirs, out=tmp_path / wf.stem)
         if not isinstance(driver.load(wf, search_dirs=search_dirs).kernel, abt.Workflow):
             assert not res.ok and any(d.code is diagnostics.Code.E102 for d in res.diagnostics)
         else:
