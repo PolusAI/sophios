@@ -128,14 +128,18 @@ class _YamlCodec:
     """YAML 1.2 round-trip codec enforcing 0.2.0 tag and duplicate-key rules."""
 
     _WIC_TAGS: frozenset[str] = frozenset(("!&", "!*", "!ii"))
-    _YAML: YAML = YAML(typ="rt")
-    _YAML.allow_duplicate_keys = False
-    _YAML.default_flow_style = False
+
+    @staticmethod
+    def _yaml() -> YAML:
+        codec = YAML(typ="rt")
+        codec.allow_duplicate_keys = False
+        codec.default_flow_style = False
+        return codec
 
     @classmethod
     def dump(cls, obj: Any) -> str:
         buf = io.StringIO()
-        cls._YAML.dump(obj, buf)
+        cls._yaml().dump(obj, buf)
         return buf.getvalue()
 
     @classmethod
@@ -202,12 +206,12 @@ class _YamlCodec:
         """The value an `!ii` tag holds: a quoted scalar is a string, anything else is read as YAML."""
         if node.style in ('"', "'"):
             return str(node.value)
-        return cls._YAML.load(str(node.value))
+        return cls._yaml().load(str(node.value))
 
     @classmethod
     def parse(cls, text: str, path: str = "<string>") -> tuple[Any, tuple[diagnostics.Diagnostic, ...]]:
         try:
-            root = cls._YAML.load(text)
+            root = cls._yaml().load(text)
         except YAMLError as exc:
             mark = getattr(exc, "problem_mark", None)
             span = (

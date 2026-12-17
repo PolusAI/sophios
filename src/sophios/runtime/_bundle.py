@@ -26,6 +26,7 @@ from ._job_folders import name_folders_in_job
 __all__ = [
     "EmptyDirectory",
     "PreparedLowered",
+    "bind_workflow_inputs",
     "cwl_containers_from_files",
     "directory_literal",
     "extract_input_file_entries",
@@ -402,6 +403,56 @@ def inline_cwl_artifact(artifact: Artifact) -> tuple[dict[str, Any], Artifact]:
     return inlined, single
 
 
+def bind_workflow_inputs(
+    workflow: abt.Workflow,
+    inputs: Mapping[str, Any] | None = None,
+    *,
+    target: str = "cwl",
+    out_targets: frozenset[str] = frozenset(),
+    root_dir: Path | None = None,
+    inputs_root_dir: Path | None = None,
+    resolve_relative: bool = False,
+    require_all: bool = False,
+) -> tuple[dict[str, abt.Val], dict[str, abt.Val]]:
+    """Validate, coerce, and default workflow inputs; raise `E201` on unknown or (when `require_all`) missing ports."""
+    given = dict(inputs or {})
+    ports_by_name = {p.name: p for p in workflow.inputs}
+    unknown = sorted(set(given) - set(ports_by_name))
+    if unknown:
+        raise diagnostics.SophiosError.error(
+            diagnostics.Code.E201,
+            f"Unknown workflow input(s): {', '.join(unknown)}",
+            f"Declared inputs are: {', '.join(ports_by_name) or '(none)'}.",
+        )
+    if require_all:
+        missing = [
+            p.name for p in workflow.inputs
+            if p.name not in given and p.default is None and not types.is_opt(p.typ)
+        ]
+        if missing:
+            raise diagnostics.SophiosError.error(
+                diagnostics.Code.E201,
+                f"Missing required workflow input(s): {', '.join(missing)}",
+                f"Supply values for: {', '.join(missing)}.",
+            )
+    bound_vals: dict[str, abt.Val] = {}
+    resolved_vals: dict[str, abt.Val] = {}
+    eff_dir = root_dir.resolve() if (resolve_relative and root_dir is not None) else None
+    given_dir = inputs_root_dir.resolve() if (resolve_relative and inputs_root_dir is not None) else eff_dir
+    for port in workflow.inputs:
+        is_out_t = port.name in out_targets
+        keep_bare = is_out_t and target == "cwl"
+        if port.name in given:
+            bval = coerce_runtime_val(given[port.name], port.typ, port_name=port.name,
+                                      base_dir=None, is_output_target=is_out_t)
+            bound_vals[port.name] = bval
+            resolved_vals[port.name] = _resolve_val_locs(bval, given_dir, keep_bare_folder=keep_bare)
+        elif port.default is not None:
+            bound_vals[port.name] = port.default
+            resolved_vals[port.name] = _resolve_val_locs(port.default, eff_dir, keep_bare_folder=keep_bare)
+    return bound_vals, resolved_vals
+
+
 def lower_for_runtime(
     workflow: abt.Workflow,
     *,
@@ -410,6 +461,7 @@ def lower_for_runtime(
     root_dir: Path | None = None,
     inputs_root_dir: Path | None = None,
     resolve_relative: bool = False,
+    require_inputs: bool = False,
     inline_cwl: bool = False,
     container_engine: str = "docker",
     notes: tuple[diagnostics.Diagnostic, ...] = (),
@@ -427,33 +479,17 @@ def lower_for_runtime(
     given = dict(inputs or {})
     if target == "cwl":
         workflow, given = name_folders_in_job(workflow, given)
-    ports_by_name = {p.name: p for p in workflow.inputs}
-    unknown = sorted(set(given) - set(ports_by_name))
-    if unknown:
-        raise diagnostics.SophiosError.error(
-            diagnostics.Code.E201,
-            f"Unknown workflow input(s): {', '.join(unknown)}",
-            f"Declared inputs are: {', '.join(ports_by_name) or '(none)'}.",
-        )
-
     out_targets = find_service_output_folders(workflow)
-    bound_vals: dict[str, abt.Val] = {}
-    resolved_vals: dict[str, abt.Val] = {}
-    eff_dir = root_dir.resolve() if (resolve_relative and root_dir is not None) else None
-    given_dir = inputs_root_dir.resolve() if (resolve_relative and inputs_root_dir is not None) else eff_dir
-
-    for port in workflow.inputs:
-        is_out_t = port.name in out_targets
-        keep_bare = is_out_t and target == "cwl"
-        if port.name in given:
-            bval = coerce_runtime_val(given[port.name], port.typ, port_name=port.name,
-                                      base_dir=None, is_output_target=is_out_t)
-            rval = _resolve_val_locs(bval, given_dir, keep_bare_folder=keep_bare)
-            bound_vals[port.name] = bval
-            resolved_vals[port.name] = rval
-        elif port.default is not None:
-            bound_vals[port.name] = port.default
-            resolved_vals[port.name] = _resolve_val_locs(port.default, eff_dir, keep_bare_folder=keep_bare)
+    bound_vals, resolved_vals = bind_workflow_inputs(
+        workflow,
+        given,
+        target=target,
+        out_targets=out_targets,
+        root_dir=root_dir,
+        inputs_root_dir=inputs_root_dir,
+        resolve_relative=resolve_relative,
+        require_all=require_inputs,
+    )
 
     if target == "cwl":
         report = CwlBackdoor().compile(workflow)
