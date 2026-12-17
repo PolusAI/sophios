@@ -141,13 +141,13 @@ def test_verbatim_third_party_compiles_and_validates(
     path = _stage_rnaseq_nf(tmp_path / "rnaseq_src") if source == "rnaseq_nf" else _TP_FIX / source
     wf = driver.load(path).to_kernel()
     assert isinstance(wf, abt.Workflow)
-    on_cwl = driver.compile_workflow(wf, target="cwl", out_dir=tmp_path / "cwl")
+    on_cwl = driver.compile_workflow(wf, target="cwl", out=tmp_path / "cwl")
     if cwl_refusal is None:
         assert on_cwl.ok and on_cwl.root_path is not None, on_cwl.diagnostics
         validate_cwl(on_cwl.root_path)
     else:
         assert not on_cwl.ok and any(d.code is cwl_refusal for d in on_cwl.diagnostics)
-    on_nextflow = driver.compile_workflow(wf, target="nextflow", out_dir=tmp_path / "nf")
+    on_nextflow = driver.compile_workflow(wf, target="nextflow", out=tmp_path / "nf")
     assert on_nextflow.ok and on_nextflow.root_path is not None, on_nextflow.diagnostics
     bundle, _ = extract_nf_ast(on_nextflow.root_path)
     assert bundle is not None and not bundle["errors"]
@@ -163,7 +163,7 @@ def test_verbatim_portable_hybrid_executes_on_cwl_and_nextflow(tmp_path: Path) -
     r2 = _TP_FIX / "data/ggal_gut_2.fq"
 
     cwl_pkg = driver.compile_workflow(_TP_FIX / "hybrid_portable_rnaseq.wic",
-                                      target="cwl", out_dir=tmp_path / "cwl_pkg")
+                                      target="cwl", out=tmp_path / "cwl_pkg")
     assert cwl_pkg.ok and cwl_pkg.root_path is not None
     cwl_job = tmp_path / "cwl_job.json"
     cwl_job.write_text(
@@ -184,7 +184,7 @@ def test_verbatim_portable_hybrid_executes_on_cwl_and_nextflow(tmp_path: Path) -
                0 for k in ("aligned_bam", "fastqc_html", "fastqc_summary"))
 
     nf_pkg = driver.compile_workflow(_TP_FIX / "hybrid_portable_rnaseq.wic",
-                                     target="nextflow", out_dir=tmp_path / "nf_pkg")
+                                     target="nextflow", out=tmp_path / "nf_pkg")
     assert nf_pkg.ok and nf_pkg.root_path is not None and nf_pkg.workflow is not None
     nf_job = {
         "reads_1": encode_nextflow(file_val(r1), types.FileT()),
@@ -238,7 +238,7 @@ def test_verbatim_nfcore_subworkflow_hybrid_and_rnaseq_nf_execute(tmp_path: Path
     idx_tar = _build_hisat2_index_tar(ref_fa, tmp_path / "idx")
 
     nfc_pkg = driver.compile_workflow(_TP_FIX / "hybrid_nfcore_bam_qc.wic",
-                                      target="nextflow", out_dir=tmp_path / "nfc_pkg")
+                                      target="nextflow", out=tmp_path / "nfc_pkg")
     assert nfc_pkg.ok and nfc_pkg.root_path is not None
     nfc_params = tmp_path / "nfc_params.json"
     nfc_params.write_text(
@@ -263,7 +263,7 @@ def test_verbatim_nfcore_subworkflow_hybrid_and_rnaseq_nf_execute(tmp_path: Path
         assert Path(nfc_out[key]["path"]).stat().st_size > 0, key
 
     rna_main = _stage_rnaseq_nf(tmp_path / "rnaseq_src")
-    rna_pkg = driver.compile_workflow(rna_main, target="nextflow", out_dir=tmp_path / "rna_pkg")
+    rna_pkg = driver.compile_workflow(rna_main, target="nextflow", out=tmp_path / "rna_pkg")
     assert rna_pkg.ok and rna_pkg.root_path is not None
     rna_params = tmp_path / "rna_params.json"
     rna_params.write_text(
@@ -375,7 +375,7 @@ def test_nf_lifted_output_equals_nextflow_run(case: Path, output: str, lift_run:
 
 def _check_bundle(obj: abt.Workflow, expect: dict[str, Any], project: Path, tmp_path: Path) -> None:
     """The Nextflow bundle of a declined import publishes what the project does."""
-    compiled = driver.compile_workflow(obj, target="nextflow", out_dir=tmp_path / "pkg")
+    compiled = driver.compile_workflow(obj, target="nextflow", out=tmp_path / "pkg")
     assert compiled.ok and compiled.root_path is not None
     if expect.get("bundle_runs"):
         returncode, raw_out, logs = _run_nextflow(compiled.root_path, obj, {}, tmp_path / "bundle_run")

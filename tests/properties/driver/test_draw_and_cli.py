@@ -98,48 +98,48 @@ def _nested_chain_workflow(depth: int, width: int, *, mark_inferred: bool) -> ab
 @given(
     depth=st.integers(min_value=0, max_value=3),
     width=st.integers(min_value=1, max_value=4),
-    inline_depth=st.integers(min_value=0, max_value=4),
-    dark_theme=st.booleans(),
+    max_depth=st.integers(min_value=0, max_value=4),
+    dark=st.booleans(),
     label_edges=st.booleans(),
-    label_stepname=st.booleans(),
+    label_steps=st.booleans(),
     mark_inferred=st.booleans(),
 )
 def test_draw_workflow_never_emits_duplicate_step_boxes(
     depth: int,
     width: int,
-    inline_depth: int,
-    dark_theme: bool,
+    max_depth: int,
+    dark: bool,
     label_edges: bool,
-    label_stepname: bool,
+    label_steps: bool,
     mark_inferred: bool,
 ) -> None:
-    """`draw_workflow` emits every step box once and respects `inline_depth` and inferred-edge coloring."""
+    """`draw_workflow` emits every step box once and respects `depth` and inferred-edge coloring."""
     wf = _nested_chain_workflow(depth, width, mark_inferred=mark_inferred)
     opts = GraphOptions(
-        dark_theme=dark_theme,
+        dark=dark,
         label_edges=label_edges,
-        label_stepname=label_stepname,
-        inline_depth=inline_depth,
+        label_steps=label_steps,
+        depth=max_depth,
     )
     dot = draw_workflow(wf, options=opts).source
     defined_nodes = [m.group(1) or m.group(2) for m in _NODE_DEF_RE.finditer(dot)]
     assert len(defined_nodes) == len(set(defined_nodes)), dot
 
     clusters = _CLUSTER_RE.findall(dot)
-    expected_clusters = 1 + min(depth, inline_depth)
+    expected_clusters = 1 + min(depth, max_depth)
     assert len(clusters) == expected_clusters
 
     if depth == 0:
         expected_boxes = width
-    elif inline_depth < depth:
-        expected_boxes = inline_depth + 2
+    elif max_depth < depth:
+        expected_boxes = max_depth + 2
     else:
         expected_boxes = depth + width
     assert len(defined_nodes) == expected_boxes
 
-    inferred_col = "white" if dark_theme else "black"
-    explicit_col = "lightskyblue" if dark_theme else "blue"
-    if width > 1 and (depth == 0 or inline_depth >= depth):
+    inferred_col = "white" if dark else "black"
+    explicit_col = "lightskyblue" if dark else "blue"
+    if width > 1 and (depth == 0 or max_depth >= depth):
         expected_edge_col = inferred_col if mark_inferred else explicit_col
         assert f"color={expected_edge_col}" in dot
 
@@ -159,7 +159,14 @@ def test_cli_graphviz_writes_artifacts_and_emits_e402_note_without_dot(
     wf = Workflow("hello", inputs=inp, steps=[echo], outputs=Outputs(out=echo.outputs.stdout))
     wf.write(wf_path)
 
+    gv_out = tmp_path / "direct.gv"
+    g_gv = wf.draw(gv_out, dark=True)
+    assert gv_out.read_text(encoding="utf-8") == g_gv.source and "dpi" not in g_gv.graph_attr
+
     if shutil.which("dot"):
+        png_out = tmp_path / "direct.png"
+        g_png = wf.draw(png_out, dpi=180)
+        assert png_out.read_bytes().startswith(b"\x89PNG") and "dpi" not in g_png.graph_attr
         out_with_dot = tmp_path / "with_dot"
         assert run_cli(monkeypatch, "draw", wf_path, "-o", out_with_dot) in (0, None)
         assert (out_with_dot / "hello.wic.gv").is_file()

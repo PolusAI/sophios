@@ -32,7 +32,7 @@ FastAPI serves the live OpenAPI 3.1 schema at `GET /openapi.json` and interactiv
 | `POST /check` | Stage 1–3 static check (`{wic, target, engine}`) → `{ok, diagnostics}` |
 | `POST /compile` | Compile to CWL v1.2 (stuffed single-file by default via `inline_cwl: true`) or Nextflow DSL2 → `{ok, target, entry, files, diagnostics}` |
 | `POST /service-bundle` | Build a validated `POST /runs` compute-service request JSON (`{wic, target, inputs, outdir}`) → `{ok, request, diagnostics}` |
-| `POST /draw` | Render Graphviz `dot` or `svg` (`{wic, format, dark_theme, label_edges, label_stepname}`) → `{ok, format, content, diagnostics}` |
+| `POST /draw` | Render Graphviz `dot` or `svg` (`{wic, format, dark, label_edges, label_steps, depth, background}`) → `{ok, format, content, diagnostics}` |
 
 Input requirements:
 

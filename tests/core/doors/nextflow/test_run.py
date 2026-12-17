@@ -155,7 +155,7 @@ def test_nextflow_fixture_edge_cases_and_scattered_companions(tmp_path: Path) ->
 def test_nextflow_readonly_dir_failure_and_resume_caching(tmp_path: Path) -> None:
     """Missing read-only `Dir` fails with `MissingInputPath`; `-resume` caches `map` gather and writable `Dir` tasks."""
     ro_wf = _load_wic_wf("resume/ro_dir_wf.wic")
-    ro_res = driver.compile_workflow(ro_wf, target="nextflow", out_dir=tmp_path / "ro_pkg")
+    ro_res = driver.compile_workflow(ro_wf, target="nextflow", out=tmp_path / "ro_pkg")
     assert ro_res.ok and ro_res.root_path is not None
     rc, _, logs = _run_nextflow(
         ro_res.root_path, ro_wf, {"d": encode_nextflow(abt.DirVal(
@@ -164,7 +164,7 @@ def test_nextflow_readonly_dir_failure_and_resume_caching(tmp_path: Path) -> Non
     assert rc != 0 and "MissingInputPath" in logs
 
     res_wf = _load_wic_wf("resume/resume_wf.wic")
-    compiled = driver.compile_workflow(res_wf, target="nextflow", out_dir=tmp_path / "pkg")
+    compiled = driver.compile_workflow(res_wf, target="nextflow", out=tmp_path / "pkg")
     assert compiled.ok and compiled.root_path is not None
     params_path = tmp_path / "params.json"
     params_path.write_text(
@@ -177,11 +177,11 @@ def test_nextflow_readonly_dir_failure_and_resume_caching(tmp_path: Path) -> Non
         "-output-dir", str(tmp_path / "out"), "-w", str(tmp_path / "work"),
     ]
     env = os.environ | {"NXF_ANSI_LOG": "false", "NXF_OFFLINE": "true"}
-    assert subprocess.run(cmd, cwd=tmp_path / "pkg", env=env, capture_output=True,
+    assert subprocess.run(cmd, cwd=compiled.root_path.parent, env=env, capture_output=True,
                           text=True, check=False).returncode == 0
     trace_path = tmp_path / "trace.tsv"
-    r2 = subprocess.run([*cmd, "-resume", "-with-trace", str(trace_path)], cwd=tmp_path /
-                        "pkg", env=env, capture_output=True, text=True, check=False)
+    r2 = subprocess.run([*cmd, "-resume", "-with-trace", str(trace_path)], cwd=compiled.root_path.parent,
+                        env=env, capture_output=True, text=True, check=False)
     assert r2.returncode == 0, r2.stderr
     rows = [ln.split("\t") for ln in trace_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
     assert [row[rows[0].index("status")] for row in rows[1:]] == ["CACHED", "CACHED", "CACHED"]
@@ -265,7 +265,7 @@ def test_nextflow_bundled_opaque_tuple_abi_and_scatter(tmp_path: Path) -> None:
     assert isinstance(NextflowBackdoor().compile_service(wf), Refused)
     lowered = NextflowBackdoor().compile(wf)
     assert isinstance(lowered, Lowered) and "docker.enabled = true" in lowered.artifact.files["nextflow.config"]
-    res = driver.compile_workflow(wf, target="nextflow", out_dir=tmp_path / "pkg")
+    res = driver.compile_workflow(wf, target="nextflow", out=tmp_path / "pkg")
     assert res.ok and res.root_path is not None
     src_f = tmp_path / "in.txt"
     src_f.write_text("hello", encoding="utf-8")
@@ -302,18 +302,18 @@ def test_nextflow_corpus_runs_through_new_driver(rel_wic: str, tmp_path: Path) -
         pytest.skip(f"Sibling corpus checkout not present: {wic_path}")
     pkg_dir = tmp_path / "pkg"
     res = driver.compile_workflow(
-        wic_path, target="nextflow", search_dirs=_corpus_search_dirs(), out_dir=pkg_dir
+        wic_path, target="nextflow", search_dirs=_corpus_search_dirs(), out=pkg_dir
     )
     assert res.ok and res.root_path is not None, res.diagnostics
     out_dir = tmp_path / "out"
     proc = subprocess.run(
         [
             "nextflow", "run", str(res.root_path),
-            "-params-file", str(pkg_dir / "nextflow_params.json"),
+            "-params-file", str(res.root_path.parent / "nextflow_params.json"),
             "-output-dir", str(out_dir),
             "-w", str(tmp_path / "work"),
         ],
-        cwd=pkg_dir,
+        cwd=res.root_path.parent,
         env=os.environ | {"NXF_ANSI_LOG": "false"},
         capture_output=True,
         text=True,
@@ -334,16 +334,16 @@ def test_a_compiled_nextflow_script_runs_a_folder_written_in_place(wic: str, tmp
     """Nextflow runs the compiled script with its params file and the workflow's own input, nothing more."""
     (tmp_path / "source.txt").write_text("", encoding="utf-8")
     pkg_dir = tmp_path / "pkg"
-    res = driver.compile_workflow(_BACKENDS / wic, target="nextflow", search_dirs=[_BACKENDS], out_dir=pkg_dir)
+    res = driver.compile_workflow(_BACKENDS / wic, target="nextflow", search_dirs=[_BACKENDS], out=pkg_dir)
     assert res.ok and res.root_path is not None, res.diagnostics
-    params_path = pkg_dir / "nextflow_params.json"
+    params_path = res.root_path.parent / "nextflow_params.json"
     params = json.loads(params_path.read_text(encoding="utf-8"))
     params["source"] = {"class": "File", "path": str(tmp_path / "source.txt"), "basename": "source.txt"}
     params_path.write_text(json.dumps(params), encoding="utf-8")
     proc = subprocess.run(
         ["nextflow", "run", str(res.root_path), "-params-file", str(params_path),
          "-output-dir", str(tmp_path / "out"), "-w", str(tmp_path / "work")],
-        cwd=pkg_dir,
+        cwd=res.root_path.parent,
         env=os.environ | {"NXF_ANSI_LOG": "false", "NXF_OFFLINE": "true"},
         capture_output=True,
         text=True,

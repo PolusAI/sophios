@@ -55,18 +55,18 @@ def _read(path: Path) -> dict[str, Any]:
 def test_quiet_changes_only_what_cwltool_is_told(project: Path, monkeypatch: pytest.MonkeyPatch, runner: str) -> None:
     """`--quiet` / `quiet=` adds `--quiet` only to `cwltool` and leaves compiled CWL tools and streams unchanged."""
     commands: list[str] = []
-    monkeypatch.setattr(local, "generate_run_script", commands.append)
+    monkeypatch.setattr(local, "generate_run_script", lambda cmd, _dest=None: commands.append(cmd))
     say = Step("say", Tool.load(project / "tools" / "say.cwl"))
     own = Step("own", Tool.load(project / "tools" / "own.cwl"))
     inline = Step("inline", Tool.load(project / "local" / "local.cwl"))
     for quiet in (True, False):
-        qflags = ["--quiet"] if quiet else []
+        qflags = ["--quiet"] if quiet else ["--no-quiet"]
         assert run_cli(monkeypatch, "compile", "w.wic", "-o", f"compiled_{quiet}") is None
         assert run_cli(
             monkeypatch, "run", "w.wic", "--script-only", *qflags, "--runner", runner, "--basepath", f"run_{quiet}"
         ) is None
         workflow = Workflow("w", steps=[say, own, inline], outputs=Outputs())
-        workflow.run(basepath=f"py_{quiet}", runner=build("cwl", runner, (), quiet=quiet), generate_run_script=True)
+        workflow.run(basepath=f"py_{quiet}", runner=build("cwl", runner, (), quiet=quiet), script_only=True)
         inlined_doc, _ = inline_cwl_artifact(lower_for_runtime(workflow.to_kernel(), target="cwl").artifact)
         assert _read(project / f"py_{quiet}" / "w.cwl") == inlined_doc
         assert {address: tool.get("stdout") for address, tool in _tools(_read(project / f"py_{quiet}" / "w.cwl"))} == {

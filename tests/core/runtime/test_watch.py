@@ -245,9 +245,9 @@ def test_watch_works_with_run_sh_run_async_cli_and_remote_sites(
     cfg = RunConfig(str(tmp_path / "out")).watch(Watch(obs, live={"file": "greeting.txt"}, max_runs=3))
     wf = echo_workflow("demo")
 
-    # 1. generate_run_script wraps run.sh with _watch_agent.py and EXIT cleanup
-    wf.run(config=cfg, generate_run_script=True, basepath=tmp_path / "gen")
-    script = (tmp_path / "run.sh").read_text(encoding="utf-8")
+    # 1. script_only wraps <basepath>/run.sh with _watch_agent.py and EXIT cleanup
+    wf.run(config=cfg, script_only=True, basepath=tmp_path / "gen")
+    script = (tmp_path / "gen" / "run.sh").read_text(encoding="utf-8")
     assert "_watch_agent.py" in script and "WATCH_PID=$!" in script and "trap cleanup_watch EXIT" in script
     assert "--leave-tmpdir" in script and "--tmp-outdir-prefix" in script and "--tmpdir-prefix" in script
     toil_flags = watch.main_runner_with_work(Toil(), tmp_path / "w").flags

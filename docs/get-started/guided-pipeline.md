@@ -175,7 +175,7 @@ sophios draw cohort_qc.wic --label-edges
 Every visual cue tells you how the step behaves:
 - **Bold rounded box:** runs in a loop (`each`).
 - **Dashed border:** conditional (`when`) or failure-tolerant (`on_failure: tolerate`) — may produce no output for some items.
-- **Double border:** nested subworkflow (when collapsed via `inline_depth`).
+- **Double border:** nested subworkflow (when collapsed via `depth`).
 - **Blue arrows:** explicit data connections; **dashed blue arrows:** ordering-only `after` dependencies.
 
 ---

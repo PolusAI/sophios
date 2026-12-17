@@ -261,8 +261,14 @@ def test_cwl_mapping_and_cross_door_composition(tmp_path: Path) -> None:
         outputs=Outputs(prep=s_clt.outputs.out, cat_out=s_cat.outputs.stdout, sub=s_sub.outputs.out),
     )
     assert not composed.check()
-    compiled = composed.compile(target="cwl", out_dir=tmp_path / "cwl_out")
+    compiled = composed.compile(target="cwl", out=tmp_path / "cwl_out")
     assert compiled.ok and compiled.root_path is not None and compiled.root_path.is_file()
+    assert compiled.artifact is not None and not any("/" in k for k in compiled.artifact.files)
+    inlined = composed.compile(target="cwl", out=tmp_path / "cwl_inline", inline=True)
+    assert inlined.ok and inlined.root_path is not None and inlined.artifact is not None
+    assert list(inlined.artifact.files) == ["cross_door.cwl"]
+    nf_compiled = composed.compile(target="nextflow", out=tmp_path / "nf_out")
+    assert nf_compiled.ok and nf_compiled.root_path == tmp_path / "nf_out" / "nextflow_cross_door" / "workflow.nf"
 
 
 def _from_text(path: Path) -> Tool | Workflow:
@@ -394,7 +400,7 @@ def test_cross_door_nextflow_composition(tmp_path: Path) -> None:
         outputs=Outputs(sub=s_sub.outputs.out),
     )
     assert not composed.check()
-    compiled = composed.compile(target="cwl", out_dir=tmp_path / "cwl_out")
+    compiled = composed.compile(target="cwl", out=tmp_path / "cwl_out")
     assert compiled.ok and compiled.root_path is not None and compiled.root_path.is_file()
 
 
@@ -575,6 +581,8 @@ def test_regularized_python_api_surface(tmp_path: Path) -> None:
     wf = Workflow("demo", steps=[default_step], outputs=Outputs(out=default_step.outputs.stdout))
     with pytest.raises(TypeError):
         wf.check(inputs={"x": 1})  # type: ignore[arg-type]
+    missing_diags = wf.check(runner=runners.Cwltool(), target="cwl", inputs=Inputs.of(unknown="v"))
+    assert any(d.severity is diagnostics.Severity.ERROR for d in missing_diags)
 
     job = tmp_path / "job.yml"
     job.write_text("msg: hello\n", encoding="utf-8")

@@ -56,8 +56,8 @@ def test_the_cli_writes_under_the_basepath_and_nowhere_else(
 ) -> None:
     """CLI outputs, run scripts, drawings, and schemas write strictly under the requested output directory."""
     base = project / "out" / "generated"
-    cmdlines: list[str] = []
-    monkeypatch.setattr(local, "generate_run_script", cmdlines.append)
+    cmdlines: list[tuple[str, Path]] = []
+    monkeypatch.setattr(local, "generate_run_script", lambda cmd, dest=Path("run.sh"): cmdlines.append((cmd, dest)))
     if argv[0] == "draw":
         if sys.platform == "win32":
             pytest.skip("the stand-in for dot is a script with a shebang")
@@ -73,8 +73,9 @@ def test_the_cli_writes_under_the_basepath_and_nowhere_else(
         assert drawn.startswith("digraph") and "Workflow Outputs" in drawn
     if "--script-only" in argv:
         resolved = str(base.resolve())
-        assert all(resolved in cmdline for cmdline in cmdlines) and len(cmdlines) == 1
-        assert f"--provenance {shlex.quote(f'{resolved}/provenance/w')}" in cmdlines[0]
+        assert len(cmdlines) == 1 and resolved in cmdlines[0][0]
+        assert cmdlines[0][1].resolve() == (base / "run.sh").resolve()
+        assert f"--provenance {shlex.quote(f'{resolved}/provenance/w')}" in cmdlines[0][0]
 
 
 @pytest.mark.fast
@@ -102,7 +103,7 @@ def test_the_cli_and_python_write_a_run_to_the_same_places(
 ) -> None:
     """CLI `--basepath` and Python `Workflow.run(basepath=)` produce matching runner paths and provenance flags."""
     commands: list[str] = []
-    monkeypatch.setattr(local, "generate_run_script", commands.append)
+    monkeypatch.setattr(local, "generate_run_script", lambda cmd, _dest=None: commands.append(cmd))
     cli_base = tmp_path / "cli out"
     python_base = tmp_path / "python out"
     (project / "python").mkdir()
@@ -121,7 +122,7 @@ def test_the_cli_and_python_write_a_run_to_the_same_places(
             wf.run(
                 basepath=str(base),
                 runner=runners.build("cwl", runner, (), provenance=not no_provenance),
-                generate_run_script=True,
+                script_only=True,
             )
         return shlex.split(commands[-1])
 

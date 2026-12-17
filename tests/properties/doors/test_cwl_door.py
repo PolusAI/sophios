@@ -103,7 +103,7 @@ def test_cwl_layer1_exec_task_roundtrip(task: abt.ExecTask) -> None:
     )
     rep = CwlBackdoor().compile(wf)
     assert isinstance(rep, Lowered)
-    reimported, ds = CwlImporter().load_string(rep.artifact.files["_tools/rt_tool.cwl"], "rt_tool")
+    reimported, ds = CwlImporter().load_string(rep.artifact.files["rt_wf~s.cwl"], "rt_tool")
     assert not ds and isinstance(reimported, abt.ExecTask)
     expected_glob = task.stdout if task.stdout is not None else task.stderr
     assert expected_glob is not None
@@ -332,7 +332,7 @@ def test_a_loop_runs_only_the_tool_it_calls_per_item() -> None:
         assert res.ok and res.artifact is not None and res.workflow is not None, res.diagnostics
         files = res.artifact.files
         scattered = [s for s in yml.load(files[res.artifact.root_file])["steps"].values() if "scatter" in s]
-        runs = [yml.load(files.get(s["run"]) or files[f"_tools/{s['run']}"])["class"] for s in scattered]
+        runs = [yml.load(files[s["run"]])["class"] for s in scattered]
         assert runs == ["CommandLineTool"] * _loops_over_tools(res.workflow)
 
     echo = abt.ExecTask("f_tool", (abt.PortDecl("x", types.STRING),),
@@ -346,7 +346,7 @@ def test_a_loop_runs_only_the_tool_it_calls_per_item() -> None:
     rep = CwlBackdoor().compile(wf)
     assert isinstance(rep, Lowered)
     steps = yml.load(rep.artifact.files[rep.artifact.root_file])["steps"]
-    assert sum(1 for s in steps.values() if "f_tool" in s["run"]) == 1
+    assert sum(1 for s in steps.values() if yml.load(rep.artifact.files[s["run"]])["class"] == "CommandLineTool") == 2
 
 
 @pytest.mark.fast
@@ -375,7 +375,7 @@ def test_cwl_importer_coerces_string_file_dir_defaults(tmp_path: Path) -> None:
         (abt.Binding("s", abt.CallExpr(task, (("sdf", abt.Var("sdf")), ("work", abt.Var("work")))), abt.StepMeta("s")),),
         (("out", abt.FieldExpr(abt.Var("s"), "out")),),
     )
-    res = driver.compile_workflow(wf, target="cwl", out_dir=tmp_path / "out")
+    res = driver.compile_workflow(wf, target="cwl", out=tmp_path / "out")
     assert res.ok and res.root_path is not None, res.diagnostics
     validate_cwl(res.root_path)
 
@@ -495,9 +495,9 @@ def test_cwl_nullable_list_and_multi_file_formats(tmp_path: Path) -> None:
         (abt.Binding("s", abt.CallExpr(multi, (("in_bams", abt.Var("in_bams")),)), abt.StepMeta("s")),),
         tuple((o.name, abt.FieldExpr(abt.Var("s"), o.name)) for o in multi.outputs),
     )
-    res_m = driver.compile_workflow(wf_m, target="cwl", out_dir=tmp_path / "out_m")
+    res_m = driver.compile_workflow(wf_m, target="cwl", out=tmp_path / "out_m")
     assert res_m.ok and res_m.artifact is not None and res_m.root_path is not None, res_m.diagnostics
-    mtool = YAML(typ="safe").load(res_m.artifact.files["_tools/emit_typed.cwl"])
+    mtool = YAML(typ="safe").load(res_m.artifact.files["typed_files~s.cwl"])
     assert mtool["inputs"]["in_bams"]["secondaryFiles"] == [".bai"]
     assert mtool["outputs"]["pdbs"]["format"] == "https://edamontology.org/format_1476"
     assert "format" not in mtool["outputs"]["opt_miss"]
@@ -564,7 +564,7 @@ def _comparable_outputs(value: Any) -> Any:
 def test_a_cwl_v12_workflow_compiles_through_the_door(case: dict[str, Any], tmp_path: Path) -> None:
     """Preserve optional inputs and match plain cwltool on every case with a job."""
     source = _V12 / case["tool"]
-    res = driver.compile_workflow(source, target="cwl", out_dir=tmp_path / "compiled")
+    res = driver.compile_workflow(source, target="cwl", out=tmp_path / "compiled")
     assert res.ok and res.workflow is not None, (case["id"], [(d.code, d.message) for d in res.diagnostics])
     assert set(case.get("optional", ())) <= {port.name for port in res.workflow.inputs if port.default is not None}
     if "job" in case:
