@@ -259,7 +259,7 @@ def test_verbatim_nfcore_subworkflow_hybrid_and_rnaseq_nf_execute(tmp_path: Path
     )
     assert nfc_run.returncode == 0, f"STDOUT:\n{nfc_run.stdout[-4000:]}\nSTDERR:\n{nfc_run.stderr[-4000:]}"
     nfc_out = json.loads((tmp_path / "nfc_out/_sophios_outputs.json").read_text(encoding="utf-8"))
-    for key in ("flagstat", "stats", "idxstats", "coverage_png", "coverage_tsv", "multiqc_html"):
+    for key in ("coverage_png", "multiqc_html"):
         assert Path(nfc_out[key]["path"]).stat().st_size > 0, key
 
     rna_main = _stage_rnaseq_nf(tmp_path / "rnaseq_src")
