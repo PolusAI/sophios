@@ -139,6 +139,8 @@ Because the BioCWL steps (`samtools_faidx.cwl`, `samtools_index.cwl`, `deeptools
 :caption: tests/properties/doors/fixtures/third_party/hybrid_nfcore_bam_qc.wic
 ```
 
+Upstream `nf-core` modules emit `tuple val(meta), path(...)` channels, which Sophios lifts as `Record(meta, <file>)` — so `flagstat_tuple.flagstat` and `multiqc_tuple.report` unpack the `File` from its `(meta, file)` tuple.
+
 Notice what happens when you compile `hybrid_nfcore_bam_qc.wic`:
 
 - **`--target nextflow` succeeds** and executes end-to-end under Docker/Singularity, preserving the verbatim `nf-core` subworkflow and wiring the BioCWL tools directly around it with full static type checking (including `match` on `opt_sorted_bam`!).
