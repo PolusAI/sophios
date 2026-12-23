@@ -80,8 +80,8 @@ jobs:
           repository: mm-workflows
           sender_repo_owner: ${{ github.event.client_payload.owner }}
           sender_repo_ref: ${{ github.event.client_payload.ref_name }}
-          default_owner: PolusAI
-          default_branch: main
+          default_owner: vjaganat90
+          default_branch: dev/break-in-progress
           access_token: ${{ steps.generate_token.outputs.token }}
 
       # For other repositories, the entire step below should be copied and edited to make new steps.
@@ -92,8 +92,8 @@ jobs:
           repository: image-workflows
           sender_repo_owner: ${{ github.event.client_payload.owner }}
           sender_repo_ref: ${{ github.event.client_payload.ref_name }}
-          default_owner: PolusAI
-          default_branch: main
+          default_owner: vjaganat90
+          default_branch: dev/break-in-progress
           access_token: ${{ steps.generate_token.outputs.token }}
 
       # The dispatched runs are titled by this message: its subject line alone, as for pull requests.
