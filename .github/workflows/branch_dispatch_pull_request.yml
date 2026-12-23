@@ -94,8 +94,8 @@ jobs:
           repository: mm-workflows
           sender_repo_owner: ${{ github.event.pull_request.head.repo.owner.login }}
           sender_repo_ref: ${{ github.event.pull_request.head.ref }}
-          default_owner: PolusAI
-          default_branch: main
+          default_owner: vjaganat90
+          default_branch: dev/break-in-progress
           access_token: ${{ steps.generate_token.outputs.token }}
 
       # For other repositories, the entire step below should be copied and edited to make new steps.
@@ -106,8 +106,8 @@ jobs:
           repository: image-workflows
           sender_repo_owner: ${{ github.event.pull_request.head.repo.owner.login }}
           sender_repo_ref: ${{ github.event.pull_request.head.ref }}
-          default_owner: PolusAI
-          default_branch: main
+          default_owner: vjaganat90
+          default_branch: dev/break-in-progress
           access_token: ${{ steps.generate_token.outputs.token }}
 
       - name: Branch dispatch lint_and_test.yml

@@ -15,17 +15,17 @@ inputs:
     required: false
     default: ""
   mm-workflows-ref:
-    description: Branch/ref of mm-workflows (defaults to main).
+    description: Branch/ref of mm-workflows (defaults to dev/break-in-progress).
     required: false
-    default: "main"
+    default: ""
   image-workflows-owner:
     description: GitHub owner of image-workflows when overriding the default branch.
     required: false
     default: ""
   image-workflows-ref:
-    description: Branch/ref of image-workflows (defaults to main).
+    description: Branch/ref of image-workflows (defaults to dev/break-in-progress).
     required: false
-    default: "main"
+    default: ""
   env-file:
     description: Explicit conda environment YAML (defaults to system_deps*.yml by OS).
     required: false
@@ -54,16 +54,16 @@ runs:
       if: inputs.with-corpus == 'true'
       uses: actions/checkout@v5
       with:
-        repository: ${{ inputs.mm-workflows-owner || 'PolusAI' }}/mm-workflows
-        ref: ${{ inputs.mm-workflows-ref || 'main' }}
+        repository: ${{ inputs.mm-workflows-owner || 'vjaganat90' }}/mm-workflows
+        ref: ${{ inputs.mm-workflows-ref || 'dev/break-in-progress' }}
         path: mm-workflows
 
     - name: Checkout image-workflows
       if: inputs.with-corpus == 'true'
       uses: actions/checkout@v5
       with:
-        repository: ${{ inputs.image-workflows-owner || 'PolusAI' }}/image-workflows
-        ref: ${{ inputs.image-workflows-ref || 'main' }}
+        repository: ${{ inputs.image-workflows-owner || 'vjaganat90' }}/image-workflows
+        ref: ${{ inputs.image-workflows-ref || 'dev/break-in-progress' }}
         path: image-workflows
 
     - name: Name what this run tests
@@ -72,8 +72,8 @@ runs:
       env:
         SOPHIOS: ${{ inputs.sophios-label }}
         WITH_CORPUS: ${{ inputs.with-corpus }}
-        MM_WORKFLOWS: ${{ inputs.mm-workflows-owner || 'PolusAI' }}/mm-workflows@${{ inputs.mm-workflows-ref || 'main' }}
-        IMAGE_WORKFLOWS: ${{ inputs.image-workflows-owner || 'PolusAI' }}/image-workflows@${{ inputs.image-workflows-ref || 'main' }}
+        MM_WORKFLOWS: ${{ inputs.mm-workflows-owner || 'vjaganat90' }}/mm-workflows@${{ inputs.mm-workflows-ref || 'dev/break-in-progress' }}
+        IMAGE_WORKFLOWS: ${{ inputs.image-workflows-owner || 'vjaganat90' }}/image-workflows@${{ inputs.image-workflows-ref || 'dev/break-in-progress' }}
       run: |
         sophios_sha=$(git -C sophios rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
         {
