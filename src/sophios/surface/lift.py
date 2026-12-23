@@ -461,7 +461,7 @@ def _expr_to_val_ref(expr: abt.Expr, var_aliases: _Names) -> Any:
                 return None if lbl == "Null" else _expr_to_val_ref(payload, var_aliases)
             if types.is_enum(as_t):
                 return lbl
-            return _expr_to_val_ref(payload, var_aliases)
+            return {lbl: _expr_to_val_ref(payload, var_aliases)}
         case abt.WidenExpr(inner) | abt.BoxExpr(inner):
             return _expr_to_val_ref(inner, var_aliases)
         case _:
@@ -860,18 +860,31 @@ def _lift_workflow(
             sdict["labels"] = sorted(b.meta.labels)
 
         proj = projected_of.get(b.var, {})
-        for _, out_expr in wf.outputs:
-            if (port := _extract_projected_port(out_expr, b.var)) is not None and port not in proj:
-                bname = f"{sname}_{port}"
-                proj[port] = bname
-        if proj:
-            sdict["out"] = {p: syntax.tagged("!&", bname) for p, bname in proj.items()}
-        elif b.var in direct_out_of:
-            sdict["out"] = syntax.tagged("!&", direct_out_of[b.var])
-        elif any(oe == abt.Var(b.var) for _, oe in wf.outputs) or not b.var.startswith("_step_"):
-            bname = b.var if not b.var.startswith("_") else f"{sname}_out"
-            var_aliases[b.var] = bname
-            sdict["out"] = syntax.tagged("!&", bname)
+        needs_whole = (
+            b.var in direct_out_of
+            or any(oe == abt.Var(b.var) for _, oe in wf.outputs)
+            or any(
+                b.var in abt.free_vars_expr(other.expr)
+                for other in wf.bindings
+                if other.var not in skip_vars and other.var != b.var
+            )
+        )
+        if needs_whole:
+            whole = direct_out_of.get(b.var) or (b.var if not b.var.startswith("_") else f"{sname}_out")
+            var_aliases[b.var] = whole
+            for port, pvar in proj.items():
+                var_aliases[pvar] = f"{whole}.{port}"
+            sdict["out"] = syntax.tagged("!&", whole)
+        else:
+            for _, out_expr in wf.outputs:
+                if (port := _extract_projected_port(out_expr, b.var)) is not None and port not in proj:
+                    proj[port] = f"{sname}_{port}"
+            if proj:
+                sdict["out"] = {p: syntax.tagged("!&", bname) for p, bname in proj.items()}
+            elif not b.var.startswith("_step_"):
+                bname = b.var if not b.var.startswith("_") else f"{sname}_out"
+                var_aliases[b.var] = bname
+                sdict["out"] = syntax.tagged("!&", bname)
         steps_map[sname] = sdict
 
     if steps_map:
@@ -880,18 +893,12 @@ def _lift_workflow(
     out_d: dict[str, Any] = {}
     for oname, oexpr in wf.outputs:
         assigned = False
-        for sv, proj_map in projected_of.items():
-            if (port := _extract_projected_port(oexpr, sv)) is not None and port in proj_map:
-                out_d[oname] = syntax.tagged("!*", proj_map[port])
+        for sv, sname in var_to_step.items():
+            s_outs = steps_map[sname].get("out")
+            if isinstance(s_outs, dict) and (port := _extract_projected_port(oexpr, sv)) is not None and port in s_outs:
+                out_d[oname] = syntax.tagged("!*", str(s_outs[port].value))
                 assigned = True
                 break
-        if not assigned:
-            for sv, sname in var_to_step.items():
-                s_outs = steps_map[sname].get("out")
-                if isinstance(s_outs, dict) and (port := _extract_projected_port(oexpr, sv)) is not None and port in s_outs:
-                    out_d[oname] = syntax.tagged("!*", str(s_outs[port].value))
-                    assigned = True
-                    break
         if not assigned:
             try:
                 out_d[oname] = _expr_to_val_ref(oexpr, var_aliases)
