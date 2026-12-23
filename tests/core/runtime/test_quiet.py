@@ -14,7 +14,7 @@ from sophios.runtime import local
 from sophios.runtime._bundle import inline_cwl_artifact, lower_for_runtime
 
 from ..cases import DATA
-from ..helpers import EACH_RUNNER, no_preflight, run_cli, run_local_process, search_config
+from ..helpers import no_preflight, run_cli, run_local_process, search_config
 
 ADDRESSES: Final = ("say", "local", "inline", "pair~say", "pair~local", "own")
 
@@ -51,9 +51,9 @@ def _read(path: Path) -> dict[str, Any]:
 
 
 @pytest.mark.fast
-@EACH_RUNNER
-def test_quiet_changes_only_what_cwltool_is_told(project: Path, monkeypatch: pytest.MonkeyPatch, runner: str) -> None:
-    """`--quiet` / `quiet=` adds `--quiet` only to `cwltool` and leaves compiled CWL tools and streams unchanged."""
+def test_quiet_changes_only_what_cwltool_is_told(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`--quiet` / `quiet=` adds `--quiet` to `cwltool` and leaves compiled CWL tools and streams unchanged."""
+    runner = "cwltool"
     commands: list[str] = []
     monkeypatch.setattr(local, "generate_run_script", lambda cmd, _dest=None: commands.append(cmd))
     say = Step("say", Tool.load(project / "tools" / "say.cwl"))

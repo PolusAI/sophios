@@ -198,7 +198,7 @@ def _unavailable(message: str) -> Diagnostic:
     return Diagnostic(
         Severity.ERROR,
         Code.E402,
-        f"{message}: check the image name or source, the network and your registry login, then run again.",
+        f"{message}.",
         fix="Verify the container image tag, network access, and registry login.",
     )
 
@@ -243,7 +243,7 @@ def unwritable(directory: Path, holds: str, remedy: str) -> Diagnostic | None:
     return Diagnostic(
         Severity.ERROR,
         Code.E401,
-        f'Sophios writes {holds} to {target}, but {existing} {why}: {remedy}.',
+        f'Sophios writes {holds} to {target}, but {existing} {why}.',
         fix=remedy,
     )
 

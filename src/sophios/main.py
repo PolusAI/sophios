@@ -13,8 +13,9 @@ from typing import Any, Final
 
 import graphviz
 
-from . import cli, config, diagnostics, driver
+from . import cli, config, driver
 from .diagnostics import Code, Diagnostic, Severity, SophiosError, explain_code, report
+from .kernel import abt
 from .runners import Cwltool, RunSettings
 from .runtime import backends, local, preflight, setup, watch
 from .runtime._bundle import PreparedLowered, lower_for_runtime, read_inputs_yaml
@@ -41,23 +42,6 @@ def _report_crash(error: Exception, stem: str) -> None:
     )
 
 
-def _search_paths_from_config(project_config: Json) -> tuple[list[Path], dict[str, list[Path]]]:
-    ns_dirs: dict[str, list[Path]] = {}
-    flat: list[Path] = []
-    for section in ("search_paths_cwl", "search_paths_wic"):
-        raw_sec = project_config.get(section) or {}
-        if isinstance(raw_sec, dict):
-            for ns, paths in raw_sec.items():
-                if isinstance(paths, list):
-                    for raw_p in paths:
-                        p = Path(str(raw_p))
-                        if p.is_dir():
-                            ns_dirs.setdefault(str(ns), []).append(p)
-                            if ns == "global":
-                                flat.append(p)
-    return flat, ns_dirs
-
-
 def _compile_source(
     wf_file: Path,
     *,
@@ -65,7 +49,7 @@ def _compile_source(
     infer_mode: str = "auto",
 ) -> tuple[driver.CompileResult, list[Path], dict[str, list[Path]]]:
     project_config = config.load_config(wf_file)
-    search_dirs, namespace_dirs = _search_paths_from_config(project_config)
+    search_dirs, namespace_dirs = config.search_paths_from_config(project_config)
     conv_targets: list[Any] = []
     if raw_convs := project_config.get("converters"):
         resolver = driver.CompositeResolver(
@@ -148,12 +132,21 @@ def _draw(rootgraph: graphviz.Digraph, cwl_path: Path | None, stem: str, out_dir
                 "install Graphviz (conda install -c conda-forge graphviz).",
             ),
         )
-    sub.run(["dot", "-Tpng", "-o", f"{dot_file}.png", str(dot_file)], check=False)
+    png_proc = sub.run(["dot", "-Tpng", "-o", f"{dot_file}.png", str(dot_file)],
+                       capture_output=True, text=True, check=False)
+    if png_proc.returncode != 0:
+        err_text = (png_proc.stderr or png_proc.stdout or f"exit status {png_proc.returncode}").strip()
+        raise SophiosError.error(
+            Code.E402,
+            f"Graphviz `dot` failed to render {dot_file}.png: {err_text}",
+            "Check your Graphviz installation and that the output directory is writable.",
+        )
     if cwl_path is not None:
         svg_file = out_dir / f"{stem}.svg"
-        dot_source = sub.run([sys.executable, "-m", "cwltool", "--print-dot", str(cwl_path)],
-                             capture_output=True, check=False).stdout
-        sub.run(["dot", "-Tsvg", "-o", str(svg_file)], input=dot_source, capture_output=True, check=False)
+        cwl_dot = sub.run([sys.executable, "-m", "cwltool", "--print-dot", str(cwl_path)],
+                          capture_output=True, check=False)
+        if cwl_dot.returncode == 0 and cwl_dot.stdout:
+            sub.run(["dot", "-Tsvg", "-o", str(svg_file)], input=cwl_dot.stdout, capture_output=True, check=False)
     return ()
 
 
@@ -169,8 +162,9 @@ def _cmd_schema(args: argparse.Namespace) -> None:
         sys.stdout.write(rendered + "\n")
         return
     out_path = Path(args.out) if args.out else Path(cli.DEFAULT_BASEPATH) / "schemas" / "wic.json"
-    if out_path.is_dir() or out_path.suffix != ".json":
+    if out_path.is_dir() or not out_path.suffix:
         out_path = out_path / "wic.json"
+    _ensure_writable(out_path.parent, "the JSON Schema", "-o/--out")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(rendered, encoding="utf-8")
     print(f"Wrote schema to {out_path}")
@@ -180,8 +174,7 @@ def _cmd_import(args: argparse.Namespace) -> None:
     src_ref = args.source
     file_part, hash_mark, fragment = src_ref.partition("#")
     src_path = Path(file_part)
-    project_config = config.load_config(src_path if src_path.exists() else None)
-    search_dirs, namespace_dirs = _search_paths_from_config(project_config)
+    search_dirs, namespace_dirs = config.resolve_search_paths(src_path if src_path.exists() else None)
     base_dir = Path.cwd()
     if src_path.exists():
         base_dir = src_path.resolve().parent
@@ -197,6 +190,7 @@ def _cmd_import(args: argparse.Namespace) -> None:
     out_path = Path(args.out)
     if out_path.is_dir() or not out_path.suffix:
         out_path = out_path / f"{loaded.name}.wic"
+    _ensure_writable(out_path.parent, "the imported .wic file", "-o/--out")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(rendered, encoding="utf-8")
 
@@ -205,15 +199,29 @@ def _cmd_draw(args: argparse.Namespace) -> None:
     wf_file = _require_files(args.workflow)
     out_dir = Path(args.out)
     _ensure_writable(out_dir, "workflow drawings", "-o/--out")
-    res, _, _ = _compile_source(wf_file, target="cwl")
-    assert res.workflow is not None
-    report(res.diagnostics, args.diagnostics)
-    graph = driver.draw_workflow(res.workflow, options=cli.graph_options_from_args(args), name=args.workflow)
-    if not shutil.which("dot"):
+    search_dirs, namespace_dirs = config.resolve_search_paths(wf_file)
+    loaded = driver.load(
+        wf_file.name, base_dir=wf_file.parent.resolve(), search_dirs=search_dirs, namespace_dirs=namespace_dirs
+    )
+    if not isinstance(loaded.kernel, abt.Workflow):
+        raise SophiosError.error(
+            Code.E102, f"Expected workflow document, got tool {loaded.name!r}", "Pass a `workflow:` file to `sophios draw`."
+        )
+    wf = loaded.kernel
+    report(loaded.notes, args.diagnostics)
+    graph = driver.draw_workflow(wf, options=cli.graph_options_from_args(args), name=args.workflow)
+    lowered: PreparedLowered | None = None
+    if shutil.which("dot"):
+        try:
+            lowered = lower_for_runtime(
+                wf, target="cwl", root_dir=wf_file.parent.resolve(),
+                resolve_relative=False, inline_cwl=False, container_engine="docker",
+            )
+        except SophiosError:
+            lowered = None
+    if lowered is None:
         report(_draw(graph, None, wf_file.stem, out_dir), args.diagnostics)
         return
-    lowered = _lower(res, target="cwl", root_dir=wf_file.parent.resolve(), inputs_file="",
-                     resolve_relative=False, inline=False, engine="docker")
     with tempfile.TemporaryDirectory(prefix="sophios-draw-") as scratch:
         written = backends.backend(Cwltool()).write(lowered, Path(scratch), run=RunSettings(Cwltool()))
         cwl_root = written.documents[0] if written.documents else None
@@ -229,7 +237,7 @@ def _cmd_compile(args: argparse.Namespace) -> None:
     report(res.diagnostics, args.diagnostics)
     lowered = _lower(
         res, target=args.target, root_dir=wf_file.parent.resolve(), inputs_file=args.inputs,
-        resolve_relative=False, inline=bool(args.inline), engine=run.runner.container_engine,
+        resolve_relative=True, inline=bool(args.inline), engine=run.runner.container_engine,
     )
     backends.backend(run.runner).write(lowered, out_dir, run=run)
 

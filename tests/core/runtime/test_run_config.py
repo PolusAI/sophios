@@ -28,7 +28,7 @@ def test_one_run_config_serves_every_place_and_says_only_what_its_setters_set() 
     assert compute.SlurmSettings is runners.SlurmSettings
     assert set(api.__all__) == {
         "Inputs", "Needs", "Outputs", "Runtime", "Stage", "StageText",
-        "Step", "Tool", "Workflow", "glob", "path", "stderr", "stdout", "text",
+        "Step", "Tool", "Workflow", "glob", "path", "read", "stderr", "stdout",
     }
     public = {name for name in dir(RunConfig) if not name.startswith("_")}
     assert public == {"relative_to", "slurm_settings", "log_level", "watch", "policy"}

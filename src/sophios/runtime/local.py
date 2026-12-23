@@ -311,7 +311,13 @@ class RunHandle:
         assert status.exit_code is not None
         if status.state is not RunState.COMPLETED:
             assert status.reason is not None
-            raise WorkflowRunError(self._request.workflow_name, status.exit_code, status.reason)
+            raise WorkflowRunError(
+                self._request.workflow_name,
+                status.exit_code,
+                status.reason,
+                steps=status.steps,
+                log_file=self._log,
+            )
         return RunResult(status.state, status.outputs, Path(self._launch.outdir), self._log,
                          status.exit_code, self._request.diagnostics)
 
@@ -454,7 +460,7 @@ def _slice(deadline: float | None) -> float:
     return min(0.2, left)
 
 
-def launch(request: RunRequest, backend: Backend) -> Launch:
+def launch(request: RunRequest, backend: Backend, *, inherit_env: bool = True) -> Launch:
     """How this machine starts the run `request` describes: `backend`'s launch of it, its paths read as this machine
     reads them, its output directory named when it names none, and this process's environment under the run's.
 
@@ -471,7 +477,19 @@ def launch(request: RunRequest, backend: Backend) -> Launch:
         runner = runner.evolve(cache_dir=str(Path(runner.cache_dir).absolute()))
     launched = backend.launch(replace(request, basepath=basepath, run=replace(request.run, runner=runner,
                                                                               outdir=outdir)))
+    if not inherit_env:
+        return launched
     return replace(launched, env={**os.environ, **launched.env})
+
+
+def _script_command(launched: Launch) -> str:
+    lines: list[str] = []
+    for key, val in sorted(launched.env.items()):
+        lines.append(f"export {key}={shlex.quote(val)}")
+    if launched.cwd is not None:
+        lines.append(f"cd {shlex.quote(str(launched.cwd))}")
+    lines.append(shlex.join(launched.argv))
+    return "\n".join(lines)
 
 
 def start(request: RunRequest) -> RunHandle:
@@ -486,6 +504,16 @@ def start(request: RunRequest) -> RunHandle:
     return RunHandle(request, backend, launch(request, backend))
 
 
+def _write_run_script(request: RunRequest) -> Launch:
+    backend = backends.backend(request.run.runner)
+    launched = launch(request, backend, inherit_env=False)
+    cmdline = _script_command(launched)
+    if request.script_wrapper is not None:
+        cmdline = request.script_wrapper(cmdline)
+    generate_run_script(cmdline, request.basepath / 'run.sh')
+    return launched
+
+
 def run(request: RunRequest) -> int:
     """Run the workflow `request` describes and wait for it, or write run.sh for it.
 
@@ -495,12 +523,8 @@ def run(request: RunRequest) -> int:
     Raises:
         KeyboardInterrupt: On Ctrl-C, after the runner was stopped.
     """
-    backend = backends.backend(request.run.runner)
     if request.run.script_only:
-        cmdline = shlex.join(launch(request, backend).argv)
-        if request.script_wrapper is not None:
-            cmdline = request.script_wrapper(cmdline)
-        generate_run_script(cmdline, request.basepath / 'run.sh')
+        _write_run_script(request)
         return 0  # Do not actually run
     status = start(request).wait()
     assert status.exit_code is not None
@@ -567,8 +591,9 @@ def prepare_request(
         )
 
     base_dir_path = Path(basepath)
-    if (prob := preflight.unwritable(base_dir_path, "the compiled workflow", "choose a writable `basepath=`")) is not None:
-        raise diagnostics.SophiosError(prob)
+    if not check:
+        if (prob := preflight.unwritable(base_dir_path, "the compiled workflow", "choose a writable `basepath=`")) is not None:
+            raise diagnostics.SophiosError(prob)
 
     run_settings = runners.RunSettings(
         runner=eff_runner,
@@ -643,8 +668,7 @@ def prepare_request(
 
 def run_script_result(request: RunRequest) -> RunResult:
     """Write `run.sh` for `request` and return its completed `RunResult`."""
-    run(request)
-    launched = launch(request, backends.backend(request.run.runner))
+    launched = _write_run_script(request)
     return RunResult(
         state=RunState.COMPLETED,
         outputs=None,
