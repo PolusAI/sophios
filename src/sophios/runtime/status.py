@@ -4,15 +4,37 @@ The states and the status are those the compute service reports for a run (its c
 so a run reads the same wherever it runs. `WorkflowRunError` is what the handle's `collect()`
 raises for a run that did not complete.
 """
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from ..diagnostics import Code, Diagnostic, Severity, SophiosError
 
 type Json = dict[str, Any]
+
+
+def _path_from_cwl_entry(entry: Mapping[str, Any]) -> Path:
+    if isinstance(entry.get("path"), str):
+        return Path(entry["path"])
+    loc = entry.get("location")
+    if isinstance(loc, str):
+        return Path(url2pathname(urlparse(loc).path)) if loc.startswith("file://") else Path(loc)
+    raise TypeError(f"Missing path/location in File/Directory object: {entry!r}")
+
+
+def _decode_output_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        if value.get("class") in ("File", "Directory"):
+            return _path_from_cwl_entry(value)
+        return {k: _decode_output_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_decode_output_value(item) for item in value]
+    return value
 
 
 class RunState(Enum):
@@ -47,6 +69,12 @@ class RunResult:
     exit_code: int
     #: The notes compiling and preparing the run made: what was printed on stderr before it started.
     diagnostics: tuple[Diagnostic, ...] = ()
+
+    def output_value(self, name: str) -> Any:
+        """Return output port `name` with File/Directory objects decoded to `Path`."""
+        if self.outputs is None or name not in self.outputs:
+            raise KeyError(name)
+        return _decode_output_value(self.outputs[name])
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,10 +115,20 @@ class WorkflowRunError(SophiosError):
     run status's: how the run ended. The lines printed before this error say why.
     """
 
-    code = Code.E502
-
-    def __init__(self, workflow_name: str, exit_code: int, reason: str) -> None:
-        fix = "Inspect the runner log lines printed above for the failing command."
+    def __init__(
+        self,
+        workflow_name: str,
+        exit_code: int,
+        reason: str,
+        steps: tuple[StepStatus, ...] = (),
+        log_file: Path | None = None,
+    ) -> None:
+        self.code = Code.E501 if steps else Code.E502
+        fix = (
+            f"Inspect the runner log at {log_file} for details."
+            if log_file is not None
+            else "Inspect the runner log lines printed above for details."
+        )
         super().__init__(
             Diagnostic(Severity.ERROR, self.code, message, fix=fix)
             for message in (
@@ -101,8 +139,10 @@ class WorkflowRunError(SophiosError):
         self.workflow_name = workflow_name
         self.exit_code = exit_code
         self.reason = reason
+        self.steps = steps
+        self.log_file = log_file
 
-    def __reduce__(self) -> tuple[type['WorkflowRunError'], tuple[str, int, str]]:
+    def __reduce__(self) -> tuple[Any, ...]:
         # The message is built from the arguments, so they, not `args`, are what a
         # copy or a trip between processes has to be rebuilt from.
-        return type(self), (self.workflow_name, self.exit_code, self.reason)
+        return type(self), (self.workflow_name, self.exit_code, self.reason, self.steps, self.log_file)

@@ -21,7 +21,7 @@ from ..driver import write_artifact
 from ..runners import Cwltool, Nextflow, Runner, RunSettings, Toil
 from ..utils import strip_terminal_codes
 from . import preflight, setup
-from ._bundle import PreparedLowered, cwl_containers_from_files, directory_literal
+from ._bundle import PreparedLowered, check_nextflow_engine, cwl_containers_from_files, directory_literal
 from .preflight import ContainerImage
 
 type Json = dict[str, Any]
@@ -305,6 +305,8 @@ def cwl_objects(value: Any) -> Any:
                 "path": path,
                 "basename": value.get("basename", Path(path).name),
             }
+        case dict():
+            return {k: cwl_objects(v) for k, v in value.items()}
         case list():
             return [cwl_objects(item) for item in value]
     return value
@@ -346,8 +348,7 @@ class NextflowBackend:
     def write(self, lowered: PreparedLowered, basepath: Path, *, run: RunSettings) -> setup.Prepared:
         """Write the compiled pipeline as it is into `<basepath>/nextflow_<workflow>/`, the run's config lines added."""
         engine = run.runner.container_engine
-        if engine not in NF_ENGINE_CONFIG:
-            raise ValueError(f"Nextflow supports container engines {NF_ENGINE_CONFIG}, got {engine!r}")
+        check_nextflow_engine(engine)
         wf_name = lowered.workflow.name
         directory = nextflow_directory(basepath, wf_name)
         files = dict(lowered.artifact.files)

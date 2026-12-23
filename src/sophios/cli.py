@@ -133,6 +133,7 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
     p_check = subs.add_parser(
         "check", help="Check syntax, types, target lowering, and machine readiness.", allow_abbrev=False)
     _add_compile_flags(p_check)
+    p_check.add_argument("--outdir", default=_RUN.outdir, metavar="DIR", help="Workflow outputs directory.")
     _add_exec_flags(p_check)
 
     p_draw = subs.add_parser(
@@ -162,7 +163,7 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
 
     p_schema = subs.add_parser("schema", help="Write the JSON Schema of the 0.2.0 `.wic` language.", allow_abbrev=False)
     p_schema.add_argument("-o", "--out", default="", metavar="PATH",
-                          help="Output file or directory (default: `<basepath>/schemas/wic.json`; `-` for stdout).")
+                          help=f"Output file or directory (default: `{DEFAULT_BASEPATH}/schemas/wic.json`; `-` for stdout).")
 
     submap = {
         "run": p_run,
@@ -204,6 +205,15 @@ def parse_argv(argv: Sequence[str] | None = None) -> tuple[argparse.Namespace, l
             parser.error(
                 f"-t nextflow supports {' or '.join(NF_ENGINE_CONFIG)}, not --engine {args.engine}"
             )
+    if getattr(args, "runner", None) == "toil-cwl-runner":
+        cwltool_only = [
+            flag
+            for dest, (flag, default) in (("cache_dir", ("--cache-dir", _CWL.cache_dir)),
+                                          ("quiet", ("--no-quiet", _CWL.quiet)))
+            if hasattr(args, dest) and getattr(args, dest) != default
+        ]
+        if cwltool_only:
+            parser.error(f"--runner toil-cwl-runner does not support {', '.join(cwltool_only)}")
     return args, passthrough
 
 

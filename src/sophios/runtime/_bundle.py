@@ -300,6 +300,16 @@ def bind_workflow_inputs(
     return bound_vals, resolved_vals
 
 
+def check_nextflow_engine(container_engine: str) -> None:
+    if container_engine not in NF_ENGINE_CONFIG:
+        supported = ", ".join(NF_ENGINE_CONFIG)
+        raise diagnostics.SophiosError.error(
+            diagnostics.Code.E404,
+            f"Nextflow supports container engines {supported}, got {container_engine!r}",
+            f"Use one of: {supported}.",
+        )
+
+
 def lower_for_runtime(
     workflow: abt.Workflow,
     *,
@@ -341,8 +351,8 @@ def lower_for_runtime(
     if target == "cwl":
         report = CwlBackdoor().compile(workflow)
     else:
-        nf_engine = container_engine if container_engine in NF_ENGINE_CONFIG else "docker"
-        report = NextflowBackdoor(engine=nf_engine).compile(workflow)
+        check_nextflow_engine(container_engine)
+        report = NextflowBackdoor(engine=container_engine).compile(workflow)
 
     if isinstance(report, Refused):
         raise diagnostics.SophiosError(report.diagnostics)

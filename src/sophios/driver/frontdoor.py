@@ -85,10 +85,23 @@ class CompositeResolver:
         raw = Path(self._file_name(ref))
         if raw.is_absolute():
             return raw.resolve() if raw.is_file() else None
+        if len(raw.parts) >= 2 and raw.parts[0] in self._namespace_dirs:
+            sub_rel = Path(*raw.parts[1:])
+            for base in self._namespace_dirs[raw.parts[0]]:
+                cand = base / sub_rel
+                if cand.is_file():
+                    return cand.resolve()
         for base in self._dirs_for_namespace("global"):
             cand = base / raw
             if cand.is_file():
                 return cand.resolve()
+        for ns, dirs in self._namespace_dirs.items():
+            if ns == "global":
+                continue
+            for base in dirs:
+                cand = base / raw
+                if cand.is_file():
+                    return cand.resolve()
         return None
 
     def resolve(

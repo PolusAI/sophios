@@ -239,8 +239,19 @@ def format_diagnostic(diag: Diagnostic, fmt: str = "text") -> str:
     if fmt == "json":
         return json.dumps(diag.to_dict())
     prefix = f"{diag.span.path}:{diag.span.line}:{diag.span.col}: " if diag.span is not None else ""
-    fix_part = f" Fix: {diag.fix}" if diag.fix else ""
-    return f"{prefix}{diag.severity} [{diag.code}] {diag.message}{fix_part}"
+    parts = [f"{prefix}{diag.severity} [{diag.code}]"]
+    if diag.target:
+        parts.append(f"({diag.target})")
+    if diag.locator is not None:
+        loc_bits = [bit for bit in (diag.locator.workflow, diag.locator.step_id, diag.locator.port) if bit]
+        if loc_bits:
+            parts.append(f"at {'.'.join(loc_bits)}:")
+    parts.append(diag.message)
+    if diag.upstream:
+        parts.append(f"(upstream: {diag.upstream})")
+    if diag.fix:
+        parts.append(f"Fix: {diag.fix}")
+    return " ".join(parts)
 
 
 def report(diagnostics_in: Iterable[Diagnostic], fmt: str = "text") -> None:
@@ -279,7 +290,7 @@ class SophiosError(Exception):
         if not items:
             raise ValueError("SophiosError requires at least one Diagnostic")
         self.diagnostics = items
-        summary = "\n".join(f"[{d.code}] {d.message}" for d in items)
+        summary = "\n".join(format_diagnostic(d, "text") for d in items)
         super().__init__(summary)
 
     @classmethod

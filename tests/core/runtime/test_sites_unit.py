@@ -415,7 +415,8 @@ def test_a_site_is_named_by_an_ssh_url_and_ssh_is_given_its_user_host_and_port(
         'ServerAliveCountMax=3',
         *ssh,
     ]
-    assert str(_ssh._unreachable(url, 'why')).startswith(f'[E503] {ssh[-1].rpartition("@")[2]} cannot')
+    err = _ssh._unreachable(url, 'why')
+    assert err.diagnostic.code is Code.E503 and f'{ssh[-1].rpartition("@")[2]} cannot' in str(err)
 
 
 _CHECKED: list[tuple[dict[str, Any], str]] = [
