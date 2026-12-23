@@ -73,16 +73,6 @@ def sort_glob_paths(paths: Sequence[str]) -> tuple[str, ...]:
     return tuple(sorted(paths))
 
 
-def validate_text_capture(raw: bytes, step_id: str, output_name: str) -> EvalResult:
-    """Validate TextOf capture (<= 64 KiB and valid UTF-8), else Fail(CaptureFailed)."""
-    if len(raw) > MAX_TEXT_OF_BYTES:
-        return Fail(CaptureFailed(step_id, output_name, "TEXT_OVER_64KIB"))
-    try:
-        return Ok(abt.StringVal(raw.decode("utf-8")))
-    except UnicodeDecodeError:
-        return Fail(CaptureFailed(step_id, output_name, "INVALID_UTF8"))
-
-
 def observable_equiv(v1: abt.Val, v2: abt.Val) -> bool:
     """Return True iff v1 and v2 are observably equivalent (ignoring host staging paths)."""
     match (v1, v2):

@@ -203,7 +203,7 @@ Every tool output declares both its **type** and its **capture source** (`stdout
 | Standard error file | `stderr("err.log")` or bare `stderr` | `File = stderr` + `stderr: err.log` | Captures `stderr` as `File` |
 | Exact path | `path("out/summary.txt")` / `path("masks", Dir)` | `File = path("out/summary.txt")` | Exact relative `File` (default) or `Dir` inside the workdir |
 | Glob match | `glob("*.tsv", List(File))` | `List(File) = glob("*.tsv")` | Matches sorted deterministically in Unicode code-point order; type is always explicit |
-| Text read | `text(stdout)` / `text("ver.txt")` | `String = text(stdout)` | Reads UTF-8 text from `stdout`, `stderr`, or a relative file path into a `String` output |
+| Value read | `read(stdout)` / `read("scores.json", Map(Float))` | `<Type> = read(stdout)` | Reads UTF-8 text (<= 64 KiB) from `stdout`, `stderr`, or a relative file into `String` (raw) or any non-path type (strict JSON) |
 
 :::{admonition} Cardinality rules on `glob`
 :class: important

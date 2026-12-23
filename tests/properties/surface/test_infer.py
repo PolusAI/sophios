@@ -5,7 +5,7 @@ import pytest
 
 from properties.doors.harness import ArgsExec
 from sophios import diagnostics, driver
-from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, glob, path, text
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, glob, path, read
 from sophios.api.python import types as T
 from sophios.kernel import abt, dynamics, statics
 from sophios.surface import infer, wic
@@ -29,7 +29,7 @@ def _const_producer(name: str, out_vals: dict[str, object]) -> Workflow:
 
 
 def _scalar_consumer(name: str, in_specs: dict[str, T.TypeLike]) -> Tool:
-    return Tool(name, inputs=Inputs(**in_specs), outputs=Outputs(report=text("report.txt")), command=["echo", name])
+    return Tool(name, inputs=Inputs(**in_specs), outputs=Outputs(report=read("report.txt")), command=["echo", name])
 
 
 @pytest.mark.fast
@@ -418,3 +418,15 @@ def test_derived_outputs_resolve_whole_step_alias_reads() -> None:
     s3 = Step("s3", t3).bind(inpDir=s2.outputs.sub)
     wf = Workflow("alias_read_ok", steps=[s1, s2, s3])
     assert [name for name, _ in wf.to_kernel().outputs] == ["outDir"]
+
+
+@pytest.mark.fast
+def test_paired_end_workflow_inputs_wire_by_exact_name() -> None:
+    """Same-type workflow inputs (`r1`, `r2`) share one boundary producer so `r2` wires to `r2`, not `r1`."""
+    inp = Inputs(r1=T.File("bio/fastq"), r2=T.File("bio/fastq"))
+    align = _file_tool("align", {"r1": T.File("bio/fastq"), "r2": T.File("bio/fastq")}, {"bam": T.File("bio/bam")})
+    wf = Workflow("paired", inputs=inp, steps=[Step("align", align)])
+    call = wf.to_kernel().bindings[0].expr
+    assert isinstance(call, abt.CallExpr)
+    assert dict(call.args) == {"r1": abt.Var("r1"), "r2": abt.Var("r2")}
+    assert wf.notes == ()

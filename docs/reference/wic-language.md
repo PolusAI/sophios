@@ -138,7 +138,7 @@ Output declarations pair type and capture source (`name: Type = source`):
 - `stdout`, `stderr`
 - `path("rel/path")`
 - `glob("*.bam")` (sorted in Unicode code-point order)
-- `text(stdout)`, `text(stderr)`, `text("rel/file.txt")`
+- `read(stdout)`, `read(stderr)`, `read("rel/file.txt")`
 
 ---
 

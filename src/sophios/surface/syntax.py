@@ -898,29 +898,29 @@ def _parse_single_quoted(raw: str) -> str:
 def parse_out_capture(
     text: str, span: diagnostics.SourceSpan | None = None
 ) -> tuple[abt.Capture | None, tuple[diagnostics.Diagnostic, ...]]:
-    """Parse a 0.2.0 functional output capture (`glob(...)`, `path(...)`, `stdout`, `stderr`, `text(...)`)."""
+    """Parse a 0.2.0 functional output capture (`glob(...)`, `path(...)`, `stdout`, `stderr`, `read(...)`)."""
     s = text.strip()
     if s == "stdout":
         return abt.StdoutCapture(), ()
     if s == "stderr":
         return abt.StderrCapture(), ()
-    m = re.fullmatch(r"(glob|path|text)\s*\((.*)\)", s, flags=re.DOTALL)
+    m = re.fullmatch(r"(glob|path|read)\s*\((.*)\)", s, flags=re.DOTALL)
     if not m:
         return None, (
             diag_err(
                 diagnostics.Code.E102,
                 f"Invalid output capture {text!r}",
-                'Use `glob("...")`, `path("...")`, `stdout`, `stderr`, or `text(...)`.',
+                'Use `glob("...")`, `path("...")`, `stdout`, `stderr`, or `read(...)`.',
                 span,
             ),
         )
     fn = m.group(1)
     arg = m.group(2).strip()
-    if fn == "text":
+    if fn == "read":
         if arg == "stdout":
-            return abt.TextOfCapture(abt.StdoutCapture()), ()
+            return abt.ReadCapture(abt.StdoutCapture()), ()
         if arg == "stderr":
-            return abt.TextOfCapture(abt.StderrCapture()), ()
+            return abt.ReadCapture(abt.StderrCapture()), ()
     try:
         unquoted = _parse_single_quoted(arg)
     except _SyntaxFail as exc:
@@ -932,7 +932,7 @@ def parse_out_capture(
         return abt.GlobCapture(tmpl), ()
     if fn == "path":
         return abt.PathCapture(tmpl), ()
-    return abt.TextOfCapture(tmpl), ()
+    return abt.ReadCapture(tmpl), ()
 
 
 _CLAUSE_REF_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?$")
@@ -1018,6 +1018,15 @@ def _parse_cmd_words(
             st, ld = _lookup_clause_type(head, ports, span)
             if ld or st is None:
                 return None, ld
+            if not body.strip():
+                return None, (
+                    diag_err(
+                        diagnostics.Code.E102,
+                        f"Empty command clause `{{{head_s}: }}`",
+                        "Provide at least one argument inside `{port: ...}`.",
+                        span,
+                    ),
+                )
             is_opt_bool = types.is_opt(st) and isinstance(st.arms["Some"], types.BoolT)
             if isinstance(st, types.BoolT) or is_opt_bool:
                 sub, sd = _parse_cmd_words(body, ports, used_binders, span)

@@ -34,11 +34,27 @@ def build_std_and_staging_wf(tmp_dir: Path) -> tuple[abt.Workflow, dict[str, abt
     noop = abt.ScriptTask(name="noop_side", inputs=(), outputs=(), body="true\n")
     env_stage = abt.ScriptTask(
         name="env_stage",
-        inputs=(abt.PortDecl("greeting", types.STRING),),
-        outputs=(abt.OutputDecl("note", types.STRING, abt.TextOfCapture(("staged/msg.txt",))),),
-        body='printf \'%s:%s\' "${SOPHIOS_TAG:-fallback}" "$(cat staged/in.txt)" > staged/msg.txt\n',
-        stage=(abt.StageText(("staged/in.txt",), (abt.PortRef("greeting"),)),),
+        inputs=(abt.PortDecl("greeting", types.STRING), abt.PortDecl("src_file", types.FileT())),
+        outputs=(
+            abt.OutputDecl("note", types.STRING, abt.ReadCapture(("staged/msg.txt",))),
+            abt.OutputDecl("count", types.INT, abt.ReadCapture(("staged/n.txt",))),
+            abt.OutputDecl("score", types.FLOAT, abt.ReadCapture(("staged/f.txt",))),
+            abt.OutputDecl("ok", types.BOOL, abt.ReadCapture(("staged/b.txt",))),
+            abt.OutputDecl("items", types.ListT(types.STRING), abt.ReadCapture(("staged/xs.json",))),
+            abt.OutputDecl("counts", types.MapT(types.INT), abt.ReadCapture(("staged/m.json",))),
+        ),
+        body=(
+            'cat > /dev/null\n'
+            'printf \'%s:%s\' "${SOPHIOS_TAG:-fallback}" "$(cat staged/in.txt)" > staged/msg.txt\n'
+            'printf \'42\\n\' > staged/n.txt\nprintf \'3.25\\n\' > staged/f.txt\nprintf \'true\\n\' > staged/b.txt\n'
+            'printf \'["a","b"]\\n\' > staged/xs.json\nprintf \'{"x":1,"y":2}\\n\' > staged/m.json\n'
+        ),
+        stage=(
+            abt.StageText(("staged/in.txt",), (abt.PortRef("greeting"),)),
+            abt.StageInput("src_file", ("staged/in_file.txt",)),
+        ),
         env=(("SOPHIOS_TAG", ("TAG_", abt.PortRef("greeting"))),),
+        stdin=abt.PortRef("src_file"),
     )
     wf = abt.Workflow(
         "std_and_stage",
@@ -60,7 +76,12 @@ def build_std_and_staging_wf(tmp_dir: Path) -> tuple[abt.Workflow, dict[str, abt
                         ("pattern", abt.Lit(abt.StringVal("*"))))), abt.StepMeta("lf_def")),
             abt.Binding("loc", abt.CallExpr(t_loc, (("dir", abt.Var("src_dir")),
                         ("pattern", abt.Lit(abt.StringVal("*.txt"))))), abt.StepMeta("loc")),
-            abt.Binding("st", abt.CallExpr(env_stage, (("greeting", abt.Var("line")),)), abt.StepMeta("st")),
+            abt.Binding(
+                "st",
+                abt.CallExpr(env_stage, (("greeting", abt.Var("line")),
+                             ("src_file", abt.FieldExpr(abt.Var("mk"), "file")))),
+                abt.StepMeta("st"),
+            ),
         ),
         (
             ("cat_file", abt.FieldExpr(abt.Var("rd"), "stdout")),
@@ -69,6 +90,11 @@ def build_std_and_staging_wf(tmp_dir: Path) -> tuple[abt.Workflow, dict[str, abt
             ("listed_all", abt.FieldExpr(abt.Var("lf_def"), "files")),
             ("located", abt.FieldExpr(abt.Var("loc"), "file")),
             ("note", abt.FieldExpr(abt.Var("st"), "note")),
+            ("count", abt.FieldExpr(abt.Var("st"), "count")),
+            ("score", abt.FieldExpr(abt.Var("st"), "score")),
+            ("ok", abt.FieldExpr(abt.Var("st"), "ok")),
+            ("items", abt.FieldExpr(abt.Var("st"), "items")),
+            ("counts", abt.FieldExpr(abt.Var("st"), "counts")),
         ),
     )
     return wf, {
@@ -104,7 +130,7 @@ def build_words_and_numerics_wf(tmp_dir: Path, big_int: int) -> tuple[abt.Workfl
                 "xs": types.ListT(types.INT),
             })),
         ),
-        outputs=(abt.OutputDecl("line", types.STRING, abt.TextOfCapture(abt.StdoutCapture())),),
+        outputs=(abt.OutputDecl("line", types.STRING, abt.ReadCapture(abt.StdoutCapture())),),
         cmd=abt.Command(
             abt.LitWord("printf"),
             (
@@ -152,20 +178,20 @@ def build_words_and_numerics_wf(tmp_dir: Path, big_int: int) -> tuple[abt.Workfl
 _ECHO_STR = abt.ExecTask(
     name="echo_str",
     inputs=(abt.PortDecl("s", types.STRING),),
-    outputs=(abt.OutputDecl("out", types.STRING, abt.TextOfCapture(abt.StdoutCapture())),),
+    outputs=(abt.OutputDecl("out", types.STRING, abt.ReadCapture(abt.StdoutCapture())),),
     cmd=abt.Command(abt.LitWord("printf"), (abt.LitWord("%s"), abt.HoleWord(abt.PortRef("s")))),
 )
 _FMT_INT = abt.ScriptTask(
     name="fmt_int",
     inputs=(abt.PortDecl("n", types.INT),),
-    outputs=(abt.OutputDecl("txt", types.STRING, abt.TextOfCapture(abt.StdoutCapture())),),
+    outputs=(abt.OutputDecl("txt", types.STRING, abt.ReadCapture(abt.StdoutCapture())),),
     body='printf \'%s\' "$N"\n',
     env=(("N", (abt.PortRef("n"),)),),
 )
 _MAY_FAIL = abt.ScriptTask(
     name="may_fail",
     inputs=(abt.PortDecl("rc", types.INT),),
-    outputs=(abt.OutputDecl("ok", types.STRING, abt.TextOfCapture(abt.StdoutCapture())),),
+    outputs=(abt.OutputDecl("ok", types.STRING, abt.ReadCapture(abt.StdoutCapture())),),
     body='printf \'ok\'; exit "$RC"\n',
     env=(("RC", (abt.PortRef("rc"),)),),
 )
@@ -180,7 +206,7 @@ def build_abt_edge_cases_wf(tmp_dir: Path) -> tuple[abt.Workflow, dict[str, abt.
     delayed = abt.ScriptTask(
         name="delayed",
         inputs=(abt.PortDecl("n", types.INT), abt.PortDecl("bias", types.INT)),
-        outputs=(abt.OutputDecl("txt", types.STRING, abt.TextOfCapture(abt.StdoutCapture())),),
+        outputs=(abt.OutputDecl("txt", types.STRING, abt.ReadCapture(abt.StdoutCapture())),),
         body='if [ "$N" = "1" ]; then sleep 0.15; fi\nprintf \'%s:%s\' "$N" "$BIAS"\n',
         env=(("N", (abt.PortRef("n"),)), ("BIAS", (abt.PortRef("bias"),))),
     )
@@ -474,7 +500,7 @@ def _single_fail_wf(
 
 
 def _fail_untolerated_exit() -> tuple[abt.Workflow, dict[str, abt.Val]]:
-    out = abt.OutputDecl("o", types.STRING, abt.TextOfCapture(abt.StdoutCapture()))
+    out = abt.OutputDecl("o", types.STRING, abt.ReadCapture(abt.StdoutCapture()))
     t = abt.ScriptTask("fail_rc", (), (out,), "exit 2\n")
     return _single_fail_wf("f_rc", abt.TolerateExpr(frozenset({1}), abt.CallExpr(t, ())))
 
@@ -489,7 +515,7 @@ def _fail_ambiguous_opt_glob() -> tuple[abt.Workflow, dict[str, abt.Val]]:
 
 def _fail_over_64kib_text() -> tuple[abt.Workflow, dict[str, abt.Val]]:
     t = abt.ScriptTask(
-        "big_txt", (), (abt.OutputDecl("txt", types.STRING, abt.TextOfCapture(("big.txt",))),),
+        "big_txt", (), (abt.OutputDecl("txt", types.STRING, abt.ReadCapture(("big.txt",))),),
         "dd if=/dev/zero bs=1024 count=68 2>/dev/null | tr '\\0' 'a' > big.txt\n",
     )
     return _single_fail_wf("f_64k", abt.FieldExpr(abt.CallExpr(t, ()), "txt"))
@@ -523,12 +549,30 @@ def _fail_pred_index_oob() -> tuple[abt.Workflow, dict[str, abt.Val]]:
     )
 
 
+def _fail_tolerated_missing_list_read() -> tuple[abt.Workflow, dict[str, abt.Val]]:
+    t = abt.ScriptTask(
+        "miss_read", (), (abt.OutputDecl("o", types.ListT(types.INT), abt.ReadCapture(("nope.json",))),), "true\n"
+    )
+    return _single_fail_wf("f_miss_read", abt.TolerateExpr(frozenset({1}), abt.CallExpr(t, ())))
+
+
+def _fail_read_extra_record_field() -> tuple[abt.Workflow, dict[str, abt.Val]]:
+    rec_t = types.RecordT({"a": types.INT})
+    t = abt.ScriptTask(
+        "extra_rec", (), (abt.OutputDecl("r", rec_t, abt.ReadCapture(abt.StdoutCapture())),),
+        'printf \'{"a":1,"b":2}\'\n',
+    )
+    return _single_fail_wf("f_extra_rec", abt.FieldExpr(abt.CallExpr(t, ()), "r"))
+
+
 FAILURE_BUILDERS: tuple[
     tuple[str, Callable[[], tuple[abt.Workflow, dict[str, abt.Val]]], type[dynamics.RuntimeFailure]], ...
 ] = (
     ("task_failed_untolerated", _fail_untolerated_exit, dynamics.TaskFailed),
     ("capture_failed_ambiguous_glob", _fail_ambiguous_opt_glob, dynamics.CaptureFailed),
     ("capture_failed_over_64kib", _fail_over_64kib_text, dynamics.CaptureFailed),
+    ("capture_failed_tolerated_list_read", _fail_tolerated_missing_list_read, dynamics.CaptureFailed),
+    ("capture_failed_extra_record_field", _fail_read_extra_record_field, dynamics.CaptureFailed),
     ("eval_error_unbox_mismatch", _fail_unbox_mismatch, dynamics.EvalError),
     ("eval_error_unbox_deep_mismatch", _fail_unbox_deep_mismatch, dynamics.EvalError),
     ("eval_error_zip_mismatch", _fail_zip_length_mismatch, dynamics.EvalError),

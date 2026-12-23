@@ -6,7 +6,7 @@ steps:
       inputs:
         input: Int
       outputs:
-        output: String = text(stdout)
+        output: String = read(stdout)
       command: printf '%s' {input}
     in:
       input: 27

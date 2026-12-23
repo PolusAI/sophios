@@ -524,13 +524,13 @@ class StderrCapture:
 
 
 @dataclass(frozen=True, slots=True)
-class TextOfCapture:
-    """Capture UTF-8 text (<= 64 KiB) from a path, stdout, or stderr as String."""
+class ReadCapture:
+    """Capture UTF-8 value (<= 64 KiB) from a path, stdout, or stderr into any non-path type."""
 
     source: Template | StdoutCapture | StderrCapture
 
 
-type Capture = GlobCapture | PathCapture | StdoutCapture | StderrCapture | TextOfCapture
+type Capture = GlobCapture | PathCapture | StdoutCapture | StderrCapture | ReadCapture
 
 
 @dataclass(frozen=True, slots=True)
@@ -606,6 +606,10 @@ class ScriptTask:
     stage: tuple[Stage, ...] = ()
     needs: Needs = Needs()
     labels: frozenset[str] = frozenset()
+    args: tuple[Word, ...] = ()
+    stdin: PortRef | None = None
+    stdout: Template | None = None
+    stderr: Template | None = None
 
 
 def writable_output_dir_ports(task: "Task | Workflow") -> set[str]:

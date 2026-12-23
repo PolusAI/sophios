@@ -15,7 +15,7 @@ import pytest
 from core.budgets import budget
 from properties.doors.harness import ArgsExec
 from sophios import diagnostics
-from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, glob, path, stdout, text
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, glob, path, read, stderr, stdout
 from sophios.api.python import types as T
 from sophios.doors.nextflow import has_nextflow_jvm
 from sophios.kernel import abt, dynamics, statics
@@ -50,7 +50,7 @@ def _make_sink_tool() -> Tool:
     return Tool(
         "sink_count",
         inputs=tin,
-        outputs=Outputs(total=text(stdout)),
+        outputs=Outputs(total=read(stdout)),
         command=["echo", tin.n, tin.pairs_n],
     )
 
@@ -373,7 +373,7 @@ def test_an_explicit_null_argument_survives_the_lift() -> None:
 @pytest.mark.needs_cwltool
 def test_each_workflow_reads_a_shared_step_on_its_own() -> None:
     """One step gives its port to one workflow, its whole value to another, and both to a third."""
-    tool = Tool("t", inputs=Inputs(n=T.Int), outputs=Outputs(o=text(stdout)),
+    tool = Tool("t", inputs=Inputs(n=T.Int), outputs=Outputs(o=read(stdout)),
                 command=["echo"])
     wf_in = Inputs(n=T.Int)
     shared = Step("s", tool).bind(n=wf_in.n)
@@ -407,7 +407,7 @@ def test_cross_door_nextflow_composition(tmp_path: Path) -> None:
 
 def _pair_tool(name: str = "pair", **extra: Any) -> Tool:
     tin = Inputs(n=T.Int, s=T.String, **extra)
-    return Tool(name, inputs=tin, outputs=Outputs(out=text(stdout)), command=["echo"])
+    return Tool(name, inputs=tin, outputs=Outputs(out=read(stdout)), command=["echo"])
 
 
 def _run(wf: Workflow, **inputs: abt.Val) -> abt.Val:
@@ -458,7 +458,7 @@ def _every_slot_written(slot: Callable[[Callable[..., Any]], Callable[..., Any]]
     tin = Inputs(msg=T.String, k=T.Int, label=T.Opt(T.File), bams=T.List(T.File))
     label = tin.label.opt(slot(lambda f: ["--label", f.nameroot]))
     bams = tin.bams.repeat("--bam", slot(lambda b: b.nameroot))
-    tool = Tool("named", inputs=tin, outputs=Outputs(out=text(stdout)),
+    tool = Tool("named", inputs=tin, outputs=Outputs(out=read(stdout)),
                 command=["echo", label, bams])
     cells = Step("cells", tool).each(row=wf_in.grid).each(msg=slot(lambda r: r))
     scored = Step("scored", tool).each(row=wf_in.rows).bind(msg=slot(lambda r: r.id), k=slot(lambda r: r.k))
@@ -558,6 +558,22 @@ def test_tool_emit_and_uniform_write_with_handle_captures(tmp_path: Path) -> Non
     assert compiled_root.is_file()
     assert not hasattr(T, "Inputs") and not hasattr(T, "Label") and not hasattr(T, "Labels")
 
+    from sophios.api.python import Runtime
+    s_in = Inputs(meta=T.Record(id=T.String), target=T.File | T.Dir, hdr=T.File)
+    s_out = Outputs(n=read(stdout("res.txt"), T.Int), q=path("qc.txt", T.Opt(T.File)))
+    script_t = Tool(
+        "sc", inputs=s_in, outputs=s_out, env={"THREADS": Runtime.cores, "GREET": "hello world " + s_in.meta.id},
+        stdin=s_in.hdr,
+        args=["--out=" + s_in.meta.id + ".bam", s_in.target, s_in.target.basename],
+        script='echo "$1"\n', labels=["fast_cpu"],
+    )
+    sc_step = Step("sc", script_t, labels=["stage1"])
+    sc_wf = Workflow("sc_wf", steps=[sc_step], outputs=Outputs(summary={"n": sc_step.outputs.n}))
+    sc_kernel = script_t.to_kernel()
+    assert isinstance(sc_kernel, abt.ScriptTask) and sc_kernel.labels == frozenset({"fast_cpu"})
+    assert dict(sc_kernel.env)["GREET"] == ("hello world ", abt.PortRef("meta", "id"))
+    assert Workflow.load(text=sc_wf.write()).compile(target="nextflow").ok
+
 
 @pytest.mark.fast
 def test_regularized_python_api_surface(tmp_path: Path) -> None:
@@ -607,6 +623,31 @@ def test_regularized_python_api_surface(tmp_path: Path) -> None:
     maybe_in = Inputs(maybe=T.Opt(T.Int))
     guarded = Step("g", echo).bind(message="ok").when(maybe_in.maybe.is_null())
     assert Workflow("wf_opt", inputs=maybe_in, steps=[guarded]).to_kernel().name == "wf_opt"
+
+    class Mode(T.Enum):
+        Fast = T.symbol()
+        Careful = T.symbol()
+
+    assert (Mode.Fast == Mode.Careful) is False and len({Mode.Fast: 1, Mode.Careful: 2}) == 2
+    assert isinstance(Mode | T.Int, T._TypeSpec)
+    ch_in = Inputs(flag=T.Bool, a=T.String, b=T.String)
+    wf_ch = Workflow("ch_wf", steps=[Step.choose("c", (ch_in.flag, ch_in.a), default=ch_in.b)])
+    assert {p.name for p in wf_ch.to_kernel().inputs} == {"flag", "a", "b"}
+    m_step = Step("m", Tool("multi", outputs=Outputs(a=read(stdout), b=read(stderr)), command=["echo", "hi"]))
+    wf_part = Workflow("p_wf", steps=[m_step, Step("u", echo).bind(message=m_step.outputs.a)])
+    assert Workflow.load(text=wf_part.write()).name == "p_wf"
+    conv = Tool("a2b", inputs=Inputs(x=T.File("fmt/a")),
+                outputs=Outputs(y=path("o", T.File("fmt/b"))), command=["cp", "{x}", "o"])
+    wf_conv = Workflow(
+        "c_wf",
+        steps=[
+            Step("p", Tool("mka", outputs=Outputs(a=path("a", T.File("fmt/a"))), command=["touch", "a"])),
+            Step("c", Tool("useb", inputs=Inputs(b=T.File("fmt/b")),
+                 outputs=Outputs(ok=read(stdout)), command=["echo", "ok"])),
+        ],
+        converters=[conv],
+    )
+    assert Workflow.load(text=wf_conv.write()).compile(target="cwl").ok
 
 
 @pytest.mark.fast

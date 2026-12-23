@@ -74,6 +74,9 @@ class _EnumMeta(type):
         val = check_python_constant(default, et)
         return _TypeSpec(et, val)
 
+    def __or__(cls, other: "_TypeSpec | type[Enum]") -> "_TypeSpec":  # type: ignore[override]
+        return _TypeSpec(cls._enum_type) | other
+
 
 class Enum(metaclass=_EnumMeta):
     """Base class for strongly typed Sophios 0.2.0 `Enum` definitions.
@@ -198,7 +201,7 @@ _PYTHON_VALUE_POLICY = values.ValuePolicy(
     check_dir=lambda raw, dt: abt.DirVal(raw.as_posix(), (), dt.fmt) if isinstance(raw, Path) else None,
     check_enum=lambda raw, et: (
         abt.InjVal(raw._enum_label, abt.UNIT_VAL)
-        if isinstance(raw, _SymExpr) and raw._enum_label is not None and raw._typ == et
+        if isinstance(raw, _CaseToken) and raw._typ == et
         else None
     ),
     null_sentinel=Null,
@@ -426,10 +429,27 @@ _TYPE_WORDS: dict[str, object] = {
 """The type word that names each arm of a union, as `syntax.union_label` spells it."""
 
 
+@dataclass(frozen=True, slots=True)
+class _CaseToken:
+    """Static Enum or Sum case token (`Mode.Fast`, `Shape.circle`) with normal value equality."""
+
+    _typ: ktypes.SumT
+    _enum_label: str
+
+    def __eq__(self, other: object) -> TypingAny:
+        match other:
+            case _SymExpr():
+                return NotImplemented
+            case _CaseToken(typ, label):
+                return self._typ == typ and self._enum_label == label
+            case _:
+                return False
+
+
 @functools.cache
-def sum_case(sum_t: ktypes.SumT, label: str) -> "_SymExpr":
+def sum_case(sum_t: ktypes.SumT, label: str) -> _CaseToken:
     """The one object that names case `label` of an Enum or a declared `Sum`."""
-    return _SymExpr(sum_t, _enum_label=label)
+    return _CaseToken(sum_t, label)
 
 
 def case_keys(sum_t: ktypes.SumT) -> dict[str, object]:
@@ -487,9 +507,52 @@ def in_scope(raw: TypingAny, items: Sequence["_SymExpr"]) -> TypingAny:
     return raw(*items)
 
 
+class _Joinable:
+    __slots__ = ()
+
+    def __add__(self, other: "str | _SymExpr | _RuntimeHole | _JoinArg") -> "_JoinArg":
+        return _join_word(self, other)
+
+    def __radd__(self, other: "str | _SymExpr | _RuntimeHole | _JoinArg") -> "_JoinArg":
+        return _join_word(other, self)
+
+
 @dataclass(frozen=True, slots=True)
-class _RuntimeHole:
+class _RuntimeHole(_Joinable):
     field: str
+
+
+@dataclass(frozen=True, slots=True)
+class _JoinArg(_Joinable):
+    """Joined argv/env token combining adjacent literals and input/runtime holes (`--out={f}`)."""
+
+    source: str
+    env_source: str
+
+
+def _render_join_part(part: object, *, quote: bool) -> str:
+    match part:
+        case str():
+            escaped = part.replace("{", "{{").replace("}", "}}")
+            if quote and (any(c.isspace() for c in escaped) or '"' in escaped):
+                return syntax.format_quoted(escaped)
+            return escaped
+        case _JoinArg(source, env_source):
+            return source if quote else env_source
+        case _RuntimeHole(field):
+            return f"{{runtime.{field}}}"
+        case _SymExpr(_ref_name=str(ref_name)):
+            return f"{{{ref_name}}}"
+        case _:
+            _fail(diagnostics.Code.E102, f"Cannot join {part!r} in command word",
+                  "Join strings with input/runtime handles.")
+
+
+def _join_word(left: object, right: object) -> _JoinArg:
+    return _JoinArg(
+        _render_join_part(left, quote=True) + _render_join_part(right, quote=True),
+        _render_join_part(left, quote=False) + _render_join_part(right, quote=False),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -499,17 +562,17 @@ class _CmdClause:
     source: str
 
 
-type CommandArg = str | _SymExpr | _RuntimeHole | _CmdClause
+type CommandArg = str | _SymExpr | _RuntimeHole | _JoinArg | _CmdClause
 
 
 def render_cmd_arg(arg: CommandArg) -> str:
-    """Render one Python `Tool` `command=`/`entrypoint=` element into `0.2.0` `cmd_tpl` syntax."""
+    """Render one Python `Tool` `command=`/`entrypoint=`/`args=` element into `0.2.0` `cmd_tpl` syntax."""
     match arg:
         case str():
             return syntax.format_quoted(arg) if ("{" in arg or "}" in arg) else syntax.format_cmd_lit(arg)
         case _RuntimeHole(field):
             return f"{{runtime.{field}}}"
-        case _CmdClause(source):
+        case _JoinArg(source=source) | _CmdClause(source=source):
             return source
         case _InputExpr(_ref_name=str(ref_name)):
             return f"{{{ref_name}}}"
@@ -522,20 +585,21 @@ def render_cmd_arg(arg: CommandArg) -> str:
 
 
 def _normalize_cmd_seq(raw: Sequence[CommandArg] | CommandArg) -> list[CommandArg]:
-    if isinstance(raw, (str, _SymExpr, _RuntimeHole, _CmdClause)):
+    if isinstance(raw, (str, _SymExpr, _RuntimeHole, _JoinArg, _CmdClause)):
         return [raw]
     return list(raw)
 
 
-@dataclass(frozen=True, slots=True)
-class _SymExpr:
-    """Symbolic typed handle referencing a port, binder, Enum symbol, or Bool predicate."""
+@dataclass(frozen=True, slots=True, eq=False)
+class _SymExpr(_Joinable):
+    """Symbolic typed handle referencing a port, binder, or Bool predicate."""
 
     _typ: ktypes.Type
     _ref_name: str | None = None
-    _enum_label: str | None = None
     _pred_source: str | None = None
     _declared: tuple[tuple[str, _TypeSpec], ...] = ()
+
+    __hash__ = None  # type: ignore[assignment]
 
     if TYPE_CHECKING:
         def is_null(self) -> Self: ...
@@ -559,8 +623,8 @@ class _SymExpr:
                     _declared=self._declared,
                 )
             is_file_name = isinstance(self._typ, ktypes.FileT) and field in ("basename", "nameroot", "nameext")
-            is_dir_name = isinstance(self._typ, ktypes.DirT) and field == "basename"
-            if is_file_name or is_dir_name:
+            is_path_bn = field == "basename" and ktypes.is_file_or_dir(self._typ)
+            if is_file_name or is_path_bn:
                 return type(self)(
                     ktypes.STRING,
                     _ref_name=f"{self._ref_name}.{field}",
@@ -620,8 +684,6 @@ class _SymExpr:
             return self._pred_source
         if self._ref_name is not None:
             return self._ref_name
-        if self._enum_label is not None:
-            return f".{self._enum_label}"
         _fail(diagnostics.Code.E206, "Expression cannot appear directly in a predicate", "Bind it to a port first.")
 
     def _bool_src(self) -> str:
@@ -644,6 +706,14 @@ class _SymExpr:
             if not ktypes.is_opt(self._typ):
                 _fail(diagnostics.Code.E206, "`Null` comparison requires an Opt value", "Use `Null` only on `Opt(...)`.")
             return self._predicate(ktypes.BOOL, f"({self._pred_src()} {op} null)", other)
+        if isinstance(other, _CaseToken):
+            if other._typ != self._typ or not ktypes.is_enum(self._typ):
+                _fail(
+                    diagnostics.Code.E206,
+                    f"`{op}` requires matching Enum types, got {wic.format_type(self._typ)} and {wic.format_type(other._typ)}",
+                    "Compare an Enum handle against its own members.",
+                )
+            return self._predicate(ktypes.BOOL, f"({self._pred_src()} {op} .{other._enum_label})", None)
         if isinstance(other, _SymExpr):
             if other._typ != self._typ or not (ktypes.is_scalar(self._typ) or ktypes.is_enum(self._typ)):
                 _fail(

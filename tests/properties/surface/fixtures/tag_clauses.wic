@@ -4,5 +4,5 @@ inputs:
   label: Opt(String)
   quiet: Bool
 outputs:
-  line: String = text(stdout)
+  line: String = read(stdout)
 command: 'echo {quiet: --quiet} {label: --label {label}} {tags: --tag {tags}}'

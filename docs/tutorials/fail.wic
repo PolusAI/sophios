@@ -2,7 +2,7 @@ tool: fail
 inputs:
   with_probability: Float = 0.01
 outputs:
-  failout: String = text(stdout)
+  failout: String = read(stdout)
 env:
   P: "{with_probability}"
 script:

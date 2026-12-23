@@ -5,9 +5,9 @@ from sophios.api.python import (
     Tool,
     glob,
     path,
+    read,
     stderr,
     stdout,
-    text,
 )
 from sophios.api.python.types import File, List, Opt, String
 
@@ -20,7 +20,7 @@ def tool() -> Tool:
         errors=stderr,
         tables=glob('*.tsv', List(File)),
         summary=path('out/summary.txt'),
-        first_line=text(stdout),
+        first_line=read(stdout),
     )
     return Tool(
         'tool_words',

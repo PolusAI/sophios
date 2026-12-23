@@ -9,7 +9,7 @@ from sophios.api.python import (
     Tool,
     Workflow,
     stdout,
-    text,
+    read,
 )
 from sophios.api.python.types import File, String
 
@@ -41,7 +41,7 @@ def build_read_text_tool(python_executable: str | None = None) -> Tool:
     """Create a Tool that reads a text file and returns its contents."""
     interpreter = python_executable or sys.executable
     inputs = Inputs(text_file=File)
-    outputs = Outputs(result=text(stdout("stdout.txt")))
+    outputs = Outputs(result=read(stdout("stdout.txt")))
     script = (
         "from pathlib import Path; import sys; "
         "print(Path(sys.argv[1]).read_text(encoding='utf-8').strip())"

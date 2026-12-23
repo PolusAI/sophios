@@ -191,16 +191,23 @@ def test_group_by_and_join_oracles(rows_l: list[tuple[str, int]], rows_r: list[t
 @given(
     paths=st.lists(st.text(alphabet="aZ\uE000\U00010000/", min_size=1, max_size=5), max_size=6),
     raw=st.binary(max_size=128),
+    n=st.integers(-1000, 1000),
+    flag=st.booleans(),
 )
-def test_glob_sort_and_text_capture_oracles(paths: list[str], raw: bytes) -> None:
-    """sort_glob_paths uses code-point order; validate_text_capture enforces <=64KiB and UTF-8."""
+def test_glob_sort_and_text_capture_oracles(paths: list[str], raw: bytes, n: int, flag: bool) -> None:
+    """sort_glob_paths uses code-point order; validate_read_capture enforces <=64KiB, UTF-8, and strict JSON."""
+    from sophios.doors import protocols
+
     assert dynamics.sort_glob_paths(paths) == tuple(sorted(paths, key=lambda s: [ord(c) for c in s]))
     try:
         expected: dynamics.EvalResult = dynamics.Ok(abt.StringVal(raw.decode("utf-8")))
     except UnicodeDecodeError:
         expected = dynamics.Fail(dynamics.CaptureFailed("s", "out", "INVALID_UTF8"))
-    assert dynamics.validate_text_capture(raw, "s", "out") == expected
-    assert isinstance(dynamics.validate_text_capture(b"a" * 65537, "s", "out"), dynamics.Fail)
+    assert protocols.validate_read_capture(raw, "s", "out") == expected
+    assert isinstance(protocols.validate_read_capture(b"a" * 65537, "s", "out"), dynamics.Fail)
+    assert protocols.validate_read_capture(f" {n} \n".encode(), "s", "out", types.INT) == dynamics.Ok(abt.IntVal(n))
+    assert isinstance(protocols.validate_read_capture(f"{n}.5".encode(), "s", "out", types.INT), dynamics.Fail)
+    assert isinstance(protocols.validate_read_capture(str(flag).lower().encode(), "s", "out", types.INT), dynamics.Fail)
 
 
 @pytest.mark.fast

@@ -10,7 +10,7 @@ from ruamel.yaml.comments import TaggedScalar
 
 import graphviz
 
-from sophios import diagnostics, driver, runners
+from sophios import config as sophios_config, diagnostics, driver, runners
 from sophios.doors.cwl import CwlImporter
 from sophios.doors.protocols import Artifact, sanitize_ident
 from sophios.kernel import abt, statics, types as ktypes
@@ -31,7 +31,10 @@ from .types import (
     CommandArg,
     Null,
     TypeLike,
+    _CaseToken,
     _InputExpr,
+    _JoinArg,
+    _RuntimeHole,
     _SymExpr,
     _TypeSpec,
     _fail,
@@ -85,23 +88,23 @@ def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
         case Path() if isinstance(expected, (ktypes.FileT, ktypes.DirT)):
             check_python_constant(raw, expected)
             return syntax.tagged("!ii", raw.as_posix())
+        case _CaseToken(typ, label):
+            if expected is not None:
+                _, cdiags = wic.coerce_expr(
+                    abt.InjExpr(label, abt.Lit(abt.UNIT_VAL), typ),
+                    typ,
+                    expected,
+                )
+                if cdiags:
+                    _raise_diags(cdiags)
+            return label
         case _SymExpr():
-            if raw._pred_source is not None and raw._ref_name is None and raw._enum_label is None:
+            if raw._pred_source is not None and raw._ref_name is None:
                 _fail(
                     diagnostics.Code.E206,
                     "Predicate expression can only be used in `.when(...)` or `Step.choose`, not as a data value",
                     "Pass a port handle, step output, or constant value.",
                 )
-            if raw._enum_label is not None:
-                if expected is not None and isinstance(raw._typ, ktypes.SumT):
-                    _, cdiags = wic.coerce_expr(
-                        abt.InjExpr(raw._enum_label, abt.Lit(abt.UNIT_VAL), raw._typ),
-                        raw._typ,
-                        expected,
-                    )
-                    if cdiags:
-                        _raise_diags(cdiags)
-                return raw._enum_label
             if raw._ref_name is not None:
                 if expected is not None:
                     _, cdiags = wic.coerce_expr(abt.Var("_probe"), raw._typ, expected)
@@ -153,11 +156,37 @@ def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
         if not math.isfinite(raw):
             _fail(diagnostics.Code.E203, f"Non-finite float {raw!r}", "Pass a finite float.")
         return raw
+    if isinstance(raw, Mapping) and raw:
+        rec_out: dict[str, Any] = {}
+        for rk, rv in raw.items():
+            if not isinstance(rk, str) or not syntax.IDENT_RE.match(rk):
+                _fail(diagnostics.Code.E203, f"Invalid record field name {rk!r}", "Use valid identifier keys.")
+            rec_out[rk] = _arg_to_wic_val(rv, None)
+        return rec_out
     _fail(
         diagnostics.Code.E203,
         f"Value {raw!r} requires a declared port type context",
         "Bind container literals to a typed `Tool`/`Workflow` port.",
     )
+
+
+def _default_search_paths(
+    ref: str | Path | None,
+    base_dir: Path | None,
+    search_dirs: Sequence[Path],
+    namespace_dirs: Mapping[str, Sequence[Path]] | None,
+) -> tuple[Sequence[Path], Mapping[str, Sequence[Path]] | None]:
+    """Load `sophios.toml` search paths when neither `search_dirs` nor `namespace_dirs` was given."""
+    if search_dirs or namespace_dirs is not None:
+        return search_dirs, namespace_dirs
+    start: Path | None = base_dir
+    if isinstance(ref, (str, Path)):
+        raw_path = Path(str(ref).partition("#")[0])
+        cand = raw_path if raw_path.is_absolute() else (base_dir or Path.cwd()) / raw_path
+        if cand.exists():
+            start = cand
+    cfg_search, cfg_ns = sophios_config.resolve_search_paths(start)
+    return tuple(cfg_search), (cfg_ns or None)
 
 
 def _find_v02_wic_file(
@@ -203,12 +232,14 @@ class Tool:
         command: Sequence[CommandArg] | None = None,
         entrypoint: Sequence[CommandArg] | None = None,
         script: str | None = None,
+        args: Sequence[CommandArg] | None = None,
         interp: str | Sequence[str] | None = None,
         container: str | None = None,
-        env: Mapping[str, str | _SymExpr] | None = None,
+        env: Mapping[str, str | _SymExpr | _RuntimeHole | _JoinArg] | None = None,
         needs: Needs | None = None,
         stage: Sequence[Stage | StageText] = (),
         stdin: _SymExpr | None = None,
+        labels: Sequence[str] = (),
     ) -> None:
         """Build and statically validate a 0.2.0 `Tool`.
 
@@ -216,7 +247,7 @@ class Tool:
             name: Identifier matching `[A-Za-z_][A-Za-z0-9_]*` and not reserved.
             inputs: Declared input ports (`Inputs(...)`).
             outputs: Declared output ports (`Outputs(...)`) mapping port names to
-                captures (`stdout`, `stderr`, `path(...)`, `glob(...)`, or `text(...)`).
+                captures (`stdout`, `stderr`, `path(...)`, `glob(...)`, or `read(...)`).
             command: Explicit argv sequence overriding the container entrypoint.
                 Mutually exclusive with `entrypoint` and `script`.
             entrypoint: Arguments passed to the container image's `ENTRYPOINT`.
@@ -253,20 +284,26 @@ class Tool:
             )
         if interp is not None and script is None:
             _fail(diagnostics.Code.E102, "`interp=` is only valid alongside `script=`", "Remove `interp=` or use `script=`.")
+        if args is not None and script is None:
+            _fail(diagnostics.Code.E102, "`args=` is only valid alongside `script=`",
+                  "Pass arguments in `command=`/`entrypoint=` or use `script=`.")
 
         data: wic.ToolDict = {"tool": name}
         if container is not None:
             data["container"] = container
         if needs is not None and (nd := needs_wic_dict(needs)):
             data["needs"] = nd
+        if labels:
+            data["labels"] = _labels_list(labels)
         if env:
             env_d: dict[str, str] = {}
             for ek, ev in env.items():
-                if isinstance(ev, _SymExpr):
-                    if not isinstance(ev, _InputExpr) or ev._ref_name is None:
-                        _fail(diagnostics.Code.E102,
-                              f"Invalid env handle for {ek!r}", "Use an input handle or template str.")
-                    env_d[ek] = f"{{{ev._ref_name}}}"
+                if isinstance(ev, _JoinArg):
+                    env_d[ek] = ev.env_source
+                elif isinstance(ev, (_RuntimeHole, _InputExpr)):
+                    env_d[ek] = render_cmd_arg(ev)
+                elif isinstance(ev, _SymExpr):
+                    _fail(diagnostics.Code.E102, f"Invalid env handle {ek!r}", "Use an input handle or template str.")
                 else:
                     env_d[ek] = str(ev)
             data["env"] = env_d
@@ -290,7 +327,7 @@ class Tool:
             for oname, spec in outputs._items.items():
                 if not isinstance(spec, _Capture):
                     raise TypeError(
-                        f"Tool output {oname!r} must be a capture (`stdout`, `stderr`, `path(...)`, `glob(...)`, or `text(...)`)"
+                        f"Tool output {oname!r} must be a capture (`stdout`, `stderr`, `path(...)`, `glob(...)`, or `read(...)`)"
                     )
                 out_d[oname] = spec.to_wic_decl()
                 if spec.stream_kind == "stdout" and spec.stream_file is not None:
@@ -327,6 +364,11 @@ class Tool:
             data["entrypoint"] = " ".join(render_cmd_arg(a) for a in entrypoint)
         else:
             assert script is not None
+            if args is not None:
+                if isinstance(args, str):
+                    raise TypeError("`args=` must be a sequence of argv words/handles, not a bare string")
+                if args:
+                    data["args"] = " ".join(render_cmd_arg(a) for a in args)
             if interp is None or tuple(interp) == ("bash", "-euo", "pipefail") or interp == "bash":
                 data["script"] = script
             else:
@@ -449,6 +491,7 @@ class Tool:
             raise TypeError(
                 "`Tool.load` expects a path/reference, `cwl_utils` `CommandLineTool`, or CWL `CommandLineTool` mapping"
             )
+        search_dirs, namespace_dirs = _default_search_paths(ref, base_dir, search_dirs, namespace_dirs)
         found = _find_v02_wic_file(ref, base_dir=base_dir, search_dirs=search_dirs, namespace_dirs=namespace_dirs)
         if found is not None:
             wic_file, raw_wic = found
@@ -650,16 +693,23 @@ def _arm_value(body: object, expected: ktypes.Type | None) -> tuple[Any, ktypes.
             return val_yaml, ktypes.INT
         case float():
             return val_yaml, ktypes.FLOAT
+        case Mapping():
+            fields: dict[str, ktypes.Type] = {}
+            for rk, rv in body.items():
+                _, ft = _arm_value(rv, None)
+                fields[str(rk)] = ft
+            return val_yaml, ktypes.RecordT(fields)
         case _:
             return val_yaml, ktypes.STRING
 
 
 def _branches(
     arms: Sequence[object],
-) -> tuple[list[Any], tuple[bool, ...], tuple[_CallTarget, ...], ktypes.Type]:
-    """Each branch written (`{run: ...}`, a value, or null for `Null`), which of them run, what runs, and the type."""
+) -> tuple[list[Any], tuple[bool, ...], tuple[_CallTarget, ...], ktypes.Type, tuple[tuple[str, _TypeSpec], ...]]:
+    """Each branch written (`{run: ...}`, a value, or null for `Null`), which run, targets, type, and declared inputs."""
     bodies: list[Any] = [None] * len(arms)
     runs: list[_CallTarget] = []
+    declared: list[tuple[str, _TypeSpec]] = []
     arm_t: ktypes.Type | None = None
     for idx, arm in enumerate(arms):
         if arm is None:
@@ -676,12 +726,13 @@ def _branches(
         if arm is not Null and not isinstance(arm, (Tool, Workflow)):
             bodies[idx], val_t = _arm_value(arm, arm_t)
             arm_t = arm_t or val_t
+            declared.extend(_declared_in(arm))
     if arm_t is None:
         _fail(diagnostics.Code.E203, "Every branch is `Null`", "Run a tool or give a value in one branch.")
     if any(arm is Null for arm in arms) and not ktypes.is_opt(arm_t):
         arm_t = ktypes.opt_t(arm_t)
     running = tuple(isinstance(arm, (Tool, Workflow)) for arm in arms)
-    return bodies, running, tuple(runs), arm_t
+    return bodies, running, tuple(runs), arm_t, tuple(declared)
 
 
 def _case_label(key: object, matched_t: ktypes.SumT) -> str:
@@ -696,14 +747,22 @@ def _case_label(key: object, matched_t: ktypes.SumT) -> str:
     )
 
 
+def _labels_list(labels: Sequence[str]) -> list[str]:
+    label_list = list(labels)
+    if any(not isinstance(lbl, str) or not lbl for lbl in label_list):
+        _fail(diagnostics.Code.E102, "`labels=` items must be non-empty strings", "Pass e.g. `labels=['gpu']`.")
+    return label_list
+
+
 def _meta_spec(
     spec: wic.StepDict,
     *,
     title: str | None,
     tolerate: Sequence[int] | bool | None,
     after: Sequence["Step"],
+    labels: Sequence[str] = (),
 ) -> wic.StepDict:
-    """`spec` with the options a step is made with: its title, failure policy, and order."""
+    """`spec` with the options a step is made with: its title, failure policy, labels, and order."""
     if title is not None:
         spec["title"] = title
     if tolerate is True:
@@ -719,6 +778,8 @@ def _meta_spec(
             if not isinstance(dep, Step):
                 raise TypeError("`after=` items must be `Step` instances")
         spec["after"] = [s.name for s in after]
+    if labels:
+        spec["labels"] = _labels_list(labels)
     return spec
 
 
@@ -768,6 +829,7 @@ class Step:
         title: str | None = None,
         tolerate: Sequence[int] | bool | None = None,
         after: Sequence[Self] = (),
+        labels: Sequence[str] = (),
     ) -> None: ...
 
     @overload
@@ -780,6 +842,7 @@ class Step:
         title: str | None = None,
         tolerate: Sequence[int] | bool | None = None,
         after: Sequence[Self] = (),
+        labels: Sequence[str] = (),
     ) -> None: ...
 
     def __init__(
@@ -791,6 +854,7 @@ class Step:
         title: str | None = None,
         tolerate: Sequence[int] | bool | None = None,
         after: Sequence[Self] = (),
+        labels: Sequence[str] = (),
     ) -> None:
         """Create a step that invokes `target`.
 
@@ -831,7 +895,9 @@ class Step:
                 )
             resolved_target = target
         _check_step_name(resolved_name)
-        spec = _meta_spec({"run": _run_value(resolved_target)}, title=title, tolerate=tolerate, after=after)
+        spec = _meta_spec(
+            {"run": _run_value(resolved_target)}, title=title, tolerate=tolerate, after=after, labels=labels
+        )
         self._set(
             name=resolved_name,
             _target=resolved_target,
@@ -1083,6 +1149,7 @@ class Step:
         title: str | None = None,
         tolerate: Sequence[int] | bool | None = None,
         after: Sequence[Self] = (),
+        labels: Sequence[str] = (),
         infer: bool = True,
         strict_inference: bool = False,
         converters: Sequence[_CallTarget] = (),
@@ -1111,7 +1178,7 @@ class Step:
             strict_inference=strict_inference,
             converters=converters,
         )
-        return cls(name, sub_wf, title=title, tolerate=tolerate, after=after)
+        return cls(name, sub_wf, title=title, tolerate=tolerate, after=after, labels=labels)
 
     @classmethod
     def match(
@@ -1123,6 +1190,7 @@ class Step:
         title: str | None = None,
         tolerate: Sequence[int] | bool | None = None,
         after: Sequence[Self] = (),
+        labels: Sequence[str] = (),
     ) -> Self:
         """Dispatch exhaustively on the runtime case of an `Enum`, `Opt`, union, or `Sum`.
 
@@ -1155,14 +1223,14 @@ class Step:
         if not isinstance(table, Mapping) or not table:
             raise TypeError("`Step.match` takes a dict from cases to what runs, e.g. {Mode.Fast: quick}")
         labels_of = [_case_label(member, value._typ) for member in table]
-        bodies, running, runs, arm_t = _branches(list(table.values()))
+        bodies, running, runs, arm_t, arm_decl = _branches(list(table.values()))
         run_cases = tuple(label for label, runs_here in zip(labels_of, running) if runs_here)
         spec = _meta_spec(
             {"match": {"on": _arg_to_wic_val(value), "cases": dict(zip(labels_of, bodies))}},
-            title=title, tolerate=tolerate, after=after,
+            title=title, tolerate=tolerate, after=after, labels=labels,
         )
         return cls._internal(
-            name, spec, custom_type=arm_t, runs=runs, run_cases=run_cases, declared=value._declared
+            name, spec, custom_type=arm_t, runs=runs, run_cases=run_cases, declared=(*value._declared, *arm_decl)
         )
 
     @classmethod
@@ -1174,6 +1242,7 @@ class Step:
         title: str | None = None,
         tolerate: Sequence[int] | bool | None = None,
         after: Sequence[Self] = (),
+        labels: Sequence[str] = (),
     ) -> Self:
         """Select the first branch whose `Bool` predicate holds, or fall back to `default`.
 
@@ -1198,7 +1267,8 @@ class Step:
             if not isinstance(branch, tuple) or len(branch) != 2 or not isinstance(branch[0], _SymExpr):
                 raise TypeError("Each `Step.choose` branch must be a `(condition, tool)` pair")
             declared.extend(branch[0]._declared)
-        bodies, running, runs, arm_t = _branches([body for _, body in branches] + [default])
+        bodies, running, runs, arm_t, arm_decl = _branches([body for _, body in branches] + [default])
+        declared.extend(arm_decl)
         choose_arms: list[Any] = []
         for (pred, _), body, runs_here in zip(branches, bodies, running):
             if runs_here:
@@ -1206,7 +1276,7 @@ class Step:
             else:
                 choose_arms.append({"when": pred._bool_src(), "then": body})
         choose_arms.append({"else": bodies[-1]})
-        spec = _meta_spec({"choose": choose_arms}, title=title, tolerate=tolerate, after=after)
+        spec = _meta_spec({"choose": choose_arms}, title=title, tolerate=tolerate, after=after, labels=labels)
         no_case = tuple(None for _ in runs)
         return cls._internal(name, spec, custom_type=arm_t, runs=runs, run_cases=no_case, declared=tuple(declared))
 
@@ -1587,14 +1657,17 @@ def _sync_derived_outputs_to_doc(
             out_d[oname] = syntax.tagged("!*", bname)
         else:
             existing = sdict.get("out")
-            out_map: dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
-            if fname in out_map and isinstance(out_map[fname], TaggedScalar):
-                bname = str(out_map[fname].value)
+            if isinstance(existing, TaggedScalar):
+                out_d[oname] = syntax.tagged("!*", f"{existing.value}.{fname}")
             else:
-                bname = _claim(f"{step._binder()}_{fname}")
-                out_map[fname] = syntax.tagged("!&", bname)
-                sdict["out"] = out_map
-            out_d[oname] = syntax.tagged("!*", bname)
+                out_map: dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
+                if fname in out_map and isinstance(out_map[fname], TaggedScalar):
+                    bname = str(out_map[fname].value)
+                else:
+                    bname = _claim(f"{step._binder()}_{fname}")
+                    out_map[fname] = syntax.tagged("!&", bname)
+                    sdict["out"] = out_map
+                out_d[oname] = syntax.tagged("!*", bname)
     if out_d:
         data["outputs"] = out_d
 
@@ -1718,6 +1791,8 @@ class Workflow:
         data: wic.WorkflowDict = {"workflow": name}
         if title is not None:
             data["title"] = title
+        if converters:
+            data["converters"] = [_run_value(c) for c in converters]
         if inputs is not None and (in_d := inputs_wic_dict(inputs)):
             data["inputs"] = in_d
         if step_map:
@@ -1902,6 +1977,7 @@ class Workflow:
             )
         if ref is None:
             raise TypeError("`Workflow.load` requires a path/reference or `text=`")
+        search_dirs, namespace_dirs = _default_search_paths(ref, base_dir, search_dirs, namespace_dirs)
         found = _find_v02_wic_file(ref, base_dir=base_dir, search_dirs=search_dirs, namespace_dirs=namespace_dirs)
         if found is not None:
             wic_file, raw_wic = found

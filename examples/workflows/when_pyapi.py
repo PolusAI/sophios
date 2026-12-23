@@ -1,11 +1,11 @@
-from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, text
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, read, stdout
 from sophios.api.python.types import Int
 
 
 def workflow() -> Workflow:
     """Build a workflow with a predicate-guarded step."""
     ts_in = Inputs(input=Int)
-    ts_out = Outputs(output=text(stdout))
+    ts_out = Outputs(output=read(stdout))
     to_string_tool = Tool(
         "toString",
         inputs=ts_in,

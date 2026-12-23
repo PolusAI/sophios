@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 
 from properties.doors.harness import ArgsExec, LocalOracleExec
 from sophios import diagnostics, driver
-from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, glob, stderr, stdout, text
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, glob, read, stderr, stdout
 from sophios.api.python import types as T
 from sophios.kernel import abt, dynamics, statics, types
 from sophios.surface import lift, wic
@@ -166,7 +166,7 @@ def test_stream_filename_coherence(
     """`Tool` accepts 0 or 1 distinct filename across `stdout`/`stderr` captures and refuses conflicts (`E102`)."""
     cap = stdout if stream == "stdout" else stderr
     out1 = cap(cap1) if cap1 is not None else cap
-    out2 = text(cap(cap2) if cap2 is not None else cap)
+    out2 = read(cap(cap2) if cap2 is not None else cap)
     names = {n for n in (cap1, cap2) if n is not None}
     if len(names) > 1:
         with pytest.raises(diagnostics.SophiosError) as exc:

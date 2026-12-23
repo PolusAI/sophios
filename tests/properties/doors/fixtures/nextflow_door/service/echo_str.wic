@@ -2,5 +2,5 @@ tool: echo_str
 inputs:
   s: String
 outputs:
-  val: String = text(stdout)
+  val: String = read(stdout)
 command: printf "%s" {s}

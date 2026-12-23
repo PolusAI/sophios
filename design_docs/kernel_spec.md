@@ -118,7 +118,7 @@ Word    ::= Lit(str) | Hole(PortRef) | Join([Lit | Hole, ...])
           | RepeatWord(src: PortRef, x. words: [Word])      -- List(τ): fresh binder x : τ (shadowing/reuse -> E202)
 Stage   ::= StageInput(port: Name, as_name: Template, writable: Bool)
           | StageText(name: Template, content: Template)
-Capture ::= Glob(Template) | Path(Template) | Stdout | Stderr | TextOf(Template | Stdout | Stderr)
+Capture ::= Glob(Template) | Path(Template) | Stdout | Stderr | Read(Template | Stdout | Stderr)
 ExecCmd ::= Command(program: Word, args: [Word], container: ContainerRef?)
           | Entrypoint(container: ContainerRef, args: [Word])
             -- invokes the container image's ENTRYPOINT with args; container required by construction
@@ -129,8 +129,9 @@ Task t ::=
          env: [(str, Template)], stage: [Stage], needs: Needs, labels: frozenset[Label])
          -- direct argv execution (no shell)
   | Script(name, inputs, outputs, interp: [str], body: str, container: ContainerRef?,
+           args: [Word], stdin: PortRef?, stdout: Template?, stderr: Template?,
            env: [(str, Template)], stage: [Stage], needs: Needs, labels)
-         -- raw script text (no template interpolation; pass values via env/stage); default interp ["bash", "-euo", "pipefail"]
+         -- raw script text (no template interpolation; pass values via args/env/stage/stdin); default interp ["bash", "-euo", "pipefail"]
   | Opaque(name, dialect: str, payload: Any, inputs, outputs: [(oⱼ, τⱼ)], container: ContainerRef?, needs, labels)
          -- foreign payload opaque to the Kernel; typed boundary so DAG still checks
   | Code(name, runtime: str, fn_ref: str, inputs, outputs: [(oⱼ, τⱼ)], container: ContainerRef?, needs, labels)
@@ -329,7 +330,7 @@ failure: out-of-bounds index, missing map key, zip length mismatch, target integ
     - `Glob` into `List` sorts by UTF-8 byte / Unicode code-point order of relative POSIX path (`[]` if 0 matches).
     - Single `File`/`Dir` requires 1 match (0 or ≥2 ⇒ `CaptureFailed`).
     - `Opt(File)`/`Opt(Dir)`: 0 matches ⇒ `Inj(Null, unit)`, 1 ⇒ `Inj(Some, v)`, ≥2 ⇒ `CaptureFailed`.
-    - `Stdout`/`Stderr` capture a `File`; `TextOf` reads UTF-8 text (≤ 64 KiB) into `String` (else `CaptureFailed`).
+    - `Stdout`/`Stderr` capture a `File`; `Read` reads UTF-8 text (≤ 64 KiB) into `String` (raw) or any non-path data type via strict JSON decoding (else `CaptureFailed`).
   - `exit_code != 0` ⇒ `Fail(TaskFailed(step_id, exit_code))`.
 - **`tolerate(codes, e)`:** Catches only `TaskFailed(exit_code)` with `exit_code ∈ codes` (never `CaptureFailed` or
   `EvalError`), discards partial outputs, returns `Ok(Inj(Null, unit))`, lets downstream `after` run, and lifts under
@@ -431,7 +432,7 @@ type_atom    = "Bool" | "Int" | "Float" | "String" | "Unit" | "Any"
 port_decl    = type_expr [ "=" yaml_literal ] ;
 out_decl     = type_expr "=" ( "glob" "(" string ")" | "path" "(" string ")"
                              | "stdout" | "stderr"
-                             | "text" "(" ( string | "stdout" | "stderr" ) ")" ) ;
+                             | "read" "(" ( string | "stdout" | "stderr" ) ")" ) ;
 quantity     = number ( "B" | "KB" | "MB" | "GB" | "TB"          (* decimal SI: 10^3..10^12 *)
                       | "KiB" | "MiB" | "GiB" | "TiB"            (* binary IEC: 2^10..2^40 *)
                       | "s" | "m" | "h" | "d" ) ;
@@ -455,10 +456,13 @@ pred_atom    = number | string | "true" | "false" | "null" | "." ident   (* "." 
   `Dir` first, and of `File` and `Dir` only when none of those takes it; two arms of the same group taking it is
   `E203`. So against `String | File`, `hello` is a `String` and `{File: hello}` a `File`. Writers write an arm's
   value plainly only when this rule reads it back as that arm, else as `{L: x}`.
-- **Output captures:** `= stdout`/`= stderr` capture a `File`; `String = text(stdout|stderr|"path")` captures
-  `TextOf`; `String = stdout` without `text(...)` is `E203`.
-- **Tool fields (`script:`, `env:`, `stage:`):** `script:` holds raw script text (no `{port}` interpolation or `{{}}`
-  escaping); pass inputs via top-level `env:` (`needs:` is hardware/scheduler only) or `stage:`. `script:` accepts
+- **Output captures:** `= stdout`/`= stderr` capture a `File`; `= path("...")` captures `File`, `Dir`, `Opt(File)`, or
+  `Opt(Dir)`; `<Type> = read(stdout|stderr|"path")` captures `Read` for any non-path type (`String` raw UTF-8;
+  `Int`/`Float`/`Bool`/`List`/`Map`/`Record`/`Opt`/`Enum`/`Sum` strict JSON); `String = stdout` without `read(...)` is
+  `E203`.
+- **Tool fields (`script:`, `args:`, `env:`, `stage:`):** `script:` holds raw script text (no `{port}` interpolation or
+  `{{}}` escaping); pass inputs via `args:` (same `Word` grammar as `command:`, passed as `$1`, `$2`, …), `stdin:`,
+  `stdout:`, `stderr:`, top-level `env:` (`needs:` is hardware/scheduler only), or `stage:`. `script:` accepts
   either a plain string (`interp` defaults to `["bash", "-euo", "pipefail"]`) or `{ interp, body }` where `interp: bash`
   expands to `["bash", "-euo", "pipefail"]`, any other string `s` expands to `[s]`, and a list `[...]` is kept verbatim.
   `stage:` uses `as:` in both forms (`{ input: port, as: "...", writable?: bool }` and `{ text: "...", as: "..." }`).
@@ -526,7 +530,7 @@ steps:
     out: { file: !& files }           # List(Opt(File))
     on_failure: tolerate              # defaults to exit code {1}
   show:
-    run: cat                          # std/cat.wic declares: stdout: String = text(stdout)
+    run: cat                          # std/cat.wic declares: stdout: String = read(stdout)
     each: { file: !* files, drop_nulls: true }
     out: { stdout: !& shown }         # List(String)
   align:
@@ -543,7 +547,7 @@ outputs:
 
 ### 6.2 Python API (1-to-1 with `.wic`)
 
-`sophios.api.python` exports `{Workflow, Step, Tool, Inputs, Outputs, stdout, stderr, path, glob, text, Needs, Stage, StageText, Runtime}`, `sophios.api.python.types` exports pure data types (`Bool`, `Int`, `Float`, `String`, `File`, `Dir`, `List`, `Map`, `Opt`, `Record`, `Sum`, `Enum`, `Unit`, `Any`, `symbol`, `Some`, `Null`), and `sophios.api.python.legacy` quarantines the CWL v1.2 `CommandLineTool` builder (bridging into `0.2.0` explicitly via `Tool.from_clt(clt)`). Every Python call is one `.wic` key, and the name always comes first. A `Tool` or `Workflow` is never called: `Step("name", target)` runs one, and a step is immutable. `.bind(port=value)` gives a port a value (bound again, the last value wins; an unknown port is `E203`), with eager bidirectional checking (`File`/`Dir` ports take a handle or a `Path`, written in place as `!ii path`, `Enum` ports require typed `Enum` symbols, `None` is refused in favor of omitting the port or passing `Null`, and `bool()` on a symbolic value raises `E206`). `.each(port=list)` runs the step once per item (`each:`): lists named in one call walk together, a second `.each` nests inside the first, `drop_nulls=True` skips absent items, and a name that is not a port only names the item. `.when(condition)` guards the step. `Step.match("name", value, {Mode.Fast: quick, ...})`: a match is keyed by the cases of the type it matches: an Enum's own members, `Some` and `Null` for an optional value, `File` and `Dir` for a value that is one or the other, and the cases of a declared `Sum`. A string is never a key (`E205`). A branch of `Null` (`types.Null`) is the case where nothing runs (bare `None` is refused with `E203`), and binding the matched value gives each case what it carries; `Step.choose("name", (condition, tool), ..., default=tool)` selects by conditions (also accepting `Null` and refusing `None`); `.bind`, `.each` and `.when` after either reach every branch that has the port. `Step.flatten`, `Step.product`, `Step.group_by`, `Step.join`, `Step.box`, and `Step.unbox` take the step's name first (`.wic` also offers a standalone `zip:` step; in Python, lockstep `.each(...)` zips lists directly). Any value a step takes can be a function of the item: a Python function that Sophios calls once, when it builds the step, with a placeholder for the item. What it returns becomes part of the `.wic`. One function resolves every value slot (a handle, a constant, a `Path`, or a function of the items in scope) in `.bind`, `.each`, `.when`, `Step.group_by(key=...)`, `Step.join(on=...)`, `port.opt` and `port.repeat`: it gets the items by position, a wrong count is `E102`, and no parameter name is ever read, so every name written to `.wic` comes from a port or from `each`. `.each(row=grid).each(msg=lambda r: r)` writes `each: {row: !* grid, each: {msg: !* row}}`; `Step.group_by(..., key=lambda r: r.id)` writes `key: id`, and `Step.join(..., on=lambda a, b: (a.id, b.sample))` writes `on: [id, sample]`; a `key=` or `on=` that returns anything but a field of the row is `E203`. A lambda's parameter never repeats a name given to `.each` (a convention, not a check). Tool outputs pass typed captures directly into `Outputs(...)`: `stdout` / `stdout("counts.txt")`, `stderr` / `stderr("err.log")`, `glob("*.bam", List(File))`, `path("out/cfg.json")` / `path(inp.out_dir, Dir)`, and `text(stdout)`. `Workflow("name", steps=[...])` works out its inputs (the declared inputs its steps read, each handle carrying its own declaration, plus each required port a step leaves unbound, under the port's name; two steps leaving one name unbound is `E202`) and its outputs (every step output no step reads) when `inputs=` or `outputs=` is not given, and `.write()` writes both explicitly.
+`sophios.api.python` exports `{Workflow, Step, Tool, Inputs, Outputs, stdout, stderr, path, glob, read, Needs, Stage, StageText, Runtime}`, `sophios.api.python.types` exports pure data types (`Bool`, `Int`, `Float`, `String`, `File`, `Dir`, `List`, `Map`, `Opt`, `Record`, `Sum`, `Enum`, `Unit`, `Any`, `symbol`, `Some`, `Null`), and `sophios.api.python.legacy` quarantines the CWL v1.2 `CommandLineTool` builder (bridging into `0.2.0` explicitly via `Tool.from_clt(clt)`). Every Python call is one `.wic` key, and the name always comes first. A `Tool` or `Workflow` is never called: `Step("name", target)` runs one, and a step is immutable. `.bind(port=value)` gives a port a value (bound again, the last value wins; an unknown port is `E203`), with eager bidirectional checking (`File`/`Dir` ports take a handle or a `Path`, written in place as `!ii path`, `Enum` ports require typed `Enum` symbols, `None` is refused in favor of omitting the port or passing `Null`, and `bool()` on a symbolic value raises `E206`). `.each(port=list)` runs the step once per item (`each:`): lists named in one call walk together, a second `.each` nests inside the first, `drop_nulls=True` skips absent items, and a name that is not a port only names the item. `.when(condition)` guards the step. `Step.match("name", value, {Mode.Fast: quick, ...})`: a match is keyed by the cases of the type it matches: an Enum's own members, `Some` and `Null` for an optional value, `File` and `Dir` for a value that is one or the other, and the cases of a declared `Sum`. A string is never a key (`E205`). A branch of `Null` (`types.Null`) is the case where nothing runs (bare `None` is refused with `E203`), and binding the matched value gives each case what it carries; `Step.choose("name", (condition, tool), ..., default=tool)` selects by conditions (also accepting `Null` and refusing `None`); `.bind`, `.each` and `.when` after either reach every branch that has the port. `Step.flatten`, `Step.product`, `Step.group_by`, `Step.join`, `Step.box`, and `Step.unbox` take the step's name first (`.wic` also offers a standalone `zip:` step; in Python, lockstep `.each(...)` zips lists directly). Any value a step takes can be a function of the item: a Python function that Sophios calls once, when it builds the step, with a placeholder for the item. What it returns becomes part of the `.wic`. One function resolves every value slot (a handle, a constant, a `Path`, or a function of the items in scope) in `.bind`, `.each`, `.when`, `Step.group_by(key=...)`, `Step.join(on=...)`, `port.opt` and `port.repeat`: it gets the items by position, a wrong count is `E102`, and no parameter name is ever read, so every name written to `.wic` comes from a port or from `each`. `.each(row=grid).each(msg=lambda r: r)` writes `each: {row: !* grid, each: {msg: !* row}}`; `Step.group_by(..., key=lambda r: r.id)` writes `key: id`, and `Step.join(..., on=lambda a, b: (a.id, b.sample))` writes `on: [id, sample]`; a `key=` or `on=` that returns anything but a field of the row is `E203`. A lambda's parameter never repeats a name given to `.each` (a convention, not a check). Tool outputs pass typed captures directly into `Outputs(...)`: `stdout` / `stdout("counts.txt")`, `stderr` / `stderr("err.log")`, `glob("*.bam", List(File))`, `path("out/cfg.json")` / `path(inp.out_dir, Dir)`, and `read(stdout)` / `read(stdout, Int)`. `Workflow("name", steps=[...])` works out its inputs (the declared inputs its steps read, each handle carrying its own declaration, plus each required port a step leaves unbound, under the port's name; two steps leaving one name unbound is `E202`) and its outputs (every step output no step reads) when `inputs=` or `outputs=` is not given, and `.write()` writes both explicitly.
 
 `Tool.write(path=None, *, convert=False)` and `Workflow.write(path=None, *, convert=False)` return the canonical `.wic` text (also writing it when `path` is given) without converting references unless `convert=True`. `Tool.emit(target)` lowers a single tool through the CWL or Nextflow back door into an `Artifact` with `.write(out_dir)`, matching `Workflow.compile(target=...).write(out_dir)`. A step holds in place, in `run:`, a `Tool` or `Workflow` built in Python, and names by its reference, as given, one read from a file (`Tool.load`, `Workflow.load`, or `from_wic` of a file), a native `.wic` file without its ending. So the text reads back as the same workflow wherever those references resolve. `write(convert=True)` also converts every piece read from a file to `.wic` and writes it in place; it fails with `E301`, naming the piece, when one cannot be converted or does not load back with the same inputs and output types. A `Tool` or `Workflow` that was only loaded has no `.wic` text of its own, so writing it takes `convert=True`. One `Step` may be used by several workflows; reading both `.output` and `.outputs.<port>` of a step in one workflow is `E102`.
 

@@ -98,6 +98,7 @@ ToolDict = TypedDict(
         "command": NotRequired[str],
         "entrypoint": NotRequired[str],
         "script": NotRequired[str | ScriptDict],
+        "args": NotRequired[str],
         "stdin": NotRequired[str],
         "stdout": NotRequired[str],
         "stderr": NotRequired[str],
@@ -110,7 +111,7 @@ WorkflowDict = TypedDict(
     {
         "workflow": str,
         "title": NotRequired[str],
-        "converters": NotRequired[list[str]],
+        "converters": NotRequired[list[Any]],
         "inputs": NotRequired[dict[str, str]],
         "steps": NotRequired[dict[str, StepDict]],
         "outputs": NotRequired[dict[str, Any]],
@@ -359,6 +360,7 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "command": str_s,
             "entrypoint": str_s,
             "script": script_s,
+            "args": str_s,
             "stdin": str_s,
             "stdout": str_s,
             "stderr": str_s,
@@ -374,7 +376,7 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
         "properties": {
             "workflow": ident_str,
             "title": str_s,
-            "converters": str_list,
+            "converters": {"type": "array", "items": run_s},
             "inputs": port_map,
             "steps": {"type": "object", "additionalProperties": step_s},
             "outputs": {"type": "object"},

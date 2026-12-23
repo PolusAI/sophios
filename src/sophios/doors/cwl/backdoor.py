@@ -1,6 +1,6 @@
 """Standard CWL v1.2 back door lowering Kernel ABTs to multi-file CWL v1.2 bundles."""
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import json
 import math
@@ -258,19 +258,25 @@ def _ref_obj_js(ref: abt.PortRef, js_vars: Mapping[str, str] | None = None) -> s
     return f"{base}[{json.dumps(ref.field)}]" if ref.field is not None else base
 
 
-def _port_js(ref: abt.PortRef, port_types: Mapping[str, types.Type], js_vars: Mapping[str, str] | None = None) -> str:
+def _port_js(
+    ref: abt.PortRef, port_types: Mapping[str, types.Type],
+    js_vars: Mapping[str, str] | None = None, staged_as: Mapping[str, str] | None = None,
+) -> str:
     if ref.port == "runtime":
         return "runtime.cores" if ref.field == "cores" else "runtime.ram"
+    if ref.field is None and staged_as is not None and ref.port in staged_as:
+        return staged_as[ref.port]
     obj = _ref_obj_js(ref, js_vars)
-    if ref.field is not None:
-        return obj
-    pt = port_types.get(ref.port)
-    pt = pt.arms["Some"] if types.is_opt(pt) else pt
-    return f"{obj}.path" if isinstance(pt, (types.FileT, types.DirT)) else obj
+    st = _src_type(ref, port_types) if ref.field is not None else port_types.get(ref.port)
+    st = st.arms["Some"] if types.is_opt(st) else st
+    return f"{obj}.path" if types.is_file_or_dir(st) else obj
 
 
-def _str_js(ref: abt.PortRef, port_types: Mapping[str, types.Type], js_vars: Mapping[str, str] | None = None) -> str:
-    expr = _port_js(ref, port_types, js_vars)
+def _str_js(
+    ref: abt.PortRef, port_types: Mapping[str, types.Type],
+    js_vars: Mapping[str, str] | None = None, staged_as: Mapping[str, str] | None = None,
+) -> str:
+    expr = _port_js(ref, port_types, js_vars, staged_as)
     st = _src_type(ref, port_types)
     if types.is_opt(st):
         st = st.arms["Some"]
@@ -279,37 +285,45 @@ def _str_js(ref: abt.PortRef, port_types: Mapping[str, types.Type], js_vars: Map
     return f"String({expr})"
 
 
-def _tmpl_js(tmpl: abt.Template, port_types: Mapping[str, types.Type], js_vars: Mapping[str, str] | None = None) -> str:
+def _tmpl_js(
+    tmpl: abt.Template, port_types: Mapping[str, types.Type],
+    js_vars: Mapping[str, str] | None = None, staged_as: Mapping[str, str] | None = None,
+) -> str:
     if not tmpl:
         return '""'
-    return " + ".join(json.dumps(p) if isinstance(p, str) else _str_js(p, port_types, js_vars) for p in tmpl)
+    return " + ".join(
+        json.dumps(p) if isinstance(p, str) else _str_js(p, port_types, js_vars, staged_as) for p in tmpl
+    )
 
 
-def _tmpl_str_or_js(tmpl: abt.Template, port_types: Mapping[str, types.Type]) -> str:
+def _tmpl_str_or_js(
+    tmpl: abt.Template, port_types: Mapping[str, types.Type], staged_as: Mapping[str, str] | None = None,
+) -> str:
     if all(isinstance(part, str) for part in tmpl):
         lit = "".join(part for part in tmpl if isinstance(part, str))
         if "$(" not in lit and "${" not in lit:
             return lit
-    return f"$({_tmpl_js(tmpl, port_types)})"
+    return f"$({_tmpl_js(tmpl, port_types, staged_as=staged_as)})"
 
 
 def _word_to_js_array(
-    word: abt.Word, port_types: Mapping[str, types.Type], js_vars: Mapping[str, str] | None = None
+    word: abt.Word, port_types: Mapping[str, types.Type],
+    js_vars: Mapping[str, str] | None = None, staged_as: Mapping[str, str] | None = None,
 ) -> str:
     active = dict(js_vars) if js_vars is not None else {}
 
     def _concat(ws: tuple[abt.Word, ...], pt: Mapping[str, types.Type], env: Mapping[str, str]) -> str:
-        arrs = [_word_to_js_array(w, pt, env) for w in ws]
+        arrs = [_word_to_js_array(w, pt, env, staged_as) for w in ws]
         return f"[].concat({', '.join(arrs)})" if arrs else "[]"
 
     match word:
         case abt.LitWord(text):
             return f"[{json.dumps(text)}]"
         case abt.HoleWord(ref):
-            return f"[{_str_js(ref, port_types, active)}]"
+            return f"[{_str_js(ref, port_types, active, staged_as)}]"
         case abt.JoinWord(parts):
             pieces = [
-                json.dumps(p.text) if isinstance(p, abt.LitWord) else _str_js(p.ref, port_types, active)
+                json.dumps(p.text) if isinstance(p, abt.LitWord) else _str_js(p.ref, port_types, active, staged_as)
                 for p in parts
             ]
             return f"[{' + '.join(pieces)}]"
@@ -362,6 +376,82 @@ def _needs_reqs(needs: abt.Needs) -> tuple[list[dict[str, Any]], list[dict[str, 
     return reqs, hints, ns
 
 
+def _js_guard(expr: str, v: str, cond: str, label: str) -> str:
+    return f"(function({v}){{if({cond})throw new Error('CaptureFailed: expected {label}');return {v};}})({expr})"
+
+
+def _cwl_read_wire_js(expr: str, typ: types.Type, depth: int = 0, *, check: bool = False) -> str:
+    """Convert parsed JSON `expr` to CWL wire shape; validate inner values under `Map` (CWL wire is `string`)."""
+    v = f"_rv{depth}"
+    not_obj = f"!{v}||typeof {v}!=='object'||Array.isArray({v})"
+    match typ:
+        case types.BoolT() if check:
+            return _js_guard(expr, v, f"typeof {v}!=='boolean'", "Bool")
+        case types.IntT():
+            return _js_guard(
+                expr,
+                v,
+                f"typeof {v}!=='number'||!isFinite({v})||Math.floor({v})!=={v}||Math.abs({v})>{CWL_MAX_SAFE_INT}",
+                "Int",
+            )
+        case types.FloatT() if check:
+            return _js_guard(expr, v, f"typeof {v}!=='number'||!isFinite({v})", "Float")
+        case types.StringT() if check:
+            return _js_guard(expr, v, f"typeof {v}!=='string'", "String")
+        case types.ListT(elem):
+            it = f"_ri{depth}"
+            sub = _cwl_read_wire_js(it, elem, depth + 1, check=check)
+            if not check and sub == it:
+                return expr
+            guard = f"if(!Array.isArray({v}))throw new Error('CaptureFailed: expected List');"
+            return f"(function({v}){{{guard}return {v}.map(function({it}){{return {sub};}});}})({expr})"
+        case types.MapT(val_t):
+            k = f"_rk{depth}"
+            o = f"_ro{depth}"
+            sub = _cwl_read_wire_js(f"{v}[{k}]", val_t, depth + 1, check=True)
+            return (
+                f"(function({v}){{if({not_obj})throw new Error('CaptureFailed: expected Map');"
+                f"var {o}={{}};Object.keys({v}).sort().forEach(function({k}){{{o}[{k}]={sub};}});"
+                f"return JSON.stringify({o});}})({expr})"
+            )
+        case types.RecordT(()):
+            return (
+                f"(function({v}){{if({v}!==null&&({not_obj}||Object.keys({v}).length!==0))"
+                f"throw new Error('CaptureFailed: expected Unit');return null;}})({expr})"
+            )
+        case types.RecordT(items):
+            o = f"_ro{depth}"
+            pairs = [(fn, _cwl_read_wire_js(f"{v}[{json.dumps(fn)}]", ft, depth + 1, check=check)) for fn, ft in items]
+            guard = f"if({not_obj}||Object.keys({v}).length!=={len(items)})throw new Error('CaptureFailed: expected Record');"
+            assigns = "".join(
+                f"if(!Object.prototype.hasOwnProperty.call({v},{json.dumps(fn)}))"
+                f"throw new Error('CaptureFailed: missing field {fn}');{o}[{json.dumps(fn)}]={sub};"
+                for fn, sub in pairs
+            )
+            return f"(function({v}){{{guard}var {o}={{}};{assigns}return {o};}})({expr})"
+        case types.SumT() as st if types.is_opt(st):
+            inner = _cwl_read_wire_js(v, st.arms["Some"], depth + 1, check=check)
+            return expr if (not check and inner == v) else f"(function({v}){{return {v}===null?null:{inner};}})({expr})"
+        case types.SumT(items) if types.is_enum(typ):
+            if not check:
+                return expr
+            lits = json.dumps([lbl for lbl, _ in items])
+            return _js_guard(expr, v, f"typeof {v}!=='string'||{lits}.indexOf({v})===-1", "Enum")
+        case types.SumT(items):
+            k = f"_rk{depth}"
+            cases = "".join(
+                f"if({k}==={json.dumps(lbl)})return {_cwl_read_wire_js(f'{v}[{k}]', at, depth + 1, check=check)};"
+                for lbl, at in items
+            )
+            return (
+                f"(function({v}){{if({not_obj}||Object.keys({v}).length!==1)"
+                f"throw new Error('CaptureFailed: expected Sum');"
+                f"var {k}=Object.keys({v})[0];{cases}throw new Error('CaptureFailed: unknown Sum arm');}})({expr})"
+            )
+        case _:
+            return expr
+
+
 def _capture_output(
     out: abt.OutputDecl,
     port_types: Mapping[str, types.Type],
@@ -389,6 +479,10 @@ def _capture_output(
         if tol
         else "${ if (self.length !== 1) throw new Error('CaptureFailed: ' + self.length); return self[0]; }"
     )
+    opt_eval = (
+        f"${{ if (self.length === 0) return null; if (self.length === 1) {{ {ret_one} }}"
+        " throw new Error('CaptureFailed: ambiguous Opt path'); }"
+    )
     match out.capture:
         case abt.StdoutCapture() | abt.StderrCapture():
             if isinstance(out.capture, abt.StdoutCapture):
@@ -400,7 +494,8 @@ def _capture_output(
                 ob["outputEval"] = f"${{ if (!self.length) return null; {ret_one} }}"
             entry["outputBinding"] = ob
         case abt.PathCapture(tmpl):
-            entry["outputBinding"] = {"glob": f"$({_tmpl_js(tmpl, port_types)})", "outputEval": single_eval}
+            gexpr = f"$({_tmpl_js(tmpl, port_types)})"
+            entry["outputBinding"] = {"glob": gexpr, "outputEval": opt_eval if types.is_opt(out.typ) else single_eval}
         case abt.GlobCapture(tmpl):
             gexpr = f"$({_tmpl_js(tmpl, port_types)})"
             if isinstance(out.typ, types.ListT):
@@ -409,26 +504,30 @@ def _capture_output(
                     "${ var xs = self.slice().sort(function(a, b) {"
                     f" var ka = a.path, kb = b.path; return ka < kb ? -1 : (ka > kb ? 1 : 0); }});{stamp} return xs; }}"
                 )
-            elif types.is_opt(out.typ):
-                eval_js = (
-                    f"${{ if (self.length === 0) return null; if (self.length === 1) {{ {ret_one} }}"
-                    " throw new Error('CaptureFailed: ambiguous Opt glob'); }"
-                )
             else:
-                eval_js = single_eval
+                eval_js = opt_eval if types.is_opt(out.typ) else single_eval
             entry["outputBinding"] = {"glob": gexpr, "outputEval": eval_js}
-        case abt.TextOfCapture(source):
+        case abt.ReadCapture(source):
             if isinstance(source, abt.StdoutCapture):
                 stdout_name = gexpr = stdout_glob
             elif isinstance(source, abt.StderrCapture):
                 stderr_name = gexpr = stderr_glob
             else:
                 gexpr = f"$({_tmpl_js(source, port_types)})"
-            miss = "return null;" if tol else "throw new Error('CaptureFailed: missing TextOf');"
+            miss = "return null;" if tol else "throw new Error('CaptureFailed: missing read file');"
+            if out.typ == types.STRING:
+                body = "return self[0].contents;"
+            else:
+                decoded = _cwl_read_wire_js("_parsed", out.typ)
+                body = (
+                    "var _parsed; try { _parsed = JSON.parse(self[0].contents.trim()); } "
+                    "catch (_e) { throw new Error('CaptureFailed: invalid JSON'); } "
+                    f"return {decoded};"
+                )
             text_js = (
                 f"${{ if (self.length !== 1) {miss}"
-                " if (self[0].size > 65536) throw new Error('CaptureFailed: TextOf > 64KiB');"
-                " return self[0].contents; }"
+                " if (self[0].size > 65536) throw new Error('CaptureFailed: read > 64KiB');"
+                f" {body} }}"
             )
             entry["outputBinding"] = {"glob": gexpr, "loadContents": True, "outputEval": text_js}
         case None:
@@ -438,15 +537,34 @@ def _capture_output(
     return entry, stdout_name, stderr_name
 
 
+def _cwl_word_args(
+    words: Sequence[abt.Word],
+    port_types: Mapping[str, types.Type],
+    staged_as: Mapping[str, str],
+) -> list[Any]:
+    out: list[Any] = []
+    for w in words:
+        if isinstance(w, abt.LitWord):
+            out.append({"valueFrom": f"$({json.dumps(w.text)})"} if ("$(" in w.text or "${" in w.text) else w.text)
+        else:
+            out.append({"valueFrom": f"$({_word_to_js_array(w, port_types, staged_as=staged_as)})"})
+    return out
+
+
 def _render_portable_tool_doc(
     task: abt.ExecTask | abt.ScriptTask, tolerate_codes: frozenset[int] | None, *, emit_done: bool = False
 ) -> dict[str, Any]:
     port_types = {p.name: p.typ for p in task.inputs}
     reqs, hints, ns = _needs_reqs(task.needs)
+    staged_as: dict[str, str] = {
+        st.port: _tmpl_js(st.as_name, port_types)
+        for st in task.stage
+        if isinstance(st, abt.StageInput)
+    }
     if task.env:
         reqs.append({
             "class": "EnvVarRequirement",
-            "envDef": [{"envName": k, "envValue": _tmpl_str_or_js(v, port_types)} for k, v in task.env],
+            "envDef": [{"envName": k, "envValue": _tmpl_str_or_js(v, port_types, staged_as)} for k, v in task.env],
         })
     container = task.cmd.container if isinstance(task, abt.ExecTask) else task.container
     if container is not None:
@@ -455,12 +573,9 @@ def _render_portable_tool_doc(
     listing: list[dict[str, Any]] = []
     if isinstance(task, abt.ScriptTask):
         script_entry = f"$({json.dumps(task.body)})" if ("$(" in task.body or "${" in task.body) else task.body
-        listing.append({"entryname": "_sophios_script.sh", "entry": script_entry})
+        listing.append({"entryname": ".sophios_script.sh", "entry": script_entry})
         base_cmd = list(task.interp)
-        cwl_args: list[Any] = ["_sophios_script.sh"]
-        stdin_s: str | None = None
-        stdout_s: str | None = None
-        stderr_s: str | None = None
+        cwl_args: list[Any] = [".sophios_script.sh", *_cwl_word_args(task.args, port_types, staged_as)]
     else:
         match task.cmd:
             case abt.Command(prog, args):
@@ -471,18 +586,10 @@ def _render_portable_tool_doc(
                 arg_words = args
             case _:
                 assert_never(task.cmd)
-        cwl_args = []
-        for w in arg_words:
-            if isinstance(w, abt.LitWord):
-                if "$(" in w.text or "${" in w.text:
-                    cwl_args.append({"valueFrom": f"$({json.dumps(w.text)})"})
-                else:
-                    cwl_args.append(w.text)
-            else:
-                cwl_args.append({"valueFrom": f"$({_word_to_js_array(w, port_types)})"})
-        stdin_s = f"$({_port_js(task.stdin, port_types)})" if task.stdin is not None else None
-        stdout_s = _tmpl_str_or_js(task.stdout, port_types) if task.stdout else None
-        stderr_s = _tmpl_str_or_js(task.stderr, port_types) if task.stderr else None
+        cwl_args = _cwl_word_args(arg_words, port_types, staged_as)
+    stdin_s = f"$({_port_js(task.stdin, port_types)})" if task.stdin is not None else None
+    stdout_s = _tmpl_str_or_js(task.stdout, port_types) if task.stdout else None
+    stderr_s = _tmpl_str_or_js(task.stderr, port_types) if task.stderr else None
 
     for st in task.stage:
         match st:

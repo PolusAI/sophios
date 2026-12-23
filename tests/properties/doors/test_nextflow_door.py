@@ -218,7 +218,7 @@ def test_nextflow_64bit_bounds_and_capability_refusals() -> None:
     rec_mem = abt.ExecTask(
         "rec_mem",
         (abt.PortDecl("box", types.RecordT({"s": types.STRING})),),
-        (abt.OutputDecl("o", types.STRING, abt.TextOfCapture(abt.StdoutCapture())),),
+        (abt.OutputDecl("o", types.STRING, abt.ReadCapture(abt.StdoutCapture())),),
         abt.Command(
             abt.LitWord("echo"),
             (abt.HoleWord(abt.PortRef("box", "s")), abt.HoleWord(abt.PortRef("runtime", "memory"))),

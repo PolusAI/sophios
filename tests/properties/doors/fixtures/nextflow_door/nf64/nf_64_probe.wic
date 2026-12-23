@@ -3,5 +3,5 @@ inputs:
   big: Int
   nz: Float
 outputs:
-  line: String = text(stdout)
+  line: String = read(stdout)
 command: printf "%s|%s" {big} {nz}

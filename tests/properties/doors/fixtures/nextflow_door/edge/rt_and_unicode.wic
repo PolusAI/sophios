@@ -4,7 +4,7 @@ needs:
 env:
   CORES: "{runtime.cores}"
 outputs:
-  rt_txt: String = text("out_{runtime.cores}.txt")
+  rt_txt: String = read("out_{runtime.cores}.txt")
   uni: List(File) = glob("u_*.txt")
 script: |
   printf 'cores2' > "out_${CORES}.txt"

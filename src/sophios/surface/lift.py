@@ -260,13 +260,13 @@ def format_capture(typ: types.Type, cap: abt.Capture) -> str:
             return f"{tstr} = glob({syntax.format_quoted(format_template(tmpl))})"
         case abt.PathCapture(tmpl):
             return f"{tstr} = path({syntax.format_quoted(format_template(tmpl))})"
-        case abt.TextOfCapture(abt.StdoutCapture()):
-            return f"{tstr} = text(stdout)"
-        case abt.TextOfCapture(abt.StderrCapture()):
-            return f"{tstr} = text(stderr)"
-        case abt.TextOfCapture() as tc:
-            assert isinstance(tc.source, tuple)
-            return f"{tstr} = text({syntax.format_quoted(format_template(tc.source))})"
+        case abt.ReadCapture(abt.StdoutCapture()):
+            return f"{tstr} = read(stdout)"
+        case abt.ReadCapture(abt.StderrCapture()):
+            return f"{tstr} = read(stderr)"
+        case abt.ReadCapture() as rc:
+            assert isinstance(rc.source, tuple)
+            return f"{tstr} = read({syntax.format_quoted(format_template(rc.source))})"
 
 
 def _fmt_bytes(num_bytes: int) -> str:
@@ -324,7 +324,7 @@ def _scaffold_capture(typ: types.Type, name: str) -> abt.Capture:
         base = base.elem
     if isinstance(base, (types.FileT, types.DirT)):
         return abt.GlobCapture((f"{name}*",))
-    return abt.TextOfCapture(abt.StdoutCapture())
+    return abt.ReadCapture(abt.StdoutCapture())
 
 
 def _lift_task(
@@ -382,13 +382,16 @@ def _lift_task(
         }
     if task.stage:
         data["stage"] = _format_stages(task.stage)
-    if isinstance(task, abt.ExecTask):
-        if isinstance(task.cmd, abt.Entrypoint):
-            argv = task.cmd.args
-        else:
-            argv = (task.cmd.program, *task.cmd.args)
+    if task.stdin is not None:
+        data["stdin"] = f"{task.stdin.port}.{task.stdin.field}" if task.stdin.field else task.stdin.port
+    if task.stdout is not None:
+        data["stdout"] = format_template(task.stdout)
+    if task.stderr is not None:
+        data["stderr"] = format_template(task.stderr)
+
+    def _words_or_err(ws: tuple[abt.Word, ...]) -> tuple[str | None, tuple[diagnostics.Diagnostic, ...]]:
         try:
-            words = format_words(argv)
+            return format_words(ws), ()
         except _CannotWrite:
             return None, (
                 syntax.diag_err(
@@ -397,17 +400,19 @@ def _lift_task(
                     "Read the item, not the port, inside `{port: ...}`.",
                 ),
             )
-        if task.stdin is not None:
-            data["stdin"] = f"{task.stdin.port}.{task.stdin.field}" if task.stdin.field else task.stdin.port
-        if task.stdout is not None:
-            data["stdout"] = format_template(task.stdout)
-        if task.stderr is not None:
-            data["stderr"] = format_template(task.stderr)
-        if isinstance(task.cmd, abt.Entrypoint):
-            data["entrypoint"] = words
-        else:
-            data["command"] = words
+
+    if isinstance(task, abt.ExecTask):
+        argv = task.cmd.args if isinstance(task.cmd, abt.Entrypoint) else (task.cmd.program, *task.cmd.args)
+        words, wdiags = _words_or_err(argv)
+        if wdiags or words is None:
+            return None, wdiags
+        data["entrypoint" if isinstance(task.cmd, abt.Entrypoint) else "command"] = words
     else:
+        if task.args:
+            args_s, adiags = _words_or_err(task.args)
+            if adiags or args_s is None:
+                return None, adiags
+            data["args"] = args_s
         if task.interp == ("bash", "-euo", "pipefail"):
             data["script"] = task.body
         else:
