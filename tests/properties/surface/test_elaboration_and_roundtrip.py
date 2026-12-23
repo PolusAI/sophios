@@ -358,6 +358,10 @@ def _st_surface_error_case(draw: st.DrawFn) -> tuple[str, diagnostics.Code]:
         ("workflow: w\ninputs:\n  m: Enum(A, B)\nsteps:\n"
          "  s: { match: { on: !* m, cases: { A: { run: t }, B: null } }, in: { n: 1, bogus: 1 } }\n",
          diagnostics.Code.E203),
+        ("workflow: w\ninputs: { xs: List(List(Int)) }\nsteps:\n  s: { flatten: !* xs, in: { bogus: 1 } }\n",
+         diagnostics.Code.E102),
+        ("workflow: w\ninputs: { x: Int }\nsteps:\n  s: { run: t, in: { n: !* x }, after: [x] }\n",
+         diagnostics.Code.E201),
     )
     return draw(st.sampled_from(cases))
 
@@ -690,3 +694,43 @@ def test_lockstep_map_roundtrip_and_eval() -> None:
     )
     ch_wf = _expect_wf(flat_choose_wic, res)
     assert isinstance(ch_wf.bindings[0].expr, abt.ChooseExpr) and len(ch_wf.bindings[0].expr.branches) == 1
+
+
+@pytest.mark.fast
+def test_lift_roundtrip_whole_and_field_sum_inj_and_pistag() -> None:
+    """`lift.to_wic_doc` preserves mixed whole+field outputs, `InjExpr` Sum tags, and non-Enum `PIsTag`."""
+    shape_t = types.SumT({"circle": types.FLOAT, "rect": types.INT})
+    t_pair = abt.ExecTask(
+        "mk", (), (abt.OutputDecl("a", types.STRING, abt.ReadCapture(abt.StdoutCapture())),
+                   abt.OutputDecl("b", types.STRING, abt.ReadCapture(abt.StderrCapture()))),
+        abt.Command(abt.LitWord("echo")),
+    )
+    t_use = abt.ExecTask(
+        "use", (abt.PortDecl("sh", shape_t), abt.PortDecl("s", types.STRING)),
+        (abt.OutputDecl("out", types.STRING, abt.ReadCapture(abt.StdoutCapture())),),
+        abt.Command(abt.LitWord("echo")),
+    )
+    wf = abt.Workflow(
+        "b3_wf",
+        (abt.PortDecl("rad", types.FLOAT), abt.PortDecl("sh", shape_t)),
+        (
+            abt.Binding("_step_mk", abt.CallExpr(t_pair, ()), abt.StepMeta("mk")),
+            abt.Binding("whole", abt.Var("_step_mk"), abt.StepMeta("whole")),
+            abt.Binding("part_a", abt.FieldExpr(abt.Var("_step_mk"), "a"), abt.StepMeta("part_a")),
+            abt.Binding(
+                "_step_u",
+                abt.GuardExpr(
+                    abt.PIsTag(abt.PVar("sh"), "circle"),
+                    abt.CallExpr(t_use, (("sh", abt.InjExpr("circle", abt.Var("rad"), shape_t)), ("s", abt.Var("part_a")))),
+                ),
+                abt.StepMeta("u"),
+            ),
+        ),
+        (("rec", abt.Var("whole")), ("a", abt.Var("part_a")), ("u", abt.Var("_step_u"))),
+    )
+    doc, diags = lift.to_wic_doc(wf)
+    assert doc is not None and diags == (), diags
+    reloaded = Workflow.load(text=wic.write_wic(doc)).to_kernel()
+    ex = _ConstExec()
+    ins: dict[str, abt.Val] = {"rad": abt.FloatVal(2.5), "sh": abt.InjVal("circle", abt.FloatVal(1.0))}
+    assert dynamics.evaluate_workflow(reloaded, ins, ex) == dynamics.evaluate_workflow(wf, ins, ex)

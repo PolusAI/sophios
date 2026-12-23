@@ -654,21 +654,26 @@ class _PredParser:
             raise _SyntaxFail(msg, "Use `==` or `!=`.")
         return node
 
-    def _resolve_sym(self, lbl: str, other: abt.Pred) -> abt.PLit:
-        lit_t: types.Type | None = None
-        if self._env is not None:
-            ot, oerrs = statics.check_pred(self._env, other, self._span)
-            if oerrs:
-                from .elaborate import static_error_to_diagnostic
-                self.extra.extend(static_error_to_diagnostic(e) for e in oerrs)
-                raise _SyntaxFail("", "")
-            if not (types.is_enum(ot) and lbl in ot.arms):
-                self.extra.append(
-                    diag_err(diagnostics.Code.E206, f"`.{lbl}` mismatches Enum", "Use an Enum symbol.", self._span)
-                )
-                raise _SyntaxFail("", "")
-            lit_t = ot
-        return abt.PLit(abt.InjVal(lbl, abt.UNIT_VAL), lit_t)
+    def _cmp_sym(self, op: Literal["==", "!="], expr: abt.Pred, lbl: str, *, sym_on_left: bool) -> abt.Pred:
+        if self._env is None:
+            lit = abt.PLit(abt.InjVal(lbl, abt.UNIT_VAL), None)
+            return abt.PCmp(op, lit, expr) if sym_on_left else abt.PCmp(op, expr, lit)
+        ot, oerrs = statics.check_pred(self._env, expr, self._span)
+        if oerrs:
+            from .elaborate import static_error_to_diagnostic
+            self.extra.extend(static_error_to_diagnostic(e) for e in oerrs)
+            raise _SyntaxFail("", "")
+        if types.is_enum(ot) and lbl in ot.arms:
+            lit = abt.PLit(abt.InjVal(lbl, abt.UNIT_VAL), ot)
+            return abt.PCmp(op, lit, expr) if sym_on_left else abt.PCmp(op, expr, lit)
+        if isinstance(ot, types.SumT) and lbl in ot.arms:
+            tag = abt.PIsTag(expr, lbl)
+            return tag if op == "==" else abt.PNot(tag)
+        self.extra.append(
+            diag_err(diagnostics.Code.E206, f"`.{lbl}` is not a case of {ot}",
+                     "Use an Enum or Sum arm label.", self._span)
+        )
+        raise _SyntaxFail("", "")
 
     def _combine(self, op: str, left: _Node, right: _Node) -> abt.Pred:
         match op:
@@ -685,9 +690,9 @@ class _PredParser:
                         tag = abt.PIsTag(self._req(left), "Null")
                         return tag if op == "==" else abt.PNot(tag)
                     case (("sym", lbl), _):
-                        return abt.PCmp(op, self._resolve_sym(lbl, self._req(right)), self._req(right))
+                        return self._cmp_sym(op, self._req(right), lbl, sym_on_left=True)
                     case (_, ("sym", lbl)):
-                        return abt.PCmp(op, self._req(left), self._resolve_sym(lbl, self._req(left)))
+                        return self._cmp_sym(op, self._req(left), lbl, sym_on_left=False)
                     case _:
                         return abt.PCmp(op, self._req(left), self._req(right))
             case "<" | "<=" | ">" | ">=":

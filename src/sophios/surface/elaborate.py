@@ -1220,6 +1220,15 @@ def _elab_collection_or_dyn_step(
     sspan: diagnostics.SourceSpan,
     diags: list[diagnostics.Diagnostic],
 ) -> tuple[abt.Expr | None, types.Type | None]:
+    if "in" in step:
+        _err(
+            diags,
+            diagnostics.Code.E102,
+            "`in:` is not allowed on collection or dynamic steps",
+            "Pass inputs directly in the step's operator fields.",
+            syntax.span_of(step, path, "in"),
+        )
+        return None, None
     if "flatten" in step:
         fspan = syntax.span_of(step, path, "flatten")
         fe, ft = _elab_val(step["flatten"], None, fspan, env, diags)
@@ -1638,7 +1647,19 @@ def _elab_step_expr(
         be = abt.MapExpr(loop.binder, _subst_zip_expr(be, loop.aliases), loop.over)
         bt = types.ListT(bt)
     if after := step.get("after"):
-        be = abt.AfterExpr(tuple(step_var.get(d, d) for d in after), be)
+        deps: list[str] = []
+        for idx, dep in enumerate(after):
+            if dep not in step_var:
+                _err(
+                    diags,
+                    diagnostics.Code.E201,
+                    f"Unknown step {dep!r} in `after:`",
+                    "Reference an earlier step name in `after:`.",
+                    syntax.span_of(after, path, idx),
+                )
+                return None, None
+            deps.append(step_var[dep])
+        be = abt.AfterExpr(tuple(deps), be)
     return be, bt
 
 
