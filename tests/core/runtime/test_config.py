@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from sophios import config as sophios_config
+from sophios.diagnostics import Code, SophiosError
 
 from ..cases import DATA
 from ..helpers import ADAPTERS, run_cli, search_config
@@ -36,10 +37,25 @@ def test_sophios_toml_walks_upward_and_resolves_relative_paths(
     assert loaded['search_paths_cwl']['global'] == [str(project / 'tools')]
     assert loaded['search_paths_wic']['global'] == [str(project / 'workflows')]
 
-    for tag in ('search_paths_cwl', 'search_paths_wic'):
-        config_file.write_text(f'[{tag}]\nglobal = "/not/a/list"\n', encoding='utf-8')
-        with pytest.raises(TypeError, match=f'{tag}.global'):
+    bio = project / 'bio_tools'
+    bio.mkdir()
+    (bio / 'hi.wic').write_text('tool: hi\noutputs:\n  out: String = read(stdout)\ncommand: echo hi\n', encoding='utf-8')
+    config_file.write_text('[search_paths_wic]\nbio = ["bio_tools"]\n', encoding='utf-8')
+    wf_file = project / 'main.wic'
+    wf_file.write_text('workflow: main\nsteps:\n  s:\n    run: bio/hi\n', encoding='utf-8')
+    from sophios.api.python import Workflow
+    assert Workflow.load(wf_file).compile(target='cwl').ok
+
+    for bad_toml in (
+        '[search_paths_cwl]\nglobal = "/not/a/list"\n',
+        '[search_paths_wic]\nglobal = "/not/a/list"\n',
+        'bad = [\n',
+        'unknown_key = 1\n',
+    ):
+        config_file.write_text(bad_toml, encoding='utf-8')
+        with pytest.raises(SophiosError) as exc_info:
             sophios_config.read_config_from_disk(config_file)
+        assert exc_info.value.diagnostic.code is Code.E102
 
 
 @pytest.mark.fast

@@ -25,7 +25,7 @@ from properties.doors.test_nextflow_door import (
     _run_nextflow,
 )
 from sophios import diagnostics, driver
-from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, text
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, read, stdout
 from sophios.api.python import types as T
 from sophios.doors.nextflow import (
     NextflowBackdoor,
@@ -364,7 +364,7 @@ _TOKEN_ST = st.text("abcxyz012", min_size=1, max_size=5)
 def test_nextflow_layer2_scatter_order_and_rank_erasure_law(prefix: str, items: list[str]) -> None:
     """Layer-2 Laws 1, 2, 6 + Keyed Bridge: empty `each`, reversed-delay order, and Rank-1 singleton == Rank-0."""
     t_in = Inputs(prefix=T.String, item=T.String, delay=T.String)
-    t_out = Outputs(out=text(stdout))
+    t_out = Outputs(out=read(stdout))
     tool = Tool(
         "delay_tag",
         inputs=t_in,

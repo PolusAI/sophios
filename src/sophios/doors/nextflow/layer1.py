@@ -3,7 +3,7 @@
 Every portable task compiles directly to a native Nextflow DSL2 `process` (`input:`/`output:`/`script:`),
 parameterized uniformly by `Rank` (`RANK_0` plain ports vs `RANK_1` `tuple val(_k), ...`).
 """
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import enum
 import math
@@ -192,27 +192,14 @@ def val_groovy(val: abt.Val, typ: types.Type | None = None) -> str:
             assert_never(val)
 
 
-def _contains_path(typ: types.Type) -> bool:
-    """Return True iff `typ` is or may contain a `File`, `Dir`, or dynamic `Any` requiring Nextflow path staging."""
-    match typ:
-        case types.FileT() | types.DirT() | types.AnyT():
-            return True
-        case types.ListT(elem):
-            return _contains_path(elem)
-        case types.MapT(value):
-            return _contains_path(value)
-        case types.RecordT():
-            return any(_contains_path(ft) for ft in typ.fields.values())
-        case types.SumT():
-            return any(_contains_path(at) for at in typ.arms.values())
-        case _:
-            return False
-
-
 def _is_flat_path(typ: types.Type, *, allow_companions: bool = True) -> bool:
     if isinstance(typ, types.FileT):
         return allow_companions or not typ.companions
-    return isinstance(typ, types.DirT) and typ.of is None
+    if isinstance(typ, types.DirT):
+        return typ.of is None
+    if types.is_file_or_dir(typ) and isinstance(typ, types.SumT):
+        return all(_is_flat_path(arm, allow_companions=allow_companions) for arm in typ.arms.values())
+    return False
 
 
 def _classify_input_port(
@@ -223,7 +210,7 @@ def _classify_input_port(
         return PortKind.WRITABLE_DIR if isinstance(typ, types.DirT) else None
     if force_comp or (isinstance(typ, types.FileT) and bool(typ.companions)):
         return PortKind.COMP_FILE if isinstance(typ, types.FileT) else None
-    if not _contains_path(typ):
+    if not types.contains_path(typ, include_any=True):
         return PortKind.VAL
     if _is_flat_path(typ, allow_companions=False):
         return PortKind.PATH
@@ -239,7 +226,7 @@ def _classify_input_port(
 
 
 def _is_native_output_type(typ: types.Type) -> bool:
-    if isinstance(typ, types.StringT) or _is_flat_path(typ):
+    if not types.contains_path(typ, include_any=True) or _is_flat_path(typ):
         return True
     if (opt := types.opt_elem(typ)) is not None:
         return _is_flat_path(opt, allow_companions=False)
@@ -271,7 +258,7 @@ def _check_native_template(
         match part.field:
             case None:
                 continue
-            case "basename" if isinstance(base, (types.FileT, types.DirT)):
+            case "basename" if _is_flat_path(base):
                 continue
             case ("nameroot" | "nameext") if isinstance(base, types.FileT):
                 continue
@@ -351,12 +338,14 @@ def native_process_refusal(task: abt.ExecTask | abt.ScriptTask) -> str | None:
             return "command program"
         if not all(_check_native_word(a, port_types) for a in task.cmd.args):
             return "command arguments"
-        if task.stdin is not None and (task.stdin.field is not None or not isinstance(port_types.get(task.stdin.port), types.FileT)):
-            return f"stdin port {task.stdin.port!r}"
-        if task.stdout is not None and not _check_native_template(task.stdout, port_types, is_output=True):
-            return "stdout template"
-        if task.stderr is not None and not _check_native_template(task.stderr, port_types, is_output=True):
-            return "stderr template"
+    elif task.args and not all(_check_native_word(a, port_types) for a in task.args):
+        return "script arguments"
+    if task.stdin is not None and (task.stdin.field is not None or not isinstance(port_types.get(task.stdin.port), types.FileT)):
+        return f"stdin port {task.stdin.port!r}"
+    if task.stdout is not None and not _check_native_template(task.stdout, port_types, is_output=True):
+        return "stdout template"
+    if task.stderr is not None and not _check_native_template(task.stderr, port_types, is_output=True):
+        return "stderr template"
     for out in task.outputs:
         match out.capture:
             case abt.StdoutCapture() | abt.StderrCapture():
@@ -370,10 +359,10 @@ def native_process_refusal(task: abt.ExecTask | abt.ScriptTask) -> str | None:
                         return f"companion glob capture {out.name!r}"
                 if not _check_native_template(tmpl, port_types, is_output=True, is_glob=True):
                     return f"output glob capture {out.name!r}"
-            case abt.TextOfCapture(src):
+            case abt.ReadCapture(src):
                 if not isinstance(src, (abt.StdoutCapture, abt.StderrCapture)):
                     if not _check_native_template(src, port_types, is_output=True):
-                        return f"text capture {out.name!r}"
+                        return f"read capture {out.name!r}"
             case _:
                 return f"output capture {out.name!r}"
     return None
@@ -451,7 +440,7 @@ class _TaskEmit:
                 return self.tmpl(self.stage_as_map[ref.port], for_output=True)
             if not for_output and ref.port in self.staged_vars:
                 return self.staged_vars[ref.port]
-            return _format_val(var, pt) if not _contains_path(pt) else var
+            return _format_val(var, pt) if not types.contains_path(pt, include_any=True) else var
         if isinstance(base, types.RecordT) and ref.field in base.fields:
             rec_e = f"({var}.__tag__ == 'Some' ? {var}.__val__ : [:])" if is_opt else var
             return _format_val(f"{rec_e}[{groovy_single_quote(ref.field)}]", base.fields[ref.field])
@@ -530,7 +519,7 @@ class _TaskEmit:
                 if isinstance(inner_t, types.ListT) and _is_flat_path(inner_t.elem, allow_companions=False):
                     cond = f"{ov}_has"
                     arg_e = f"({ov} ? (({ov} instanceof List) ? {ov} : [{ov}]) : [])"
-                elif not _contains_path(inner_t):
+                elif not types.contains_path(inner_t, include_any=True):
                     cond = f"{ov}.__tag__ == 'Some'"
                     arg_e = f"{ov}.__val__"
                 else:
@@ -625,7 +614,7 @@ class _TaskEmit:
 
         for out in self.task.outputs:
             ename = alloc_ident(out.name, used_emits, prefix="out")
-            is_text = isinstance(out.capture, abt.TextOfCapture)
+            is_text = isinstance(out.capture, abt.ReadCapture)
             is_list = isinstance(out.typ, types.ListT)
             is_opt = types.opt_elem(out.typ) is not None
             base = types.opt_elem(out.typ) or (out.typ.elem if isinstance(out.typ, types.ListT) else out.typ)
@@ -642,6 +631,8 @@ class _TaskEmit:
                     out_tmpl = stderr_t
                 case abt.PathCapture(tmpl):
                     out_tmpl = tmpl
+                    if is_opt:
+                        extra = ", optional: true"
                 case abt.GlobCapture(tmpl):
                     out_tmpl = tmpl
                     if is_list:
@@ -650,7 +641,7 @@ class _TaskEmit:
                         extra = ", optional: true"
                     else:
                         extra = ", arity: '1'" + tol_opt
-                case abt.TextOfCapture(src):
+                case abt.ReadCapture(src):
                     if isinstance(src, abt.StdoutCapture):
                         needs_stdout = True
                         out_tmpl = stdout_t
@@ -724,6 +715,34 @@ class _TaskEmit:
         for ek, ev in self.task.env:
             bash_lines.append(f"    export {ek}=${{_nf_sh({self.tmpl(ev)})}}")
 
+        def _emit_words(word_seq: Sequence[abt.Word], tokens: list[str]) -> None:
+            for w in word_seq:
+                match w:
+                    case abt.LitWord(text):
+                        tokens.append(_g_dquote_escape(_sh_quote_lit(text)))
+                    case abt.HoleWord(ref):
+                        tokens.append(f"${{_nf_sh({self.ref(ref)})}}")
+                    case abt.JoinWord():
+                        tokens.append(f"${{{self.word_sh(w)}}}")
+                    case abt.FlagWord(ref, _) | abt.OptWord(ref, _, _) | abt.RepeatWord(ref, _, _):
+                        wv = alloc_ident(f"w_{ref.port}", self.used_vars, prefix="w")
+                        groovy_defs.append(f"    def {wv} = {self.word_sh(w)}")
+                        tokens.append(f"${{{wv}}}")
+                    case _:
+                        assert_never(w)
+
+        redirs: list[str] = []
+        if self.task.stdin is not None:
+            redirs.append(f"< ${{_nf_sh({self.ref(self.task.stdin)})}}")
+        if self.task.stdout is not None:
+            redirs.append(f"> ${{_nf_sh({self.tmpl(self.task.stdout)})}}")
+        elif needs_stdout:
+            redirs.append("> stdout")
+        if self.task.stderr is not None:
+            redirs.append(f"2> ${{_nf_sh({self.tmpl(self.task.stderr)})}}")
+        elif needs_stderr:
+            redirs.append("2> stderr")
+
         if isinstance(self.task, abt.ExecTask):
             is_ep = isinstance(self.task.cmd, abt.Entrypoint)
             cmd = self.task.cmd
@@ -733,36 +752,13 @@ class _TaskEmit:
                 ep_read = NF_RUNSCRIPT_READ if self.engine == "singularity" else NF_ENTRYPOINT_READ
                 bash_lines.append("    " + _g_dquote_escape(ep_read))
                 cmd_tokens.append(_g_dquote_escape('${__sophios_entrypoint[@]+"${__sophios_entrypoint[@]}"}'))
-            for w in words:
-                match w:
-                    case abt.LitWord(text):
-                        cmd_tokens.append(_g_dquote_escape(_sh_quote_lit(text)))
-                    case abt.HoleWord(ref):
-                        cmd_tokens.append(f"${{_nf_sh({self.ref(ref)})}}")
-                    case abt.JoinWord():
-                        cmd_tokens.append(f"${{{self.word_sh(w)}}}")
-                    case abt.FlagWord(ref, _) | abt.OptWord(ref, _, _) | abt.RepeatWord(ref, _, _):
-                        wv = alloc_ident(f"w_{ref.port}", self.used_vars, prefix="w")
-                        groovy_defs.append(f"    def {wv} = {self.word_sh(w)}")
-                        cmd_tokens.append(f"${{{wv}}}")
-                    case _:
-                        assert_never(w)
-            redirs: list[str] = []
-            if self.task.stdin is not None:
-                redirs.append(f"< ${{_nf_sh({self.ref(self.task.stdin)})}}")
-            if self.task.stdout is not None:
-                redirs.append(f"> ${{_nf_sh({self.tmpl(self.task.stdout)})}}")
-            elif needs_stdout:
-                redirs.append("> stdout")
-            if self.task.stderr is not None:
-                redirs.append(f"2> ${{_nf_sh({self.tmpl(self.task.stderr)})}}")
-            elif needs_stderr:
-                redirs.append("2> stderr")
+            _emit_words(words, cmd_tokens)
             cmd_line = " ".join(cmd_tokens)
             exec_line = f"( {cmd_line} ) {' '.join(redirs)}" if redirs else cmd_line
         else:
             interp_q = " ".join(_g_dquote_escape(_sh_quote_lit(tok)) for tok in self.task.interp)
-            redirs = (["> stdout"] if needs_stdout else []) + (["2> stderr"] if needs_stderr else [])
+            script_tokens: list[str] = [interp_q, ".sophios_script"]
+            _emit_words(self.task.args, script_tokens)
             if self.task.body.endswith("\n") and "__SOPHIOS_EOF__" not in self.task.body and '"""' not in self.task.body:
                 bash_lines.append("    cat <<'__SOPHIOS_EOF__' > .sophios_script")
                 bash_lines.extend(_g_dquote_escape(ln) for ln in self.task.body.splitlines())
@@ -770,7 +766,7 @@ class _TaskEmit:
             else:
                 groovy_defs.append(f"    def _script_body = {groovy_single_quote(self.task.body)}")
                 bash_lines.append("    printf '%s' ${_nf_sh(_script_body)} > .sophios_script")
-            exec_line = f"{interp_q} .sophios_script" + ((" " + " ".join(redirs)) if redirs else "")
+            exec_line = " ".join(script_tokens) + ((" " + " ".join(redirs)) if redirs else "")
 
         if self.tol_codes:
             pat = "|".join(str(c) for c in sorted(self.tol_codes))

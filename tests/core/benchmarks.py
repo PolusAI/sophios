@@ -15,7 +15,7 @@ if __package__ in (None, ""):
 from core.test_setup import load_test_registry, workflow_paths
 
 from sophios import driver
-from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, text, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, read, stdout, types
 from sophios.surface import wic
 
 
@@ -47,7 +47,7 @@ def _build_deep_nesting(depth: int) -> Workflow:
     echo = Tool(
         "echo_leaf",
         inputs=Inputs(text=types.String),
-        outputs=Outputs(out=text(stdout)),
+        outputs=Outputs(out=read(stdout)),
         command=["echo", "{text}"],
     )
     leaf = Step("leaf", echo).bind(text=inp.msg)

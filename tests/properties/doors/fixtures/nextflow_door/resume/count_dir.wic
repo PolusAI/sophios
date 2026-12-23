@@ -4,6 +4,6 @@ inputs:
 env:
   D: "{d}"
 outputs:
-  n: String = text(stdout)
+  n: String = read(stdout)
 script: |
   ls -1 "$D" | wc -l

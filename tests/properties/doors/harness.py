@@ -14,7 +14,14 @@ from typing import Any
 
 from sophios import diagnostics, driver
 from sophios.doors.cwl import CWL_MAX_SAFE_INT, CwlBackdoor, CwlIntOverflowError, decode_cwl, encode_cwl
-from sophios.doors.protocols import Backdoor, Lowered, Refused, TargetReport, scan_dir_entries
+from sophios.doors.protocols import (
+    Backdoor,
+    Lowered,
+    Refused,
+    TargetReport,
+    scan_dir_entries,
+    validate_read_capture,
+)
 from sophios.kernel import abt, dynamics, statics, types
 
 __all__ = [
@@ -292,14 +299,16 @@ class LocalOracleExec:
             sp = wd / "_ora.sh"
             sp.write_text(task.body, encoding="utf-8")
             argv = [*task.interp, str(sp)]
-        stdin_bytes = Path(self._val_str(local_env[task.stdin.port])).read_bytes() if (
-            isinstance(task, abt.ExecTask) and task.stdin is not None
+            for w in task.args:
+                argv.extend(self._words(w, local_env))
+        stdin_bytes = (wd / self._val_str(local_env[task.stdin.port])).read_bytes() if (
+            task.stdin is not None
         ) else None
         proc = subprocess.run(argv, cwd=wd, env=proc_env, input=stdin_bytes, capture_output=True, check=False)
         if proc.returncode != 0:
             return dynamics.Fail(dynamics.TaskFailed(step_id, proc.returncode))
-        out_name = self._tmpl(task.stdout, local_env) if (isinstance(task, abt.ExecTask) and task.stdout) else "stdout"
-        err_name = self._tmpl(task.stderr, local_env) if (isinstance(task, abt.ExecTask) and task.stderr) else "stderr"
+        out_name = self._tmpl(task.stdout, local_env) if task.stdout else "stdout"
+        err_name = self._tmpl(task.stderr, local_env) if task.stderr else "stderr"
         (wd / out_name).write_bytes(proc.stdout)
         (wd / err_name).write_bytes(proc.stderr)
         fields: dict[str, abt.Val] = {}
@@ -311,15 +320,21 @@ class LocalOracleExec:
                     fields[out.name] = file_val(wd / err_name)
                 case abt.PathCapture(pt):
                     p = wd / self._tmpl(pt, local_env)
+                    is_opt_out = types.is_opt(out.typ)
+                    inner_t = types.opt_elem(out.typ) or out.typ
                     if not p.exists():
+                        if is_opt_out:
+                            fields[out.name] = abt.InjVal("Null", abt.UNIT_VAL)
+                            continue
                         return dynamics.Fail(dynamics.CaptureFailed(step_id, out.name, "MISSING_PATH"))
-                    if isinstance(out.typ, types.DirT):
-                        fields[out.name] = dir_val(p, out.typ.fmt)
+                    if isinstance(inner_t, types.DirT):
+                        val: abt.Val = dir_val(p, inner_t.fmt)
                     else:
-                        assert isinstance(out.typ, types.FileT)
-                        if any(not (p.parent / f"{p.name}{sfx}").is_file() for sfx in out.typ.companions):
+                        assert isinstance(inner_t, types.FileT)
+                        if any(not (p.parent / f"{p.name}{sfx}").is_file() for sfx in inner_t.companions):
                             return dynamics.Fail(dynamics.CaptureFailed(step_id, out.name, "MISSING_COMPANION"))
-                        fields[out.name] = file_val(p, out.typ.default_fmt, out.typ.enc, out.typ.companions)
+                        val = file_val(p, inner_t.default_fmt, inner_t.enc, inner_t.companions)
+                    fields[out.name] = abt.InjVal("Some", val) if is_opt_out else val
                 case abt.GlobCapture(gt):
                     pat = self._tmpl(gt, local_env).rstrip("/") or "."
                     rels = dynamics.sort_glob_paths([
@@ -345,7 +360,7 @@ class LocalOracleExec:
                             return dynamics.Fail(dynamics.CaptureFailed(step_id, out.name, "EXPECTED_SINGLE_MATCH"))
                         fields[out.name] = dir_val(matched[0]) if isinstance(
                             out.typ, types.DirT) else file_val(matched[0])
-                case abt.TextOfCapture(text_src):
+                case abt.ReadCapture(text_src):
                     tp = (
                         wd / out_name
                         if isinstance(text_src, abt.StdoutCapture)
@@ -353,7 +368,7 @@ class LocalOracleExec:
                     )
                     if not tp.is_file():
                         return dynamics.Fail(dynamics.CaptureFailed(step_id, out.name, "MISSING_TEXT_FILE"))
-                    res = dynamics.validate_text_capture(tp.read_bytes(), step_id, out.name)
+                    res = validate_read_capture(tp.read_bytes(), step_id, out.name, out.typ)
                     if isinstance(res, dynamics.Fail):
                         return res
                     fields[out.name] = res.value

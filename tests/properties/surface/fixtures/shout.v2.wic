@@ -2,5 +2,5 @@ tool: shout_v2
 inputs:
   msg: String
 outputs:
-  out: String = text(stdout)
+  out: String = read(stdout)
 command: echo {msg}

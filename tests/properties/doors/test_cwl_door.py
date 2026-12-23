@@ -336,7 +336,7 @@ def test_a_loop_runs_only_the_tool_it_calls_per_item() -> None:
         assert runs == ["CommandLineTool"] * _loops_over_tools(res.workflow)
 
     echo = abt.ExecTask("f_tool", (abt.PortDecl("x", types.STRING),),
-                        (abt.OutputDecl("o", types.STRING, abt.TextOfCapture(abt.StdoutCapture())),),
+                        (abt.OutputDecl("o", types.STRING, abt.ReadCapture(abt.StdoutCapture())),),
                         abt.Command(abt.LitWord("echo"), (abt.HoleWord(abt.PortRef("x")),)))
     cons = abt.ExecTask("g_tool", (abt.PortDecl("r", types.RecordT({"o": types.STRING})),), (),
                         abt.Command(abt.LitWord("echo"), (abt.HoleWord(abt.PortRef("r", "o")),)))

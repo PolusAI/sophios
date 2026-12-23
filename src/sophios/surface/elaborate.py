@@ -3,7 +3,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 import math
 from pathlib import Path
-from typing import Any, Literal, assert_never
+from typing import Any, assert_never
 from ruamel.yaml.comments import TaggedScalar
 
 from sophios import diagnostics
@@ -210,7 +210,7 @@ def _parse_output(
             diags,
             diagnostics.Code.E102,
             f"Invalid output {text!r}",
-            'Use `<Type> = glob("...") | path("...") | stdout | stderr | text(...)`.',
+            'Use `<Type> = glob("...") | path("...") | stdout | stderr | read(...)`.',
             span,
         )
         return None
@@ -222,16 +222,13 @@ def _parse_output(
     diags.extend(cd)
     if cap is None:
         return None
-    if isinstance(cap, abt.TextOfCapture) and typ != types.STRING:
-        _err(diags, diagnostics.Code.E203, "`text(...)` requires String", "Use `String = text(...)`.", span)
-        return None
     if isinstance(cap, (abt.StdoutCapture, abt.StderrCapture)) and not isinstance(typ, types.FileT):
         stream = "stdout" if isinstance(cap, abt.StdoutCapture) else "stderr"
         _err(
             diags,
             diagnostics.Code.E203,
-            f"`= {stream}` captures File; use `String = text({stream})` for text",
-            f"Use `File = {stream}` or `String = text({stream})`.",
+            f"`= {stream}` captures File; use `read({stream})` for data values",
+            f"Use `File = {stream}` or `<Type> = read({stream})`.",
             span,
         )
         return None
@@ -354,6 +351,14 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
 
     labels = frozenset(data.get("labels") or ())
     container = data.get("container")
+    stdout_t, sd = syntax.parse_str_template(data["stdout"], doc.span) if "stdout" in data else (None, ())
+    stderr_t, ed = syntax.parse_str_template(data["stderr"], doc.span) if "stderr" in data else (None, ())
+    if sd or ed:
+        return None, sd + ed
+    stdin_ref: abt.PortRef | None = None
+    if "stdin" in data:
+        p_part, sep, f_part = data["stdin"].partition(".")
+        stdin_ref = abt.PortRef(p_part, f_part if sep else None)
     if "script" in data:
         raw_script = data["script"]
         if isinstance(raw_script, str):
@@ -368,19 +373,31 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
                 interp = (raw_interp,)
             else:
                 interp = tuple(raw_interp)
+        script_args: tuple[abt.Word, ...] = ()
+        if "args" in data:
+            parsed_args, ad = syntax.parse_cmd_template(data["args"], pts, doc.span)
+            if ad or parsed_args is None:
+                return None, ad
+            script_args = parsed_args
         task_s = abt.ScriptTask(
-            data["tool"], tuple(ports), tuple(outs), body_s, interp, container, env, tuple(stages), needs, labels
+            data["tool"], tuple(ports), tuple(outs), body_s, interp, container, env, tuple(stages), needs, labels,
+            script_args, stdin_ref, stdout_t, stderr_t,
         )
         return _check_task_result(task_s, doc.span)
 
+    if "args" in data:
+        return None, (
+            syntax.diag_err(
+                diagnostics.Code.E102,
+                "`args:` is only valid alongside `script:`",
+                "Pass arguments directly in `command:` or `entrypoint:`, or use `script:`.",
+                doc.span,
+            ),
+        )
     raw_cmd = data["command"] if "command" in data else data["entrypoint"]
     words, wd = syntax.parse_cmd_template(raw_cmd, pts, doc.span)
     if wd or words is None:
         return None, wd
-    stdout_t, sd = syntax.parse_str_template(data["stdout"], doc.span) if "stdout" in data else (None, ())
-    stderr_t, ed = syntax.parse_str_template(data["stderr"], doc.span) if "stderr" in data else (None, ())
-    if sd or ed:
-        return None, sd + ed
     if "entrypoint" in data:
         if not container:
             return None, (
@@ -395,7 +412,6 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
                 syntax.diag_err(diagnostics.Code.E102, "`command:` cannot be empty", "Provide a program.", doc.span),
             )
         exec_cmd = abt.Command(words[0], words[1:], container)
-    stdin_ref = abt.PortRef(data["stdin"]) if "stdin" in data else None
     task = abt.ExecTask(
         data["tool"],
         tuple(ports),
@@ -920,12 +936,18 @@ class _Branch:
     value: Any
     span: diagnostics.SourceSpan
     env: Mapping[str, types.Type]
+    narrowed: tuple[str, types.Type] | None = None
 
 
-def _branch(body: Any, span: diagnostics.SourceSpan, env: Mapping[str, types.Type]) -> _Branch:
+def _branch(
+    body: Any,
+    span: diagnostics.SourceSpan,
+    env: Mapping[str, types.Type],
+    narrowed: tuple[str, types.Type] | None = None,
+) -> _Branch:
     if isinstance(body, dict) and "run" in body:
-        return _Branch(body["run"], None, span, env)
-    return _Branch(None, body, span, env)
+        return _Branch(body["run"], None, span, env, narrowed)
+    return _Branch(None, body, span, env, narrowed)
 
 
 def _elab_branches(
@@ -952,6 +974,11 @@ def _elab_branches(
         if target is None:
             continue
         targets.append(target)
+        br_infer = infer_state
+        if infer_state is not None and br.narrowed is not None:
+            nb, nt = br.narrowed
+            prod = infer.Producer(nb, (infer.OutputPort(nb, nt, abt.Var(nb), (nb, ""), nb),))
+            br_infer = replace(infer_state, step_producers=[prod, *infer_state.step_producers])
         exprs[idx], call_t = _call(
             target,
             ref,
@@ -962,7 +989,7 @@ def _elab_branches(
             br.span,
             diags,
             step_name=step_name,
-            infer_state=infer_state,
+            infer_state=br_infer,
             inferred_ports=inferred_ports,
         )
         arm_t = arm_t or call_t
@@ -1007,15 +1034,20 @@ def _elab_match(
 ) -> tuple[abt.Expr | None, types.Type | None]:
     """In each case that carries a value the matched name means that value; in a bare case it keeps its meaning."""
     mt = step["match"]
-    se, st = _resolve_ref(mt["on"], syntax.span_of(mt, path, "on"), env, diags)
+    raw_on = mt["on"]
+    on_span = syntax.span_of(mt, path, "on")
+    if syntax.tag_of(raw_on) != "!*":
+        _err(diags, diagnostics.Code.E102, "`match.on` must be a `!*` reference", "Write `on: !* name`.", on_span)
+        return None, None
+    se, st = _resolve_ref(raw_on, on_span, env, diags)
     if se is None or st is None:
         return None, None
     if not isinstance(st, types.SumT):
         _err(diags, diagnostics.Code.E203, f"`match` needs Sum, got {st}", "Match on Sum/Opt/Enum.",
              syntax.span_of(mt, path))
         return None, None
-    matched = str(mt["on"].value)
-    binder = matched if "." not in matched else "_"
+    matched = str(raw_on.value)
+    binder = matched.rsplit(".", 1)[-1] if "." in matched else matched
     cases = mt["cases"]
     labels: list[str] = []
     binders: list[str] = []
@@ -1024,12 +1056,14 @@ def _elab_match(
         lbl = "Null" if raw_lbl is None else str(raw_lbl)
         arm_env = dict(env)
         arm_binder = "_"
+        arm_narrowed: tuple[str, types.Type] | None = None
         if binder != "_" and st.arms.get(lbl, types.UNIT) != types.UNIT:
             arm_binder = binder
             arm_env[binder] = st.arms[lbl]
+            arm_narrowed = (binder, st.arms[lbl])
         labels.append(lbl)
         binders.append(arm_binder)
-        branches.append(_branch(body, syntax.span_of(cases, path, raw_lbl), arm_env))
+        branches.append(_branch(body, syntax.span_of(cases, path, raw_lbl), arm_env, arm_narrowed))
     elab = _elab_branches(
         branches,
         step.get("in") or {},
@@ -1707,8 +1741,7 @@ def elaborate_workflow(
     extra_convs: list[abt.Task | abt.Workflow] = []
     for idx, cref in enumerate(raw_convs):
         cspan = syntax.span_of(raw_convs, path, idx)
-        ctarget, cds = resolver.resolve(cref, cspan)
-        diags.extend(cds)
+        ctarget, _ = _target_of(cref, cspan, path, resolver, diags)
         if ctarget is not None:
             extra_convs.append(ctarget)
     if extra_convs:
@@ -1727,14 +1760,8 @@ def elaborate_workflow(
     step_var: dict[str, str] = {}
     counter = [0]
 
-    input_producers: list[infer.Producer] = [
-        infer.Producer(
-            p.name,
-            (infer.OutputPort(p.name, p.typ, abt.Var(p.name), (p.name, ""), p.name),),
-            is_input=True,
-        )
-        for p in inputs
-    ]
+    in_ports = tuple(infer.OutputPort(p.name, p.typ, abt.Var(p.name), (p.name, ""), p.name) for p in inputs)
+    input_producers: list[infer.Producer] = [infer.Producer("<inputs>", in_ports, is_input=True)] if in_ports else []
     alias_origin: dict[str, tuple[tuple[str, str], types.Type, str]] = {
         p.name: ((p.name, ""), p.typ, p.name) for p in inputs
     }

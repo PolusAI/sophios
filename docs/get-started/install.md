@@ -70,7 +70,7 @@ steps:
       command: echo Hello, {who}
       stdout: message.txt
       outputs:
-        msg: String = text(stdout)
+        msg: String = read(stdout)
     out:
       msg: !& msg
 outputs:

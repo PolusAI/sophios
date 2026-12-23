@@ -32,7 +32,7 @@ steps:
       inputs:
         who: String
       outputs:
-        out: String = text(stdout)
+        out: String = read(stdout)
       command: 'printf "%s" {who}'
     in:
       who: ada

@@ -10,7 +10,7 @@ from ruamel.yaml import YAML
 
 from sophios import cli, diagnostics, driver
 from sophios.doors.nextflow import has_nextflow_jvm
-from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, stdout, text, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, read, stdout, types
 from sophios.driver import GraphOptions, draw_workflow
 from sophios.kernel import abt, types as ktypes
 from sophios.surface import wic
@@ -35,7 +35,7 @@ def _echo_task(name: str) -> abt.Task:
     return Tool(
         name,
         inputs=t_in,
-        outputs=Outputs(out=text(stdout)),
+        outputs=Outputs(out=read(stdout)),
         command=["echo", t_in.msg],
     ).to_kernel()
 
@@ -181,6 +181,8 @@ def test_cli_graphviz_writes_artifacts_and_emits_e402_note_without_dot(
     assert (out_no_dot / "hello.wic.gv").is_file()
     notes = printed(capsys.readouterr().err)
     assert [(n["code"], n["severity"]) for n in notes] == [(diagnostics.Code.E402.name, "note")]
+    schema_file = tmp_path / "wic_schema.txt"
+    assert run_cli(monkeypatch, "schema", "-o", schema_file) in (0, None) and schema_file.is_file()
 
 
 @pytest.mark.fast
@@ -320,6 +322,8 @@ def test_cli_subcommand_grammar_and_target_guards() -> None:
         ["compile", "w.wic", "--", "-resume"],
         ["run", "w.wic", "-t", "nextflow", "--inline"],
         ["run", "w.wic", "-t", "nextflow", "--no-engine-check"],
+        ["run", "w.wic", "--runner", "toil-cwl-runner", "--cache-dir", "c"],
+        ["run", "w.wic", "--runner", "toil-cwl-runner", "--no-quiet"],
         ["check", "w.wic", "-t", "nextflow", "--runner", "toil-cwl-runner"],
         ["compile", "w.wic", "--no_inference_naming_conventions"],
         ["compile", "w.wic", "--insert_steps_automatically"],
@@ -327,3 +331,6 @@ def test_cli_subcommand_grammar_and_target_guards() -> None:
         with pytest.raises(SystemExit) as exited:
             cli.parse_argv(bad)
         assert exited.value.code == 2
+
+    chk_args, _ = cli.parse_argv(["check", "w.wic", "--outdir", "out"])
+    assert chk_args.outdir == "out"

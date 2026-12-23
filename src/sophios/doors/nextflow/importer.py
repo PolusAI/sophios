@@ -769,7 +769,7 @@ class _ProcLowerer:
                         self._add_out(oname, ot, ot, "path", oname, idx, is_opt)
                 elif rhs.get("k") == "Call" and rhs.get("method") == "stdout":
                     self._add_out(
-                        oname, types.STRING, types.STRING, "val", oname, idx, cap=abt.TextOfCapture(abt.StdoutCapture())
+                        oname, types.STRING, types.STRING, "val", oname, idx, cap=abt.ReadCapture(abt.StdoutCapture())
                     )
                 else:
                     self.portable = False
@@ -805,7 +805,7 @@ class _ProcLowerer:
                     self._add_out(oname, op_ot, op_ot, "path", emit_key, idx, is_opt)
             elif qual == "stdout":
                 self._add_out(
-                    oname, types.STRING, types.STRING, "val", emit_key, idx, cap=abt.TextOfCapture(abt.StdoutCapture())
+                    oname, types.STRING, types.STRING, "val", emit_key, idx, cap=abt.ReadCapture(abt.StdoutCapture())
                 )
             elif qual in ("val", "eval"):
                 self.portable = False

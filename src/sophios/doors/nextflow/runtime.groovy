@@ -65,6 +65,8 @@ def _nf_get_param(Map p, String k) {
 }
 
 def _nf_require_path(p) {
+    if( p instanceof Map && (p.__tag__ == 'File' || p.__tag__ == 'Dir') )
+        p = p.__val__
     def raw = (p instanceof Map && (p.__kind__ == 'File' || p.__kind__ == 'Directory')) ? p.path.toString() : p
     def fp = (raw instanceof java.nio.file.Path) ? raw : nextflow.Nextflow.file([glob: false], raw.toString())
     if( !fp.exists() )
@@ -76,7 +78,7 @@ def _nf_file_obj(p, bn, fmt, enc, comps) {
     return ['__kind__': 'File', 'path': p, 'basename': bn, 'fmt': fmt, 'enc': enc, 'companions': comps]
 }
 
-def _nf_decode(val, Map spec, Map abi) {
+def _nf_decode(val, Map spec, Map abi, boolean strict = false) {
     def k = spec.k
     def opaque = abi != null
     if( opaque && abi.k == 'tuple' && k == 'Record' ) {
@@ -85,29 +87,43 @@ def _nf_decode(val, Map spec, Map abi) {
         (0..<abi.items.size()).each { idx ->
             def itAbi = abi.items[idx]
             def fn = itAbi.name.toString()
-            fields[fn] = _nf_decode(seq[idx], spec.fields[fn], itAbi)
+            fields[fn] = _nf_decode(seq[idx], spec.fields[fn], itAbi, strict)
         }
         return fields
     }
     if( k == 'Bool' ) {
         if( val instanceof Boolean )
             return val
-        if( val == 'true' || val == 'false' )
+        if( !strict && (val == 'true' || val == 'false') )
             return val == 'true'
         throw new IllegalArgumentException('Expected Bool, got ' + val.inspect())
     }
-    if( k == 'Int' )
+    if( k == 'Int' ) {
+        if( strict ) {
+            if( val instanceof Boolean || !(val instanceof Number) )
+                throw new IllegalArgumentException('Expected Int, got ' + val.inspect())
+            if( val instanceof Float || val instanceof Double || val instanceof BigDecimal ) {
+                def bd = new BigDecimal(val.toString())
+                if( bd.stripTrailingZeros().scale() > 0 )
+                    throw new IllegalArgumentException('Expected Int, got ' + val.inspect())
+                return bd.longValueExact()
+            }
+        }
         return _nf_check_long(val)
+    }
     if( k == 'Float' ) {
-        if( val instanceof Boolean )
+        if( val instanceof Boolean || (strict && !(val instanceof Number)) )
             throw new IllegalArgumentException('Expected Float, got ' + val.inspect())
         def d = (val instanceof String) ? Double.parseDouble(val) : val.doubleValue()
         if( !Double.isFinite(d) )
             throw new IllegalArgumentException('NON_FINITE_FLOAT')
         return Double.valueOf(d)
     }
-    if( k == 'String' )
+    if( k == 'String' ) {
+        if( strict && !(val instanceof String) )
+            throw new IllegalArgumentException('Expected String, got ' + val.inspect())
         return val.toString()
+    }
     if( k == 'File' || k == 'Dir' ) {
         if( opaque ) {
             def single = (val instanceof List && val.size() == 1) ? val[0] : val
@@ -154,30 +170,57 @@ def _nf_decode(val, Map spec, Map abi) {
         )
     }
     if( k == 'List' ) {
+        if( strict && !(val instanceof List) )
+            throw new IllegalArgumentException('Expected List, got ' + val.inspect())
         def xs = opaque ? ((val instanceof List) ? val : (val == null ? [] : [val])) : val
         def elemAbi = opaque ? ['k': abi.k == 'tuple' ? 'val' : abi.k] : null
-        return xs.collect { item -> _nf_decode(item, spec.elem, elemAbi) }
+        return xs.collect { item -> _nf_decode(item, spec.elem, elemAbi, strict) }
     }
     if( k == 'Map' ) {
-        def raw = (val instanceof Map && val.__kind__ == 'Map') ? val.entries : val
+        if( strict && !(val instanceof Map) )
+            throw new IllegalArgumentException('Expected Map, got ' + val.inspect())
+        def raw = (!strict && val instanceof Map && val.__kind__ == 'Map') ? val.entries : val
         def subAbi = opaque ? ['k': 'val'] : null
-        return raw.keySet().sort().collectEntries { mk -> [mk.toString(), _nf_decode(raw[mk], spec.val, subAbi)] }
+        return raw.keySet().sort().collectEntries { mk -> [mk.toString(), _nf_decode(raw[mk], spec.val, subAbi, strict)] }
     }
     if( k == 'Record' ) {
+        if( strict ) {
+            if( spec.fields.isEmpty() ) {
+                if( val == null || (val instanceof Map && val.isEmpty()) )
+                    return [:]
+                throw new IllegalArgumentException('Expected Unit, got ' + val.inspect())
+            }
+            if( !(val instanceof Map) || val.keySet() != spec.fields.keySet() )
+                throw new IllegalArgumentException('Expected Record ' + spec.fields.keySet() + ', got ' + val.inspect())
+        }
         def subAbi = opaque ? ['k': 'val'] : null
-        return spec.fields.keySet().sort().collectEntries { fn -> [fn, _nf_decode(val[fn], spec.fields[fn], subAbi)] }
+        return spec.fields.keySet().sort().collectEntries { fn -> [fn, _nf_decode(val[fn], spec.fields[fn], subAbi, strict)] }
     }
     if( k == 'Sum' ) {
         def arms = spec.arms
-        if( val instanceof Map && val.containsKey('__tag__') && arms.containsKey(val.__tag__.toString()) ) {
+        if( !strict && val instanceof Map && val.containsKey('__tag__') && arms.containsKey(val.__tag__.toString()) ) {
             def lbl = val.__tag__.toString()
-            return ['__tag__': lbl, '__val__': _nf_decode(val.__val__, arms[lbl], abi)]
+            return ['__tag__': lbl, '__val__': _nf_decode(val.__val__, arms[lbl], abi, strict)]
         }
         if( arms.keySet() == (['Null', 'Some'] as Set) ) {
             def isEmptyPath = opaque && abi.k == 'path' && val instanceof List && val.isEmpty()
             if( val == null || isEmptyPath )
                 return ['__tag__': 'Null', '__val__': [:]]
-            return ['__tag__': 'Some', '__val__': _nf_decode(val, arms['Some'], abi)]
+            return ['__tag__': 'Some', '__val__': _nf_decode(val, arms['Some'], abi, strict)]
+        }
+        if( strict ) {
+            if( arms.values().every { a -> a.k == 'Record' && a.fields.isEmpty() } ) {
+                if( val instanceof String && arms.containsKey(val) )
+                    return ['__tag__': val, '__val__': [:]]
+                throw new IllegalArgumentException('Expected Enum, got ' + val.inspect())
+            }
+            if( val instanceof Map && val.size() == 1 ) {
+                def entry = val.entrySet().iterator().next()
+                def lbl = entry.key.toString()
+                if( arms.containsKey(lbl) )
+                    return ['__tag__': lbl, '__val__': _nf_decode(entry.value, arms[lbl], abi, true)]
+            }
+            throw new IllegalArgumentException('Expected Sum, got ' + val.inspect())
         }
         if( opaque ) {
             def tag = null
@@ -200,9 +243,9 @@ def _nf_decode(val, Map spec, Map abi) {
         throw new IllegalArgumentException('Invalid Sum input: ' + val.inspect())
     }
     if( k == 'Any' ) {
-        if( val instanceof Map && val.__kind__ == 'Dyn' )
+        if( !strict && val instanceof Map && val.__kind__ == 'Dyn' )
             return opaque ? val : ['__kind__': 'Dyn', 'spec': val.spec, '__val__': _nf_decode(val.__val__, val.spec, null)]
-        if( opaque ) {
+        if( opaque || strict ) {
             def dp = _nf_dyn_from_groovy(val)
             return ['__kind__': 'Dyn', 'spec': dp[0], '__val__': dp[1]]
         }
@@ -578,14 +621,26 @@ def _nf_pair_opaque_out(List cids, List outs, Map abi, Map tspec) {
 
 def _nf_text(p) {
     if( !java.nio.file.Files.isRegularFile(p) )
-        throw new IllegalStateException('CaptureFailed: missing TextOf file ' + p)
+        throw new IllegalStateException('CaptureFailed: missing read file ' + p)
     def raw = java.nio.file.Files.readAllBytes(p)
     if( raw.length > 65536 )
-        throw new IllegalStateException('CaptureFailed: TextOf > 64KiB')
+        throw new IllegalStateException('CaptureFailed: read > 64KiB')
     try {
         return java.nio.charset.StandardCharsets.UTF_8.newDecoder()
             .decode(java.nio.ByteBuffer.wrap(raw)).toString()
     } catch( java.nio.charset.CharacterCodingException err ) {
         throw new IllegalStateException('CaptureFailed: invalid UTF-8')
+    }
+}
+
+def _nf_read(p, Map spec) {
+    def txt = _nf_text(p)
+    try {
+        def parsed = new groovy.json.JsonSlurper().parseText(txt.trim())
+        return _nf_decode(parsed, spec, null, true)
+    } catch( Exception err ) {
+        if( err instanceof IllegalStateException && err.message?.startsWith('CaptureFailed:') )
+            throw err
+        throw new IllegalStateException('CaptureFailed: ' + err.message)
     }
 }

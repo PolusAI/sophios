@@ -29,9 +29,9 @@ __all__ = [
     "StageText",
     "glob",
     "path",
+    "read",
     "stderr",
     "stdout",
-    "text",
 ]
 
 
@@ -111,7 +111,7 @@ class _StreamCapture(_Capture):
             _fail(
                 diagnostics.Code.E203,
                 f"`{self.source}` captures a File, got {wic.format_type(out_spec.typ)}",
-                f"Pass a `File(...)` type or use `text({self.source})` for `String`.",
+                f"Pass a `File(...)` type or use `read({self.source})` for data values.",
             )
         filename = (
             _render_capture_template(name_parts, self.source, f"{self.source}('out.txt')") if name_parts else None
@@ -187,25 +187,44 @@ def path(
     return _Capture(out_spec.typ, f"path({syntax.format_quoted(rel)})")
 
 
-def text(*parts: str | _SymExpr | _Capture) -> _Capture:
-    """Read UTF-8 text from `stdout`, `stderr`, or a relative file path into a `String` output.
+def read(
+    *parts: str | _SymExpr | _Capture | TypeLike,
+    typ: TypeLike | None = None,
+) -> _Capture:
+    """Read a UTF-8 value (<= 64 KiB) from `stdout`, `stderr`, or a relative file path.
+
+    Defaults to `String` (raw UTF-8 text). Pass any non-path type (`Int`, `Float`,
+    `Bool`, `List(...)`, `Map(...)`, `Record(...)`, `Opt(...)`, `Enum`, `Sum(...)`)
+    as the last positional argument or via `typ=` to strictly JSON-decode the text.
 
     Args:
         *parts: Either `stdout`, `stderr`, a `stdout('file.txt')`/`stderr(...)`
-            capture, or one or more literal strings / `Tool` input port handles naming a
-            relative file in the task workdir.
+            capture, or literal strings / `Tool` input port handles naming a relative
+            file in the task workdir, optionally followed by the output type.
+        typ: Optional non-path output type specification (defaults to `String`).
 
     Returns:
-        A typed `String` capture for `Outputs(port=text(stdout))`.
+        A typed capture for `Outputs(port=read(stdout))` or `Outputs(n=read(stdout, Int))`.
 
     Raises:
-        SophiosError: With `E102` if the source is empty or invalid.
+        SophiosError: With `E102` if the source is empty/invalid or `default=` is set,
+            or `E203` if `typ` contains `File` or `Dir`.
     """
-    if len(parts) == 1 and isinstance(parts[0], _Capture) and parts[0].source in ("stdout", "stderr"):
-        cap = parts[0]
-        return _Capture(ktypes.STRING, f"text({cap.source})", cap.stream_kind, cap.stream_file)
-    rel = _render_capture_template(parts, "text", "text(stdout)")
-    return _Capture(ktypes.STRING, f"text({syntax.format_quoted(rel)})")
+    src_parts, spec = _split_type_tail(parts, typ, "read")
+    out_spec = spec if spec is not None else _TypeSpec(ktypes.STRING)
+    if out_spec.default is not None:
+        _fail(diagnostics.Code.E102, "Output ports cannot declare `default=`", "Remove `default=` from output type.")
+    if ktypes.contains_path(out_spec.typ):
+        _fail(
+            diagnostics.Code.E203,
+            f"`read(...)` cannot capture File or Dir, got {wic.format_type(out_spec.typ)}",
+            "Use `path(...)`, `glob(...)`, `stdout`, or `stderr` for File/Dir outputs.",
+        )
+    if len(src_parts) == 1 and isinstance(src_parts[0], _Capture) and src_parts[0].source in ("stdout", "stderr"):
+        cap = src_parts[0]
+        return _Capture(out_spec.typ, f"read({cap.source})", cap.stream_kind, cap.stream_file)
+    rel = _render_capture_template(src_parts, "read", "read(stdout)")
+    return _Capture(out_spec.typ, f"read({syntax.format_quoted(rel)})")
 
 
 class Inputs:
@@ -300,7 +319,7 @@ def inputs_wic_dict(inputs: Inputs) -> dict[str, str]:
 class Outputs:
     """Named output port table for a `Tool` or `Workflow`.
 
-    Pass output captures (`stdout`, `stderr`, `path(...)`, `glob(...)`, `text(...)`)
+    Pass output captures (`stdout`, `stderr`, `path(...)`, `glob(...)`, `read(...)`)
     when declaring a `Tool`, or step output handles / constants when declaring a `Workflow`.
     """
 

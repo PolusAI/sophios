@@ -597,10 +597,17 @@ class Layer2Compiler:
         for ospec in plan.outputs:
             raw = f"{plan.name}.out.{ospec.emit_name}"
             if ospec.is_text:
+                if ospec.typ == types.STRING:
+                    read_e = "_nf_text(_v)"
+                    read_p = "_nf_text(_p)"
+                else:
+                    spec_g = g_lit(type_spec(ospec.typ))
+                    read_e = f"_nf_read(_v, {spec_g})"
+                    read_p = f"_nf_read(_p, {spec_g})"
                 ch_e = (
-                    _opt_wrap(raw, "_nf_text(_v)", "''")
+                    _opt_wrap(raw, read_e, "'__ABS__'")
                     if is_tol
-                    else f"{raw}.map {{ {'_p -> _nf_text(_p)' if r0 else '_k, _p -> [_k, _nf_text(_p)]'} }}"
+                    else f"{raw}.map {{ {'_p -> ' + read_p if r0 else '_k, _p -> [_k, ' + read_p + ']'} }}"
                 )
             elif ospec.is_list:
                 ch_e = _opt_wrap(raw, "_nf_sort_paths(_v)", "[]", box=True)
@@ -632,7 +639,17 @@ class Layer2Compiler:
             ]
             rec_items = ", ".join(f"{g_str(o.name)}: _a[{i + 1}]" for i, o in enumerate(target.outputs))
             rec_lit = f"[{rec_items}]" if rec_items else "[:]"
-            out_e = f"_a[0] ? ['__tag__': 'Null', '__val__': [:]] : ['__tag__': 'Some', '__val__': {rec_lit}]"
+            is_text_out = {ospec.name for ospec in plan.outputs if ospec.is_text}
+            req_checks = [
+                f"if( _a[{i + 1}] == '__ABS__' ) error('CaptureFailed: missing output {o.name}');"
+                for i, o in enumerate(target.outputs)
+                if o.name in is_text_out or (not types.is_opt(o.typ) and not isinstance(o.typ, types.ListT))
+            ]
+            if req_checks:
+                chk = " ".join(req_checks)
+                out_e = f"_a[0] ? ['__tag__': 'Null', '__val__': [:]] : ({{ {chk} return ['__tag__': 'Some', '__val__': {rec_lit}] }}())"
+            else:
+                out_e = f"_a[0] ? ['__tag__': 'Null', '__val__': [:]] : ['__tag__': 'Some', '__val__': {rec_lit}]"
             out_ch = self._map_raw(self._pair_chs(tol_chs, lines, ctx), "_a", out_e, ctx, lines, "tol")
             if r0 and not ctx.guarded:
                 out_v = self._fresh("tolv")

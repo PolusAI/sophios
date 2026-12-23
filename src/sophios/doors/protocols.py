@@ -2,14 +2,16 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import hashlib
+import json
+import math
 from pathlib import Path
 import re
-from typing import Protocol, assert_never
+from typing import Any, Protocol, assert_never
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 from sophios import diagnostics
-from sophios.kernel import abt, statics, types
+from sophios.kernel import abt, dynamics, statics, types
 
 __all__ = [
     "Artifact",
@@ -27,6 +29,7 @@ __all__ = [
     "scan_dir_entries",
     "sha256_file",
     "target_diag",
+    "validate_read_capture",
 ]
 
 type TypeAuditHook = Callable[[types.Type, object | None], tuple[diagnostics.Diagnostic, ...]]
@@ -520,3 +523,83 @@ class Backdoor(Protocol):
         Returns:
             Either `Lowered(artifact, notes)` or `Refused(diagnostics)`.
         """
+
+
+def _decode_json_val(raw: Any, typ: types.Type) -> abt.Val:
+    """Strictly decode a parsed JSON value into a Kernel `Val`, raising `ValueError` on mismatch."""
+    match typ:
+        case types.BoolT() if isinstance(raw, bool):
+            return abt.BoolVal(raw)
+        case types.IntT() if isinstance(raw, int) and not isinstance(raw, bool):
+            return abt.IntVal(raw)
+        case types.FloatT() if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            val = float(raw)
+            if math.isfinite(val):
+                return abt.FloatVal(val)
+        case types.StringT() if isinstance(raw, str):
+            return abt.StringVal(raw)
+        case types.ListT(elem) if isinstance(raw, list):
+            return abt.ListVal(tuple(_decode_json_val(it, elem) for it in raw))
+        case types.MapT(val_t) if isinstance(raw, dict) and all(isinstance(k, str) for k in raw):
+            return abt.MapVal(tuple((k, _decode_json_val(v, val_t)) for k, v in raw.items()))
+        case types.RecordT(()) if raw is None or raw == {}:
+            return abt.UNIT_VAL
+        case types.RecordT(fields) if isinstance(raw, dict) and set(raw) == {fn for fn, _ in fields}:
+            return abt.RecordVal(tuple((fn, _decode_json_val(raw[fn], ft)) for fn, ft in fields))
+        case types.SumT() as st if types.is_opt(st):
+            if raw is None:
+                return abt.InjVal("Null", abt.UNIT_VAL)
+            return abt.InjVal("Some", _decode_json_val(raw, st.arms["Some"]))
+        case types.SumT() as st if types.is_enum(st) and isinstance(raw, str) and raw in st.arms:
+            return abt.InjVal(raw, abt.UNIT_VAL)
+        case types.SumT() as st if isinstance(raw, dict) and len(raw) == 1:
+            lbl, payload = next(iter(raw.items()))
+            if isinstance(lbl, str) and lbl in st.arms:
+                return abt.InjVal(lbl, _decode_json_val(payload, st.arms[lbl]))
+        case types.AnyT():
+            return _decode_any_json(raw)
+    raise ValueError(f"JSON value {raw!r} does not match {typ}")
+
+
+def _decode_any_json(raw: Any) -> abt.Val:
+    match raw:
+        case None:
+            return abt.DynVal(abt.UNIT_VAL)
+        case bool():
+            return abt.DynVal(abt.BoolVal(raw))
+        case int():
+            return abt.DynVal(abt.IntVal(raw))
+        case float() if math.isfinite(raw):
+            return abt.DynVal(abt.FloatVal(raw))
+        case str():
+            return abt.DynVal(abt.StringVal(raw))
+        case list():
+            return abt.DynVal(abt.ListVal(tuple(_decode_any_json(it) for it in raw)))
+        case dict() if all(isinstance(k, str) for k in raw):
+            return abt.DynVal(abt.MapVal(tuple((k, _decode_any_json(v)) for k, v in raw.items())))
+    raise ValueError(f"Unsupported JSON value for Any: {raw!r}")
+
+
+def validate_read_capture(
+    raw: bytes,
+    step_id: str,
+    output_name: str,
+    typ: types.Type = types.STRING,
+) -> dynamics.EvalResult:
+    """Validate `read(...)` capture (<= 64 KiB UTF-8, raw for `String`, strict JSON for other types)."""
+    if len(raw) > dynamics.MAX_TEXT_OF_BYTES:
+        return dynamics.Fail(dynamics.CaptureFailed(step_id, output_name, "TEXT_OVER_64KIB"))
+    try:
+        decoded = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return dynamics.Fail(dynamics.CaptureFailed(step_id, output_name, "INVALID_UTF8"))
+    if typ == types.STRING:
+        return dynamics.Ok(abt.StringVal(decoded))
+    try:
+        parsed = json.loads(decoded.strip())
+    except ValueError:
+        return dynamics.Fail(dynamics.CaptureFailed(step_id, output_name, "INVALID_JSON"))
+    try:
+        return dynamics.Ok(_decode_json_val(parsed, typ))
+    except ValueError:
+        return dynamics.Fail(dynamics.CaptureFailed(step_id, output_name, "TYPE_MISMATCH"))

@@ -2,5 +2,5 @@ tool: echo_int
 inputs:
   n: Int
 outputs:
-  val: String = text(stdout)
+  val: String = read(stdout)
 command: printf "%s" {n}

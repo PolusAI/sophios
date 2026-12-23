@@ -12,7 +12,7 @@ from core.helpers import REPO_ROOT
 from properties.doors.harness import ArgsExec
 from properties.kernel.gen import GeneratedWorkflow, st_bool_pred, st_type, st_typed_workflow, st_val
 from sophios import config, diagnostics, driver
-from sophios.api.python import Inputs, Needs, Outputs, Runtime, StageText, Step, Tool, Workflow, glob, stderr, stdout, text
+from sophios.api.python import Inputs, Needs, Outputs, Runtime, StageText, Step, Tool, Workflow, glob, read, stderr, stdout
 from sophios.api.python import types as T
 from sophios.kernel import abt, dynamics, statics, types
 from sophios.runtime._bundle import coerce_runtime_val
@@ -169,15 +169,15 @@ def _build_roundtrip_tools() -> tuple[Tool, Tool, Tool, Tool]:
             gpu_runtime="12.6", gpu_capability="8.0",
         ),
         env={"LC_ALL": "C"},
-        stdin=t_in.filename,
         stage=[StageText("{filename}", "cfg.txt")],
     )
     cat_in = Inputs(file=T.File("text/plain"))
     cat = Tool(
         "cat",
         inputs=cat_in,
-        outputs=Outputs(stdout=text(stdout)),
+        outputs=Outputs(stdout=read(stdout)),
         env={"FILE": cat_in.file},
+        stdin=cat_in.file,
         script='cat "$FILE"\n',
     )
     a_in = Inputs(items=T.List(T.String))
@@ -234,14 +234,16 @@ def test_python_wic_equivalence(names: list[str], use_fast: bool, threshold: int
     """Python API <-> write() preserves metadata, alpha-equivalence, and drop_nulls semantics."""
     tools = _build_roundtrip_tools()
     touch_k = tools[0].to_kernel()
+    cat_k = tools[1].to_kernel()
     assert (
         all(wic.from_wic(t.write()) == (t.to_kernel(), ()) for t in tools)
         and isinstance(touch_k, abt.ExecTask)
+        and isinstance(cat_k, abt.ScriptTask)
         and touch_k.needs.disk_bytes == 10 * 2**30
         and touch_k.needs.gpus == 1
         and touch_k.needs.gpu_runtime == "12.6"
         and touch_k.needs.gpu_capability == "8.0"
-        and touch_k.stdin == abt.PortRef("filename")
+        and cat_k.stdin == abt.PortRef("file")
         and touch_k.stdout == ("out.txt",)
         and touch_k.stderr == ("err.txt",)
         and len(touch_k.stage) == 1
@@ -575,7 +577,7 @@ def test_union_ports_at_step_call_sites_and_sci_utf8() -> None:
     tool = Tool(
         "inspect_union",
         inputs=t_in,
-        outputs=Outputs(out=text(stdout)),
+        outputs=Outputs(out=read(stdout)),
         command=["echo", t_in.unit],
     )
     wf_in = Inputs(f=T.File, x=T.Float, tag=T.String(default="café"))
@@ -603,7 +605,7 @@ def test_lockstep_map_roundtrip_and_eval() -> None:
     pair = Tool(
         "pair_t",
         inputs=t_in,
-        outputs=Outputs(out=text(stdout)),
+        outputs=Outputs(out=read(stdout)),
         command=["echo", t_in.n, t_in.s],
     )
     wf_in = Inputs(ns=T.List(T.Int), ss=T.List(T.String))
@@ -650,7 +652,7 @@ def test_lockstep_map_roundtrip_and_eval() -> None:
     nb_tool = Tool(
         "nested_bams",
         inputs=nb_in,
-        outputs=Outputs(ok=text(stdout)),
+        outputs=Outputs(ok=read(stdout)),
         command=[
             "samtools",
             nb_in.out_dir.basename,
@@ -672,7 +674,7 @@ def test_lockstep_map_roundtrip_and_eval() -> None:
         stask, sdiags = wic.from_wic(
             f"tool: sc\ninputs: {{f: File}}\nenv: {{F: '{{f}}'}}\n"
             f'outputs:\n  a: File = glob("*.txt")\n  b: File = path("x")\n  c: File = stdout\n'
-            f'  d: File = stderr\n  e: String = text(stdout)\n  g: String = text(stderr)\n  h: String = text("m.txt")\n'
+            f'  d: File = stderr\n  e: String = read(stdout)\n  g: String = read(stderr)\n  h: String = read("m.txt")\n'
             f"{spec}"
         )
         assert not sdiags and isinstance(stask, abt.ScriptTask)

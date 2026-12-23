@@ -9,12 +9,12 @@ steps:
         Fast:
           run:
             tool: say_fast
-            outputs: {txt: String = text(stdout)}
+            outputs: {txt: String = read(stdout)}
             script: printf fast
         Full:
           run:
             tool: say_full
-            outputs: {txt: String = text(stdout)}
+            outputs: {txt: String = read(stdout)}
             script: printf full
         Off: null
     out:

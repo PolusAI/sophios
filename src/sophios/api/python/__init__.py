@@ -1,7 +1,7 @@
 """Public 0.2.0 Python authoring SDK.
 
 Authoring nouns (`Tool`, `Step`, `Workflow`), port tables (`Inputs`, `Outputs`),
-tool output captures (`stdout`, `stderr`, `path`, `glob`, `text`), and execution
+tool output captures (`stdout`, `stderr`, `path`, `glob`, `read`), and execution
 specs (`Needs`, `Stage`, `StageText`, `Runtime`) live here. Pure data types live
 in `sophios.api.python.types`.
 """
@@ -15,9 +15,9 @@ from ._specs import (
     StageText,
     glob,
     path,
+    read,
     stderr,
     stdout,
-    text,
 )
 
 __all__ = [
@@ -32,7 +32,7 @@ __all__ = [
     "Workflow",
     "glob",
     "path",
+    "read",
     "stderr",
     "stdout",
-    "text",
 ]

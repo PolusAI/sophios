@@ -3,5 +3,5 @@ inputs:
   n: Int
   s: String
 outputs:
-  out: String = text(stdout)
+  out: String = read(stdout)
 command: echo {n} {s}

@@ -192,6 +192,31 @@ def opt_elem(typ: Type | None) -> Type | None:
     return typ.arms["Some"] if is_opt(typ) else None
 
 
+def contains_path(typ: Type, *, include_any: bool = False) -> bool:
+    """Return True iff `typ` is or recursively contains `File`, `Dir` (or `Any` if `include_any`)."""
+    match typ:
+        case FileT() | DirT():
+            return True
+        case AnyT():
+            return include_any
+        case ListT(elem) | MapT(elem):
+            return contains_path(elem, include_any=include_any)
+        case RecordT(items) | SumT(items):
+            return any(contains_path(t, include_any=include_any) for _, t in items)
+        case _:
+            return False
+
+
+def is_file_or_dir(typ: Type | None) -> bool:
+    """Return True iff `typ` is `File`, `Dir`, or the union `File | Dir`."""
+    if isinstance(typ, (FileT, DirT)):
+        return True
+    if isinstance(typ, SumT) and len(typ.items) == 2:
+        arms = dict(typ.items)
+        return set(arms) == {"File", "Dir"} and isinstance(arms["File"], FileT) and isinstance(arms["Dir"], DirT)
+    return False
+
+
 def subformat(specific: str | None, general: str | None) -> bool:
     """Slash-segment prefix check on hierarchical format paths."""
     if general is None:

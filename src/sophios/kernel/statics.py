@@ -24,9 +24,12 @@ from .types import (
     RecordT,
     SumT,
     Type,
+    contains_path,
     is_enum,
+    is_file_or_dir,
     is_opt,
     is_scalar,
+    opt_elem,
     opt_t,
     refines,
 )
@@ -496,6 +499,11 @@ def _is_glob_target(typ: Type) -> bool:
             return False
 
 
+def _is_path_target(typ: Type) -> bool:
+    """True iff `typ` is `File`, `Dir`, `Opt(File)`, or `Opt(Dir)`."""
+    return isinstance(opt_elem(typ) or typ, (FileT, DirT))
+
+
 def _resolve_port_ref(
     ctx: _CheckCtx,
     ports: Mapping[str, Type],
@@ -518,6 +526,8 @@ def _resolve_port_ref(
             return STRING
         case DirT() if ref.field == "basename":
             return STRING
+        case SumT() if is_file_or_dir(base) and ref.field == "basename":
+            return STRING
         case RecordT() if ref.field in base.fields:
             return base.fields[ref.field]
         case _:
@@ -537,7 +547,7 @@ def _check_port_ref(
     rt = _resolve_port_ref(ctx, ports, ref, task_name, origin, unwrap_opt=unwrap_opt)
     if rt is None:
         return
-    if not (is_scalar(rt) or is_enum(rt) or isinstance(rt, (FileT, DirT))):
+    if not (is_scalar(rt) or is_enum(rt) or is_file_or_dir(rt)):
         ctx.errors.append(TypeMismatch("scalar, Enum, File, or Dir", rt, f"task.{task_name}.{ref.port}", origin))
 
 
@@ -546,7 +556,7 @@ def _check_template(
 ) -> None:
     for part in tmpl:
         if isinstance(part, abt.PortRef):
-            _check_port_ref(ctx, ports, part, task_name, origin, unwrap_opt=True)
+            _check_port_ref(ctx, ports, part, task_name, origin, unwrap_opt=False)
 
 
 def _claim_word_binder(
@@ -655,11 +665,14 @@ def _check_task(ctx: _CheckCtx, task: abt.Task, origin: object | None) -> None:
             case abt.StdoutCapture() | abt.StderrCapture():
                 if not isinstance(out.typ, FileT):
                     ctx.errors.append(TypeMismatch("File", out.typ, f"task.{task.name}.{out.name}", origin))
-            case abt.TextOfCapture(src):
+            case abt.ReadCapture(src):
                 if isinstance(src, tuple):
                     _check_template(ctx, ports, src, task.name, origin)
-                if out.typ != STRING:
-                    ctx.errors.append(TypeMismatch(STRING, out.typ, f"task.{task.name}.{out.name}", origin))
+                if contains_path(out.typ):
+                    ctx.errors.append(
+                        TypeMismatch("non-path data type (no File or Dir)", out.typ,
+                                     f"task.{task.name}.{out.name}", origin)
+                    )
             case abt.GlobCapture(pattern):
                 _check_template(ctx, ports, pattern, task.name, origin)
                 if not _is_glob_target(out.typ):
@@ -670,6 +683,12 @@ def _check_task(ctx: _CheckCtx, task: abt.Task, origin: object | None) -> None:
                     )
             case abt.PathCapture(path):
                 _check_template(ctx, ports, path, task.name, origin)
+                if not _is_path_target(out.typ):
+                    ctx.errors.append(
+                        TypeMismatch(
+                            "File, Dir, Opt(File), or Opt(Dir)", out.typ, f"task.{task.name}.{out.name}", origin
+                        )
+                    )
 
     if isinstance(task, (abt.ExecTask, abt.ScriptTask)):
         for _, env_tmpl in task.env:
@@ -679,10 +698,22 @@ def _check_task(ctx: _CheckCtx, task: abt.Task, origin: object | None) -> None:
                 case abt.StageInput(port, as_name):
                     if port not in ports:
                         ctx.errors.append(UnboundName(port, origin))
+                    elif not isinstance(ports[port], (FileT, DirT)):
+                        ctx.errors.append(
+                            TypeMismatch("File or Dir", ports[port], f"task.{task.name}.stage.{port}", origin)
+                        )
                     _check_template(ctx, ports, as_name, task.name, origin)
                 case abt.StageText(name, content):
                     _check_template(ctx, ports, name, task.name, origin)
                     _check_template(ctx, ports, content, task.name, origin)
+        if task.stdin is not None:
+            st_in = _resolve_port_ref(ctx, ports, task.stdin, task.name, origin)
+            if st_in is not None and not isinstance(st_in, FileT):
+                ctx.errors.append(TypeMismatch("File", st_in, f"task.{task.name}.stdin", origin))
+        if task.stdout is not None:
+            _check_template(ctx, ports, task.stdout, task.name, origin)
+        if task.stderr is not None:
+            _check_template(ctx, ports, task.stderr, task.name, origin)
 
     if isinstance(task, abt.ExecTask):
         used_word_binders: set[str] = set()
@@ -694,12 +725,10 @@ def _check_task(ctx: _CheckCtx, task: abt.Task, origin: object | None) -> None:
             case abt.Entrypoint(_, args):
                 for arg in args:
                     _check_word(ctx, ports, used_word_binders, arg, task.name, origin)
-        if task.stdin is not None:
-            _check_port_ref(ctx, ports, task.stdin, task.name, origin)
-        if task.stdout is not None:
-            _check_template(ctx, ports, task.stdout, task.name, origin)
-        if task.stderr is not None:
-            _check_template(ctx, ports, task.stderr, task.name, origin)
+    elif isinstance(task, abt.ScriptTask) and task.args:
+        used_script_binders: set[str] = set()
+        for arg in task.args:
+            _check_word(ctx, ports, used_script_binders, arg, task.name, origin)
 
 
 def _check_call(ctx: _CheckCtx, env: _Env, expr: abt.CallExpr, origin: object | None) -> Type | None:

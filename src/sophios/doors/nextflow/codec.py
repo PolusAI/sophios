@@ -182,6 +182,9 @@ def render_process_directives(task: abt.ExecTask | abt.ScriptTask, engine: str) 
     if task.needs.memory_bytes is not None:
         mb = max(1, math.ceil(task.needs.memory_bytes / (1024 * 1024)))
         directives.append(f'    memory "{mb} MB"')
+    if task.needs.disk_bytes is not None:
+        disk_mb = max(1, math.ceil(task.needs.disk_bytes / (1024 * 1024)))
+        directives.append(f'    disk "{disk_mb} MB"')
     if task.needs.time_seconds is not None:
         directives.append(f'    time "{task.needs.time_seconds} s"')
     if (task.needs.gpus or 0) > 0:

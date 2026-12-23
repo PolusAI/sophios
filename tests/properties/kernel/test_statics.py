@@ -84,8 +84,11 @@ def _st_bad_task(draw: st.DrawFn) -> tuple[abt.ExecTask, type]:
             out = abt.OutputDecl("o", bad_t, abt.StdoutCapture())
             return abt.ExecTask("t", (), (out,), abt.Command(abt.LitWord("t"))), statics.TypeMismatch
         case "text_type":
-            bad_t = draw(st_type(0).filter(lambda t: t != types.STRING))
-            out = abt.OutputDecl("o", bad_t, abt.TextOfCapture(abt.StdoutCapture()))
+            bad_path_t = draw(
+                st.sampled_from((types.FileT(), types.DirT(), types.ListT(types.FileT())))
+            )
+            assert isinstance(bad_path_t, (types.FileT, types.DirT, types.ListT))
+            out = abt.OutputDecl("o", bad_path_t, abt.ReadCapture(abt.StdoutCapture()))
             return abt.ExecTask("t", (), (out,), abt.Command(abt.LitWord("t"))), statics.TypeMismatch
         case "env_miss":
             cmd = abt.Command(abt.LitWord("t"))
