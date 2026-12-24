@@ -67,7 +67,7 @@ def _render_capture_template(parts: tuple[object, ...], fn_name: str, example: s
     for part in parts:
         if isinstance(part, str):
             chunks.append(part)
-        elif isinstance(part, _InputExpr) and part._ref_name is not None:
+        elif isinstance(part, _InputExpr):
             chunks.append(f"{{{part._ref_name}}}")
         else:
             _fail(
@@ -253,7 +253,7 @@ class Inputs:
                 _fail(diagnostics.Code.E102, f"Invalid input port name {name!r}", "Use a non-reserved identifier.")
             sp = as_type_spec(raw)
             specs[name] = sp
-            handles[name] = _InputExpr(sp.typ, _ref_name=name, _declared=((name, sp),))
+            handles[name] = _InputExpr(sp.typ, name, ((name, sp),))
         self._specs = specs
         self._handles = handles
 
@@ -433,7 +433,7 @@ class Stage:
     writable: bool = False
 
     def __post_init__(self) -> None:
-        if not isinstance(self.port, _InputExpr) or self.port._ref_name is None:
+        if not isinstance(self.port, _InputExpr):
             _fail(diagnostics.Code.E102, "`Stage.port` must be a `Tool` input port handle", "Pass `inp.<port>`.")
         if "." in self.port._ref_name:
             _fail(diagnostics.Code.E102, "`Stage.port` must name a top-level input port", "Stage the port itself.")
@@ -455,7 +455,6 @@ class StageText:
 def stage_wic_dict(item: Stage | StageText) -> schema.StageInputDict | schema.StageTextDict:
     """Serialize a `Stage` or `StageText` item to its 0.2.0 schema dict."""
     if isinstance(item, Stage):
-        assert item.port._ref_name is not None
         d: schema.StageInputDict = {"input": item.port._ref_name, "as": item.as_path}
         if item.writable:
             d["writable"] = True

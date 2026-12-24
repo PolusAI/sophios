@@ -34,6 +34,7 @@ from .types import (
     _CaseToken,
     _InputExpr,
     _JoinArg,
+    _PredExpr,
     _RuntimeHole,
     _SymExpr,
     _TypeSpec,
@@ -55,7 +56,7 @@ def _raise_diags(diags: Sequence[diagnostics.Diagnostic]) -> NoReturn:
 
 def _has_sym_expr(raw: object) -> bool:
     match raw:
-        case _SymExpr():
+        case _PredExpr():
             return True
         case list() | tuple():
             return any(_has_sym_expr(it) for it in raw)
@@ -99,18 +100,17 @@ def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
                     _raise_diags(cdiags)
             return label
         case _SymExpr():
-            if raw._pred_source is not None and raw._ref_name is None:
-                _fail(
-                    diagnostics.Code.E206,
-                    "Predicate expression can only be used in `.when(...)` or `Step.choose`, not as a data value",
-                    "Pass a port handle, step output, or constant value.",
-                )
-            if raw._ref_name is not None:
-                if expected is not None:
-                    _, cdiags = wic.coerce_expr(abt.Var("_probe"), raw._typ, expected)
-                    if cdiags:
-                        _raise_diags(cdiags)
-                return syntax.tagged("!*", raw._ref_name)
+            if expected is not None:
+                _, cdiags = wic.coerce_expr(abt.Var("_probe"), raw._typ, expected)
+                if cdiags:
+                    _raise_diags(cdiags)
+            return syntax.tagged("!*", raw._ref_name)
+        case _PredExpr():
+            _fail(
+                diagnostics.Code.E206,
+                "Predicate expression can only be used in `.when(...)` or `Step.choose`, not as a data value",
+                "Pass a port handle, step output, or constant value.",
+            )
     if expected is not None and _has_sym_expr(raw):
         match expected:
             case ktypes.SumT() if ktypes.is_opt(expected):
@@ -302,13 +302,13 @@ class Tool:
                     env_d[ek] = ev.env_source
                 elif isinstance(ev, (_RuntimeHole, _InputExpr)):
                     env_d[ek] = render_cmd_arg(ev)
-                elif isinstance(ev, _SymExpr):
+                elif isinstance(ev, _PredExpr):
                     _fail(diagnostics.Code.E102, f"Invalid env handle {ek!r}", "Use an input handle or template str.")
                 else:
                     env_d[ek] = str(ev)
             data["env"] = env_d
         if stdin is not None:
-            if not isinstance(stdin, _InputExpr) or stdin._ref_name is None:
+            if not isinstance(stdin, _InputExpr):
                 _fail(diagnostics.Code.E102, "`stdin=` must be a Tool input port handle", "Pass `inp.<file_port>`.")
             data["stdin"] = stdin._ref_name
         eff_stdout: str | None = None
@@ -667,7 +667,7 @@ def _target_type(target: _CallTarget) -> ktypes.Type:
 def _declared_in(raw: object) -> tuple[tuple[str, _TypeSpec], ...]:
     """The workflow inputs a bound value reads, each with its own declaration."""
     match raw:
-        case _SymExpr():
+        case _PredExpr():
             return raw._declared
         case list() | tuple():
             return tuple(decl for item in raw for decl in _declared_in(item))
@@ -967,7 +967,7 @@ class Step:
         payload = raw._typ.arms[label]
         if payload == ktypes.UNIT:
             return raw
-        return _SymExpr(payload, _ref_name=raw._ref_name)
+        return _SymExpr(payload, raw._ref_name)
 
     def _bind_in(self, port: str, raw: object) -> Self:
         """Bind `port` to `raw` on the step, checked in every branch that has the port as that branch reads it."""
@@ -1065,13 +1065,13 @@ class Step:
                           "Use List(Opt(...)).")
                 elem = opt_inner
             level[item_name] = _arg_to_wic_val(values)
-            items.append(_SymExpr(elem, _ref_name=item_name))
+            items.append(_SymExpr(elem, item_name))
             declared.extend(values._declared)
         if drop_nulls:
             level["drop_nulls"] = True
         return self._evolve(loops=(*self._loops, level), items=tuple(items), declared=tuple(declared))
 
-    def when(self, condition: _SymExpr | Callable[..., _SymExpr]) -> Self:
+    def when(self, condition: _PredExpr | Callable[..., _PredExpr]) -> Self:
         """Guard this step so it runs only when `condition` evaluates to `True`.
 
         When `condition` is `False` at runtime, the step is skipped and produces `Null`
@@ -1091,7 +1091,7 @@ class Step:
                 callable arity mismatch.
         """
         holds = in_scope(condition, self._items)
-        if not isinstance(holds, _SymExpr):
+        if not isinstance(holds, _PredExpr):
             raise TypeError("`.when(...)` takes a Bool handle, a comparison, or a function of the loop items")
         spec = self._spec.copy()
         spec["when"] = holds._bool_src()
@@ -1120,7 +1120,7 @@ class Step:
     @property
     def outputs(self) -> _SymExpr:
         """Typed handle for this step's output value (access Record ports via `step.outputs.<port>`)."""
-        return _SymExpr(self._result_type(), _ref_name=self._binder())
+        return _SymExpr(self._result_type(), self._binder())
 
     def _collect_targets(self, out: dict[str, abt.Task | abt.Workflow]) -> None:
         for target in self._runs:
@@ -1237,7 +1237,7 @@ class Step:
     def choose(
         cls,
         name: str,
-        *branches: tuple[_SymExpr, "_CallTarget | object"],
+        *branches: tuple[_PredExpr, "_CallTarget | object"],
         default: "_CallTarget | object",
         title: str | None = None,
         tolerate: Sequence[int] | bool | None = None,
@@ -1264,7 +1264,7 @@ class Step:
         """
         declared: list[tuple[str, _TypeSpec]] = []
         for branch in branches:
-            if not isinstance(branch, tuple) or len(branch) != 2 or not isinstance(branch[0], _SymExpr):
+            if not isinstance(branch, tuple) or len(branch) != 2 or not isinstance(branch[0], _PredExpr):
                 raise TypeError("Each `Step.choose` branch must be a `(condition, tool)` pair")
             declared.extend(branch[0]._declared)
         bodies, running, runs, arm_t, arm_decl = _branches([body for _, body in branches] + [default])
@@ -1508,12 +1508,12 @@ def _record_rows(rows: _SymExpr, op: str) -> ktypes.RecordT:
 
 def _row_fields(select: object, row_types: Sequence[ktypes.RecordT], op: str) -> tuple[str, ...]:
     """The field of each row that `select`, a function of the rows, returns (a tuple when there are two rows)."""
-    rows = tuple(_SymExpr(row_t, _ref_name=f"_row{idx}") for idx, row_t in enumerate(row_types))
+    rows = tuple(_SymExpr(row_t, f"_row{idx}") for idx, row_t in enumerate(row_types))
     selected = in_scope(select, rows)
     picked = selected if isinstance(selected, tuple) else (selected,)
     fields: list[str] = []
     for handle, row, row_t in zip(picked, rows, row_types):
-        if isinstance(handle, _SymExpr) and handle._ref_name is not None:
+        if isinstance(handle, _SymExpr):
             row_name, _, field = handle._ref_name.partition(".")
             if row_name == row._ref_name and field in row_t.fields:
                 fields.append(field)
