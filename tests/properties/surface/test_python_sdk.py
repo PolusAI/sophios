@@ -165,7 +165,11 @@ def test_relational_any_index_and_defaults_property(
 @pytest.mark.fast
 def test_unbox_mismatch_and_index_bounds_dynamics() -> None:
     """`unbox` type mismatch and out-of-range/missing `PIndex` fail cleanly with `EvalError` at runtime."""
-    wf_in = Inputs(text=T.String, xs=T.List(T.Int), flags=T.Map(T.Bool))
+    shape_t = T.Sum(circle=T.Float, rect=T.Int)
+    wf_in = Inputs(
+        text=T.String, xs=T.List(T.Int), flags=T.Map(T.Bool),
+        rows=T.List(T.Record(id=T.Int)), shape=shape_t,
+    )
     boxed = Step.box("boxed", wf_in.text)
     bad_unbox = Step.unbox("bad_unbox", boxed.outputs, T.Int)
     wf_unbox = Workflow("bad_u", inputs=wf_in, steps=[boxed, bad_unbox], outputs=Outputs(n=bad_unbox.outputs))
@@ -173,6 +177,8 @@ def test_unbox_mismatch_and_index_bounds_dynamics() -> None:
         "text": abt.StringVal("nope"),
         "xs": abt.ListVal(()),
         "flags": abt.MapVal(()),
+        "rows": abt.ListVal((abt.RecordVal((("id", abt.IntVal(5)),)),)),
+        "shape": abt.InjVal("circle", abt.FloatVal(1.0)),
     }
     res_u = dynamics.evaluate_workflow(wf_unbox.to_kernel(), base_args, _EchoExec())
     assert isinstance(res_u, dynamics.Fail) and isinstance(res_u.error, dynamics.EvalError)
@@ -182,6 +188,14 @@ def test_unbox_mismatch_and_index_bounds_dynamics() -> None:
     wf_idx = Workflow("bad_i", inputs=wf_in, steps=[idx_step], outputs=Outputs(r=idx_step.outputs.total))
     res_i = dynamics.evaluate_workflow(wf_idx.to_kernel(), base_args, _EchoExec())
     assert isinstance(res_i, dynamics.Fail) and isinstance(res_i.error, dynamics.EvalError)
+
+    row_step = Step("row_s", sink).bind(n=1, pairs_n=1).when(
+        (wf_in.rows[0].id == 5) & (wf_in.rows[0]["id"] == 5) & (wf_in.shape == shape_t.circle)
+    )
+    wf_row = Workflow("ok_row", inputs=wf_in, steps=[row_step], outputs=Outputs(r=row_step.outputs.total))
+    res_r = dynamics.evaluate_workflow(wf_row.to_kernel(), base_args, _EchoExec())
+    assert isinstance(res_r, dynamics.Ok) and isinstance(res_r.value, abt.RecordVal)
+    assert res_r.value.fields["r"] == abt.InjVal("Some", abt.StringVal("2"))
 
 
 @pytest.mark.fast
@@ -219,7 +233,10 @@ def test_step_target_and_predicate_refusals() -> None:
         with pytest.raises(TypeError):
             Step("s", bad_target)  # type: ignore[call-overload]
 
-    wf_in = Inputs(a=T.String, b=T.String, m=_Mode, opt_n=T.Opt(T.Int))
+    wf_in = Inputs(a=T.String, b=T.String, m=_Mode, opt_n=T.Opt(T.Int), flags=T.List(T.Bool))
+    assert not hasattr(wf_in.flags[0], "flag")
+    with pytest.raises(TypeError):
+        _ = (wf_in.a == "x") + "y"
     for op in ("__lt__", "__le__", "__gt__", "__ge__"):
         with pytest.raises(diagnostics.SophiosError) as exc_ord:
             getattr(wf_in.a, op)(wf_in.b)

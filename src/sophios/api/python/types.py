@@ -186,7 +186,7 @@ def _reject_cwl_dict(raw: Mapping[TypingAny, TypingAny]) -> None:
 
 
 def _reject_sym_expr(raw: TypingAny) -> None:
-    if isinstance(raw, _SymExpr):
+    if isinstance(raw, _PredExpr):
         _fail(
             diagnostics.Code.E203,
             "Symbolic handle cannot be used as a static default or nested inside an untyped container",
@@ -438,7 +438,7 @@ class _CaseToken:
 
     def __eq__(self, other: object) -> TypingAny:
         match other:
-            case _SymExpr():
+            case _PredExpr():
                 return NotImplemented
             case _CaseToken(typ, label):
                 return self._typ == typ and self._enum_label == label
@@ -541,7 +541,7 @@ def _render_join_part(part: object, *, quote: bool) -> str:
             return source if quote else env_source
         case _RuntimeHole(field):
             return f"{{runtime.{field}}}"
-        case _SymExpr(_ref_name=str(ref_name)):
+        case _SymExpr(_pred_source=ref_name):
             return f"{{{ref_name}}}"
         case _:
             _fail(diagnostics.Code.E102, f"Cannot join {part!r} in command word",
@@ -574,7 +574,7 @@ def render_cmd_arg(arg: CommandArg) -> str:
             return f"{{runtime.{field}}}"
         case _JoinArg(source=source) | _CmdClause(source=source):
             return source
-        case _InputExpr(_ref_name=str(ref_name)):
+        case _InputExpr(_pred_source=ref_name):
             return f"{{{ref_name}}}"
         case _:
             _fail(
@@ -591,18 +591,17 @@ def _normalize_cmd_seq(raw: Sequence[CommandArg] | CommandArg) -> list[CommandAr
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class _SymExpr(_Joinable):
-    """Symbolic typed handle referencing a port, binder, or Bool predicate."""
+class _PredExpr:
+    """Symbolic typed predicate or indexed expression (`.when(...)`, `Step.choose`, comparisons)."""
 
     _typ: ktypes.Type
-    _ref_name: str | None = None
-    _pred_source: str | None = None
+    _pred_source: str
     _declared: tuple[tuple[str, _TypeSpec], ...] = ()
 
     __hash__ = None  # type: ignore[assignment]
 
     if TYPE_CHECKING:
-        def is_null(self) -> Self: ...
+        def is_null(self) -> "_PredExpr": ...
 
     def __bool__(self) -> bool:
         raise diagnostics.SophiosError(
@@ -614,53 +613,33 @@ class _SymExpr(_Joinable):
         )
 
     def __getattr__(self, field: str) -> TypingAny:
-        if self._ref_name is not None:
-            projected = wic.project_output_type(self._typ, field)
-            if projected is not None:
-                return type(self)(
-                    projected,
-                    _ref_name=f"{self._ref_name}.{field}",
-                    _declared=self._declared,
-                )
-            is_file_name = isinstance(self._typ, ktypes.FileT) and field in ("basename", "nameroot", "nameext")
-            is_path_bn = field == "basename" and ktypes.is_file_or_dir(self._typ)
-            if is_file_name or is_path_bn:
-                return type(self)(
-                    ktypes.STRING,
-                    _ref_name=f"{self._ref_name}.{field}",
-                    _declared=self._declared,
-                )
+        if isinstance(self._typ, ktypes.RecordT) and field in self._typ.fields:
+            return _PredExpr(self._typ.fields[field], f"{self._pred_source}.{field}", self._declared)
         if field == "is_null":
             return self._is_null
         raise AttributeError(f"Unknown field {field!r} on {wic.format_type(self._typ)}")
 
-    def __getitem__(self, index: object) -> Self:
-        if isinstance(index, str) and self._ref_name is not None:
-            projected = wic.project_output_type(self._typ, index)
-            if projected is not None:
-                return type(self)(
-                    projected,
-                    _ref_name=f"{self._ref_name}.{index}",
-                    _declared=self._declared,
-                )
-        src = self._pred_src()
+    def __getitem__(self, index: object) -> "_PredExpr":
+        if isinstance(index, str) and isinstance(self._typ, ktypes.RecordT) and index in self._typ.fields:
+            return _PredExpr(self._typ.fields[index], f"{self._pred_source}.{index}", self._declared)
+        src = self._pred_source
         if isinstance(self._typ, ktypes.ListT):
-            if isinstance(index, _SymExpr):
+            if isinstance(index, _PredExpr):
                 if index._typ != ktypes.INT:
                     _fail(diagnostics.Code.E206,
                           f"List index must be Int, got {wic.format_type(index._typ)}", "Index Lists by Int.")
-                idx_s = index._pred_src()
+                idx_s = index._pred_source
             elif isinstance(index, int) and not isinstance(index, bool):
                 idx_s = str(index)
             else:
                 _fail(diagnostics.Code.E206, f"List index must be Int, got {index!r}", "Index Lists by Int.")
             return self._predicate(self._typ.elem, f"{src}[{idx_s}]", index)
         if isinstance(self._typ, ktypes.MapT):
-            if isinstance(index, _SymExpr):
+            if isinstance(index, _PredExpr):
                 if index._typ != ktypes.STRING:
                     _fail(diagnostics.Code.E206,
                           f"Map key must be String, got {wic.format_type(index._typ)}", "Index Maps by String.")
-                key_s = index._pred_src()
+                key_s = index._pred_source
             elif isinstance(index, str):
                 key_s = syntax.format_quoted(index)
             else:
@@ -672,19 +651,10 @@ class _SymExpr(_Joinable):
             "Index only `List` or `Map` values in predicates.",
         )
 
-    def _predicate(self, typ: ktypes.Type, source: str, other: object) -> Self:
-        """A predicate over this handle and `other`, keeping the workflow inputs both read."""
-        declared = self._declared
-        if isinstance(other, _SymExpr):
-            declared = declared + other._declared
-        return type(self)(typ, _pred_source=source, _declared=declared)
-
-    def _pred_src(self) -> str:
-        if self._pred_source is not None:
-            return self._pred_source
-        if self._ref_name is not None:
-            return self._ref_name
-        _fail(diagnostics.Code.E206, "Expression cannot appear directly in a predicate", "Bind it to a port first.")
+    def _predicate(self, typ: ktypes.Type, source: str, other: object) -> "_PredExpr":
+        """A predicate over this expression and `other`, keeping the workflow inputs both read."""
+        declared = self._declared + other._declared if isinstance(other, _PredExpr) else self._declared
+        return _PredExpr(typ, source, declared)
 
     def _bool_src(self) -> str:
         if self._typ != ktypes.BOOL:
@@ -693,9 +663,9 @@ class _SymExpr(_Joinable):
                 f"Predicate requires Bool, got {wic.format_type(self._typ)}",
                 "Provide a Bool comparison or Bool port.",
             )
-        return self._pred_src()
+        return self._pred_source
 
-    def _eq_cmp(self, op: str, other: object) -> Self:
+    def _eq_cmp(self, op: str, other: object) -> "_PredExpr":
         if other is None:
             _fail(
                 diagnostics.Code.E206,
@@ -705,23 +675,23 @@ class _SymExpr(_Joinable):
         if other is Null:
             if not ktypes.is_opt(self._typ):
                 _fail(diagnostics.Code.E206, "`Null` comparison requires an Opt value", "Use `Null` only on `Opt(...)`.")
-            return self._predicate(ktypes.BOOL, f"({self._pred_src()} {op} null)", other)
+            return self._predicate(ktypes.BOOL, f"({self._pred_source} {op} null)", other)
         if isinstance(other, _CaseToken):
-            if other._typ != self._typ or not ktypes.is_enum(self._typ):
+            if other._typ != self._typ or not isinstance(self._typ, ktypes.SumT):
                 _fail(
                     diagnostics.Code.E206,
-                    f"`{op}` requires matching Enum types, got {wic.format_type(self._typ)} and {wic.format_type(other._typ)}",
-                    "Compare an Enum handle against its own members.",
+                    f"`{op}` requires matching Enum or Sum types, got {wic.format_type(self._typ)} and {wic.format_type(other._typ)}",
+                    "Compare a handle against cases of its own type.",
                 )
-            return self._predicate(ktypes.BOOL, f"({self._pred_src()} {op} .{other._enum_label})", None)
-        if isinstance(other, _SymExpr):
+            return self._predicate(ktypes.BOOL, f"({self._pred_source} {op} .{other._enum_label})", None)
+        if isinstance(other, _PredExpr):
             if other._typ != self._typ or not (ktypes.is_scalar(self._typ) or ktypes.is_enum(self._typ)):
                 _fail(
                     diagnostics.Code.E206,
                     f"`{op}` requires matching scalar or Enum types, got {wic.format_type(self._typ)} and {wic.format_type(other._typ)}",
                     "Compare matching Bool, Int, Float, String, or Enum values.",
                 )
-            return self._predicate(ktypes.BOOL, f"({self._pred_src()} {op} {other._pred_src()})", other)
+            return self._predicate(ktypes.BOOL, f"({self._pred_source} {op} {other._pred_source})", other)
         if not (ktypes.is_scalar(self._typ) or ktypes.is_enum(self._typ)):
             _fail(
                 diagnostics.Code.E206,
@@ -729,42 +699,42 @@ class _SymExpr(_Joinable):
                 "Compare scalar fields or `Opt` against `Null`.",
             )
         rsrc = _fmt_pred_lit(other, self._typ)
-        return self._predicate(ktypes.BOOL, f"({self._pred_src()} {op} {rsrc})", other)
+        return self._predicate(ktypes.BOOL, f"({self._pred_source} {op} {rsrc})", other)
 
-    def _ord_cmp(self, op: str, other: object) -> Self:
+    def _ord_cmp(self, op: str, other: object) -> "_PredExpr":
         if self._typ not in (ktypes.INT, ktypes.FLOAT):
             _fail(
                 diagnostics.Code.E206,
                 f"`{op}` requires Int or Float operands, got {wic.format_type(self._typ)}",
                 "Ordering comparisons (`<`, `<=`, `>`, `>=`) are defined on Int and Float only.",
             )
-        if isinstance(other, _SymExpr):
+        if isinstance(other, _PredExpr):
             if other._typ != self._typ:
                 _fail(
                     diagnostics.Code.E206,
                     f"`{op}` requires matching types, got {wic.format_type(self._typ)} and {wic.format_type(other._typ)}",
                     "Compare Int with Int or Float with Float.",
                 )
-            rsrc = other._pred_src()
+            rsrc = other._pred_source
         else:
             rsrc = _fmt_pred_lit(other, self._typ)
-        return self._predicate(ktypes.BOOL, f"({self._pred_src()} {op} {rsrc})", other)
+        return self._predicate(ktypes.BOOL, f"({self._pred_source} {op} {rsrc})", other)
 
-    def _is_null(self) -> Self:
+    def _is_null(self) -> "_PredExpr":
         """Return predicate testing whether an `Opt(T)` handle is `Null`."""
         return self._eq_cmp("==", Null)
 
-    def __and__(self, other: Self) -> Self:
-        if not isinstance(other, _SymExpr):
-            _fail(diagnostics.Code.E206, "`&` requires two symbolic Bool predicates", "Combine two Bool `SymExpr`s.")
+    def __and__(self, other: "_PredExpr") -> "_PredExpr":
+        if not isinstance(other, _PredExpr):
+            _fail(diagnostics.Code.E206, "`&` requires two symbolic Bool predicates", "Combine two Bool predicates.")
         return self._predicate(ktypes.BOOL, f"({self._bool_src()} and {other._bool_src()})", other)
 
-    def __or__(self, other: Self) -> Self:
-        if not isinstance(other, _SymExpr):
-            _fail(diagnostics.Code.E206, "`|` requires two symbolic Bool predicates", "Combine two Bool `SymExpr`s.")
+    def __or__(self, other: "_PredExpr") -> "_PredExpr":
+        if not isinstance(other, _PredExpr):
+            _fail(diagnostics.Code.E206, "`|` requires two symbolic Bool predicates", "Combine two Bool predicates.")
         return self._predicate(ktypes.BOOL, f"({self._bool_src()} or {other._bool_src()})", other)
 
-    def __invert__(self) -> Self:
+    def __invert__(self) -> "_PredExpr":
         return self._predicate(ktypes.BOOL, f"(not {self._bool_src()})", None)
 
     def __eq__(self, other: object) -> TypingAny:
@@ -773,17 +743,43 @@ class _SymExpr(_Joinable):
     def __ne__(self, other: object) -> TypingAny:
         return self._eq_cmp("!=", other)
 
-    def __lt__(self, other: object) -> Self:
+    def __lt__(self, other: object) -> "_PredExpr":
         return self._ord_cmp("<", other)
 
-    def __le__(self, other: object) -> Self:
+    def __le__(self, other: object) -> "_PredExpr":
         return self._ord_cmp("<=", other)
 
-    def __gt__(self, other: object) -> Self:
+    def __gt__(self, other: object) -> "_PredExpr":
         return self._ord_cmp(">", other)
 
-    def __ge__(self, other: object) -> Self:
+    def __ge__(self, other: object) -> "_PredExpr":
         return self._ord_cmp(">=", other)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _SymExpr(_PredExpr, _Joinable):
+    """Named data handle referencing a workflow/tool input port, step output, or loop item."""
+
+    @property
+    def _ref_name(self) -> str:
+        return self._pred_source
+
+    def __getattr__(self, field: str) -> TypingAny:
+        projected = wic.project_output_type(self._typ, field)
+        if projected is not None:
+            return type(self)(projected, f"{self._ref_name}.{field}", self._declared)
+        is_file_name = isinstance(self._typ, ktypes.FileT) and field in ("basename", "nameroot", "nameext")
+        is_path_bn = field == "basename" and ktypes.is_file_or_dir(self._typ)
+        if is_file_name or is_path_bn:
+            return type(self)(ktypes.STRING, f"{self._ref_name}.{field}", self._declared)
+        return _PredExpr.__getattr__(self, field)
+
+    def __getitem__(self, index: object) -> _PredExpr:
+        if isinstance(index, str):
+            projected = wic.project_output_type(self._typ, index)
+            if projected is not None:
+                return type(self)(projected, f"{self._ref_name}.{index}", self._declared)
+        return _PredExpr.__getitem__(self, index)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -792,11 +788,7 @@ class _InputExpr(_SymExpr):
 
     def flag(self, *words: CommandArg) -> _CmdClause:
         """Emit `words` in `Tool(command=...)` when this `Bool` or `Opt(Bool)` input is true."""
-        assert self._ref_name is not None
-        is_opt_bool = (
-            ktypes.is_opt(self._typ)
-            and self._typ.arms["Some"] == ktypes.BOOL
-        )
+        is_opt_bool = ktypes.is_opt(self._typ) and self._typ.arms["Some"] == ktypes.BOOL
         if self._typ != ktypes.BOOL and not is_opt_bool:
             _fail(
                 diagnostics.Code.E203,
@@ -814,7 +806,6 @@ class _InputExpr(_SymExpr):
 
         A single function of the value instead looks inside it and returns the words.
         """
-        assert self._ref_name is not None
         if not ktypes.is_opt(self._typ):
             _fail(
                 diagnostics.Code.E203,
@@ -828,7 +819,6 @@ class _InputExpr(_SymExpr):
 
         A single function of the item instead looks inside it and returns the words.
         """
-        assert self._ref_name is not None
         if not isinstance(self._typ, ktypes.ListT):
             _fail(
                 diagnostics.Code.E203,
@@ -847,7 +837,7 @@ class _InputExpr(_SymExpr):
 
         The item goes after the words unless a word is a function of it, which places it itself.
         """
-        item = type(self)(item_t, _ref_name=ref)
+        item = type(self)(item_t, ref)
         body: list[CommandArg] = []
         for word in words:
             body.extend(_normalize_cmd_seq(in_scope(word, [item])))
