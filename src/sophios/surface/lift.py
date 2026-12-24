@@ -690,22 +690,49 @@ def _arm_written(
     return _expr_to_val_ref(arm.value, arm.names)
 
 
+def _field_root(expr: abt.Expr) -> str | None:
+    while isinstance(expr, abt.FieldExpr):
+        expr = expr.target
+    return expr.name if isinstance(expr, abt.Var) else None
+
+
+def _reads_path(expr: abt.Expr, target: list[str], names: _Names, skip: str) -> bool:
+    """True if `expr` (ignoring `skip`) reads an un-narrowed reference starting with `target`."""
+    match expr:
+        case abt.Var() | abt.FieldExpr():
+            if _field_root(expr) == skip:
+                return False
+            try:
+                written = _expr_to_val_ref(expr, names)
+            except _CannotWrite:
+                return isinstance(expr, abt.FieldExpr) and _reads_path(expr.target, target, names, skip)
+            if isinstance(written, TaggedScalar) and str(written.value).split(".")[:len(target)] == target:
+                return True
+            return isinstance(expr, abt.FieldExpr) and _reads_path(expr.target, target, names, skip)
+        case abt.CallExpr(_, args):
+            return any(_reads_path(val, target, names, skip) for _, val in args)
+        case abt.ListExpr(items):
+            return any(_reads_path(it, target, names, skip) for it in items)
+        case abt.RecordExpr(fields):
+            return any(_reads_path(val, target, names, skip) for _, val in fields)
+        case abt.InjExpr(_, payload) | abt.WidenExpr(payload) | abt.BoxExpr(payload) | abt.UnboxExpr(payload):
+            return _reads_path(payload, target, names, skip)
+        case _:
+            return False
+
+
 def _match_arms(scrut: abt.Expr, arms: Sequence[abt.CaseArm], names: _Names) -> tuple[Any, list[_Arm]]:
-    """`on:` and each case; inside a case that binds a value the matched name means that value, so nothing else
-    may use it there."""
+    """`on:` and each case; inside a case that binds a value the matched path means that value, so nothing else
+    may read that path there."""
     on = _expr_to_val_ref(scrut, names)
     if not isinstance(on, TaggedScalar):
         raise _CannotWrite(scrut)
     matched = str(on.value)
+    target = matched.split(".")
     written_arms: list[_Arm] = []
     for arm in arms:
-        free = abt.free_vars_expr(arm.body) - {arm.binder}
-        if "." in matched and arm.binder in abt.free_vars_expr(arm.body):
+        if arm.binder != "_" and _reads_path(arm.body, target, names, arm.binder):
             raise _CannotWrite(arm.body)
-        for var in free:
-            written = names.get(var, var)
-            if arm.binder != "_" and isinstance(written, str) and written.split(".")[0] == matched:
-                raise _CannotWrite(arm.body)
         arm_names: dict[str, str | _Inline] = dict(names)
         if arm.binder != "_":
             arm_names[arm.binder] = matched

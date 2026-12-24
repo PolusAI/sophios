@@ -428,19 +428,32 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
     return _check_task_result(task, doc.span)
 
 
+type _Narrowed = tuple[str, str, types.Type]
+
+
 def _resolve_ref(
-    val: Any, span: diagnostics.SourceSpan, env: Mapping[str, types.Type], diags: list[diagnostics.Diagnostic]
+    val: Any,
+    span: diagnostics.SourceSpan,
+    env: Mapping[str, types.Type],
+    diags: list[diagnostics.Diagnostic],
+    narrowed: _Narrowed | None = None,
 ) -> tuple[abt.Expr | None, types.Type | None]:
     if not (isinstance(val, TaggedScalar) and syntax.tag_of(val) == "!*"):
         return None, None
     ref = str(val.value)
     segs = ref.split(".")
-    if segs[0] not in env:
+    if narrowed is not None and segs[:len(msegs := narrowed[0].split("."))] == msegs:
+        expr: abt.Expr = abt.Var(narrowed[1])
+        cur: types.Type = narrowed[2]
+        tail = segs[len(msegs):]
+    elif segs[0] not in env:
         _err(diags, diagnostics.Code.E201, f"Unbound `!* {ref}`", f"Bind `{segs[0]}` first.", span)
         return None, None
-    expr: abt.Expr = abt.Var(segs[0])
-    cur = env[segs[0]]
-    for fld in segs[1:]:
+    else:
+        expr = abt.Var(segs[0])
+        cur = env[segs[0]]
+        tail = segs[1:]
+    for fld in tail:
         if project_output_type(cur, fld) is None:
             _err(diags, diagnostics.Code.E203, f"Unknown field {fld!r} on {cur}", "Check Record fields.", span)
             return None, None
@@ -473,17 +486,18 @@ def _elab_val(
     span: diagnostics.SourceSpan,
     env: Mapping[str, types.Type],
     diags: list[diagnostics.Diagnostic],
+    narrowed: _Narrowed | None = None,
 ) -> tuple[abt.Expr | None, types.Type | None]:
     raw = _as_written(raw)
     if isinstance(raw, TaggedScalar) and syntax.tag_of(raw) == "!*":
-        expr, act = _resolve_ref(raw, span, env, diags)
+        expr, act = _resolve_ref(raw, span, env, diags, narrowed)
         if expr is None or act is None or expected is None:
             return expr, act
         coerced, cd = coerce_expr(expr, act, expected, span)
         diags.extend(cd)
         return (coerced, expected) if coerced is not None else (None, None)
     if _contains_ref_tag(raw):
-        return _elab_compound_val(raw, expected, span, env, diags)
+        return _elab_compound_val(raw, expected, span, env, diags, narrowed)
     if expected is not None:
         le, ld = check_yaml_literal(raw, expected, span)
         diags.extend(ld)
@@ -495,11 +509,15 @@ def _elab_val(
 
 
 def _elab_or_none(
-    raw: Any, expected: types.Type, span: diagnostics.SourceSpan, env: Mapping[str, types.Type]
+    raw: Any,
+    expected: types.Type,
+    span: diagnostics.SourceSpan,
+    env: Mapping[str, types.Type],
+    narrowed: _Narrowed | None = None,
 ) -> abt.Expr | None:
     """`raw` elaborated against `expected`, or None when it does not match."""
     probe: list[diagnostics.Diagnostic] = []
-    expr, _ = _elab_val(raw, expected, span, env, probe)
+    expr, _ = _elab_val(raw, expected, span, env, probe, narrowed)
     return None if probe else expr
 
 
@@ -509,16 +527,17 @@ def _elab_compound_val(
     span: diagnostics.SourceSpan,
     env: Mapping[str, types.Type],
     diags: list[diagnostics.Diagnostic],
+    narrowed: _Narrowed | None = None,
 ) -> tuple[abt.Expr | None, types.Type | None]:
     start = len(diags)
     match expected:
         case types.SumT() if types.is_opt(expected):
-            ie, _ = _elab_val(raw, expected.arms["Some"], span, env, diags)
+            ie, _ = _elab_val(raw, expected.arms["Some"], span, env, diags, narrowed)
             return (abt.InjExpr("Some", ie, expected), expected) if ie is not None else (None, None)
         case types.ListT(elem) if isinstance(raw, list):
             items: list[abt.Expr] = []
             for idx, it in enumerate(raw):
-                ie, _ = _elab_val(it, elem, syntax.span_of(raw, span.path, idx), env, diags)
+                ie, _ = _elab_val(it, elem, syntax.span_of(raw, span.path, idx), env, diags, narrowed)
                 if ie is not None:
                     items.append(ie)
             return (abt.ListExpr(tuple(items), elem), expected) if len(diags) == start else (None, None)
@@ -532,13 +551,13 @@ def _elab_compound_val(
                 if fn not in raw:
                     _err(diags, diagnostics.Code.E203, f"Missing field {fn!r}", f"Add `{fn}`.", span)
                 else:
-                    f_pair = _elab_val(raw[fn], ft, syntax.span_of(raw, span.path, fn), env, diags)
+                    f_pair = _elab_val(raw[fn], ft, syntax.span_of(raw, span.path, fn), env, diags, narrowed)
                     if f_pair[0] is not None:
                         fields.append((fn, f_pair[0]))
             return (abt.RecordExpr(tuple(fields)), expected) if len(diags) == start else (None, None)
         case types.SumT() if syntax.is_union_sum(expected):
             picked: tuple[str, abt.Expr] | diagnostics.Diagnostic = syntax.union_arm(
-                raw, expected, lambda item, arm: _elab_or_none(item, arm, span, env), span
+                raw, expected, lambda item, arm: _elab_or_none(item, arm, span, env, narrowed), span
             )
             if isinstance(picked, diagnostics.Diagnostic):
                 diags.append(picked)
@@ -547,12 +566,13 @@ def _elab_compound_val(
         case types.SumT() if isinstance(raw, dict) and len(raw) == 1:
             tag, payload = next(iter(raw.items()))
             if isinstance(tag, str) and tag in expected.arms:
-                pe, _ = _elab_val(payload, expected.arms[tag], syntax.span_of(raw, span.path, tag), env, diags)
+                tag_span = syntax.span_of(raw, span.path, tag)
+                pe, _ = _elab_val(payload, expected.arms[tag], tag_span, env, diags, narrowed)
                 return (abt.InjExpr(tag, pe, expected), expected) if pe is not None else (None, None)
         case None if isinstance(raw, dict):
             inferred_fields: list[tuple[str, abt.Expr, types.Type]] = []
             for fk, fv in raw.items():
-                field_e, field_t = _elab_val(fv, None, syntax.span_of(raw, span.path, fk), env, diags)
+                field_e, field_t = _elab_val(fv, None, syntax.span_of(raw, span.path, fk), env, diags, narrowed)
                 if isinstance(fk, str) and field_e is not None and field_t is not None:
                     inferred_fields.append((fk, field_e, field_t))
             if len(diags) == start:
@@ -783,6 +803,7 @@ def _call(
     step_name: str = "",
     infer_state: _InferState | None = None,
     inferred_ports: set[str] | None = None,
+    narrowed: _Narrowed | None = None,
 ) -> tuple[abt.Expr | None, types.Type | None]:
     """Call `target` with `in:`, `each:` items, edge inference, defaults, or promoted workflow inputs."""
     err_start = sum(1 for d in diags if d.severity is diagnostics.Severity.ERROR)
@@ -809,7 +830,7 @@ def _call(
             bargs.append((p.name, abt.Lit(abt.DirVal(folder, (), p.typ.fmt), p.typ)))
         elif p.name in in_map:
             pspan = syntax.span_of(in_map, path, p.name)
-            ae, _ = _elab_val(in_map[p.name], p.typ, pspan, env, diags)
+            ae, _ = _elab_val(in_map[p.name], p.typ, pspan, env, diags, narrowed)
             if ae is not None:
                 bargs.append((p.name, ae))
                 if infer_state is not None:
@@ -936,14 +957,14 @@ class _Branch:
     value: Any
     span: diagnostics.SourceSpan
     env: Mapping[str, types.Type]
-    narrowed: tuple[str, types.Type] | None = None
+    narrowed: _Narrowed | None = None
 
 
 def _branch(
     body: Any,
     span: diagnostics.SourceSpan,
     env: Mapping[str, types.Type],
-    narrowed: tuple[str, types.Type] | None = None,
+    narrowed: _Narrowed | None = None,
 ) -> _Branch:
     if isinstance(body, dict) and "run" in body:
         return _Branch(body["run"], None, span, env, narrowed)
@@ -976,8 +997,9 @@ def _elab_branches(
         targets.append(target)
         br_infer = infer_state
         if infer_state is not None and br.narrowed is not None:
-            nb, nt = br.narrowed
-            prod = infer.Producer(nb, (infer.OutputPort(nb, nt, abt.Var(nb), (nb, ""), nb),))
+            mpath, nb, nt = br.narrowed
+            port_name = mpath.rsplit(".", 1)[-1]
+            prod = infer.Producer(nb, (infer.OutputPort(port_name, nt, abt.Var(nb), (mpath, ""), mpath),))
             br_infer = replace(infer_state, step_producers=[prod, *infer_state.step_producers])
         exprs[idx], call_t = _call(
             target,
@@ -991,13 +1013,14 @@ def _elab_branches(
             step_name=step_name,
             infer_state=br_infer,
             inferred_ports=inferred_ports,
+            narrowed=br.narrowed,
         )
         arm_t = arm_t or call_t
     if targets or in_map:
         _check_in_keys(in_map, targets, path, diags)
     for idx, br in enumerate(branches):
         if br.run is None and br.value is not None:
-            exprs[idx], val_t = _elab_val(br.value, arm_t, br.span, br.env, diags)
+            exprs[idx], val_t = _elab_val(br.value, arm_t, br.span, br.env, diags, br.narrowed)
             arm_t = arm_t or val_t
     if sum(1 for d in diags if d.severity is diagnostics.Severity.ERROR) != err_start:
         return None
@@ -1047,7 +1070,12 @@ def _elab_match(
              syntax.span_of(mt, path))
         return None, None
     matched = str(raw_on.value)
-    binder = matched.rsplit(".", 1)[-1] if "." in matched else matched
+    if "." in matched:
+        binder = f"_match_{matched.rsplit('.', 1)[-1]}"
+        while binder in env:
+            binder += "_"
+    else:
+        binder = matched
     cases = mt["cases"]
     labels: list[str] = []
     binders: list[str] = []
@@ -1056,11 +1084,12 @@ def _elab_match(
         lbl = "Null" if raw_lbl is None else str(raw_lbl)
         arm_env = dict(env)
         arm_binder = "_"
-        arm_narrowed: tuple[str, types.Type] | None = None
-        if binder != "_" and st.arms.get(lbl, types.UNIT) != types.UNIT:
+        arm_narrowed: _Narrowed | None = None
+        if st.arms.get(lbl, types.UNIT) != types.UNIT:
             arm_binder = binder
-            arm_env[binder] = st.arms[lbl]
-            arm_narrowed = (binder, st.arms[lbl])
+            if "." not in matched:
+                arm_env[binder] = st.arms[lbl]
+            arm_narrowed = (matched, binder, st.arms[lbl])
         labels.append(lbl)
         binders.append(arm_binder)
         branches.append(_branch(body, syntax.span_of(cases, path, raw_lbl), arm_env, arm_narrowed))
