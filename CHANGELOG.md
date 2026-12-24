@@ -6,6 +6,18 @@ Each release's generated notes list what changed. Where a release breaks
 something that worked in the one before it, an upgrade section beneath its
 notes says what to change in your files and code.
 
+## [0.8.1](https://github.com/PolusAI/sophios/compare/v0.8.0...v0.8.1) (2026-12-24)
+
+
+### Features
+
+* **kernel,doors,api:** typed read(), script args, fixes ([897104a](https://github.com/PolusAI/sophios/commit/897104a3747e7f9a72ee8f2ede30589f0488efa4))
+
+
+### Bug Fixes
+
+* **cli,runtime:** harden CLI, config, and runtime ([926a448](https://github.com/PolusAI/sophios/commit/926a4489757ba6c36748b4547f4339bc264144ba))
+
 ## [0.8.0](https://github.com/PolusAI/sophios/compare/v0.7.0...v0.8.0) (2026-12-18)
 
 
