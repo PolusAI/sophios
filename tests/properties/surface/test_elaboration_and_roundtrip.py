@@ -734,3 +734,20 @@ def test_lift_roundtrip_whole_and_field_sum_inj_and_pistag() -> None:
     ex = _ConstExec()
     ins: dict[str, abt.Val] = {"rad": abt.FloatVal(2.5), "sh": abt.InjVal("circle", abt.FloatVal(1.0))}
     assert dynamics.evaluate_workflow(reloaded, ins, ex) == dynamics.evaluate_workflow(wf, ins, ex)
+    # Dotted `match` arm reading both the narrowed binder and the un-narrowed dotted path is refused (E301).
+    cfg_t = types.RecordT({"ref": types.opt_t(types.INT)})
+    opt_unit = types.opt_t(types.RecordT(()))
+    t_both = abt.ExecTask(
+        "both", (abt.PortDecl("n", types.INT), abt.PortDecl("w", types.opt_t(types.INT))),
+        (), abt.Command(abt.LitWord("echo")),
+    )
+    clash_call = abt.CallExpr(t_both, (("n", abt.Var("_v")), ("w", abt.FieldExpr(abt.Var("cfg"), "ref"))))
+    clash_wf = abt.Workflow(
+        "clash", (abt.PortDecl("cfg", cfg_t),),
+        (abt.Binding("_m", abt.CaseExpr(abt.FieldExpr(abt.Var("cfg"), "ref"), (
+            abt.CaseArm("Some", "_v", abt.InjExpr("Some", clash_call, opt_unit)),
+            abt.CaseArm("Null", "_", abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL), opt_unit)),
+        )), abt.StepMeta("m")),), (),
+    )
+    _, clash_diags = lift.to_wic_doc(clash_wf)
+    assert any(d.code is diagnostics.Code.E301 for d in clash_diags)
