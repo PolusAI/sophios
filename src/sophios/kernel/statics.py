@@ -690,45 +690,81 @@ def _check_task(ctx: _CheckCtx, task: abt.Task, origin: object | None) -> None:
                         )
                     )
 
-    if isinstance(task, (abt.ExecTask, abt.ScriptTask)):
-        for _, env_tmpl in task.env:
-            _check_template(ctx, ports, env_tmpl, task.name, origin)
-        for stg in task.stage:
-            match stg:
-                case abt.StageInput(port, as_name):
-                    if port not in ports:
-                        ctx.errors.append(UnboundName(port, origin))
-                    elif not isinstance(ports[port], (FileT, DirT)):
-                        ctx.errors.append(
-                            TypeMismatch("File or Dir", ports[port], f"task.{task.name}.stage.{port}", origin)
+    match task:
+        case abt.ExecTask() | abt.ScriptTask():
+            for _, env_tmpl in task.env:
+                _check_template(ctx, ports, env_tmpl, task.name, origin)
+            for stg in task.stage:
+                match stg:
+                    case abt.StageInput(port, as_name):
+                        if port not in ports:
+                            ctx.errors.append(UnboundName(port, origin))
+                        elif not isinstance(ports[port], (FileT, DirT)):
+                            ctx.errors.append(
+                                TypeMismatch("File or Dir", ports[port], f"task.{task.name}.stage.{port}", origin)
+                            )
+                        _check_template(ctx, ports, as_name, task.name, origin)
+                    case abt.StageText(name, content):
+                        _check_template(ctx, ports, name, task.name, origin)
+                        _check_template(ctx, ports, content, task.name, origin)
+                    case abt.StageData(port, as_name):
+                        if port not in ports:
+                            ctx.errors.append(UnboundName(port, origin))
+                        elif contains_path(ports[port]):
+                            ctx.errors.append(
+                                TypeMismatch(
+                                    "non-path data type (no File or Dir)",
+                                    ports[port],
+                                    f"task.{task.name}.stage.{port}",
+                                    origin,
+                                )
+                            )
+                        _check_template(ctx, ports, as_name, task.name, origin)
+                    case _:
+                        assert_never(stg)
+            if task.stdin is not None:
+                st_in = _resolve_port_ref(ctx, ports, task.stdin, task.name, origin)
+                if st_in is not None and not isinstance(st_in, FileT):
+                    ctx.errors.append(TypeMismatch("File", st_in, f"task.{task.name}.stdin", origin))
+            if task.stdout is not None:
+                _check_template(ctx, ports, task.stdout, task.name, origin)
+            if task.stderr is not None:
+                _check_template(ctx, ports, task.stderr, task.name, origin)
+        case abt.CodeTask(name, runtime, fn_ref, _, outputs):
+            if runtime != "python":
+                ctx.errors.append(TypeMismatch("python", runtime, f"task.{name}.runtime", origin))
+            parts = fn_ref.split(".")
+            if len(parts) < 2 or parts[0] == "__main__" or not all(p.isascii() and p.isidentifier() for p in parts):
+                ctx.errors.append(TypeMismatch("dotted module.function path", fn_ref, f"task.{name}.fn_ref", origin))
+            for out in outputs:
+                if out.capture is not None:
+                    ctx.errors.append(
+                        TypeMismatch(
+                            "bare output type (no capture)", repr(out.capture), f"task.{name}.{out.name}", origin
                         )
-                    _check_template(ctx, ports, as_name, task.name, origin)
-                case abt.StageText(name, content):
-                    _check_template(ctx, ports, name, task.name, origin)
-                    _check_template(ctx, ports, content, task.name, origin)
-        if task.stdin is not None:
-            st_in = _resolve_port_ref(ctx, ports, task.stdin, task.name, origin)
-            if st_in is not None and not isinstance(st_in, FileT):
-                ctx.errors.append(TypeMismatch("File", st_in, f"task.{task.name}.stdin", origin))
-        if task.stdout is not None:
-            _check_template(ctx, ports, task.stdout, task.name, origin)
-        if task.stderr is not None:
-            _check_template(ctx, ports, task.stderr, task.name, origin)
+                    )
+        case abt.OpaqueTask():
+            pass
+        case _:
+            assert_never(task)
 
-    if isinstance(task, abt.ExecTask):
-        used_word_binders: set[str] = set()
-        match task.cmd:
-            case abt.Command(program, args):
-                _check_word(ctx, ports, used_word_binders, program, task.name, origin)
-                for arg in args:
-                    _check_word(ctx, ports, used_word_binders, arg, task.name, origin)
-            case abt.Entrypoint(_, args):
-                for arg in args:
-                    _check_word(ctx, ports, used_word_binders, arg, task.name, origin)
-    elif isinstance(task, abt.ScriptTask) and task.args:
-        used_script_binders: set[str] = set()
-        for arg in task.args:
-            _check_word(ctx, ports, used_script_binders, arg, task.name, origin)
+    match task:
+        case abt.ExecTask(cmd=cmd):
+            used_word_binders: set[str] = set()
+            match cmd:
+                case abt.Command(program, args):
+                    _check_word(ctx, ports, used_word_binders, program, task.name, origin)
+                    for arg in args:
+                        _check_word(ctx, ports, used_word_binders, arg, task.name, origin)
+                case abt.Entrypoint(_, args):
+                    for arg in args:
+                        _check_word(ctx, ports, used_word_binders, arg, task.name, origin)
+        case abt.ScriptTask(args=script_args) if script_args:
+            used_script_binders: set[str] = set()
+            for arg in script_args:
+                _check_word(ctx, ports, used_script_binders, arg, task.name, origin)
+        case _:
+            pass
 
 
 def _check_call(ctx: _CheckCtx, env: _Env, expr: abt.CallExpr, origin: object | None) -> Type | None:

@@ -490,11 +490,37 @@ class StageText:
     as_path: str
 
 
-def stage_wic_dict(item: Stage | StageText) -> schema.StageInputDict | schema.StageTextDict:
-    """Serialize a `Stage` or `StageText` item to its 0.2.0 schema dict."""
-    if isinstance(item, Stage):
-        d: schema.StageInputDict = {"input": item.port._ref_name, "as": item.as_path}
-        if item.writable:
-            d["writable"] = True
-        return d
-    return {"text": item.text, "as": item.as_path}
+@dataclass(frozen=True, slots=True)
+class StageData:
+    """Materialize a pure-data input port into a file inside the task working directory.
+
+    Attributes:
+        port: Top-level `Tool` input port handle (`inp.<port>`) of a non-path type.
+        as_path: Relative destination path inside the task working directory.
+    """
+
+    port: _SymExpr
+    as_path: str
+
+    def __post_init__(self) -> None:
+        match self.port:
+            case _InputExpr() if "." not in self.port._ref_name:
+                return
+            case _InputExpr():
+                _fail(diagnostics.Code.E102, "`StageData.port` must name a top-level input port", "Stage the port itself.")
+            case _:
+                _fail(diagnostics.Code.E102, "`StageData.port` must be a `Tool` input port handle", "Pass `inp.<port>`.")
+
+
+def stage_wic_dict(item: Stage | StageText | StageData) -> schema.StageDict:
+    """Serialize a `Stage`, `StageText`, or `StageData` item to its 0.2.0 schema dict."""
+    match item:
+        case Stage(port, as_path, writable):
+            d: schema.StageInputDict = {"input": port._ref_name, "as": as_path}
+            if writable:
+                d["writable"] = True
+            return d
+        case StageText(text, as_path):
+            return {"text": text, "as": as_path}
+        case StageData(port, as_path):
+            return {"data": port._ref_name, "as": as_path}

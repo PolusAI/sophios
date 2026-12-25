@@ -222,7 +222,7 @@ def test_cwl_stage3_capability_and_cycle_refusals(tmp_path: Path) -> None:
     rep_nf = bd.compile(abt.Workflow("w1", (), (abt.Binding("s", abt.CallExpr(nf_op, ()), abt.StepMeta("s")),), ()))
     assert isinstance(rep_nf, Refused) and rep_nf.diagnostics[0].code is diagnostics.Code.E301
 
-    ct = abt.CodeTask("py_f", "python", "m:f", (), (abt.OutputDecl("y", types.INT),))
+    ct = abt.CodeTask("r_f", "r", "pkg.fn", (), (abt.OutputDecl("y", types.INT),))
     rep_ct = bd.compile(abt.Workflow("w2", (), (abt.Binding("s", abt.CallExpr(ct, ()), abt.StepMeta("s")),), ()))
     assert isinstance(rep_ct, Refused) and rep_ct.diagnostics[0].code is diagnostics.Code.E302
 

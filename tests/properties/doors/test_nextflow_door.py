@@ -202,7 +202,7 @@ def test_nextflow_64bit_bounds_and_capability_refusals() -> None:
         assert isinstance(rep, Refused) and rep.diagnostics[0].code is diagnostics.Code.E303
 
     cwl_op = abt.OpaqueTask("foreign", "cwl", {"text": "class: CommandLineTool"}, (), ())
-    ct = abt.CodeTask("pyfn", "python", "mod:fn", (), (abt.OutputDecl("y", types.INT),))
+    ct = abt.CodeTask("rfn", "r", "pkg.fn", (), (abt.OutputDecl("y", types.INT),))
     no_cap = abt.ExecTask("nocap", (), (abt.OutputDecl("y", types.INT),), abt.Command(abt.LitWord("true")))
     for task, code in (
         (cwl_op, diagnostics.Code.E301),

@@ -21,6 +21,7 @@ from ._specs import (
     Needs,
     Outputs,
     Stage,
+    StageData,
     StageText,
     _Capture,
     inputs_wic_dict,
@@ -289,7 +290,7 @@ class Tool:
         container: str | None = None,
         env: Mapping[str, str | _SymExpr | _RuntimeHole | _JoinArg] | None = None,
         needs: Needs | None = None,
-        stage: Sequence[Stage | StageText] = (),
+        stage: Sequence[Stage | StageData | StageText] = (),
         stdin: _SymExpr | None = None,
         labels: Sequence[str] = (),
     ) -> None:
@@ -368,9 +369,11 @@ class Tool:
         if stage:
             st_list: list[schema.StageDict] = []
             for st_item in stage:
-                if not isinstance(st_item, (Stage, StageText)):
-                    raise TypeError("`stage` items must be `Stage` or `StageText` instances")
-                st_list.append(stage_wic_dict(st_item))
+                match st_item:
+                    case Stage() | StageData() | StageText():
+                        st_list.append(stage_wic_dict(st_item))
+                    case _:
+                        raise TypeError("`stage` items must be `Stage`, `StageData`, or `StageText` instances")
             data["stage"] = st_list
         if inputs is not None and (in_d := inputs_wic_dict(inputs)):
             data["inputs"] = in_d

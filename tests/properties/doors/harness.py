@@ -14,6 +14,7 @@ from typing import Any
 
 from sophios import diagnostics, driver
 from sophios.doors.cwl import CWL_MAX_SAFE_INT, CwlBackdoor, CwlIntOverflowError, decode_cwl, encode_cwl
+from sophios.doors import protocols as door_protocols
 from sophios.doors.protocols import (
     Backdoor,
     Lowered,
@@ -262,35 +263,50 @@ class LocalOracleExec:
         self._seq += 1
         wd = self._root / f"ora_{self._seq}"
         wd.mkdir(parents=True, exist_ok=True)
-        if not isinstance(task, (abt.ExecTask, abt.ScriptTask)):
-            return dynamics.Fail(dynamics.EvalError("OPAQUE_ORACLE_UNSUPPORTED"))
+        match task:
+            case abt.CodeTask():
+                task = door_protocols.lower_code_task(task)
+            case abt.ExecTask() | abt.ScriptTask():
+                pass
+            case _:
+                return dynamics.Fail(dynamics.EvalError("OPAQUE_ORACLE_UNSUPPORTED"))
         cores_v = abt.IntVal(task.needs.cores if task.needs.cores is not None else 1)
         mem_mib = math.ceil(task.needs.memory_bytes / (1024 * 1024)) if task.needs.memory_bytes is not None else 1024
         local_env = {"runtime": abt.RecordVal({"cores": cores_v, "memory": abt.IntVal(mem_mib)})} | dict(args)
+        port_types = {p.name: p.typ for p in task.inputs}
         for st in task.stage:
-            if isinstance(st, abt.StageInput):
-                cur = local_env[st.port]
-                tgt_rel = self._tmpl(st.as_name, local_env)
-                dst = wd / tgt_rel
-                if dst.exists() or dst.is_symlink():
-                    return dynamics.Fail(dynamics.TaskFailed(step_id, 1))
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                src_path = Path(self._val_str(cur))
-                if isinstance(cur, abt.DirVal):
-                    if src_path.exists():
-                        shutil.copytree(src_path, dst)
-                    else:
-                        dst.mkdir(parents=True, exist_ok=True)
-                    local_env[st.port] = abt.DirVal(tgt_rel, cur.entries, cur.fmt)
-                elif isinstance(cur, abt.FileVal):
-                    shutil.copy2(src_path, dst)
-                    local_env[st.port] = abt.FileVal(
-                        tgt_rel, cur.basename, cur.sha256, cur.fmt, cur.enc, cur.companions
+            match st:
+                case abt.StageInput(port, as_name):
+                    cur = local_env[port]
+                    tgt_rel = self._tmpl(as_name, local_env)
+                    dst = wd / tgt_rel
+                    if dst.exists() or dst.is_symlink():
+                        return dynamics.Fail(dynamics.TaskFailed(step_id, 1))
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    src_path = Path(self._val_str(cur))
+                    match cur:
+                        case abt.DirVal():
+                            if src_path.exists():
+                                shutil.copytree(src_path, dst)
+                            else:
+                                dst.mkdir(parents=True, exist_ok=True)
+                            local_env[port] = abt.DirVal(tgt_rel, cur.entries, cur.fmt)
+                        case abt.FileVal():
+                            shutil.copy2(src_path, dst)
+                            local_env[port] = abt.FileVal(
+                                tgt_rel, cur.basename, cur.sha256, cur.fmt, cur.enc, cur.companions
+                            )
+                case abt.StageText(name, content):
+                    dst = wd / self._tmpl(name, local_env)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    dst.write_text(self._tmpl(content, local_env), encoding="utf-8")
+                case abt.StageData(port, as_name):
+                    dst = wd / self._tmpl(as_name, local_env)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    dst.write_text(
+                        door_protocols.encode_data_val(local_env[port], port_types[port]),
+                        encoding="utf-8",
                     )
-            else:
-                dst = wd / self._tmpl(st.name, local_env)
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                dst.write_text(self._tmpl(st.content, local_env), encoding="utf-8")
         proc_env = os.environ | {k: self._tmpl(v, local_env) for k, v in task.env}
         if isinstance(task, abt.ExecTask):
             assert isinstance(task.cmd, abt.Command)

@@ -1,7 +1,7 @@
 """Lift verified Kernel `abt.Task` and `abt.Workflow` nodes into canonical 0.2.0 `.wic` documents."""
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, assert_never
 from ruamel.yaml.comments import TaggedScalar
 
 from sophios import diagnostics
@@ -308,13 +308,18 @@ def format_needs(needs: abt.Needs) -> NeedsDict:
 def _format_stages(stages: Sequence[abt.Stage]) -> list[StageDict]:
     out: list[StageDict] = []
     for st in stages:
-        if isinstance(st, abt.StageInput):
-            item: schema.StageInputDict = {"input": st.port, "as": format_template(st.as_name)}
-            if st.writable:
-                item["writable"] = True
-            out.append(item)
-        else:
-            out.append({"text": format_template(st.content), "as": format_template(st.name)})
+        match st:
+            case abt.StageInput(port, as_name, writable):
+                item: schema.StageInputDict = {"input": port, "as": format_template(as_name)}
+                if writable:
+                    item["writable"] = True
+                out.append(item)
+            case abt.StageText(name, content):
+                out.append({"text": format_template(content), "as": format_template(name)})
+            case abt.StageData(port, as_name):
+                out.append({"data": port, "as": format_template(as_name)})
+            case _:
+                assert_never(st)
     return out
 
 
@@ -330,38 +335,57 @@ def _scaffold_capture(typ: types.Type, name: str) -> abt.Capture:
 def _lift_task(
     task: abt.Task, *, scaffold: bool
 ) -> tuple[ToolWicDoc | None, tuple[diagnostics.Diagnostic, ...]]:
-    if isinstance(task, abt.CodeTask):
-        return None, (
-            syntax.diag_err(
-                diagnostics.Code.E302,
-                f"Reserved CodeTask {task.name!r} has no 0.2.0 `.wic` representation",
-                "Wait for 0.9.0 CodeTask support or author a `tool:` command/script.",
-            ),
-        )
-    if isinstance(task, abt.OpaqueTask):
-        if not scaffold:
-            return None, (
-                syntax.diag_err(
-                    diagnostics.Code.E301,
-                    f"Opaque {task.dialect!r} task {task.name!r} cannot be lifted losslessly to 0.2.0 `.wic`",
-                    "Pass `--scaffold` (or `scaffold=True`) to emit an editable 0.2.0 tool stub.",
-                ),
-            )
-        data: ToolDict = {"tool": task.name}
-        if task.container is not None:
-            data["container"] = task.container
-        if (nd := format_needs(task.needs)):
-            data["needs"] = nd
-        if task.labels:
-            data["labels"] = sorted(task.labels)
-        if task.inputs:
-            data["inputs"] = {p.name: format_port_decl(p) for p in task.inputs}
-        if task.outputs:
-            data["outputs"] = {
-                o.name: format_capture(o.typ, _scaffold_capture(o.typ, o.name)) for o in task.outputs
-            }
-        data["script"] = f"# TODO: port opaque {task.dialect} task {task.name}\nexit 1\n"
-        return ToolWicDoc(data), ()
+    match task:
+        case abt.CodeTask(name, runtime, fn_ref, inputs, outputs, container, needs, labels):
+            if runtime != "python":
+                return None, (
+                    syntax.diag_err(
+                        diagnostics.Code.E302,
+                        f"CodeTask {name!r} uses unsupported runtime {runtime!r}",
+                        "Only `python` CodeTasks are supported.",
+                    ),
+                )
+            data: ToolDict = {"tool": name}
+            if container is not None:
+                data["container"] = container
+            if (nd := format_needs(needs)):
+                data["needs"] = nd
+            if labels:
+                data["labels"] = sorted(labels)
+            if inputs:
+                data["inputs"] = {p.name: format_port_decl(p) for p in inputs}
+            if outputs:
+                data["outputs"] = {o.name: _format_type_local(o.typ) for o in outputs}
+            data["python"] = fn_ref
+            return ToolWicDoc(data), ()
+        case abt.OpaqueTask():
+            if not scaffold:
+                return None, (
+                    syntax.diag_err(
+                        diagnostics.Code.E301,
+                        f"Opaque {task.dialect!r} task {task.name!r} cannot be lifted losslessly to 0.2.0 `.wic`",
+                        "Pass `--scaffold` (or `scaffold=True`) to emit an editable 0.2.0 tool stub.",
+                    ),
+                )
+            data = {"tool": task.name}
+            if task.container is not None:
+                data["container"] = task.container
+            if (nd := format_needs(task.needs)):
+                data["needs"] = nd
+            if task.labels:
+                data["labels"] = sorted(task.labels)
+            if task.inputs:
+                data["inputs"] = {p.name: format_port_decl(p) for p in task.inputs}
+            if task.outputs:
+                data["outputs"] = {
+                    o.name: format_capture(o.typ, _scaffold_capture(o.typ, o.name)) for o in task.outputs
+                }
+            data["script"] = f"# TODO: port opaque {task.dialect} task {task.name}\nexit 1\n"
+            return ToolWicDoc(data), ()
+        case abt.ExecTask() | abt.ScriptTask():
+            pass
+        case _:
+            assert_never(task)
 
     data = {"tool": task.name}
     container = task.cmd.container if isinstance(task, abt.ExecTask) else task.container

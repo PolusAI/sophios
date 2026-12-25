@@ -202,9 +202,27 @@ def _parse_port(
 
 
 def _parse_output(
-    name: str, text: str, span: diagnostics.SourceSpan | None, diags: list[diagnostics.Diagnostic]
+    name: str,
+    text: str,
+    span: diagnostics.SourceSpan | None,
+    diags: list[diagnostics.Diagnostic],
+    *,
+    bare: bool = False,
 ) -> abt.OutputDecl | None:
     type_s, cap_s = _split_default(text)
+    if bare:
+        if cap_s is not None:
+            _err(
+                diags,
+                diagnostics.Code.E102,
+                f"`python:` output {name!r} cannot declare a capture `{cap_s}`",
+                "Write only the output type, e.g. `out: File` or `result: List(String)`.",
+                span,
+            )
+            return None
+        typ, td = syntax.parse_type_expr(type_s, span)
+        diags.extend(td)
+        return abt.OutputDecl(name, typ, None) if typ is not None else None
     if cap_s is None:
         _err(
             diags,
@@ -222,16 +240,17 @@ def _parse_output(
     diags.extend(cd)
     if cap is None:
         return None
-    if isinstance(cap, (abt.StdoutCapture, abt.StderrCapture)) and not isinstance(typ, types.FileT):
-        stream = "stdout" if isinstance(cap, abt.StdoutCapture) else "stderr"
-        _err(
-            diags,
-            diagnostics.Code.E203,
-            f"`= {stream}` captures File; use `read({stream})` for data values",
-            f"Use `File = {stream}` or `<Type> = read({stream})`.",
-            span,
-        )
-        return None
+    match cap:
+        case abt.StdoutCapture() | abt.StderrCapture() if not isinstance(typ, types.FileT):
+            stream = "stdout" if isinstance(cap, abt.StdoutCapture) else "stderr"
+            _err(
+                diags,
+                diagnostics.Code.E203,
+                f"`= {stream}` captures File; use `read({stream})` for data values",
+                f"Use `File = {stream}` or `<Type> = read({stream})`.",
+                span,
+            )
+            return None
     return abt.OutputDecl(name, typ, cap)
 
 
@@ -320,15 +339,35 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
     data = doc.data
     path = doc.path
     diags: list[diagnostics.Diagnostic] = []
+    is_python = "python" in data
     in_map = data.get("inputs") or {}
     out_map = data.get("outputs") or {}
     ports = [p for n, d in in_map.items() if (p := _parse_port(n, d, syntax.span_of(in_map, path, n), diags)) is not None]
     pts = {p.name: p.typ for p in ports}
     outs = [
-        o for n, d in out_map.items() if (o := _parse_output(n, d, syntax.span_of(out_map, path, n), diags)) is not None
+        o for n, d in out_map.items()
+        if (o := _parse_output(n, d, syntax.span_of(out_map, path, n), diags, bare=is_python)) is not None
     ]
-    env = _elab_env(data.get("env"), path, diags)
     needs = _elab_needs(data.get("needs"), path, diags)
+    labels = frozenset(data.get("labels") or ())
+    container = data.get("container")
+    if is_python:
+        bad_keys = [k for k in ("env", "stage", "args", "stdin", "stdout", "stderr") if k in data]
+        for key in bad_keys:
+            _err(
+                diags,
+                diagnostics.Code.E102,
+                f"`{key}:` is not allowed on a `python:` tool",
+                "Use typed inputs/outputs on `python:` tools, or switch to `script:`.",
+                syntax.span_of(data, path, key),
+            )
+        if diags:
+            return None, tuple(diags)
+        task_code = abt.CodeTask(
+            data["tool"], "python", data["python"], tuple(ports), tuple(outs), container, needs, labels,
+        )
+        return _check_task_result(task_code, doc.span)
+    env = _elab_env(data.get("env"), path, diags)
     stages: list[abt.Stage] = []
     for stg in data.get("stage") or ():
         sspan = syntax.span_of(stg, path)
@@ -344,13 +383,21 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
                 diags.extend(nd + cd)
                 if nt is not None and ct is not None:
                     stages.append(abt.StageText(nt, ct))
+            case {"data": str(data_port), "as": str(as_tmpl)}:
+                at, td = syntax.parse_str_template(as_tmpl, sspan)
+                diags.extend(td)
+                if at is not None:
+                    stages.append(abt.StageData(data_port, at))
             case _:
-                _err(diags, diagnostics.Code.E102, "Stage needs `input:`+`as:` or `text:`+`as:`", "Complete stage.", sspan)
+                _err(
+                    diags,
+                    diagnostics.Code.E102,
+                    "Stage needs `input:`+`as:`, `text:`+`as:`, or `data:`+`as:`",
+                    "Complete stage.",
+                    sspan,
+                )
     if diags:
         return None, tuple(diags)
-
-    labels = frozenset(data.get("labels") or ())
-    container = data.get("container")
     stdout_t, sd = syntax.parse_str_template(data["stdout"], doc.span) if "stdout" in data else (None, ())
     stderr_t, ed = syntax.parse_str_template(data["stderr"], doc.span) if "stderr" in data else (None, ())
     if sd or ed:

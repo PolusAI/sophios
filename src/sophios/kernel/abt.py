@@ -496,7 +496,15 @@ class StageText:
     content: Template
 
 
-type Stage = StageInput | StageText
+@dataclass(frozen=True, slots=True)
+class StageData:
+    """Materialize a pure-data input port into a file in the task workdir."""
+
+    port: str
+    as_name: Template
+
+
+type Stage = StageInput | StageText | StageData
 
 
 @dataclass(frozen=True, slots=True)
