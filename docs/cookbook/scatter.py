@@ -27,7 +27,7 @@ def workflow() -> Workflow:
             message3='and stars',
         )
     )
-    outputs = Outputs(lines=mapped.outputs.stdout)
+    outputs = Outputs(lines=mapped.stdout)
     return Workflow(
         'scatter',
         inputs=inputs,

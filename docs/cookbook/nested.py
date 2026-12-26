@@ -7,23 +7,23 @@ def make_greeting() -> Workflow:
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
     append = (
         Step('append', Tool.load('std/append'))
-        .bind(file=touch.outputs.file, str='Hello')
+        .bind(file=touch.file, str='Hello')
     )
     return Workflow(
         'make_greeting',
         steps=[touch, append],
-        outputs=Outputs(greeting=append.outputs.file),
+        outputs=Outputs(greeting=append.file),
     )
 
 
 def workflow() -> Workflow:
     """Print the greeting the nested workflow made."""
     made = Step('make_greeting', make_greeting())
-    cat = Step('cat', Tool.load('std/cat')).bind(file=made.outputs.greeting)
+    cat = Step('cat', Tool.load('std/cat')).bind(file=made.greeting)
     return Workflow(
         'nested',
         steps=[made, cat],
-        outputs=Outputs(message=cat.outputs.stdout),
+        outputs=Outputs(message=cat.stdout),
     )
 
 

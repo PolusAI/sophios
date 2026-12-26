@@ -19,10 +19,10 @@ def workflow() -> Workflow:
     touch = Step('touch', touch_tool).each(filename=inputs.filenames)
     append = (
         Step('append', append_tool)
-        .each(file=touch.outputs.file, str=inputs.lines)
+        .each(file=touch.file, str=inputs.lines)
     )
-    cat = Step('cat', cat_tool).each(file=append.outputs.file)
-    outputs = Outputs(messages=cat.outputs.stdout)
+    cat = Step('cat', cat_tool).each(file=append.file)
+    outputs = Outputs(messages=cat.stdout)
     return Workflow(
         'greet_many',
         inputs=inputs,

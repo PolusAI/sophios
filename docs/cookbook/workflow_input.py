@@ -11,7 +11,7 @@ def workflow() -> Workflow:
         'workflow_input',
         inputs=inp,
         steps=[touch],
-        outputs=Outputs(created=touch.outputs.file),
+        outputs=Outputs(created=touch.file),
     )
 
 

@@ -67,7 +67,7 @@ When you serialize a Python workflow with `.write()`, derived inputs and outputs
 
 ## Connecting steps: fan-out and fan-in
 
-In `.wic`, `!& name` binds a step output to a variable in lexical scope, and `!* name` passes that variable into any later step or into `outputs:`. In Python, `step.outputs.<port>` gives you a zero-string typed handle directly.
+In `.wic`, `!& name` binds a step output to a variable in lexical scope, and `!* name` passes that variable into any later step or into `outputs:`. In Python, `step.<port>` (or `step["<port>"]`) gives you a zero-string typed handle directly.
 
 Because a single bound output can be read by multiple downstream steps, branching (fan-out) and joining (fan-in) require no special syntax:
 
@@ -94,7 +94,7 @@ Because a single bound output can be read by multiple downstream steps, branchin
 
 ### Why cycles are impossible
 
-In `.wic`, steps are elaborated top-to-bottom as a lexical `let`-telescope: step `B` may only reference `!&` bindings introduced by steps **above** it. In Python, step `B` can only pass `A.outputs.<port>` after `A` has already been constructed. Trying to read an undefined or forward name fails immediately with **`E201` (`unbound_name`)** — dependency cycles cannot even be constructed.
+In `.wic`, steps are elaborated top-to-bottom as a lexical `let`-telescope: step `B` may only reference `!&` bindings introduced by steps **above** it. In Python, step `B` can only pass `A.<port>` after `A` has already been constructed. Trying to read an undefined or forward name fails immediately with **`E201` (`unbound_name`)** — dependency cycles cannot even be constructed.
 
 ---
 

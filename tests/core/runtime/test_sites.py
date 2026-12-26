@@ -58,7 +58,7 @@ def _wf_step(
         wf_in = Inputs()
         step = Step(name, built)
         inputs = Inputs.of()
-    return Workflow('site', inputs=wf_in, steps=[step], outputs=Outputs(out=step.outputs.out)), inputs
+    return Workflow('site', inputs=wf_in, steps=[step], outputs=Outputs(out=step.out)), inputs
 
 
 def _shell_at(script: str, outdir: Path) -> _WfInputs:
@@ -69,7 +69,7 @@ def _shell_at(script: str, outdir: Path) -> _WfInputs:
         outputs=Outputs(out=stdout('out.txt')),
     )
     step = Step('step', tool)
-    return Workflow('site', steps=[step], outputs=Outputs(out=step.outputs.out)), Inputs.of()
+    return Workflow('site', steps=[step], outputs=Outputs(out=step.out)), Inputs.of()
 
 
 _COPY = partial(_wf_step, 'copy', 'copy', source='data/in.txt')
@@ -89,7 +89,7 @@ def _filled(folder: str = 'masks') -> _WfInputs:
         'site',
         inputs=wf_in,
         steps=[s_copy, s_fill],
-        outputs=Outputs(out=s_copy.outputs.out, masks=s_fill.outputs.output),
+        outputs=Outputs(out=s_copy.out, masks=s_fill.output),
     )
     return wf, Inputs.of(copy_source='data/in.txt', fill_output=folder)
 
@@ -98,7 +98,7 @@ def _scattered(folders: list[str]) -> _WfInputs:
     fill_t = _fill_tool()
     wf_in = Inputs(fill_output=types.List(types.Dir))
     mapped = Step('fill_map', fill_t).each(output=wf_in.fill_output)
-    wf = Workflow('site', inputs=wf_in, steps=[mapped], outputs=Outputs(masks=mapped.outputs.output))
+    wf = Workflow('site', inputs=wf_in, steps=[mapped], outputs=Outputs(masks=mapped.output))
     return wf, Inputs.of(fill_output=folders)
 
 

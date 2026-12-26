@@ -120,7 +120,7 @@ def test_a_branch_that_gives_a_record_runs_nothing(value_first: bool, present: b
         n=wf_in.cfg.n, s=wf_in.n,
     )
     picked = Step.choose("picked", (wf_in.count > 1, none), default=shout).bind(msg="x")
-    outputs = Outputs(dotted=dotted.outputs.out, picked=picked.outputs.out, said=said.outputs.out)
+    outputs = Outputs(dotted=dotted.out, picked=picked.out, said=said.out)
     built = Workflow("values", inputs=wf_in, steps=[said, dotted, picked], outputs=outputs).to_kernel()
     doc, ldiags = lift.to_wic_doc(built)
     assert doc is not None and not ldiags and abt.alpha_equiv(built, Workflow.load(text=wic.write_wic(doc)).to_kernel())
