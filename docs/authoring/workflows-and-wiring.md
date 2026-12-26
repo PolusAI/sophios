@@ -67,7 +67,13 @@ When you serialize a Python workflow with `.write()`, derived inputs and outputs
 
 ## Connecting steps: fan-out and fan-in
 
-In `.wic`, `!& name` binds a step output to a variable in lexical scope, and `!* name` passes that variable into any later step or into `outputs:`. In Python, `step.<port>` (or `step["<port>"]`) gives you a zero-string typed handle directly.
+In `.wic`, `!& name` binds a step output to a variable in lexical scope, and `!* name` passes that variable into any later step or into `outputs:`. In Python, `step.<port>` (or `step["<port>"]`) gives you a zero-string typed handle directly, and a single-output step can be passed bare (`Step("b", use).bind(x=a)`). When a step's still-unbound input ports exactly match a workflow's `Inputs` table (including ports with defaults), `.bind(wf_in)` wires all of them at once.
+
+:::{admonition} Ports colliding with `Step` attributes
+:class: warning
+
+If a tool or subworkflow has an output port named like a `Step` attribute or method (`name`, `bind`, `each`, `when`, `match`, `join`, `pipe`, …), access it with `step["<port>"]`. In particular, `step.name` is the step's string identifier, so `.bind(s=a.name)` passes the literal string `"a"` instead of port `name` — write `.bind(s=a["name"])`.
+:::
 
 Because a single bound output can be read by multiple downstream steps, branching (fan-out) and joining (fan-in) require no special syntax:
 

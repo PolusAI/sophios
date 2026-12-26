@@ -59,6 +59,7 @@ def _build_relational_workflow(sink: Tool) -> Workflow:
     row_t = T.Record(k=T.String, v=T.Int)
     wf_in = Inputs(
         nested=T.List(T.List(T.Int), default=[[1, 2]]),
+        maybes=T.List(T.Opt(T.Int), default=[1, T.Null]),
         extra=T.List(T.String, default=["a", "b"]),
         left=T.List(row_t, default=[{"k": "a", "v": 1}]),
         right=T.List(row_t, default=[{"k": "a", "v": 2}]),
@@ -69,6 +70,7 @@ def _build_relational_workflow(sink: Tool) -> Workflow:
         mode=_Mode(default=_Mode.Fast),
     )
     flat = Step.flatten("flat", wf_in.nested)
+    compact = Step.drop_nulls("compact", wf_in.maybes)
     prod = Step.product("prod", flat, wf_in.extra)
     grouped = Step.group_by("grouped", wf_in.left, key=lambda r: r.k)
     joined = Step.join("joined", wf_in.left, wf_in.right, on=lambda a, b: (a.k, b.k))
@@ -78,6 +80,7 @@ def _build_relational_workflow(sink: Tool) -> Workflow:
     guarded = guarded.when((wf_in.nums[0] > 0) & wf_in.flags["go"])
     outputs = Outputs(
         flat=flat,
+        compact=compact,
         prod=prod,
         grouped=grouped,
         joined=joined,
@@ -87,7 +90,7 @@ def _build_relational_workflow(sink: Tool) -> Workflow:
     return Workflow(
         "rel_wf",
         inputs=wf_in,
-        steps=[flat, prod, grouped, joined, boxed, unboxed, guarded],
+        steps=[flat, compact, prod, grouped, joined, boxed, unboxed, guarded],
         outputs=outputs,
     )
 
@@ -113,6 +116,7 @@ def test_tools_steps_and_workflows_are_immutable() -> None:
 @FAST
 @given(
     chunks=st.lists(st.lists(st.integers(-5, 5), min_size=1, max_size=2), min_size=1, max_size=3),
+    maybes=st.lists(st.none() | st.integers(-5, 5), max_size=5),
     left_rows=st.lists(st.tuples(st.sampled_from(("a", "b", "c")), st.integers(0, 9)), max_size=4),
     right_rows=st.lists(st.tuples(st.sampled_from(("a", "b", "c")), st.integers(0, 9)), max_size=4),
     raw_num=st.integers(-20, 20),
@@ -121,16 +125,19 @@ def test_tools_steps_and_workflows_are_immutable() -> None:
 )
 def test_relational_any_index_and_defaults_property(
     chunks: list[list[int]],
+    maybes: list[int | None],
     left_rows: list[tuple[str, int]],
     right_rows: list[tuple[str, int]],
     raw_num: int,
     head_num: int,
     go: bool,
 ) -> None:
-    """Relational steps, `box`/`unbox`, `PIndex`, titles, and defaults round-trip through `.wic` and match Python."""
+    """Relational steps, `drop_nulls`, `box`/`unbox`, `PIndex`, titles, and defaults round-trip and match Python."""
     sink = _make_sink_tool()
     wf = _build_relational_workflow(sink)
-    reloaded = Workflow.load(text=wf.write())
+    wic_text = wf.write()
+    assert "drop_nulls:" in wic_text
+    reloaded = Workflow.load(text=wic_text)
     assert abt.alpha_equiv(wf.to_kernel(), reloaded.to_kernel())
     assert any(b.meta.step_id == "guarded" and b.meta.title == "Summarize\nRows" for b in reloaded.to_kernel().bindings)
 
@@ -138,6 +145,9 @@ def test_relational_any_index_and_defaults_property(
     tags_py = [f"t{idx}" for idx in range(len(flat_py))]
     run_in: dict[str, abt.Val] = {
         "nested": abt.ListVal(tuple(abt.ListVal(tuple(abt.IntVal(n) for n in c)) for c in chunks)),
+        "maybes": abt.ListVal(tuple(
+            abt.InjVal("Null", abt.UNIT_VAL) if m is None else abt.InjVal("Some", abt.IntVal(m)) for m in maybes
+        )),
         "extra": abt.ListVal(tuple(abt.StringVal(t) for t in tags_py)),
         "left": abt.ListVal(tuple(_row_val(k, v) for k, v in left_rows)),
         "right": abt.ListVal(tuple(_row_val(k, v) for k, v in right_rows)),
@@ -151,6 +161,7 @@ def test_relational_any_index_and_defaults_property(
     assert isinstance(res, dynamics.Ok) and isinstance(res.value, abt.RecordVal)
     fields = res.value.fields
     assert fields["unboxed"] == abt.IntVal(raw_num)
+    assert fields["compact"] == abt.ListVal(tuple(abt.IntVal(m) for m in maybes if m is not None))
     assert isinstance(fields["prod"], abt.ListVal) and len(fields["prod"].items) == len(flat_py) * len(tags_py)
     expected_joins = sum(1 for lk, _ in left_rows for rk, _ in right_rows if lk == rk)
     assert isinstance(fields["joined"], abt.ListVal) and len(fields["joined"].items) == expected_joins
@@ -566,7 +577,7 @@ def test_tool_emit_and_uniform_write_with_handle_captures(tmp_path: Path) -> Non
     assert nf_root.is_file() and (tmp_path / "nf_tool" / "nextflow.config").is_file()
 
     wf_in = Inputs(reads=T.File, out_dir=T.Dir)
-    step = Step("align", tool).bind(reads=wf_in.reads, out_dir=wf_in.out_dir)
+    step = Step("align", tool).bind(wf_in)
     wf = Workflow("align_wf", inputs=wf_in, steps=[step], outputs=Outputs(counts=step.counts))
     wf_path = tmp_path / "align_wf.wic"
     wf.write(wf_path)
@@ -640,32 +651,79 @@ def test_regularized_python_api_surface(tmp_path: Path) -> None:
 
     s_in = Inputs(load=T.String)
     s_out = Outputs(
-        dst=path(s_in["load"], ".txt"), meta=read("meta.txt"), log=stdout, many=glob("*.txt", T.List(T.File)),
+        dst=path(s_in["load"], ".txt"),
+        tpl=path("{load}.txt"),
+        lit=path("{{load}} y.txt"),
+        meta=read("meta.txt"),
+        log=stdout,
+        many=glob("*.txt", T.List(T.File)),
     )
     sink_tool = Tool(
         "sink_t",
         inputs=s_in,
         outputs=s_out,
-        command=["cp", "--out=" + s_out.dst, s_out["meta"]],
-        env={"OUT": s_out.dst},
+        command=["cp", "--out=" + s_out.dst, s_out.tpl, s_out.lit, s_out["meta"]],
+        env={"OUT": s_out.dst, "TPL": s_out.tpl, "LIT": s_out.lit},
     )
-    assert "{load}.txt" in sink_tool.write() and "meta.txt" in sink_tool.write()
+    sink_kt = sink_tool.to_kernel()
+    assert isinstance(sink_kt, abt.ExecTask) and isinstance(sink_kt.cmd, abt.Command)
+    caps = {o.name: o.capture for o in sink_kt.outputs}
+    assert caps["tpl"] == abt.PathCapture((abt.PortRef("load"), ".txt"))
+    assert sink_kt.cmd.args[1] == abt.JoinWord((abt.HoleWord(abt.PortRef("load")), abt.LitWord(".txt")))
+    assert dict(sink_kt.env)["TPL"] == (abt.PortRef("load"), ".txt")
+    assert caps["lit"] == abt.PathCapture(("{load} y.txt",))
+    assert sink_kt.cmd.args[2] == abt.LitWord("{load} y.txt")
+    assert dict(sink_kt.env)["LIT"] == ("{load} y.txt",)
     for bad_port in ("log", "many"):
         with pytest.raises(diagnostics.SophiosError) as sink_exc:
             _ = s_out[bad_port]
         assert sink_exc.value.diagnostic.code is diagnostics.Code.E102
 
-    one_step = Step("one", echo).bind(message=s_in["load"])
+    one_str = Tool("one_str", inputs=Inputs(x=T.String), outputs=Outputs(v=read(stdout)), command=["echo", "{x}"])
+    one_step = Step("one", one_str).bind(x=s_in["load"])
     wf_bare = Workflow("wf_bare", inputs=s_in, steps=[one_step], outputs=Outputs(out=one_step))
-    wf_explicit = Workflow("wf_bare", inputs=s_in, steps=[one_step], outputs=Outputs(out=one_step.stdout))
+    wf_explicit = Workflow("wf_bare", inputs=s_in, steps=[one_step], outputs=Outputs(out=one_step.v))
     assert abt.alpha_equiv(wf_bare.to_kernel(), wf_explicit.to_kernel())
     zero_step = Step("z", Tool("noop", command=["true"]))
     with pytest.raises(diagnostics.SophiosError) as z_exc:
         Workflow("wf_z", steps=[zero_step], outputs=Outputs(bad=zero_step))
     assert z_exc.value.diagnostic.code is diagnostics.Code.E203
-    maybe_in = Inputs(maybe=T.Opt(T.Int))
-    guarded = Step("g", echo).bind(message="ok").when(maybe_in.maybe.is_null())
-    assert Workflow("wf_opt", inputs=maybe_in, steps=[guarded]).to_kernel().name == "wf_opt"
+
+    r_in = Inputs(dyn=T.Any, xs=T.List(T.String), flag=T.Bool)
+    ub = Step.unbox("ub", r_in.dyn, T.Opt(T.String))
+    m_ub = Step.match("m_ub", ub, {T.Some: one_str, T.Null: T.Null}).bind(x=ub)
+    guarded = Step("g", one_str).bind(x="ok").when(r_in.flag)
+    m_g = Step.match("m_g", guarded, {T.Some: one_str, T.Null: T.Null}).bind(x=guarded)
+    sc = Step("sc", one_str).each(x=r_in.xs)
+    tbl_tool = Tool("tbl", outputs=Outputs(rows=read(stdout, T.List(T.Record(v=T.String)))), command=["echo", "[]"])
+    tbl = Step("tbl", tbl_tool)
+    gb = Step.group_by("gb", sc, key=lambda r: r.v)
+    gb_tbl = Step.group_by("gb_tbl", tbl, key=lambda r: r.v)
+    jn = Step.join("jn", sc, tbl, on=lambda a, b: (a.v, b.v))
+    s1 = Step("s1", one_str).bind(x="hi")
+    bx = Step.box("bx", s1)
+    ubx = Step.unbox("ubx", bx, T.Record(v=T.String))
+    pairs = Step.product("pr", r_in.xs, r_in.xs)
+    wf_rec = Workflow(
+        "wf_rec",
+        inputs=r_in,
+        steps=[ub, m_ub, guarded, m_g, sc, tbl, gb, gb_tbl, jn, s1, bx, ubx, pairs],
+        outputs=Outputs(a=m_ub, b=m_g, g=gb, gt=gb_tbl, j=jn, u=ubx, p0=pairs._0),
+    )
+    assert wf_rec.compile(target="cwl").ok
+
+    with pytest.raises(diagnostics.SophiosError) as partial_exc:
+        Step(echo).bind(Inputs(message=T.String, extra=T.Int))
+    assert partial_exc.value.diagnostic.code is diagnostics.Code.E203
+    with pytest.raises(diagnostics.SophiosError) as mix_exc:
+        Step(echo).bind(Inputs(message=T.String), message="hi")
+    assert mix_exc.value.diagnostic.code is diagnostics.Code.E102
+    with pytest.raises(diagnostics.SophiosError) as dn_exc:
+        Step.drop_nulls("bad", Inputs(xs=T.List(T.Int)).xs)
+    assert dn_exc.value.diagnostic.code is diagnostics.Code.E203
+    dn_in = Inputs(xs=T.List(T.Opt(T.String)))
+    dn_wf = Workflow("dn_wf", inputs=dn_in, steps=[Step.drop_nulls("ok", dn_in.xs)])
+    assert dn_wf.compile(target="cwl").ok and dn_wf.compile(target="nextflow").ok
 
     class Mode(T.Enum):
         Fast = T.symbol()
