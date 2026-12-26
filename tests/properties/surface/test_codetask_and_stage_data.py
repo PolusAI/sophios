@@ -22,8 +22,8 @@ from sophios.api.python import Inputs, Needs, Outputs, StageData, Step, Tool, Wo
 from sophios.api.python import types as T
 from sophios.doors.cwl import CwlBackdoor, decode_cwl, encode_cwl
 from sophios.doors.nextflow import NextflowBackdoor
-from sophios.doors.protocols import Lowered, Refused
-from sophios.kernel import abt, dynamics, types
+from sophios.doors.protocols import Lowered, Refused, lower_tolerate_workflows
+from sophios.kernel import abt, dynamics, statics, types
 from sophios.surface import lift, wic
 
 
@@ -297,3 +297,52 @@ def test_codetask_and_at_task_refusals() -> None:
     for bd in (CwlBackdoor(), NextflowBackdoor()):
         rep = bd.compile(bad_wf)
         assert isinstance(rep, Refused) and rep.diagnostics[0].code is diagnostics.Code.E302
+
+
+@pytest.mark.fast
+def test_subworkflow_tolerate_short_circuits_and_compiles(tmp_path: Path) -> None:
+    """`tolerate` on a sub-workflow lowers to Option-monad short-circuiting across Oracle, CWL, and Nextflow."""
+    t1_in = Inputs(x=T.String)
+    t1 = Tool(
+        "s1", inputs=t1_in, outputs=Outputs(a=read("a.txt")),
+        script='[ "$1" = "fail1" ] && exit 2; printf "%s" "A:$1" > a.txt\n', args=[t1_in.x],
+    )
+    t2_in = Inputs(a=T.String)
+    t2 = Tool(
+        "s2", inputs=t2_in, outputs=Outputs(b=read("b.txt")),
+        script='[ "$1" = "A:fail2" ] && exit 3; printf "%s" "B:$1" > b.txt\n', args=[t2_in.a],
+    )
+    p_in = Inputs(x=T.String)
+    s1 = Step(t1).bind(p_in)
+    s2 = Step(t2).bind(a=s1)
+    sub_wf = Workflow("prep", inputs=p_in, steps=[s1, s2], outputs=Outputs(a=s1, b=s2))
+
+    wf_in = Inputs(xs=T.List(T.String))
+    pairs = Step(sub_wf, tolerate="1-125").each(x=wf_in.xs)
+    kept = Step.drop_nulls("kept", pairs)
+    wf = Workflow("top", inputs=wf_in, steps=[pairs, kept], outputs=Outputs(a=kept.a, b=kept.b)).to_kernel()
+
+    lowered = lower_tolerate_workflows(wf)
+    assert statics.check_workflow(lowered).ok
+    run_in = {"xs": abt.ListVal((abt.StringVal("ok"), abt.StringVal("fail1"), abt.StringVal("fail2")))}
+    ora_orig = dynamics.evaluate_workflow(wf, run_in, LocalOracleExec(tmp_path / "orig"))
+    ora_low = dynamics.evaluate_workflow(lowered, run_in, LocalOracleExec(tmp_path / "low"))
+    expected = abt.RecordVal(
+        (("a", abt.ListVal((abt.StringVal("A:ok"),))), ("b", abt.ListVal((abt.StringVal("B:A:ok"),))))
+    )
+    assert isinstance(ora_orig, dynamics.Ok) and ora_orig.value == expected
+    assert isinstance(ora_low, dynamics.Ok) and ora_low.value == expected
+
+    cwl_rep = CwlBackdoor().compile(wf)
+    nf_rep = NextflowBackdoor().compile(wf)
+    assert isinstance(cwl_rep, Lowered) and isinstance(nf_rep, Lowered)
+    if HAS_CWLTOOL:
+        assert_one_way_conformance(CWL_ADAPTER, wf, run_in, tmp_path / "cwl_subtol")
+
+    # Inner un-tolerated scatter or narrower inner tolerate inside a tolerated sub-workflow is refused (E303).
+    sc_in = Inputs(xs=T.List(T.String))
+    bad_sc = Workflow("bad_sc", inputs=sc_in, steps=[Step(t1).each(x=sc_in.xs)])
+    bad_top = Workflow("bt", inputs=sc_in, steps=[Step(bad_sc, tolerate="1-125").bind(sc_in)]).to_kernel()
+    for bd in (CwlBackdoor(), NextflowBackdoor()):
+        rep = bd.compile(bad_top)
+        assert isinstance(rep, Refused) and rep.diagnostics[0].code is diagnostics.Code.E303

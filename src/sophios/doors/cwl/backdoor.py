@@ -14,6 +14,7 @@ from sophios.doors.protocols import (
     TargetReport,
     child_exprs,
     lower_code_task,
+    lower_tolerate_workflows,
     sanitize_ident,
     tolerate_codes_tag,
 )
@@ -1586,6 +1587,7 @@ class CwlBackdoor:
         audit_cwl_workflow(workflow, diags, relocated)
         if diags:
             return Refused(tuple(diags))
+        lowered_wf = lower_tolerate_workflows(workflow)
         files: dict[str, str] = {}
-        root_file = _CwlBundle(files, relocated).emit_workflow(workflow, is_root=True)
+        root_file = _CwlBundle(files, relocated).emit_workflow(lowered_wf, is_root=True)
         return Lowered(flatten_cwl_artifact(Artifact("cwl", root_file, files)))

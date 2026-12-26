@@ -12,6 +12,7 @@ from urllib.request import url2pathname
 
 from sophios import diagnostics
 from sophios.kernel import abt, dynamics, statics, types
+from ._tolerate import audit_tolerate_workflow, lower_tolerate_workflows as _lower_tolerate_workflows
 
 __all__ = [
     "Artifact",
@@ -28,6 +29,7 @@ __all__ = [
     "encode_data_val",
     "file_uri_to_path",
     "lower_code_task",
+    "lower_tolerate_workflows",
     "sanitize_ident",
     "scan_dir_entries",
     "sha256_file",
@@ -334,21 +336,24 @@ def audit_workflow_common(
                     audit_pred_ints(br.pred, domain, origin, out)
                     audit_expr(br.body, env, map_ctx, True, zero_opaque, origin)
                 audit_expr(default, env, map_ctx, True, zero_opaque, origin)
-            case abt.TolerateExpr(_, body):
+            case abt.TolerateExpr(codes, body):
                 match body:
                     case abt.CallExpr(abt.ExecTask() | abt.ScriptTask() | abt.CodeTask()):
-                        pass
+                        audit_expr(body, env, map_ctx, gated_ctx, zero_opaque, origin)
+                    case abt.CallExpr(abt.Workflow() as sub_wf, _):
+                        audit_tolerate_workflow(sub_wf, codes, target, origin, out, target_diag)
+                        audit_expr(body, env, map_ctx, True, zero_opaque, origin)
                     case _:
                         out.append(
                             target_diag(
                                 target,
                                 diagnostics.Code.E303,
-                                f"{target} target supports Tolerate only on direct portable task calls",
-                                "Apply tolerate(...) directly to a portable ExecTask, ScriptTask, or CodeTask call.",
+                                f"{target} target supports Tolerate only on portable task or sub-workflow calls",
+                                "Apply tolerate(...) to a portable task or sub-workflow call.",
                                 origin,
                             )
                         )
-                audit_expr(body, env, map_ctx, gated_ctx, zero_opaque, origin)
+                        audit_expr(body, env, map_ctx, gated_ctx, zero_opaque, origin)
             case abt.AfterExpr(deps, body):
                 if on_after is not None:
                     on_after(deps, zero_opaque, origin, out)
@@ -656,6 +661,11 @@ def tolerate_codes_tag(codes: frozenset[int]) -> str:
     if len(tag) <= 32:
         return tag
     return hashlib.sha256(tag.encode("utf-8")).hexdigest()[:12]
+
+
+def lower_tolerate_workflows(wf: abt.Workflow) -> abt.Workflow:
+    """Lower `TolerateExpr` on sub-`Workflow` calls into portable Option-monad sub-workflows."""
+    return _lower_tolerate_workflows(wf, tolerate_codes_tag)
 
 
 def encode_data_val(val: abt.Val, typ: types.Type) -> str:
