@@ -217,7 +217,7 @@ def autoseg(
             "autoseg",
             inputs=inp,
             steps=[mapped],
-            outputs=Outputs(segmentation=mapped.outputs.output),
+            outputs=Outputs(segmentation=mapped.output),
         )
     else:
         inp = Inputs(
@@ -231,6 +231,6 @@ def autoseg(
             "autoseg",
             inputs=inp,
             steps=[step],
-            outputs=Outputs(segmentation=step.outputs.output),
+            outputs=Outputs(segmentation=step.output),
         )
     return wf, job

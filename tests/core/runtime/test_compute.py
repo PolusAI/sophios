@@ -49,7 +49,7 @@ def _workflow(
         name,
         inputs=inp,
         steps=[step],
-        outputs=Outputs(out=step.outputs.out),
+        outputs=Outputs(out=step.out),
     )
     return wf, Inputs.of(out=out, model=model)
 
@@ -228,7 +228,7 @@ def test_an_output_folder_is_a_folder_its_tool_stages_writable_and_returns_by_a_
     tool = load_core_tool(_OUT_FOLDER[(kind, glob, writable)])
     inp = Inputs(count_data=types.Dir)
     step = Step("count", tool).bind(data=inp.count_data)
-    workflow = Workflow("count", inputs=inp, steps=[step], outputs=Outputs(out=step.outputs.out))
+    workflow = Workflow("count", inputs=inp, steps=[step], outputs=Outputs(out=step.out))
     inputs = Inputs.of(count_data=folder)
     assert compute.build_request(workflow, inputs=inputs)["inputs"] == {
         "count_data": {"class": "Directory", "location": folder}
@@ -261,7 +261,7 @@ def test_a_nextflow_request_sends_an_input_only_a_steps_when_reads() -> None:
         "gated",
         inputs=inp,
         steps=[gated, told],
-        outputs=Outputs(told=told.outputs.out),
+        outputs=Outputs(told=told.out),
     )
     req = compute.build_request(workflow, inputs=Inputs.of(go="yes", gated_word="hi"), target="nextflow")
     assert req["inputs"] == {"go": "yes", "gated_word": "hi"}

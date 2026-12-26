@@ -11,8 +11,8 @@ def workflow() -> Workflow:
         'renamed_step',
         steps=[hello, goodbye],
         outputs=Outputs(
-            hello=hello.outputs.stdout,
-            goodbye=goodbye.outputs.stdout,
+            hello=hello.stdout,
+            goodbye=goodbye.stdout,
         ),
     )
 

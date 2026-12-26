@@ -8,7 +8,7 @@ def workflow() -> Workflow:
     return Workflow(
         'named_output',
         steps=[echo],
-        outputs=Outputs(greeting=echo.outputs.stdout),
+        outputs=Outputs(greeting=echo.stdout),
     )
 
 

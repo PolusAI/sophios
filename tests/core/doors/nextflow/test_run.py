@@ -375,7 +375,7 @@ def test_nextflow_layer2_scatter_order_and_rank_erasure_law(prefix: str, items: 
     mapped = Step("run", tool).each(row=wf_in.rows).bind(
         prefix=wf_in.prefix, item=lambda row: row.item, delay=lambda row: row.delay
     )
-    wf_r1 = Workflow("layer2_order", inputs=wf_in, steps=[mapped], outputs=Outputs(outs=mapped.outputs.out)).to_kernel()
+    wf_r1 = Workflow("layer2_order", inputs=wf_in, steps=[mapped], outputs=Outputs(outs=mapped.out)).to_kernel()
     rows = tuple(
         abt.RecordVal({"item": abt.StringVal(it), "delay": abt.StringVal(f"{0.08 * (len(items) - 1 - i):.2f}")})
         for i, it in enumerate(items)
@@ -389,7 +389,7 @@ def test_nextflow_layer2_scatter_order_and_rank_erasure_law(prefix: str, items: 
         if len(items) == 1:
             s_in = Inputs(prefix=T.String, item=T.String, delay=T.String)
             s0 = Step("run", tool).bind(prefix=s_in.prefix, item=s_in.item, delay=s_in.delay)
-            wf_r0 = Workflow("layer2_r0", inputs=s_in, steps=[s0], outputs=Outputs(out=s0.outputs.out)).to_kernel()
+            wf_r0 = Workflow("layer2_r0", inputs=s_in, steps=[s0], outputs=Outputs(out=s0.out)).to_kernel()
             r0_vals: dict[str, abt.Val] = {
                 "prefix": abt.StringVal(prefix), "item": abt.StringVal(items[0]), "delay": abt.StringVal("0")
             }

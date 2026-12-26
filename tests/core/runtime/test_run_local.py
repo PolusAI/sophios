@@ -656,7 +656,7 @@ _ECHO_OUTPUTS = {
 
 def _echo_wf_with_out() -> Workflow:
     step = adapter_step("echo", message="hello")
-    return Workflow("wf", steps=[step], outputs=Outputs(echo_stdout=step.outputs.stdout))
+    return Workflow("wf", steps=[step], outputs=Outputs(echo_stdout=step.stdout))
 
 
 def _nextflow_argv(base: Path, *passthrough: str, name: str = "wf") -> list[str]:

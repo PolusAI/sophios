@@ -12,13 +12,13 @@ def workflow() -> Workflow:
     touch = Step("touch", Tool.load("std/touch")).bind(filename="empty.txt")
     append = (
         Step("append", Tool.load("std/append"))
-        .bind(file=touch.outputs.file, str="Hello")
+        .bind(file=touch.file, str="Hello")
     )
-    cat = Step("cat", Tool.load("std/cat")).bind(file=append.outputs.file)
+    cat = Step("cat", Tool.load("std/cat")).bind(file=append.file)
     return Workflow(
         "multistep_runner_pyapi",
         steps=[touch, append, cat],
-        outputs=Outputs(result=cat.outputs.stdout),
+        outputs=Outputs(result=cat.stdout),
     )
 
 

@@ -412,7 +412,7 @@ def _write_into(source_path: str = "source.txt") -> tuple[Workflow, dict[str, An
     tool = Tool.load(_WRITE_INTO)
     inp = Inputs(write_into_outDir=types.Dir, write_into_source=types.File)
     step = Step("write_into", tool).bind(outDir=inp.write_into_outDir, source=inp.write_into_source)
-    wf = Workflow("wf", inputs=inp, steps=[step], outputs=Outputs(write_into_outDir=step.outputs.outDir))
+    wf = Workflow("wf", inputs=inp, steps=[step], outputs=Outputs(write_into_outDir=step.outDir))
     return wf, {"write_into_outDir": "made", "write_into_source": source_path}
 
 

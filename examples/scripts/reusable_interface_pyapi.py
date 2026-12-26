@@ -11,7 +11,7 @@ def workflow() -> Workflow:
         "reusable_interface_pyapi_py",
         inputs=inp,
         steps=[echo],
-        outputs=Outputs(stdout=echo.outputs.stdout),
+        outputs=Outputs(stdout=echo.stdout),
     )
 
 

@@ -90,12 +90,12 @@ trim = Step("trim", trim_tool).bind(
     minimum_length=20,
 )
 align = Step("align", align_tool).bind(
-    read1=trim.outputs.trimmed_reads_1,
-    read2=trim.outputs.trimmed_reads_2,
+    read1=trim.trimmed_reads_1,
+    read2=trim.trimmed_reads_2,
     index_zip=wf_in.index_zip,
 )
 bam_qc = Step("bam_qc", qc_tool).bind(
-    reads_file=align.outputs.bam,
+    reads_file=align.bam,
     format_enum="bam",
 )
 

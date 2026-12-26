@@ -14,9 +14,9 @@ def workflow() -> Workflow:
     )
     inp = Inputs(words=List(String, default=["hello world", "what world?"]))
     pairs = Step.product("pairs", inp.words, inp.words)
-    echo_map = Step("echo_map", echo_3).each(pair=pairs.outputs)
+    echo_map = Step("echo_map", echo_3).each(pair=pairs)
     echo_map = echo_map.bind(message1=lambda words: words._0, message2=lambda words: words._1, message3="scalar")
-    outputs = Outputs(printed=echo_map.outputs.stdout)
+    outputs = Outputs(printed=echo_map.stdout)
     return Workflow("scatter_pyapi_py", inputs=inp, steps=[pairs, echo_map], outputs=outputs)
 
 

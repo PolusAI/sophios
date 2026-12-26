@@ -77,7 +77,7 @@ def _step(
     else:
         wf_in = Inputs()
         step = Step(name, built)
-    return Workflow('site', inputs=wf_in, steps=[step], outputs=Outputs(out=step.outputs.out))
+    return Workflow('site', inputs=wf_in, steps=[step], outputs=Outputs(out=step.out))
 
 
 @pytest.fixture(name='slurm')
@@ -933,7 +933,7 @@ def test_a_runs_one_job_asks_for_the_most_any_step_states(
         Step(f's{at}', load_core_tool(name)).bind(source=getattr(wf_in, f's{at}_source'))
         for at, name in enumerate(tools)
     ]
-    workflow = Workflow('site', inputs=wf_in, steps=steps, outputs=Outputs(out=steps[-1].outputs.out))
+    workflow = Workflow('site', inputs=wf_in, steps=steps, outputs=Outputs(out=steps[-1].out))
     assert workflow_resource_summary(workflow.to_kernel())[0] == needs
 
 

@@ -11,7 +11,7 @@ def workflow() -> Workflow:
         'cat_file',
         inputs=inp,
         steps=[cat],
-        outputs=Outputs(contents=cat.outputs.stdout),
+        outputs=Outputs(contents=cat.stdout),
     )
 
 

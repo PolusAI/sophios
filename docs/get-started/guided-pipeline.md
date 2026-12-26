@@ -87,10 +87,10 @@ check = (
         {Mode.Fast: quick, Mode.Careful: careful},
         title="QC check",
     )
-    .each(reads=clean.outputs.trimmed, drop_nulls=True)
+    .each(reads=clean.trimmed, drop_nulls=True)
 )
 
-outputs = Outputs(reports=check.outputs.report)
+outputs = Outputs(reports=check.report)
 qc = Workflow(
     "cohort_qc",
     title="Cohort Read QC",
@@ -195,7 +195,7 @@ Every visual cue tells you how the step behaves:
 
 Three common cohort-pipeline mistakes are caught statically on your laptop before any job starts:
 
-1. **Forgetting `drop_nulls`:** Wire `clean.outputs.trimmed` (`List(Opt(File))`) into `check` without `drop_nulls=True`. Sophios stops with **`E203` (`type_mismatch`)**, pointing directly at `check.reads` because `quick` expects a real `File`, not a possibly missing `Opt(File)`.
+1. **Forgetting `drop_nulls`:** Wire `clean.trimmed` (`List(Opt(File))`) into `check` without `drop_nulls=True`. Sophios stops with **`E203` (`type_mismatch`)**, pointing directly at `check.reads` because `quick` expects a real `File`, not a possibly missing `Opt(File)`.
 2. **Adding a new mode and forgetting to wire it:** Add `Deep = symbol()` to `Mode` without adding a `Mode.Deep` branch to `Step.match`. Sophios stops with **`E205` (`non_exhaustive`)** naming the unhandled `Deep` case.
 3. **Using a raw string key in Python `Step.match`:** Pass `{"Fast": quick}` instead of `{Mode.Fast: quick}`. Sophios refuses with **`E205`** so typos like `"Fsat"` can never slip past review.
 

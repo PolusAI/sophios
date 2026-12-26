@@ -195,7 +195,7 @@ CLI tools frequently accept boolean switches, optional `--key value` arguments, 
 
 ## Capturing outputs
 
-Every tool output declares both its **type** and its **capture source** (`stdout`, `stderr`, `path`, `glob`, `text` directly inside `Outputs(...)` in Python; `Type = source` in `.wic`). All captures accept input port handles (for example `path(inputs.reads.nameroot, ".bam")` or `path(inputs.out_dir, Dir)`):
+Every tool output declares both its **type** and its **capture source** (`stdout`, `stderr`, `path`, `glob`, `read` directly inside `Outputs(...)` in Python; `Type = source` in `.wic`). All captures accept input port handles (for example `path(inputs.reads.nameroot, ".bam")` or `path(inputs.out_dir, Dir)`), and `path(...)`/`read("<file>")` output ports can be passed straight into `command`, `args`, or `env` as sink handles (`out.masks`) so the path is written once:
 
 | Capture source | Python (`sophios.api.python`) | `.wic` | Meaning |
 |---|---|---|---|

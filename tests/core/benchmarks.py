@@ -51,11 +51,11 @@ def _build_deep_nesting(depth: int) -> Workflow:
         command=["echo", "{text}"],
     )
     leaf = Step("leaf", echo).bind(text=inp.msg)
-    curr = Workflow("level_0", inputs=inp, steps=[leaf], outputs=Outputs(out=leaf.outputs.out))
+    curr = Workflow("level_0", inputs=inp, steps=[leaf], outputs=Outputs(out=leaf.out))
     for level in range(1, depth + 1):
         outer_in = Inputs(msg=types.String(default="hello"))
         call = Step(f"call_{level}", curr).bind(msg=outer_in.msg)
-        curr = Workflow(f"level_{level}", inputs=outer_in, steps=[call], outputs=Outputs(out=call.outputs.out))
+        curr = Workflow(f"level_{level}", inputs=outer_in, steps=[call], outputs=Outputs(out=call.out))
     return curr
 
 

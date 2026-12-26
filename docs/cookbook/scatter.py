@@ -20,14 +20,14 @@ def workflow() -> Workflow:
     pairs = Step.product('pairs', inputs.greetings, inputs.targets)
     mapped = (
         Step('echo_3', echo_3)
-        .each(pair=pairs.outputs)
+        .each(pair=pairs)
         .bind(
             message1=lambda p: p._0,
             message2=lambda p: p._1,
             message3='and stars',
         )
     )
-    outputs = Outputs(lines=mapped.outputs.stdout)
+    outputs = Outputs(lines=mapped.stdout)
     return Workflow(
         'scatter',
         inputs=inputs,

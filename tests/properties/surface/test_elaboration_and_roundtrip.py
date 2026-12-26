@@ -205,8 +205,8 @@ def _build_roundtrip_wf(tools: tuple[Tool, Tool, Tool, Tool]) -> Workflow:
     )
     make = Step("make", touch, tolerate=True).each(filename=wf_in.names)
     nested = Step("nested", touch).each(filename=wf_in.tags).each(tag=wf_in.tags)
-    show = Step("show", cat).each(file=make.outputs.file, drop_nulls=True)
-    align = Step.match("align", wf_in.mode, {_Mode.Fast: quick, _Mode.Accurate: deep}).bind(items=show.outputs.stdout)
+    show = Step("show", cat).each(file=make.file, drop_nulls=True)
+    align = Step.match("align", wf_in.mode, {_Mode.Fast: quick, _Mode.Accurate: deep}).bind(items=show.stdout)
     guarded = Step("guarded", touch).bind(filename=wf_in.meta.tag).when(wf_in.flag)
     pick = Step.choose(
         "pick",
@@ -214,12 +214,12 @@ def _build_roundtrip_wf(tools: tuple[Tool, Tool, Tool, Tool]) -> Workflow:
         (~wf_in.flag, quick),
         default=deep,
         after=[align],
-    ).bind(items=show.outputs.stdout)
+    ).bind(items=show.stdout)
     return Workflow(
         "greet",
         inputs=wf_in,
         steps=[make, nested, show, align, guarded, pick],
-        outputs=Outputs(out=pick.outputs.bam, shown=show.outputs.stdout, grid_out=nested.outputs.file),
+        outputs=Outputs(out=pick.bam, shown=show.stdout, grid_out=nested.file),
     )
 
 
@@ -298,12 +298,12 @@ def test_python_guards_symbolic_bool_and_duplicate_steps() -> None:
     with pytest.raises(diagnostics.SophiosError) as exc_dup:
         s1 = Step("touch", touch).bind(filename=inp.x)
         s2 = Step("touch", touch).bind(filename=inp.x)
-        Workflow("dup", inputs=inp, steps=[s1, s2], outputs=Outputs(out=s2.outputs.file))
+        Workflow("dup", inputs=inp, steps=[s1, s2], outputs=Outputs(out=s2.file))
     alt = Tool("touch", inputs=Inputs(x=T.String), outputs=Outputs(), command=["echo", "alt"])
     with pytest.raises(diagnostics.SophiosError) as exc_tool:
         s1 = Step("a", touch).bind(filename=inp.x)
         s2 = Step("b", alt).bind(x=inp.x)
-        Workflow("dup_t", inputs=inp, steps=[s1, s2], outputs=Outputs(out=s1.outputs.file))
+        Workflow("dup_t", inputs=inp, steps=[s1, s2], outputs=Outputs(out=s1.file))
     assert exc_res.value.diagnostic.code is diagnostics.Code.E102
     assert exc_port.value.diagnostic.code is diagnostics.Code.E102
     assert exc_dup.value.diagnostic.code is diagnostics.Code.E202
@@ -586,7 +586,7 @@ def test_union_ports_at_step_call_sites_and_sci_utf8() -> None:
     )
     wf_in = Inputs(f=T.File, x=T.Float, tag=T.String(default="café"))
     step = Step("call", tool).bind(src=wf_in.f, val=5).when((wf_in.x > 1e-5) & (wf_in.tag == "café"))
-    py_wf = Workflow("u_wf", inputs=wf_in, steps=[step], outputs=Outputs(res=step.outputs.out))
+    py_wf = Workflow("u_wf", inputs=wf_in, steps=[step], outputs=Outputs(res=step.out))
     wic_s = py_wf.write()
     assert '"café"' in wic_s and '"μm"' in tool.write()
     resolver = syntax.DictResolver({tool.name: tool.to_kernel()})
@@ -614,7 +614,7 @@ def test_lockstep_map_roundtrip_and_eval() -> None:
     )
     wf_in = Inputs(ns=T.List(T.Int), ss=T.List(T.String))
     step = Step("p", pair).each(n=wf_in.ns, s=wf_in.ss).when(lambda count, word: count > 0)
-    wf_py = Workflow("lockstep_wf", inputs=wf_in, steps=[step], outputs=Outputs(res=step.outputs.out))
+    wf_py = Workflow("lockstep_wf", inputs=wf_in, steps=[step], outputs=Outputs(res=step.out))
     res = syntax.DictResolver({"pair_t": pair.to_kernel()})
     wf_wic = _expect_wf(wf_py.write(), res)
     assert abt.alpha_equiv(wf_py.to_kernel(), wf_wic)

@@ -46,7 +46,7 @@ Writes `<workflow>.wic.gv`, `<workflow>.wic.gv.png`, and `<workflow>.svg` into `
 | **Bold** border | Looped step (`each:`) |
 | **Dashed** border | Conditional (`when:`) or failure-tolerant (`on_failure: tolerate`) step — output is `Opt` |
 | **Double** border | Collapsed subworkflow (controlled by `depth`) |
-| Solid blue arrow | Explicit dataflow edge (`!*` / `step.outputs.<port>`) |
+| Solid blue arrow | Explicit dataflow edge (`!*` / `step.<port>`) |
 | Dashed blue arrow | Ordering-only dependency (`after:`) |
 | Solid black/white arrow | Inferred dataflow edge |
 

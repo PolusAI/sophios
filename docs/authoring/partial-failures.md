@@ -55,7 +55,7 @@ fail = Step("fail", Tool.load(TUTORIALS / "fail.wic"), tolerate=True).each(
     with_probability=wf_in.probabilities
 )
 echo = Step("echo", Tool.load("std/echo")).each(
-    message=fail.outputs.failout,
+    message=fail.failout,
     drop_nulls=True,
 )
 flow = Workflow("test_rand_fail", inputs=wf_in, steps=[fail, echo])

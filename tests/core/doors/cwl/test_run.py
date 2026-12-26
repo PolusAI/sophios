@@ -46,7 +46,7 @@ def test_cwl_opaque_include_packing_and_errors(tmp_path: Path) -> None:
     t = Tool.load(tool, base_dir=tmp_path)
     wf_in = Inputs(x=String)
     s = Step("s", t).bind(x=wf_in.x)
-    wf = Workflow("inc_wf", inputs=wf_in, steps=[s], outputs=Outputs(out=s.outputs.out))
+    wf = Workflow("inc_wf", inputs=wf_in, steps=[s], outputs=Outputs(out=s.out))
     res = driver.compile_workflow(wf.to_kernel(), target="cwl", out=tmp_path / "out")
     assert res.ok and res.root_path is not None, res.diagnostics
     if HAS_CWLTOOL:
@@ -68,9 +68,9 @@ def test_cwl_mixed_targets_and_step_default_folding(tmp_path: Path) -> None:
 
     wf_in = Inputs(msg=String)
     s1 = Step("step_v1", t1).bind(msg=wf_in.msg)
-    s2 = Step("read_it", cat_t).bind(file=s1.outputs["out-file"])
-    s3 = Step("step_v2", t2).bind(x=s2.outputs.stdout)
-    wf_py = Workflow("mixed_py", inputs=wf_in, steps=[s1, s2, s3], outputs=Outputs(res=s3.outputs.y))
+    s2 = Step("read_it", cat_t).bind(file=s1["out-file"])
+    s3 = Step("step_v2", t2).bind(x=s2.stdout)
+    wf_py = Workflow("mixed_py", inputs=wf_in, steps=[s1, s2, s3], outputs=Outputs(res=s3.y))
     res_py = driver.compile_workflow(wf_py.to_kernel(), target="cwl", out=tmp_path / "out_py")
     assert res_py.ok and res_py.root_path is not None and res_py.artifact is not None
     assert_no_proprietary_keys(res_py.artifact.files)

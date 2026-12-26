@@ -18,10 +18,10 @@ def workflow() -> Workflow:
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
     append = (
         Step('append', Tool.load('std/append'))
-        .bind(file=touch.outputs.file, str='Hello, Sophios')
+        .bind(file=touch.file, str='Hello, Sophios')
     )
-    count = Step('word_count', word_count).bind(text=append.outputs.file)
-    outputs = Outputs(counts=count.outputs.counts)
+    count = Step('word_count', word_count).bind(text=append.file)
+    outputs = Outputs(counts=count.counts)
     return Workflow(
         'count_words',
         steps=[touch, append, count],

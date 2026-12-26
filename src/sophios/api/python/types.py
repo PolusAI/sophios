@@ -533,10 +533,9 @@ class _JoinArg(_Joinable):
 def _render_join_part(part: object, *, quote: bool) -> str:
     match part:
         case str():
-            escaped = part.replace("{", "{{").replace("}", "}}")
-            if quote and (any(c.isspace() for c in escaped) or '"' in escaped):
-                return syntax.format_quoted(escaped)
-            return escaped
+            if quote and (any(c.isspace() for c in part) or '"' in part):
+                return syntax.format_quoted(part)
+            return part.replace("{", "{{").replace("}", "}}")
         case _JoinArg(source, env_source):
             return source if quote else env_source
         case _RuntimeHole(field):

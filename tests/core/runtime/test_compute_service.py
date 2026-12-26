@@ -450,7 +450,7 @@ def _writes(directory: Path, out: str) -> tuple[Workflow, compute.InputValues]:
     tool = Tool.load(tool_path)
     inp = Inputs(write_out=types.Dir)
     step = Step('write', tool).bind(out=inp.write_out)
-    wf = Workflow('writes', inputs=inp, steps=[step], outputs=Outputs(write_out=step.outputs.out))
+    wf = Workflow('writes', inputs=inp, steps=[step], outputs=Outputs(write_out=step.out))
     return wf, Inputs.of(write_out=out)
 
 
@@ -574,7 +574,7 @@ def _segments(root: str, scatter: bool, container: bool) -> tuple[Workflow, comp
         )
         mapped = Step('autoseg_map', tool).bind(input=inp.autoseg_input, model=inp.autoseg_model)
         mapped = mapped.each(output=inp.autoseg_output)
-        wf = Workflow('autoseg', inputs=inp, steps=[mapped], outputs=Outputs(segmentation=mapped.outputs.output))
+        wf = Workflow('autoseg', inputs=inp, steps=[mapped], outputs=Outputs(segmentation=mapped.output))
         job = Inputs.of(
             autoseg_input=f'{root}/input_directory',
             autoseg_output=['segmentation-a', 'segmentation-b'],
@@ -587,7 +587,7 @@ def _segments(root: str, scatter: bool, container: bool) -> tuple[Workflow, comp
         autoseg_model=types.Dir,
     )
     step = Step('autoseg', tool).bind(input=inp.autoseg_input, output=inp.autoseg_output, model=inp.autoseg_model)
-    wf = Workflow('autoseg', inputs=inp, steps=[step], outputs=Outputs(segmentation=step.outputs.output))
+    wf = Workflow('autoseg', inputs=inp, steps=[step], outputs=Outputs(segmentation=step.output))
     job = Inputs.of(
         autoseg_input=f'{root}/input_directory',
         autoseg_output='segmentation',
@@ -683,12 +683,12 @@ def test_outputs_of_one_file_name_and_a_folder_staged_writable_agree_on_nextflow
         inputs=inp,
         steps=[first, second, count, keep],
         outputs=Outputs(
-            z=first.outputs.out,
-            a=second.outputs.out,
-            m=first.outputs.out,
-            n=count.outputs.n,
-            k=keep.outputs.kept,
-            b=keep.outputs.held,
+            z=first.out,
+            a=second.out,
+            m=first.out,
+            n=count.n,
+            k=keep.kept,
+            b=keep.held,
         ),
     )
     targets: tuple[tuple[Cluster, TargetName], ...] = ((toil_cluster, 'cwl'), (nextflow_cluster, 'nextflow'))

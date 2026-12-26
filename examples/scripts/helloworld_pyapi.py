@@ -7,7 +7,7 @@ def workflow() -> Workflow:
     return Workflow(
         "helloworld_pyapi_py",
         steps=[echo],
-        outputs=Outputs(stdout=echo.outputs.stdout),
+        outputs=Outputs(stdout=echo.stdout),
     )
 
 
