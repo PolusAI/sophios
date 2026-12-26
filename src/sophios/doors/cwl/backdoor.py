@@ -7,7 +7,17 @@ import math
 from typing import Any, assert_never
 
 from sophios import diagnostics
-from sophios.doors.protocols import Artifact, Lowered, Refused, TargetReport, child_exprs, sanitize_ident
+from sophios.doors.protocols import (
+    Artifact,
+    Lowered,
+    Refused,
+    TargetReport,
+    child_exprs,
+    lower_code_task,
+    lower_tolerate_workflows,
+    sanitize_ident,
+    tolerate_codes_tag,
+)
 from sophios.kernel import abt, statics, types
 from ._bundle import flatten_cwl_artifact
 from .audit import audit_cwl_workflow, relocation_key
@@ -551,6 +561,49 @@ def _cwl_word_args(
     return out
 
 
+def _cwl_data_obj_js(expr: str, typ: types.Type, depth: int = 0) -> str:
+    """Convert a CWL wire value at `expr` into a JSON-ready JS object (exact inverse of `_cwl_read_wire_js`)."""
+    v = f"_sv{depth}"
+    match typ:
+        case types.BoolT() | types.IntT() | types.FloatT() | types.StringT() | types.AnyT():
+            return expr
+        case types.RecordT(()):
+            return "null"
+        case types.ListT(elem):
+            it = f"_si{depth}"
+            sub = _cwl_data_obj_js(it, elem, depth + 1)
+            return expr if sub == it else f"({expr}).map(function({it}){{return {sub};}})"
+        case types.MapT(val_t):
+            k = f"_sk{depth}"
+            o = f"_so{depth}"
+            sub = _cwl_data_obj_js(f"{v}[{k}]", val_t, depth + 1)
+            if sub == f"{v}[{k}]":
+                return f"JSON.parse({expr})"
+            return (
+                f"(function({v}){{var {o}={{}};Object.keys({v}).forEach(function({k}){{{o}[{k}]={sub};}});"
+                f"return {o};}})(JSON.parse({expr}))"
+            )
+        case types.RecordT(items):
+            pairs = [(fn, _cwl_data_obj_js(f"{v}[{json.dumps(fn)}]", ft, depth + 1)) for fn, ft in items]
+            if all(sub == f"{v}[{json.dumps(fn)}]" for fn, sub in pairs):
+                return expr
+            body = ",".join(f"{json.dumps(fn)}:{sub}" for fn, sub in pairs)
+            return f"(function({v}){{return {{{body}}};}})({expr})"
+        case types.SumT() as st if types.is_opt(st):
+            inner = _cwl_data_obj_js(v, st.arms["Some"], depth + 1)
+            return expr if inner == v else f"(function({v}){{return {v}===null?null:{inner};}})({expr})"
+        case types.SumT() as st if types.is_enum(st):
+            return expr
+        case types.SumT(items):
+            branches = "".join(
+                f"if({wire_test_js(v, at, depth + 1)})return {{{json.dumps(lbl)}:{_cwl_data_obj_js(v, at, depth + 1)}}};"
+                for lbl, at in items
+            )
+            return f"(function({v}){{{branches}throw new Error('StageData: unknown Sum arm');}})({expr})"
+        case _:
+            return expr
+
+
 def _render_portable_tool_doc(
     task: abt.ExecTask | abt.ScriptTask, tolerate_codes: frozenset[int] | None, *, emit_done: bool = False
 ) -> dict[str, Any]:
@@ -605,6 +658,14 @@ def _render_portable_tool_doc(
                 listing.append({
                     "entryname": _tmpl_str_or_js(name_t, port_types),
                     "entry": _tmpl_str_or_js(content_t, port_types),
+                })
+            case abt.StageData(port, as_name):
+                pt = port_types[port]
+                ref_js = f"inputs[{json.dumps(port)}]"
+                data_entry = f"$({ref_js})" if pt == types.STRING else f"$(JSON.stringify({_cwl_data_obj_js(ref_js, pt)}))"
+                listing.append({
+                    "entryname": _tmpl_str_or_js(as_name, port_types),
+                    "entry": data_entry,
                 })
             case _:
                 assert_never(st)
@@ -726,14 +787,13 @@ class _CwlBundle:
                 assert isinstance(payload, Mapping) and "text" in payload
                 raw = self.relocated.get(relocation_key(payload), str(payload["text"]))
                 return self.write_tool(name, raw, "o")
-            case abt.ExecTask() | abt.ScriptTask():
-                doc = _render_portable_tool_doc(task, tolerate_codes, emit_done=emit_done)
-                suffix = f"_tol_{'_'.join(str(c) for c in sorted(tolerate_codes))}" if tolerate_codes else ""
-                if emit_done and not task.outputs:
+            case abt.ExecTask() | abt.ScriptTask() | abt.CodeTask():
+                portable = lower_code_task(task) if isinstance(task, abt.CodeTask) else task
+                doc = _render_portable_tool_doc(portable, tolerate_codes, emit_done=emit_done)
+                suffix = f"_tol_{tolerate_codes_tag(tolerate_codes)}" if tolerate_codes else ""
+                if emit_done and not portable.outputs:
                     suffix = f"{suffix}_done"
-                return self.write_tool(f"{task.name}{suffix}", dump_cwl(doc))
-            case abt.CodeTask():
-                raise AssertionError("CodeTask must be refused before emit_task")
+                return self.write_tool(f"{portable.name}{suffix}", dump_cwl(doc))
             case _:
                 assert_never(task)
 
@@ -978,7 +1038,7 @@ class _WorkflowEmit:
         sub_wf = abt.Workflow(
             f"{step_hint}_{tag}_{self.bundle.fresh(tag[0])}",
             tuple(sub_inputs),
-            (abt.Binding("_res", body, abt.StepMeta("body")),),
+            (abt.Binding("_res", body, abt.StepMeta(step_hint)),),
             (("result", abt.Var("_res")),),
         )
         sub_checked = statics.check_workflow(sub_wf)
@@ -1527,6 +1587,7 @@ class CwlBackdoor:
         audit_cwl_workflow(workflow, diags, relocated)
         if diags:
             return Refused(tuple(diags))
+        lowered_wf = lower_tolerate_workflows(workflow)
         files: dict[str, str] = {}
-        root_file = _CwlBundle(files, relocated).emit_workflow(workflow, is_root=True)
+        root_file = _CwlBundle(files, relocated).emit_workflow(lowered_wf, is_root=True)
         return Lowered(flatten_cwl_artifact(Artifact("cwl", root_file, files)))

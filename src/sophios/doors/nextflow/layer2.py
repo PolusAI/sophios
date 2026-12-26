@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, assert_never
 
-from sophios.doors.protocols import child_exprs, sanitize_ident
+from sophios.doors.protocols import child_exprs, lower_code_task, sanitize_ident
 from sophios.kernel import abt, statics, types
 from .audit import find_service_output_folders
 from .codec import (
@@ -477,15 +477,25 @@ class Layer2Compiler:
                 br_outs.append(self._mat(default, env, lines, rem_ctx))
                 return self._merge(br_outs, br_outs[0].typ, lines, ctx)
             case abt.TolerateExpr(codes, body):
-                assert isinstance(body, abt.CallExpr) and isinstance(body.target, (abt.ExecTask, abt.ScriptTask))
-                return self._lower_native_call(body.target, body.args, codes, env, lines, ctx)
+                match body:
+                    case abt.CallExpr(abt.ExecTask() | abt.ScriptTask() as target, args):
+                        return self._lower_native_call(target, args, codes, env, lines, ctx)
+                    case abt.CallExpr(abt.CodeTask() as target, args):
+                        return self._lower_native_call(lower_code_task(target), args, codes, env, lines, ctx)
+                    case _:
+                        raise AssertionError(f"Unsupported tolerated body: {body!r}")
             case abt.CallExpr(target, args):
-                if isinstance(target, abt.Workflow):
-                    return self._lower_subwf_call(target, args, env, lines, ctx)
-                if isinstance(target, abt.OpaqueTask):
-                    return self._lower_opaque_call(target, args, env, lines, ctx)
-                assert isinstance(target, (abt.ExecTask, abt.ScriptTask))
-                return self._lower_native_call(target, args, frozenset(), env, lines, ctx)
+                match target:
+                    case abt.Workflow():
+                        return self._lower_subwf_call(target, args, env, lines, ctx)
+                    case abt.OpaqueTask():
+                        return self._lower_opaque_call(target, args, env, lines, ctx)
+                    case abt.CodeTask():
+                        return self._lower_native_call(lower_code_task(target), args, frozenset(), env, lines, ctx)
+                    case abt.ExecTask() | abt.ScriptTask():
+                        return self._lower_native_call(target, args, frozenset(), env, lines, ctx)
+                    case _:
+                        assert_never(target)
             case abt.MapExpr():
                 return self._scatter_gather(expr, env, lines, ctx)
             case abt.FlattenExpr(inner):
@@ -633,7 +643,11 @@ class Layer2Compiler:
 
         rec_t = types.RecordT({o.name: o.typ for o in target.outputs})
         if is_tol:
-            tol_e = _opt_wrap(f"{plan.name}.out._tol", "true", "false")
+            tol_present = (
+                f"{{ println('sophios-tolerated ' + groovy.json.JsonOutput.toJson("
+                f"[step: {g_str(plan.name)}, exit_code: _v.text.trim().toInteger()])); return true }}()"
+            )
+            tol_e = _opt_wrap(f"{plan.name}.out._tol", tol_present, "false")
             tol_chs = [_Ch(tol_e, types.BOOL, ctx.rank, ctx.guarded)] + [
                 _Ch(port_map[o.name], o.typ, ctx.rank, ctx.guarded) for o in target.outputs
             ]

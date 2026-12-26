@@ -11,24 +11,24 @@ def workflow() -> Workflow:
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
     append = (
         Step('append', Tool.load('std/append'))
-        .bind(file=touch.outputs.file, str='Hello, Sophios')
+        .bind(file=touch.file, str='Hello, Sophios')
     )
     shout = (
         Step('shout', Tool.load(HERE / 'shout.cwl'))
-        .bind(text=append.outputs.file)
+        .bind(text=append.file)
     )
     word_count = (
         Step('word_count', Tool.load(HERE / 'word_count.cwl'))
-        .bind(text=append.outputs.file)
+        .bind(text=append.file)
     )
     combine = (
         Step('combine', Tool.load(HERE / 'combine.cwl'))
-        .bind(text=shout.outputs.shouted, counts=word_count.outputs.counts)
+        .bind(text=shout.shouted, counts=word_count.counts)
     )
     return Workflow(
         'greeting_graph',
         steps=[touch, append, shout, word_count, combine],
-        outputs=Outputs(report=combine.outputs.report),
+        outputs=Outputs(report=combine.report),
     )
 
 

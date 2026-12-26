@@ -59,6 +59,7 @@ def _build_relational_workflow(sink: Tool) -> Workflow:
     row_t = T.Record(k=T.String, v=T.Int)
     wf_in = Inputs(
         nested=T.List(T.List(T.Int), default=[[1, 2]]),
+        maybes=T.List(T.Opt(T.Int), default=[1, T.Null]),
         extra=T.List(T.String, default=["a", "b"]),
         left=T.List(row_t, default=[{"k": "a", "v": 1}]),
         right=T.List(row_t, default=[{"k": "a", "v": 2}]),
@@ -69,25 +70,27 @@ def _build_relational_workflow(sink: Tool) -> Workflow:
         mode=_Mode(default=_Mode.Fast),
     )
     flat = Step.flatten("flat", wf_in.nested)
-    prod = Step.product("prod", flat.outputs, wf_in.extra)
+    compact = Step.drop_nulls("compact", wf_in.maybes)
+    prod = Step.product("prod", flat, wf_in.extra)
     grouped = Step.group_by("grouped", wf_in.left, key=lambda r: r.k)
     joined = Step.join("joined", wf_in.left, wf_in.right, on=lambda a, b: (a.k, b.k))
     boxed = Step.box("boxed", wf_in.raw_num)
-    unboxed = Step.unbox("unboxed", boxed.outputs, T.Int)
-    guarded = Step("guarded", sink, title="Summarize\nRows").bind(n=unboxed.outputs, pairs_n=wf_in.raw_num)
+    unboxed = Step.unbox("unboxed", boxed, T.Int)
+    guarded = Step("guarded", sink, title="Summarize\nRows").bind(n=unboxed, pairs_n=wf_in.raw_num)
     guarded = guarded.when((wf_in.nums[0] > 0) & wf_in.flags["go"])
     outputs = Outputs(
-        flat=flat.outputs,
-        prod=prod.outputs,
-        grouped=grouped.outputs,
-        joined=joined.outputs,
-        unboxed=unboxed.outputs,
-        summary=guarded.outputs.total,
+        flat=flat,
+        compact=compact,
+        prod=prod,
+        grouped=grouped,
+        joined=joined,
+        unboxed=unboxed,
+        summary=guarded.total,
     )
     return Workflow(
         "rel_wf",
         inputs=wf_in,
-        steps=[flat, prod, grouped, joined, boxed, unboxed, guarded],
+        steps=[flat, compact, prod, grouped, joined, boxed, unboxed, guarded],
         outputs=outputs,
     )
 
@@ -101,7 +104,7 @@ def test_tools_steps_and_workflows_are_immutable() -> None:
     """A `Tool`, a `Step` and a `Workflow` refuse a changed attribute, and `inputs` is never a plain dict."""
     sink = _make_sink_tool()
     step = Step("s", sink).bind(n=1, pairs_n=2)
-    wf = Workflow("imm", steps=[step], outputs=Outputs(res=step.outputs.total))
+    wf = Workflow("imm", steps=[step], outputs=Outputs(res=step.total))
     for frozen in (sink, step, wf):
         with pytest.raises(AttributeError):
             setattr(frozen, "name", "mutated")
@@ -113,6 +116,7 @@ def test_tools_steps_and_workflows_are_immutable() -> None:
 @FAST
 @given(
     chunks=st.lists(st.lists(st.integers(-5, 5), min_size=1, max_size=2), min_size=1, max_size=3),
+    maybes=st.lists(st.none() | st.integers(-5, 5), max_size=5),
     left_rows=st.lists(st.tuples(st.sampled_from(("a", "b", "c")), st.integers(0, 9)), max_size=4),
     right_rows=st.lists(st.tuples(st.sampled_from(("a", "b", "c")), st.integers(0, 9)), max_size=4),
     raw_num=st.integers(-20, 20),
@@ -121,16 +125,19 @@ def test_tools_steps_and_workflows_are_immutable() -> None:
 )
 def test_relational_any_index_and_defaults_property(
     chunks: list[list[int]],
+    maybes: list[int | None],
     left_rows: list[tuple[str, int]],
     right_rows: list[tuple[str, int]],
     raw_num: int,
     head_num: int,
     go: bool,
 ) -> None:
-    """Relational steps, `box`/`unbox`, `PIndex`, titles, and defaults round-trip through `.wic` and match Python."""
+    """Relational steps, `drop_nulls`, `box`/`unbox`, `PIndex`, titles, and defaults round-trip and match Python."""
     sink = _make_sink_tool()
     wf = _build_relational_workflow(sink)
-    reloaded = Workflow.load(text=wf.write())
+    wic_text = wf.write()
+    assert "drop_nulls:" in wic_text
+    reloaded = Workflow.load(text=wic_text)
     assert abt.alpha_equiv(wf.to_kernel(), reloaded.to_kernel())
     assert any(b.meta.step_id == "guarded" and b.meta.title == "Summarize\nRows" for b in reloaded.to_kernel().bindings)
 
@@ -138,6 +145,9 @@ def test_relational_any_index_and_defaults_property(
     tags_py = [f"t{idx}" for idx in range(len(flat_py))]
     run_in: dict[str, abt.Val] = {
         "nested": abt.ListVal(tuple(abt.ListVal(tuple(abt.IntVal(n) for n in c)) for c in chunks)),
+        "maybes": abt.ListVal(tuple(
+            abt.InjVal("Null", abt.UNIT_VAL) if m is None else abt.InjVal("Some", abt.IntVal(m)) for m in maybes
+        )),
         "extra": abt.ListVal(tuple(abt.StringVal(t) for t in tags_py)),
         "left": abt.ListVal(tuple(_row_val(k, v) for k, v in left_rows)),
         "right": abt.ListVal(tuple(_row_val(k, v) for k, v in right_rows)),
@@ -151,6 +161,7 @@ def test_relational_any_index_and_defaults_property(
     assert isinstance(res, dynamics.Ok) and isinstance(res.value, abt.RecordVal)
     fields = res.value.fields
     assert fields["unboxed"] == abt.IntVal(raw_num)
+    assert fields["compact"] == abt.ListVal(tuple(abt.IntVal(m) for m in maybes if m is not None))
     assert isinstance(fields["prod"], abt.ListVal) and len(fields["prod"].items) == len(flat_py) * len(tags_py)
     expected_joins = sum(1 for lk, _ in left_rows for rk, _ in right_rows if lk == rk)
     assert isinstance(fields["joined"], abt.ListVal) and len(fields["joined"].items) == expected_joins
@@ -165,23 +176,37 @@ def test_relational_any_index_and_defaults_property(
 @pytest.mark.fast
 def test_unbox_mismatch_and_index_bounds_dynamics() -> None:
     """`unbox` type mismatch and out-of-range/missing `PIndex` fail cleanly with `EvalError` at runtime."""
-    wf_in = Inputs(text=T.String, xs=T.List(T.Int), flags=T.Map(T.Bool))
+    shape_t = T.Sum(circle=T.Float, rect=T.Int)
+    wf_in = Inputs(
+        text=T.String, xs=T.List(T.Int), flags=T.Map(T.Bool),
+        rows=T.List(T.Record(id=T.Int)), shape=shape_t,
+    )
     boxed = Step.box("boxed", wf_in.text)
-    bad_unbox = Step.unbox("bad_unbox", boxed.outputs, T.Int)
-    wf_unbox = Workflow("bad_u", inputs=wf_in, steps=[boxed, bad_unbox], outputs=Outputs(n=bad_unbox.outputs))
+    bad_unbox = Step.unbox("bad_unbox", boxed, T.Int)
+    wf_unbox = Workflow("bad_u", inputs=wf_in, steps=[boxed, bad_unbox], outputs=Outputs(n=bad_unbox))
     base_args: dict[str, abt.Val] = {
         "text": abt.StringVal("nope"),
         "xs": abt.ListVal(()),
         "flags": abt.MapVal(()),
+        "rows": abt.ListVal((abt.RecordVal((("id", abt.IntVal(5)),)),)),
+        "shape": abt.InjVal("circle", abt.FloatVal(1.0)),
     }
     res_u = dynamics.evaluate_workflow(wf_unbox.to_kernel(), base_args, _EchoExec())
     assert isinstance(res_u, dynamics.Fail) and isinstance(res_u.error, dynamics.EvalError)
 
     sink = _make_sink_tool()
     idx_step = Step("idx_s", sink).bind(n=1, pairs_n=1).when((wf_in.xs[0] > 0) & wf_in.flags["missing"])
-    wf_idx = Workflow("bad_i", inputs=wf_in, steps=[idx_step], outputs=Outputs(r=idx_step.outputs.total))
+    wf_idx = Workflow("bad_i", inputs=wf_in, steps=[idx_step], outputs=Outputs(r=idx_step.total))
     res_i = dynamics.evaluate_workflow(wf_idx.to_kernel(), base_args, _EchoExec())
     assert isinstance(res_i, dynamics.Fail) and isinstance(res_i.error, dynamics.EvalError)
+
+    row_step = Step("row_s", sink).bind(n=1, pairs_n=1).when(
+        (wf_in.rows[0].id == 5) & (wf_in.rows[0]["id"] == 5) & (wf_in.shape == shape_t.circle)
+    )
+    wf_row = Workflow("ok_row", inputs=wf_in, steps=[row_step], outputs=Outputs(r=row_step.total))
+    res_r = dynamics.evaluate_workflow(wf_row.to_kernel(), base_args, _EchoExec())
+    assert isinstance(res_r, dynamics.Ok) and isinstance(res_r.value, abt.RecordVal)
+    assert res_r.value.fields["r"] == abt.InjVal("Some", abt.StringVal("2"))
 
 
 @pytest.mark.fast
@@ -219,7 +244,10 @@ def test_step_target_and_predicate_refusals() -> None:
         with pytest.raises(TypeError):
             Step("s", bad_target)  # type: ignore[call-overload]
 
-    wf_in = Inputs(a=T.String, b=T.String, m=_Mode, opt_n=T.Opt(T.Int))
+    wf_in = Inputs(a=T.String, b=T.String, m=_Mode, opt_n=T.Opt(T.Int), flags=T.List(T.Bool))
+    assert not hasattr(wf_in.flags[0], "flag")
+    with pytest.raises(TypeError):
+        _ = (wf_in.a == "x") + "y"
     for op in ("__lt__", "__le__", "__gt__", "__ge__"):
         with pytest.raises(diagnostics.SophiosError) as exc_ord:
             getattr(wf_in.a, op)(wf_in.b)
@@ -253,13 +281,13 @@ def test_cwl_mapping_and_cross_door_composition(tmp_path: Path) -> None:
     wf_in = Inputs(greeting=T.String)
     s_clt = Step("s_clt", decl_tool).bind(msg=wf_in.greeting)
     s_cwl = Step("s_cwl", cwl_tool).bind(msg=wf_in.greeting)
-    s_cat = Step("s_cat", std_cat).bind(file=s_cwl.outputs.out)
+    s_cat = Step("s_cat", std_cat).bind(file=s_cwl.out)
     s_sub = Step("s_sub", sub_wf, title="Sub\nCall").bind(msg=wf_in.greeting)
     composed = Workflow(
         "cross_door",
         inputs=wf_in,
         steps=[s_clt, s_cwl, s_cat, s_sub],
-        outputs=Outputs(prep=s_clt.outputs.out, cat_out=s_cat.outputs.stdout, sub=s_sub.outputs.out),
+        outputs=Outputs(prep=s_clt.out, cat_out=s_cat.stdout, sub=s_sub.out),
     )
     assert not composed.check()
     compiled = composed.compile(target="cwl", out=tmp_path / "cwl_out")
@@ -290,7 +318,7 @@ def _calling(piece: Tool | Workflow) -> Workflow:
     """A workflow of one step, `call`, that runs `piece` on its own input and returns the step's whole value."""
     wf_in = Inputs(greeting=T.String)
     call = Step("call", piece).bind(**{piece.to_kernel().inputs[0].name: wf_in.greeting})
-    return Workflow("outer", inputs=wf_in, steps=[call], outputs=Outputs(out=call.outputs))
+    return Workflow("outer", inputs=wf_in, steps=[call], outputs=Outputs(out=call))
 
 
 def _references(node: object) -> set[str]:
@@ -373,13 +401,13 @@ def test_an_explicit_null_argument_survives_the_lift() -> None:
 @pytest.mark.needs_cwltool
 def test_each_workflow_reads_a_shared_step_on_its_own() -> None:
     """One step gives its port to one workflow, its whole value to another, and both to a third."""
-    tool = Tool("t", inputs=Inputs(n=T.Int), outputs=Outputs(o=read(stdout)),
+    tool = Tool("t", inputs=Inputs(n=T.Int), outputs=Outputs(o=read(stdout), p=read(stderr)),
                 command=["echo"])
     wf_in = Inputs(n=T.Int)
     shared = Step("s", tool).bind(n=wf_in.n)
-    by_port = Workflow("a", inputs=wf_in, steps=[shared], outputs=Outputs(x=shared.outputs.o))
-    by_value = Workflow("b", inputs=wf_in, steps=[shared], outputs=Outputs(rec=shared.outputs))
-    both = Workflow("c", inputs=wf_in, steps=[shared], outputs=Outputs(x=shared.outputs.o, rec=shared.outputs))
+    by_port = Workflow("a", inputs=wf_in, steps=[shared], outputs=Outputs(x=shared.o))
+    by_value = Workflow("b", inputs=wf_in, steps=[shared], outputs=Outputs(rec=shared))
+    both = Workflow("c", inputs=wf_in, steps=[shared], outputs=Outputs(x=shared.o, rec=shared))
     assert not by_port.check() and not by_value.check() and not both.check()
 
 
@@ -393,12 +421,12 @@ def test_cross_door_nextflow_composition(tmp_path: Path) -> None:
 
     wf_in = Inputs(greeting=T.String)
     s_nf = Step("s_nf", nf_tool).bind(msg=wf_in.greeting)
-    s_sub = Step("s_sub", sub_wf, title="Sub\nCall").bind(msg=s_nf.outputs.out)
+    s_sub = Step("s_sub", sub_wf, title="Sub\nCall").bind(msg=s_nf.out)
     composed = Workflow(
         "cross_door_nf",
         inputs=wf_in,
         steps=[s_nf, s_sub],
-        outputs=Outputs(sub=s_sub.outputs.out),
+        outputs=Outputs(sub=s_sub.out),
     )
     assert not composed.check()
     compiled = composed.compile(target="cwl", out=tmp_path / "cwl_out")
@@ -428,7 +456,7 @@ def test_each_walks_lists_together_in_one_call_and_nests_on_a_second(pairs: list
     pair = _pair_tool()
     together = Step("together", pair).each(n=wf_in.ns, s=wf_in.ss)
     nested = Step("nested", pair).each(n=wf_in.ns).each(s=wf_in.ss)
-    wf = Workflow("loops", steps=[together, nested], outputs=Outputs(a=together.outputs.out, b=nested.outputs.out))
+    wf = Workflow("loops", steps=[together, nested], outputs=Outputs(a=together.out, b=nested.out))
     ns = [n for n, _ in pairs]
     ss = [s for _, s in pairs]
     result = _run(
@@ -549,8 +577,8 @@ def test_tool_emit_and_uniform_write_with_handle_captures(tmp_path: Path) -> Non
     assert nf_root.is_file() and (tmp_path / "nf_tool" / "nextflow.config").is_file()
 
     wf_in = Inputs(reads=T.File, out_dir=T.Dir)
-    step = Step("align", tool).bind(reads=wf_in.reads, out_dir=wf_in.out_dir)
-    wf = Workflow("align_wf", inputs=wf_in, steps=[step], outputs=Outputs(counts=step.outputs.counts))
+    step = Step("align", tool).bind(wf_in)
+    wf = Workflow("align_wf", inputs=wf_in, steps=[step], outputs=Outputs(counts=step.counts))
     wf_path = tmp_path / "align_wf.wic"
     wf.write(wf_path)
     assert abt.alpha_equiv(Workflow.load(wf_path).to_kernel(), wf.to_kernel())
@@ -568,7 +596,7 @@ def test_tool_emit_and_uniform_write_with_handle_captures(tmp_path: Path) -> Non
         script='echo "$1"\n', labels=["fast_cpu"],
     )
     sc_step = Step("sc", script_t, labels=["stage1"])
-    sc_wf = Workflow("sc_wf", steps=[sc_step], outputs=Outputs(summary={"n": sc_step.outputs.n}))
+    sc_wf = Workflow("sc_wf", steps=[sc_step], outputs=Outputs(summary={"n": sc_step.n}))
     sc_kernel = script_t.to_kernel()
     assert isinstance(sc_kernel, abt.ScriptTask) and sc_kernel.labels == frozenset({"fast_cpu"})
     assert dict(sc_kernel.env)["GREET"] == ("hello world ", abt.PortRef("meta", "id"))
@@ -577,14 +605,14 @@ def test_tool_emit_and_uniform_write_with_handle_captures(tmp_path: Path) -> Non
 
 @pytest.mark.fast
 def test_regularized_python_api_surface(tmp_path: Path) -> None:
-    """Regularized SDK: single `.load()`, optional `Step` name, unified `.outputs`, typed `Inputs.of`/`load`."""
+    """Regularized SDK: single `.load()`, `step.port`/`step['port']`/bare step, `Inputs[k]`, `Outputs` sinks."""
     from sophios import runners, sites
     from sophios.api.python import Needs, Stage, StageText
 
     assert not hasattr(Inputs, "wic_dict") and not hasattr(Needs, "to_wic_dict")
     assert not hasattr(Stage, "to_wic_dict") and not hasattr(StageText, "to_wic_dict")
     assert not hasattr(Tool, "from_wic") and not hasattr(Tool, "from_clt")
-    assert not hasattr(Workflow, "from_wic") and not hasattr(Step, "output")
+    assert not hasattr(Workflow, "from_wic") and not hasattr(Step, "output") and not hasattr(Step, "outputs")
     assert "RunConfig" in runners.__all__ and "read_config" not in runners.__all__
 
     with pytest.raises(TypeError):
@@ -595,7 +623,7 @@ def test_regularized_python_api_surface(tmp_path: Path) -> None:
     echo = Tool.load("std/echo")
     default_step = Step(echo).bind(message="hi")
     assert default_step.name == "echo"
-    wf = Workflow("demo", steps=[default_step], outputs=Outputs(out=default_step.outputs.stdout))
+    wf = Workflow("demo", steps=[default_step], outputs=Outputs(out=default_step.stdout))
     with pytest.raises(TypeError):
         wf.check(inputs={"x": 1})  # type: ignore[arg-type]
     missing_diags = wf.check(runner=runners.Cwltool(), target="cwl", inputs=Inputs.of(unknown="v"))
@@ -616,13 +644,52 @@ def test_regularized_python_api_surface(tmp_path: Path) -> None:
     cfg = runners.RunConfig("out").policy(runners.RunPolicy(retries=2))
     assert runners.read_config(cfg, local=True).policy == runners.RunPolicy(retries=2)
 
-    names = ("opt", "flag", "repeat", "typ", "declared", "is_null", "ref_name")
+    names = ("name", "bind", "join", "opt", "flag", "repeat", "typ", "declared", "is_null", "ref_name")
     col = Step("s", Tool("colliding", outputs=Outputs(**{n: stdout for n in names}), command=["echo", "ok"]))
-    wf_col = Workflow("wf_col", steps=[col], outputs=Outputs(**{n: getattr(col.outputs, n) for n in names}))
+    wf_col = Workflow("wf_col", steps=[col], outputs=Outputs(**{n: col[n] for n in names}))
     assert tuple(n for n, _ in wf_col.to_kernel().outputs) == names
+
+    s_in = Inputs(load=T.String)
+    s_out = Outputs(
+        dst=path(s_in["load"], ".txt"), meta=read("meta.txt"), log=stdout, many=glob("*.txt", T.List(T.File)),
+    )
+    sink_tool = Tool(
+        "sink_t",
+        inputs=s_in,
+        outputs=s_out,
+        command=["cp", "--out=" + s_out.dst, s_out["meta"]],
+        env={"OUT": s_out.dst},
+    )
+    assert "{load}.txt" in sink_tool.write() and "meta.txt" in sink_tool.write()
+    for bad_port in ("log", "many"):
+        with pytest.raises(diagnostics.SophiosError) as sink_exc:
+            _ = s_out[bad_port]
+        assert sink_exc.value.diagnostic.code is diagnostics.Code.E102
+
+    one_step = Step("one", echo).bind(message=s_in["load"])
+    wf_bare = Workflow("wf_bare", inputs=s_in, steps=[one_step], outputs=Outputs(out=one_step))
+    wf_explicit = Workflow("wf_bare", inputs=s_in, steps=[one_step], outputs=Outputs(out=one_step.stdout))
+    assert abt.alpha_equiv(wf_bare.to_kernel(), wf_explicit.to_kernel())
+    zero_step = Step("z", Tool("noop", command=["true"]))
+    with pytest.raises(diagnostics.SophiosError) as z_exc:
+        Workflow("wf_z", steps=[zero_step], outputs=Outputs(bad=zero_step))
+    assert z_exc.value.diagnostic.code is diagnostics.Code.E203
     maybe_in = Inputs(maybe=T.Opt(T.Int))
     guarded = Step("g", echo).bind(message="ok").when(maybe_in.maybe.is_null())
     assert Workflow("wf_opt", inputs=maybe_in, steps=[guarded]).to_kernel().name == "wf_opt"
+
+    with pytest.raises(diagnostics.SophiosError) as partial_exc:
+        Step(echo).bind(Inputs(message=T.String, extra=T.Int))
+    assert partial_exc.value.diagnostic.code is diagnostics.Code.E203
+    with pytest.raises(diagnostics.SophiosError) as mix_exc:
+        Step(echo).bind(Inputs(message=T.String), message="hi")
+    assert mix_exc.value.diagnostic.code is diagnostics.Code.E102
+    with pytest.raises(diagnostics.SophiosError) as dn_exc:
+        Step.drop_nulls("bad", Inputs(xs=T.List(T.Int)).xs)
+    assert dn_exc.value.diagnostic.code is diagnostics.Code.E203
+    dn_in = Inputs(xs=T.List(T.Opt(T.String)))
+    dn_wf = Workflow("dn_wf", inputs=dn_in, steps=[Step.drop_nulls("ok", dn_in.xs)])
+    assert dn_wf.compile(target="cwl").ok and dn_wf.compile(target="nextflow").ok
 
     class Mode(T.Enum):
         Fast = T.symbol()
@@ -634,7 +701,7 @@ def test_regularized_python_api_surface(tmp_path: Path) -> None:
     wf_ch = Workflow("ch_wf", steps=[Step.choose("c", (ch_in.flag, ch_in.a), default=ch_in.b)])
     assert {p.name for p in wf_ch.to_kernel().inputs} == {"flag", "a", "b"}
     m_step = Step("m", Tool("multi", outputs=Outputs(a=read(stdout), b=read(stderr)), command=["echo", "hi"]))
-    wf_part = Workflow("p_wf", steps=[m_step, Step("u", echo).bind(message=m_step.outputs.a)])
+    wf_part = Workflow("p_wf", steps=[m_step, Step("u", echo).bind(message=m_step.a)])
     assert Workflow.load(text=wf_part.write()).name == "p_wf"
     conv = Tool("a2b", inputs=Inputs(x=T.File("fmt/a")),
                 outputs=Outputs(y=path("o", T.File("fmt/b"))), command=["cp", "{x}", "o"])

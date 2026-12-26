@@ -30,11 +30,13 @@ StageInputDict = TypedDict(
 
 StageTextDict = TypedDict("StageTextDict", {"text": str, "as": str})
 
-type StageDict = StageInputDict | StageTextDict
+StageDataDict = TypedDict("StageDataDict", {"data": str, "as": str})
+
+type StageDict = StageInputDict | StageTextDict | StageDataDict
 
 ScriptDict = TypedDict("ScriptDict", {"interp": str | list[str], "body": str})
 
-TolerateDict = TypedDict("TolerateDict", {"tolerate": list[int]})
+TolerateDict = TypedDict("TolerateDict", {"tolerate": str | list[int | str]})
 
 # An `each:` block: item names to `!* list` references, with an optional `drop_nulls:` and a nested `each:`.
 type EachDict = dict[str, Any]
@@ -73,6 +75,7 @@ StepDict = TypedDict(
         "match": MatchDict,
         "choose": list[ChooseArmDict],
         "flatten": Any,
+        "drop_nulls": Any,
         "product": list[Any],
         "group_by": GroupByDict,
         "join": JoinDict,
@@ -98,6 +101,7 @@ ToolDict = TypedDict(
         "command": NotRequired[str],
         "entrypoint": NotRequired[str],
         "script": NotRequired[str | ScriptDict],
+        "python": NotRequired[str],
         "args": NotRequired[str],
         "stdin": NotRequired[str],
         "stdout": NotRequired[str],
@@ -183,6 +187,12 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
                 "required": ["text", "as"],
                 "additionalProperties": False,
             },
+            {
+                "type": "object",
+                "properties": {"data": str_s, "as": str_s},
+                "required": ["data", "as"],
+                "additionalProperties": False,
+            },
         ]
     }
 
@@ -206,12 +216,24 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
         ]
     }
 
+    tol_range_s: dict[str, Any] = {"type": "string", "pattern": "^[1-9][0-9]*-[1-9][0-9]*$"}
+    tol_item_s: dict[str, Any] = {
+        "anyOf": [{"type": "integer", "minimum": 1, "maximum": 255}, tol_range_s]
+    }
     on_failure_s: dict[str, Any] = {
         "anyOf": [
             {"const": "tolerate"},
             {
                 "type": "object",
-                "properties": {"tolerate": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1}},
+                "properties": {
+                    "tolerate": {
+                        "anyOf": [
+                            {"const": "any"},
+                            tol_range_s,
+                            {"type": "array", "items": tol_item_s, "minItems": 1},
+                        ]
+                    }
+                },
                 "required": ["tolerate"],
                 "additionalProperties": False,
             },
@@ -270,7 +292,10 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
 
     step_kinds: list[dict[str, Any]] = [
         {"required": [k]}
-        for k in ("run", "pipe", "match", "choose", "flatten", "product", "group_by", "join", "box", "unbox")
+        for k in (
+            "run", "pipe", "match", "choose", "flatten", "drop_nulls",
+            "product", "group_by", "join", "box", "unbox",
+        )
     ]
 
     # A mapping that names `run:` runs it and holds nothing else; any other value is given as it is.
@@ -333,6 +358,7 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "match": match_s,
             "choose": choose_s,
             "flatten": {},
+            "drop_nulls": {},
             "product": {"type": "array", "minItems": 1},
             "group_by": group_by_s,
             "join": join_s,
@@ -360,6 +386,7 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "command": str_s,
             "entrypoint": str_s,
             "script": script_s,
+            "python": str_s,
             "args": str_s,
             "stdin": str_s,
             "stdout": str_s,
@@ -367,7 +394,12 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "stage": {"type": "array", "items": stage_s},
         },
         "required": ["tool"],
-        "oneOf": [{"required": ["command"]}, {"required": ["entrypoint"]}, {"required": ["script"]}],
+        "oneOf": [
+            {"required": ["command"]},
+            {"required": ["entrypoint"]},
+            {"required": ["script"]},
+            {"required": ["python"]},
+        ],
         "additionalProperties": False,
     }
 

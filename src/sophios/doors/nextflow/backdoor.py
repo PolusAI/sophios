@@ -5,7 +5,14 @@ import json
 from typing import Any
 
 from sophios import diagnostics
-from sophios.doors.protocols import Artifact, Lowered, Refused, TargetReport, sanitize_ident
+from sophios.doors.protocols import (
+    Artifact,
+    Lowered,
+    Refused,
+    TargetReport,
+    lower_tolerate_workflows,
+    sanitize_ident,
+)
 from sophios.kernel import abt, types
 from .audit import any_container, audit_workflow, find_service_output_folders
 from .codec import (
@@ -24,6 +31,7 @@ __all__ = [
     "NF_ENGINE_CONFIG",
     "NF_MAX_SAFE_INT",
     "NF_OUTPUT_MARKER",
+    "NF_TOLERATED_MARKER",
     "NEXTFLOW_CONFIG",
     "NEXTFLOW_PARAMS",
     "NEXTFLOW_SCRIPT",
@@ -41,6 +49,7 @@ NEXTFLOW_SCRIPT = "workflow.nf"
 NEXTFLOW_CONFIG = "nextflow.config"
 NEXTFLOW_PARAMS = "nextflow_params.json"
 NF_OUTPUT_MARKER = "sophios-output"
+NF_TOLERATED_MARKER = "sophios-tolerated"
 NF_ENGINE_CONFIG = ("docker", "singularity")
 
 
@@ -85,8 +94,9 @@ class NextflowBackdoor:
         audit_workflow(workflow, False, diags)
         if diags:
             return Refused(tuple(diags))
+        lowered_wf = lower_tolerate_workflows(workflow)
         compiler = Layer2Compiler(engine=self._engine, service=False, record=True)
-        script = compiler.render_script(workflow)
+        script = compiler.render_script(lowered_wf)
         l1 = compiler.l1
         config = _render_config(any_container(workflow), self._engine, tuple(l1.config_rules))
         params = {
@@ -136,8 +146,9 @@ class NextflowBackdoor:
                 )
         if diags:
             return Refused(tuple(diags))
+        lowered_wf = lower_tolerate_workflows(workflow)
         compiler = Layer2Compiler(engine=engine, service=True, record=False)
-        script = compiler.render_script(workflow)
+        script = compiler.render_script(lowered_wf)
         given = dict(inputs or {})
         params: dict[str, Any] = {}
         for inp in workflow.inputs:

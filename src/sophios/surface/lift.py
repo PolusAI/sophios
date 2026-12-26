@@ -1,7 +1,7 @@
 """Lift verified Kernel `abt.Task` and `abt.Workflow` nodes into canonical 0.2.0 `.wic` documents."""
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, assert_never
 from ruamel.yaml.comments import TaggedScalar
 
 from sophios import diagnostics
@@ -308,13 +308,18 @@ def format_needs(needs: abt.Needs) -> NeedsDict:
 def _format_stages(stages: Sequence[abt.Stage]) -> list[StageDict]:
     out: list[StageDict] = []
     for st in stages:
-        if isinstance(st, abt.StageInput):
-            item: schema.StageInputDict = {"input": st.port, "as": format_template(st.as_name)}
-            if st.writable:
-                item["writable"] = True
-            out.append(item)
-        else:
-            out.append({"text": format_template(st.content), "as": format_template(st.name)})
+        match st:
+            case abt.StageInput(port, as_name, writable):
+                item: schema.StageInputDict = {"input": port, "as": format_template(as_name)}
+                if writable:
+                    item["writable"] = True
+                out.append(item)
+            case abt.StageText(name, content):
+                out.append({"text": format_template(content), "as": format_template(name)})
+            case abt.StageData(port, as_name):
+                out.append({"data": port, "as": format_template(as_name)})
+            case _:
+                assert_never(st)
     return out
 
 
@@ -330,38 +335,57 @@ def _scaffold_capture(typ: types.Type, name: str) -> abt.Capture:
 def _lift_task(
     task: abt.Task, *, scaffold: bool
 ) -> tuple[ToolWicDoc | None, tuple[diagnostics.Diagnostic, ...]]:
-    if isinstance(task, abt.CodeTask):
-        return None, (
-            syntax.diag_err(
-                diagnostics.Code.E302,
-                f"Reserved CodeTask {task.name!r} has no 0.2.0 `.wic` representation",
-                "Wait for 0.9.0 CodeTask support or author a `tool:` command/script.",
-            ),
-        )
-    if isinstance(task, abt.OpaqueTask):
-        if not scaffold:
-            return None, (
-                syntax.diag_err(
-                    diagnostics.Code.E301,
-                    f"Opaque {task.dialect!r} task {task.name!r} cannot be lifted losslessly to 0.2.0 `.wic`",
-                    "Pass `--scaffold` (or `scaffold=True`) to emit an editable 0.2.0 tool stub.",
-                ),
-            )
-        data: ToolDict = {"tool": task.name}
-        if task.container is not None:
-            data["container"] = task.container
-        if (nd := format_needs(task.needs)):
-            data["needs"] = nd
-        if task.labels:
-            data["labels"] = sorted(task.labels)
-        if task.inputs:
-            data["inputs"] = {p.name: format_port_decl(p) for p in task.inputs}
-        if task.outputs:
-            data["outputs"] = {
-                o.name: format_capture(o.typ, _scaffold_capture(o.typ, o.name)) for o in task.outputs
-            }
-        data["script"] = f"# TODO: port opaque {task.dialect} task {task.name}\nexit 1\n"
-        return ToolWicDoc(data), ()
+    match task:
+        case abt.CodeTask(name, runtime, fn_ref, inputs, outputs, container, needs, labels):
+            if runtime != "python":
+                return None, (
+                    syntax.diag_err(
+                        diagnostics.Code.E302,
+                        f"CodeTask {name!r} uses unsupported runtime {runtime!r}",
+                        "Only `python` CodeTasks are supported.",
+                    ),
+                )
+            data: ToolDict = {"tool": name}
+            if container is not None:
+                data["container"] = container
+            if (nd := format_needs(needs)):
+                data["needs"] = nd
+            if labels:
+                data["labels"] = sorted(labels)
+            if inputs:
+                data["inputs"] = {p.name: format_port_decl(p) for p in inputs}
+            if outputs:
+                data["outputs"] = {o.name: _format_type_local(o.typ) for o in outputs}
+            data["python"] = fn_ref
+            return ToolWicDoc(data), ()
+        case abt.OpaqueTask():
+            if not scaffold:
+                return None, (
+                    syntax.diag_err(
+                        diagnostics.Code.E301,
+                        f"Opaque {task.dialect!r} task {task.name!r} cannot be lifted losslessly to 0.2.0 `.wic`",
+                        "Pass `--scaffold` (or `scaffold=True`) to emit an editable 0.2.0 tool stub.",
+                    ),
+                )
+            data = {"tool": task.name}
+            if task.container is not None:
+                data["container"] = task.container
+            if (nd := format_needs(task.needs)):
+                data["needs"] = nd
+            if task.labels:
+                data["labels"] = sorted(task.labels)
+            if task.inputs:
+                data["inputs"] = {p.name: format_port_decl(p) for p in task.inputs}
+            if task.outputs:
+                data["outputs"] = {
+                    o.name: format_capture(o.typ, _scaffold_capture(o.typ, o.name)) for o in task.outputs
+                }
+            data["script"] = f"# TODO: port opaque {task.dialect} task {task.name}\nexit 1\n"
+            return ToolWicDoc(data), ()
+        case abt.ExecTask() | abt.ScriptTask():
+            pass
+        case _:
+            assert_never(task)
 
     data = {"tool": task.name}
     container = task.cmd.container if isinstance(task, abt.ExecTask) else task.container
@@ -461,7 +485,7 @@ def _expr_to_val_ref(expr: abt.Expr, var_aliases: _Names) -> Any:
                 return None if lbl == "Null" else _expr_to_val_ref(payload, var_aliases)
             if types.is_enum(as_t):
                 return lbl
-            return _expr_to_val_ref(payload, var_aliases)
+            return {lbl: _expr_to_val_ref(payload, var_aliases)}
         case abt.WidenExpr(inner) | abt.BoxExpr(inner):
             return _expr_to_val_ref(inner, var_aliases)
         case _:
@@ -690,22 +714,49 @@ def _arm_written(
     return _expr_to_val_ref(arm.value, arm.names)
 
 
+def _field_root(expr: abt.Expr) -> str | None:
+    while isinstance(expr, abt.FieldExpr):
+        expr = expr.target
+    return expr.name if isinstance(expr, abt.Var) else None
+
+
+def _reads_path(expr: abt.Expr, target: list[str], names: _Names, skip: str) -> bool:
+    """True if `expr` (ignoring `skip`) reads an un-narrowed reference starting with `target`."""
+    match expr:
+        case abt.Var() | abt.FieldExpr():
+            if _field_root(expr) == skip:
+                return False
+            try:
+                written = _expr_to_val_ref(expr, names)
+            except _CannotWrite:
+                return isinstance(expr, abt.FieldExpr) and _reads_path(expr.target, target, names, skip)
+            if isinstance(written, TaggedScalar) and str(written.value).split(".")[:len(target)] == target:
+                return True
+            return isinstance(expr, abt.FieldExpr) and _reads_path(expr.target, target, names, skip)
+        case abt.CallExpr(_, args):
+            return any(_reads_path(val, target, names, skip) for _, val in args)
+        case abt.ListExpr(items):
+            return any(_reads_path(it, target, names, skip) for it in items)
+        case abt.RecordExpr(fields):
+            return any(_reads_path(val, target, names, skip) for _, val in fields)
+        case abt.InjExpr(_, payload) | abt.WidenExpr(payload) | abt.BoxExpr(payload) | abt.UnboxExpr(payload):
+            return _reads_path(payload, target, names, skip)
+        case _:
+            return False
+
+
 def _match_arms(scrut: abt.Expr, arms: Sequence[abt.CaseArm], names: _Names) -> tuple[Any, list[_Arm]]:
-    """`on:` and each case; inside a case that binds a value the matched name means that value, so nothing else
-    may use it there."""
+    """`on:` and each case; inside a case that binds a value the matched path means that value, so nothing else
+    may read that path there."""
     on = _expr_to_val_ref(scrut, names)
     if not isinstance(on, TaggedScalar):
         raise _CannotWrite(scrut)
     matched = str(on.value)
+    target = matched.split(".")
     written_arms: list[_Arm] = []
     for arm in arms:
-        free = abt.free_vars_expr(arm.body) - {arm.binder}
-        if "." in matched and arm.binder in abt.free_vars_expr(arm.body):
+        if arm.binder != "_" and _reads_path(arm.body, target, names, arm.binder):
             raise _CannotWrite(arm.body)
-        for var in free:
-            written = names.get(var, var)
-            if arm.binder != "_" and isinstance(written, str) and written.split(".")[0] == matched:
-                raise _CannotWrite(arm.body)
         arm_names: dict[str, str | _Inline] = dict(names)
         if arm.binder != "_":
             arm_names[arm.binder] = matched
@@ -743,7 +794,7 @@ def _lift_step_expr(
             step["when"] = _fmt_pred(pred, names)
             cur = body
     if isinstance(cur, abt.TolerateExpr):
-        step["on_failure"] = "tolerate" if cur.codes == frozenset({1}) else {"tolerate": sorted(cur.codes)}
+        step["on_failure"] = syntax.format_tolerate_codes(cur.codes)
         cur = cur.body
 
     runs: list[_Arm] = []
@@ -767,7 +818,10 @@ def _lift_step_expr(
             choose_arms.append({"else": _arm_written(runs[-1], foreign, diags, scaffold=scaffold)})
             step["choose"] = choose_arms
         case abt.FlattenExpr(inner):
-            step["flatten"] = _expr_to_val_ref(inner, names)
+            if (dn_src := _is_drop_nulls_over(cur)) is not None:
+                step["drop_nulls"] = _expr_to_val_ref(dn_src, names)
+            else:
+                step["flatten"] = _expr_to_val_ref(inner, names)
         case abt.ProductExpr(lists):
             step["product"] = [_expr_to_val_ref(le, names) for le in lists]
         case abt.GroupByExpr(inner, key):
@@ -860,18 +914,31 @@ def _lift_workflow(
             sdict["labels"] = sorted(b.meta.labels)
 
         proj = projected_of.get(b.var, {})
-        for _, out_expr in wf.outputs:
-            if (port := _extract_projected_port(out_expr, b.var)) is not None and port not in proj:
-                bname = f"{sname}_{port}"
-                proj[port] = bname
-        if proj:
-            sdict["out"] = {p: syntax.tagged("!&", bname) for p, bname in proj.items()}
-        elif b.var in direct_out_of:
-            sdict["out"] = syntax.tagged("!&", direct_out_of[b.var])
-        elif any(oe == abt.Var(b.var) for _, oe in wf.outputs) or not b.var.startswith("_step_"):
-            bname = b.var if not b.var.startswith("_") else f"{sname}_out"
-            var_aliases[b.var] = bname
-            sdict["out"] = syntax.tagged("!&", bname)
+        needs_whole = (
+            b.var in direct_out_of
+            or any(oe == abt.Var(b.var) for _, oe in wf.outputs)
+            or any(
+                b.var in abt.free_vars_expr(other.expr)
+                for other in wf.bindings
+                if other.var not in skip_vars and other.var != b.var
+            )
+        )
+        if needs_whole:
+            whole = direct_out_of.get(b.var) or (b.var if not b.var.startswith("_") else f"{sname}_out")
+            var_aliases[b.var] = whole
+            for port, pvar in proj.items():
+                var_aliases[pvar] = f"{whole}.{port}"
+            sdict["out"] = syntax.tagged("!&", whole)
+        else:
+            for _, out_expr in wf.outputs:
+                if (port := _extract_projected_port(out_expr, b.var)) is not None and port not in proj:
+                    proj[port] = f"{sname}_{port}"
+            if proj:
+                sdict["out"] = {p: syntax.tagged("!&", bname) for p, bname in proj.items()}
+            elif not b.var.startswith("_step_"):
+                bname = b.var if not b.var.startswith("_") else f"{sname}_out"
+                var_aliases[b.var] = bname
+                sdict["out"] = syntax.tagged("!&", bname)
         steps_map[sname] = sdict
 
     if steps_map:
@@ -880,18 +947,12 @@ def _lift_workflow(
     out_d: dict[str, Any] = {}
     for oname, oexpr in wf.outputs:
         assigned = False
-        for sv, proj_map in projected_of.items():
-            if (port := _extract_projected_port(oexpr, sv)) is not None and port in proj_map:
-                out_d[oname] = syntax.tagged("!*", proj_map[port])
+        for sv, sname in var_to_step.items():
+            s_outs = steps_map[sname].get("out")
+            if isinstance(s_outs, dict) and (port := _extract_projected_port(oexpr, sv)) is not None and port in s_outs:
+                out_d[oname] = syntax.tagged("!*", str(s_outs[port].value))
                 assigned = True
                 break
-        if not assigned:
-            for sv, sname in var_to_step.items():
-                s_outs = steps_map[sname].get("out")
-                if isinstance(s_outs, dict) and (port := _extract_projected_port(oexpr, sv)) is not None and port in s_outs:
-                    out_d[oname] = syntax.tagged("!*", str(s_outs[port].value))
-                    assigned = True
-                    break
         if not assigned:
             try:
                 out_d[oname] = _expr_to_val_ref(oexpr, var_aliases)

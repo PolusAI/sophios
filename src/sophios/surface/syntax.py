@@ -654,21 +654,26 @@ class _PredParser:
             raise _SyntaxFail(msg, "Use `==` or `!=`.")
         return node
 
-    def _resolve_sym(self, lbl: str, other: abt.Pred) -> abt.PLit:
-        lit_t: types.Type | None = None
-        if self._env is not None:
-            ot, oerrs = statics.check_pred(self._env, other, self._span)
-            if oerrs:
-                from .elaborate import static_error_to_diagnostic
-                self.extra.extend(static_error_to_diagnostic(e) for e in oerrs)
-                raise _SyntaxFail("", "")
-            if not (types.is_enum(ot) and lbl in ot.arms):
-                self.extra.append(
-                    diag_err(diagnostics.Code.E206, f"`.{lbl}` mismatches Enum", "Use an Enum symbol.", self._span)
-                )
-                raise _SyntaxFail("", "")
-            lit_t = ot
-        return abt.PLit(abt.InjVal(lbl, abt.UNIT_VAL), lit_t)
+    def _cmp_sym(self, op: Literal["==", "!="], expr: abt.Pred, lbl: str, *, sym_on_left: bool) -> abt.Pred:
+        if self._env is None:
+            lit = abt.PLit(abt.InjVal(lbl, abt.UNIT_VAL), None)
+            return abt.PCmp(op, lit, expr) if sym_on_left else abt.PCmp(op, expr, lit)
+        ot, oerrs = statics.check_pred(self._env, expr, self._span)
+        if oerrs:
+            from .elaborate import static_error_to_diagnostic
+            self.extra.extend(static_error_to_diagnostic(e) for e in oerrs)
+            raise _SyntaxFail("", "")
+        if types.is_enum(ot) and lbl in ot.arms:
+            lit = abt.PLit(abt.InjVal(lbl, abt.UNIT_VAL), ot)
+            return abt.PCmp(op, lit, expr) if sym_on_left else abt.PCmp(op, expr, lit)
+        if isinstance(ot, types.SumT) and lbl in ot.arms:
+            tag = abt.PIsTag(expr, lbl)
+            return tag if op == "==" else abt.PNot(tag)
+        self.extra.append(
+            diag_err(diagnostics.Code.E206, f"`.{lbl}` is not a case of {ot}",
+                     "Use an Enum or Sum arm label.", self._span)
+        )
+        raise _SyntaxFail("", "")
 
     def _combine(self, op: str, left: _Node, right: _Node) -> abt.Pred:
         match op:
@@ -685,9 +690,9 @@ class _PredParser:
                         tag = abt.PIsTag(self._req(left), "Null")
                         return tag if op == "==" else abt.PNot(tag)
                     case (("sym", lbl), _):
-                        return abt.PCmp(op, self._resolve_sym(lbl, self._req(right)), self._req(right))
+                        return self._cmp_sym(op, self._req(right), lbl, sym_on_left=True)
                     case (_, ("sym", lbl)):
-                        return abt.PCmp(op, self._req(left), self._resolve_sym(lbl, self._req(left)))
+                        return self._cmp_sym(op, self._req(left), lbl, sym_on_left=False)
                     case _:
                         return abt.PCmp(op, self._req(left), self._req(right))
             case "<" | "<=" | ">" | ">=":
@@ -1076,3 +1081,93 @@ def parse_cmd_template(
         return _parse_cmd_words(text, ports, set(), span)
     except _SyntaxFail as exc:
         return None, (diag_err(diagnostics.Code.E102, exc.msg, exc.fix, span),)
+
+
+_TOLERATE_RANGE_RE = re.compile(r"^([1-9][0-9]*)-([1-9][0-9]*)$")
+
+
+def _parse_tolerate_item(item: Any, out: set[int]) -> str | None:
+    match item:
+        case bool():
+            return f"Invalid exit code {item!r}"
+        case int() if 1 <= item <= 255:
+            out.add(item)
+            return None
+        case int():
+            return f"Exit code {item} must be in 1..255"
+        case str() if item == "any":
+            out.update(abt.TOLERATE_ANY_CODES)
+            return None
+        case str():
+            m = _TOLERATE_RANGE_RE.match(item)
+            if m is None:
+                return f"Invalid tolerate exit-code spec {item!r}"
+            lo = int(m.group(1))
+            hi = int(m.group(2))
+            if lo > hi or hi > 255:
+                return f"Invalid exit-code range {item!r} (expected 1 <= lo <= hi <= 255)"
+            out.update(range(lo, hi + 1))
+            return None
+        case _:
+            return f"Invalid tolerate exit-code entry {item!r}"
+
+
+def parse_tolerate_codes(
+    raw: Any, span: diagnostics.SourceSpan | None = None
+) -> tuple[frozenset[int] | None, tuple[diagnostics.Diagnostic, ...]]:
+    """Parse `on_failure.tolerate` (`"any"`, `"lo-hi"`, or list of ints/ranges) into a non-empty `1..255` set."""
+    items: list[Any]
+    match raw:
+        case str():
+            items = [raw]
+        case list() | tuple() | range():
+            items = list(raw)
+        case _:
+            return None, (
+                diag_err(
+                    diagnostics.Code.E102,
+                    f"Invalid `tolerate` specification {raw!r}",
+                    "Use `tolerate`, `'any'`, `'1-125'`, or a list of exit codes/ranges in 1..255.",
+                    span,
+                ),
+            )
+    if not items:
+        return None, (
+            diag_err(
+                diagnostics.Code.E102,
+                "`tolerate` requires at least one exit code",
+                "Pass e.g. `[1, 2]`, `'1-125'`, or `'any'`.",
+                span,
+            ),
+        )
+    codes: set[int] = set()
+    for item in items:
+        err = _parse_tolerate_item(item, codes)
+        if err is not None:
+            return None, (
+                diag_err(
+                    diagnostics.Code.E102,
+                    err,
+                    "Use integers in 1..255, `'lo-hi'` ranges, or `'any'`.",
+                    span,
+                ),
+            )
+    return frozenset(codes), ()
+
+
+def format_tolerate_codes(codes: frozenset[int]) -> Any:
+    """Format a `TolerateExpr` exit-code set into canonical compact `.wic` `on_failure` syntax."""
+    if codes == frozenset({1}):
+        return "tolerate"
+    if codes == abt.TOLERATE_ANY_CODES:
+        return {"tolerate": "any"}
+    runs = abt.tolerate_code_runs(codes)
+    if len(runs) == 1 and runs[0][1] - runs[0][0] >= 2:
+        return {"tolerate": f"{runs[0][0]}-{runs[0][1]}"}
+    items: list[int | str] = []
+    for lo, hi in runs:
+        if hi - lo >= 2:
+            items.append(f"{lo}-{hi}")
+        else:
+            items.extend(range(lo, hi + 1))
+    return {"tolerate": items}

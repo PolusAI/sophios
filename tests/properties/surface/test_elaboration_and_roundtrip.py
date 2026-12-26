@@ -205,8 +205,8 @@ def _build_roundtrip_wf(tools: tuple[Tool, Tool, Tool, Tool]) -> Workflow:
     )
     make = Step("make", touch, tolerate=True).each(filename=wf_in.names)
     nested = Step("nested", touch).each(filename=wf_in.tags).each(tag=wf_in.tags)
-    show = Step("show", cat).each(file=make.outputs.file, drop_nulls=True)
-    align = Step.match("align", wf_in.mode, {_Mode.Fast: quick, _Mode.Accurate: deep}).bind(items=show.outputs.stdout)
+    show = Step("show", cat).each(file=make.file, drop_nulls=True)
+    align = Step.match("align", wf_in.mode, {_Mode.Fast: quick, _Mode.Accurate: deep}).bind(items=show.stdout)
     guarded = Step("guarded", touch).bind(filename=wf_in.meta.tag).when(wf_in.flag)
     pick = Step.choose(
         "pick",
@@ -214,12 +214,12 @@ def _build_roundtrip_wf(tools: tuple[Tool, Tool, Tool, Tool]) -> Workflow:
         (~wf_in.flag, quick),
         default=deep,
         after=[align],
-    ).bind(items=show.outputs.stdout)
+    ).bind(items=show.stdout)
     return Workflow(
         "greet",
         inputs=wf_in,
         steps=[make, nested, show, align, guarded, pick],
-        outputs=Outputs(out=pick.outputs.bam, shown=show.outputs.stdout, grid_out=nested.outputs.file),
+        outputs=Outputs(out=pick.bam, shown=show.stdout, grid_out=nested.file),
     )
 
 
@@ -298,12 +298,12 @@ def test_python_guards_symbolic_bool_and_duplicate_steps() -> None:
     with pytest.raises(diagnostics.SophiosError) as exc_dup:
         s1 = Step("touch", touch).bind(filename=inp.x)
         s2 = Step("touch", touch).bind(filename=inp.x)
-        Workflow("dup", inputs=inp, steps=[s1, s2], outputs=Outputs(out=s2.outputs.file))
+        Workflow("dup", inputs=inp, steps=[s1, s2], outputs=Outputs(out=s2.file))
     alt = Tool("touch", inputs=Inputs(x=T.String), outputs=Outputs(), command=["echo", "alt"])
     with pytest.raises(diagnostics.SophiosError) as exc_tool:
         s1 = Step("a", touch).bind(filename=inp.x)
         s2 = Step("b", alt).bind(x=inp.x)
-        Workflow("dup_t", inputs=inp, steps=[s1, s2], outputs=Outputs(out=s1.outputs.file))
+        Workflow("dup_t", inputs=inp, steps=[s1, s2], outputs=Outputs(out=s1.file))
     assert exc_res.value.diagnostic.code is diagnostics.Code.E102
     assert exc_port.value.diagnostic.code is diagnostics.Code.E102
     assert exc_dup.value.diagnostic.code is diagnostics.Code.E202
@@ -324,6 +324,8 @@ def _st_surface_error_case(draw: st.DrawFn) -> tuple[str, diagnostics.Code]:
         ("workflow: w\ninputs: { xs: List(Int) }\nsteps:\n  s: { run: t, each: { 'not': !* xs } }\n",
          diagnostics.Code.E102),
         ("workflow: w\ninputs: { x: Int }\nsteps:\n  s: { run: t, on_failure: { tolerate: [0] }, in: { n: !* x } }\n", diagnostics.Code.E102),
+        ("workflow: w\ninputs: { x: Int }\nsteps:\n  s: { run: t, on_failure: { tolerate: '10-5' }, in: { n: !* x } }\n", diagnostics.Code.E102),
+        ("workflow: w\ninputs: { x: Int }\nsteps:\n  s: { run: t, on_failure: { tolerate: [256] }, in: { n: !* x } }\n", diagnostics.Code.E102),
         ("workflow: w\nsteps:\n  s: { run: missing_tool }\n", diagnostics.Code.E104),
         ("tool: bad_hole\ninputs: { x: Int }\ncommand: echo {typo}\n", diagnostics.Code.E201),
         ("workflow: w\nsteps:\n  s: { run: t, in: { n: !* future } }\n", diagnostics.Code.E201),
@@ -358,6 +360,10 @@ def _st_surface_error_case(draw: st.DrawFn) -> tuple[str, diagnostics.Code]:
         ("workflow: w\ninputs:\n  m: Enum(A, B)\nsteps:\n"
          "  s: { match: { on: !* m, cases: { A: { run: t }, B: null } }, in: { n: 1, bogus: 1 } }\n",
          diagnostics.Code.E203),
+        ("workflow: w\ninputs: { xs: List(List(Int)) }\nsteps:\n  s: { flatten: !* xs, in: { bogus: 1 } }\n",
+         diagnostics.Code.E102),
+        ("workflow: w\ninputs: { x: Int }\nsteps:\n  s: { run: t, in: { n: !* x }, after: [x] }\n",
+         diagnostics.Code.E201),
     )
     return draw(st.sampled_from(cases))
 
@@ -582,7 +588,7 @@ def test_union_ports_at_step_call_sites_and_sci_utf8() -> None:
     )
     wf_in = Inputs(f=T.File, x=T.Float, tag=T.String(default="café"))
     step = Step("call", tool).bind(src=wf_in.f, val=5).when((wf_in.x > 1e-5) & (wf_in.tag == "café"))
-    py_wf = Workflow("u_wf", inputs=wf_in, steps=[step], outputs=Outputs(res=step.outputs.out))
+    py_wf = Workflow("u_wf", inputs=wf_in, steps=[step], outputs=Outputs(res=step.out))
     wic_s = py_wf.write()
     assert '"café"' in wic_s and '"μm"' in tool.write()
     resolver = syntax.DictResolver({tool.name: tool.to_kernel()})
@@ -610,7 +616,7 @@ def test_lockstep_map_roundtrip_and_eval() -> None:
     )
     wf_in = Inputs(ns=T.List(T.Int), ss=T.List(T.String))
     step = Step("p", pair).each(n=wf_in.ns, s=wf_in.ss).when(lambda count, word: count > 0)
-    wf_py = Workflow("lockstep_wf", inputs=wf_in, steps=[step], outputs=Outputs(res=step.outputs.out))
+    wf_py = Workflow("lockstep_wf", inputs=wf_in, steps=[step], outputs=Outputs(res=step.out))
     res = syntax.DictResolver({"pair_t": pair.to_kernel()})
     wf_wic = _expect_wf(wf_py.write(), res)
     assert abt.alpha_equiv(wf_py.to_kernel(), wf_wic)
@@ -690,3 +696,60 @@ def test_lockstep_map_roundtrip_and_eval() -> None:
     )
     ch_wf = _expect_wf(flat_choose_wic, res)
     assert isinstance(ch_wf.bindings[0].expr, abt.ChooseExpr) and len(ch_wf.bindings[0].expr.branches) == 1
+
+
+@pytest.mark.fast
+def test_lift_roundtrip_whole_and_field_sum_inj_and_pistag() -> None:
+    """`lift.to_wic_doc` preserves mixed whole+field outputs, `InjExpr` Sum tags, and non-Enum `PIsTag`."""
+    shape_t = types.SumT({"circle": types.FLOAT, "rect": types.INT})
+    t_pair = abt.ExecTask(
+        "mk", (), (abt.OutputDecl("a", types.STRING, abt.ReadCapture(abt.StdoutCapture())),
+                   abt.OutputDecl("b", types.STRING, abt.ReadCapture(abt.StderrCapture()))),
+        abt.Command(abt.LitWord("echo")),
+    )
+    t_use = abt.ExecTask(
+        "use", (abt.PortDecl("sh", shape_t), abt.PortDecl("s", types.STRING)),
+        (abt.OutputDecl("out", types.STRING, abt.ReadCapture(abt.StdoutCapture())),),
+        abt.Command(abt.LitWord("echo")),
+    )
+    wf = abt.Workflow(
+        "b3_wf",
+        (abt.PortDecl("rad", types.FLOAT), abt.PortDecl("sh", shape_t)),
+        (
+            abt.Binding("_step_mk", abt.CallExpr(t_pair, ()), abt.StepMeta("mk")),
+            abt.Binding("whole", abt.Var("_step_mk"), abt.StepMeta("whole")),
+            abt.Binding("part_a", abt.FieldExpr(abt.Var("_step_mk"), "a"), abt.StepMeta("part_a")),
+            abt.Binding(
+                "_step_u",
+                abt.GuardExpr(
+                    abt.PIsTag(abt.PVar("sh"), "circle"),
+                    abt.CallExpr(t_use, (("sh", abt.InjExpr("circle", abt.Var("rad"), shape_t)), ("s", abt.Var("part_a")))),
+                ),
+                abt.StepMeta("u"),
+            ),
+        ),
+        (("rec", abt.Var("whole")), ("a", abt.Var("part_a")), ("u", abt.Var("_step_u"))),
+    )
+    doc, diags = lift.to_wic_doc(wf)
+    assert doc is not None and diags == (), diags
+    reloaded = Workflow.load(text=wic.write_wic(doc)).to_kernel()
+    ex = _ConstExec()
+    ins: dict[str, abt.Val] = {"rad": abt.FloatVal(2.5), "sh": abt.InjVal("circle", abt.FloatVal(1.0))}
+    assert dynamics.evaluate_workflow(reloaded, ins, ex) == dynamics.evaluate_workflow(wf, ins, ex)
+    # Dotted `match` arm reading both the narrowed binder and the un-narrowed dotted path is refused (E301).
+    cfg_t = types.RecordT({"ref": types.opt_t(types.INT)})
+    opt_unit = types.opt_t(types.RecordT(()))
+    t_both = abt.ExecTask(
+        "both", (abt.PortDecl("n", types.INT), abt.PortDecl("w", types.opt_t(types.INT))),
+        (), abt.Command(abt.LitWord("echo")),
+    )
+    clash_call = abt.CallExpr(t_both, (("n", abt.Var("_v")), ("w", abt.FieldExpr(abt.Var("cfg"), "ref"))))
+    clash_wf = abt.Workflow(
+        "clash", (abt.PortDecl("cfg", cfg_t),),
+        (abt.Binding("_m", abt.CaseExpr(abt.FieldExpr(abt.Var("cfg"), "ref"), (
+            abt.CaseArm("Some", "_v", abt.InjExpr("Some", clash_call, opt_unit)),
+            abt.CaseArm("Null", "_", abt.InjExpr("Null", abt.Lit(abt.UNIT_VAL), opt_unit)),
+        )), abt.StepMeta("m")),), (),
+    )
+    _, clash_diags = lift.to_wic_doc(clash_wf)
+    assert any(d.code is diagnostics.Code.E301 for d in clash_diags)

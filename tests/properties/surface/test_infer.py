@@ -49,7 +49,7 @@ def test_conservativity_and_explicit_equivalence_laws(fmts: list[str]) -> None:
     for i, t in enumerate(tools):
         step = Step(f"s{i}", t).bind(inp=cur)
         exp_steps.append(step)
-        cur = step.outputs.out
+        cur = step.out
     exp_on = Workflow("explicit_on", inputs=wf_in, steps=exp_steps, outputs=Outputs(res=cur), infer=True)
     exp_off = Workflow("explicit_on", inputs=wf_in, steps=exp_steps, outputs=Outputs(res=cur), infer=False)
     assert exp_on.notes == ()
@@ -285,7 +285,7 @@ def test_duplicate_sink_guard_refuses_untyped_and_allows_formatted() -> None:
 
     s1 = Step("a", raw_mk)
     with pytest.raises(diagnostics.SophiosError) as exc2:
-        Workflow("dup_mixed", inputs=Inputs(), steps=[s1, Step("b", raw_pair).bind(left=s1.outputs.out)])
+        Workflow("dup_mixed", inputs=Inputs(), steps=[s1, Step("b", raw_pair).bind(left=s1.out)])
     assert exc2.value.diagnostic.code is diagnostics.Code.E208
 
     fmt = "edam/format_1476"
@@ -356,7 +356,7 @@ def test_each_when_and_draw_inferred_edges() -> None:
     assert wf_map.notes == ()
     dot_inf = driver.draw_workflow(wf_map.to_kernel()).source
     assert "mapped -> collect [color=black]" in dot_inf
-    wf_exp = Workflow("map_exp", inputs=wf_in, steps=[s_map, Step("collect", t_gather).bind(items=s_map.outputs.out)])
+    wf_exp = Workflow("map_exp", inputs=wf_in, steps=[s_map, Step("collect", t_gather).bind(items=s_map.out)])
     dot_exp = driver.draw_workflow(wf_exp.to_kernel()).source
     assert "mapped -> collect [color=blue]" in dot_exp
 
@@ -409,13 +409,13 @@ def test_wic_converters_key_and_config_loading(tmp_path: object) -> None:
 
 @pytest.mark.fast
 def test_derived_outputs_resolve_whole_step_alias_reads() -> None:
-    """When step 2 explicitly reads `step1.outputs.outDir`, step 1's `outDir` is consumed and does not clash."""
+    """When step 2 explicitly reads `step1.outDir`, step 1's `outDir` is consumed and does not clash."""
     t1 = _file_tool("dl", {}, {"outDir": T.Dir})
     t2 = _file_tool("mid", {"directory": T.Dir}, {"sub": T.Dir})
     t3 = _file_tool("ren", {"inpDir": T.Dir}, {"outDir": T.Dir})
     s1 = Step("s1", t1)
-    s2 = Step("s2", t2).bind(directory=s1.outputs.outDir)
-    s3 = Step("s3", t3).bind(inpDir=s2.outputs.sub)
+    s2 = Step("s2", t2).bind(directory=s1.outDir)
+    s3 = Step("s3", t3).bind(inpDir=s2.sub)
     wf = Workflow("alias_read_ok", steps=[s1, s2, s3])
     assert [name for name, _ in wf.to_kernel().outputs] == ["outDir"]
 

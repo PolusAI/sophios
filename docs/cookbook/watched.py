@@ -8,12 +8,12 @@ def workflow() -> Workflow:
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
     append = (
         Step('append', Tool.load('std/append'))
-        .bind(file=touch.outputs.file, str='Hello, Sophios')
+        .bind(file=touch.file, str='Hello, Sophios')
     )
     return Workflow(
         'watched',
         steps=[touch, append],
-        outputs=Outputs(greeting=append.outputs.file),
+        outputs=Outputs(greeting=append.file),
     )
 
 

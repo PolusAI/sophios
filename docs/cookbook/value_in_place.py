@@ -8,7 +8,7 @@ def workflow() -> Workflow:
     return Workflow(
         'value_in_place',
         steps=[touch],
-        outputs=Outputs(created=touch.outputs.file),
+        outputs=Outputs(created=touch.file),
     )
 
 
