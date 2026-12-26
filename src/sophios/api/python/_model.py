@@ -809,11 +809,14 @@ def _labels_list(labels: Sequence[str]) -> list[str]:
     return label_list
 
 
+type TolerateSpec = Sequence[int | str] | str | bool | None
+
+
 def _meta_spec(
     spec: wic.StepDict,
     *,
     title: str | None,
-    tolerate: Sequence[int] | bool | None,
+    tolerate: TolerateSpec,
     after: Sequence["Step"],
     labels: Sequence[str] = (),
 ) -> wic.StepDict:
@@ -823,11 +826,10 @@ def _meta_spec(
     if tolerate is True:
         spec["on_failure"] = "tolerate"
     elif tolerate is not None and tolerate is not False:
-        codes = list(tolerate)
-        if not codes or any(isinstance(c, bool) or not isinstance(c, int) or c < 1 for c in codes):
-            _fail(diagnostics.Code.E102, "`tolerate=` exit codes must be positive integers",
-                  "Pass e.g. `tolerate=[1, 2]`.")
-        spec["on_failure"] = {"tolerate": codes}
+        codes, diags = syntax.parse_tolerate_codes(tolerate, None)
+        if diags or codes is None:
+            _raise_diags(diags)
+        spec["on_failure"] = syntax.format_tolerate_codes(codes)
     if after:
         for dep in after:
             if not isinstance(dep, Step):
@@ -882,7 +884,7 @@ class Step:
         /,
         *,
         title: str | None = None,
-        tolerate: Sequence[int] | bool | None = None,
+        tolerate: TolerateSpec = None,
         after: Sequence[Self] = (),
         labels: Sequence[str] = (),
     ) -> None: ...
@@ -895,7 +897,7 @@ class Step:
         /,
         *,
         title: str | None = None,
-        tolerate: Sequence[int] | bool | None = None,
+        tolerate: TolerateSpec = None,
         after: Sequence[Self] = (),
         labels: Sequence[str] = (),
     ) -> None: ...
@@ -907,7 +909,7 @@ class Step:
         /,
         *,
         title: str | None = None,
-        tolerate: Sequence[int] | bool | None = None,
+        tolerate: TolerateSpec = None,
         after: Sequence[Self] = (),
         labels: Sequence[str] = (),
     ) -> None:
@@ -1215,7 +1217,7 @@ class Step:
         steps: Sequence[Self],
         *,
         title: str | None = None,
-        tolerate: Sequence[int] | bool | None = None,
+        tolerate: TolerateSpec = None,
         after: Sequence[Self] = (),
         labels: Sequence[str] = (),
         infer: bool = True,
@@ -1256,7 +1258,7 @@ class Step:
         table: Mapping[object, "_CallTarget | object"],
         *,
         title: str | None = None,
-        tolerate: Sequence[int] | bool | None = None,
+        tolerate: TolerateSpec = None,
         after: Sequence[Self] = (),
         labels: Sequence[str] = (),
     ) -> Self:
@@ -1309,7 +1311,7 @@ class Step:
         *branches: tuple["_PredExpr | Self", "_CallTarget | object"],
         default: "_CallTarget | object",
         title: str | None = None,
-        tolerate: Sequence[int] | bool | None = None,
+        tolerate: TolerateSpec = None,
         after: Sequence[Self] = (),
         labels: Sequence[str] = (),
     ) -> Self:

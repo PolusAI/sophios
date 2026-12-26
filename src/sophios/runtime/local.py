@@ -427,6 +427,10 @@ class RunHandle:
         steps = tuple(StepStatus(name, RunState.FAILED, ended if isinstance(ended, int) else None,
                                  ended if isinstance(ended, str) else None)
                       for name, ended in outcome.failed.items())
+        if outcome.tolerated:
+            print(f'Tolerated failures ({len(outcome.tolerated)}):', file=sys.stderr)
+            for step_name, code in outcome.tolerated:
+                print(f'  - {step_name} (exit {code})', file=sys.stderr)
         if exit_code == 0:
             print(f'Success! Runner outputs are under {self._launch.outdir}/')
             self._status = RunStatus(RunState.COMPLETED, None, self._status.started_at, datetime.now(),
@@ -680,17 +684,37 @@ def run_script_result(request: RunRequest) -> RunResult:
 
 
 def cwltool_main() -> int:
-    """cwltool on this process's arguments, with the known noise in its output silenced.
+    """cwltool on this process's arguments, with known noise silenced and tolerated exits recorded.
 
     `cwltool.main.run`, not `main`: it stops the containers the run started when the run is sent SIGTERM.
     """
+    import cwltool.command_line_tool as _clt
     import cwltool.main
-    # cwltool says what URI it resolved the workflow's path to, and writes its provenance as N-Triples naming no
-    # encoding, so on every run rdflib warns that it writes UTF-8 anyway. Both are silenced here, in the runner's
-    # own process, the only one that says them. schema-salad's warning of a shared id, which a compile gets too,
-    # is silenced by `utils_cwl`.
+
     logging.getLogger('cwltool').addFilter(
         lambda record: not (record.getMessage().startswith("Resolved '") and "' to '" in record.getMessage()))
     warnings.filterwarnings('ignore', message='NTSerializer always uses UTF-8 encoding', category=UserWarning)
-    retval: int = cwltool.main.run(sys.argv[1:])
+
+    orig_collect = _clt.CommandLineTool.collect_output_ports
+
+    def _collect_with_tolerated(
+        self: Any,
+        ports: Any,
+        builder: Any,
+        outdir: str,
+        rcode: int,
+        compute_checksum: bool = True,
+        jobname: str = '',
+        readers: Any = None,
+    ) -> Any:
+        if rcode != 0 and rcode in (self.tool.get('successCodes') or ()):
+            marker = json.dumps({'step': jobname or str(self.tool.get('id', '')), 'exit_code': rcode})
+            print(f'{backends.NF_TOLERATED_MARKER} {marker}', file=sys.stderr, flush=True)
+        return orig_collect(self, ports, builder, outdir, rcode, compute_checksum, jobname, readers)
+
+    _clt.CommandLineTool.collect_output_ports = _collect_with_tolerated  # type: ignore[method-assign]
+    try:
+        retval: int = cwltool.main.run(sys.argv[1:])
+    finally:
+        _clt.CommandLineTool.collect_output_ports = orig_collect  # type: ignore[method-assign]
     return retval

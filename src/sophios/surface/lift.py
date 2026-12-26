@@ -794,7 +794,7 @@ def _lift_step_expr(
             step["when"] = _fmt_pred(pred, names)
             cur = body
     if isinstance(cur, abt.TolerateExpr):
-        step["on_failure"] = "tolerate" if cur.codes == frozenset({1}) else {"tolerate": sorted(cur.codes)}
+        step["on_failure"] = syntax.format_tolerate_codes(cur.codes)
         cur = cur.body
 
     runs: list[_Arm] = []

@@ -798,17 +798,41 @@ class _TaskEmit:
             exec_line = " ".join(script_tokens) + ((" " + " ".join(redirs)) if redirs else "")
 
         if self.tol_codes:
-            pat = "|".join(str(c) for c in sorted(self.tol_codes))
             bash_lines.extend([
                 "    set +e",
                 f"    {exec_line}",
                 "    __sophios_rc=\\$?",
                 "    set -e",
-                f'    if [ "\\$__sophios_rc" -ne 0 ]; then case "\\$__sophios_rc" in {pat}) printf \'%s\' "\\$__sophios_rc" > .sophios_tol ;; *) exit "\\$__sophios_rc" ;; esac; fi',
+                f"    {_nf_tolerate_guard(self.tol_codes)}",
             ])
         else:
             bash_lines.append(f"    {exec_line}")
         return groovy_defs, bash_lines
+
+
+def _nf_tolerate_guard(codes: frozenset[int]) -> str:
+    """Return a compact POSIX shell snippet trapping tolerated exit codes into `.sophios_tol`."""
+    if codes == abt.TOLERATE_ANY_CODES:
+        return 'if [ "\\$__sophios_rc" -ne 0 ]; then printf \'%s\' "\\$__sophios_rc" > .sophios_tol; fi'
+    runs = abt.tolerate_code_runs(codes)
+    if all(hi - lo < 3 for lo, hi in runs):
+        pat = "|".join(str(c) for c in sorted(codes))
+        return (
+            f'if [ "\\$__sophios_rc" -ne 0 ]; then case "\\$__sophios_rc" in '
+            f'{pat}) printf \'%s\' "\\$__sophios_rc" > .sophios_tol ;; '
+            f'*) exit "\\$__sophios_rc" ;; esac; fi'
+        )
+    clauses: list[str] = []
+    for lo, hi in runs:
+        if lo == hi:
+            clauses.append(f'[ "\\$__sophios_rc" -eq {lo} ]')
+        else:
+            clauses.append(f'([ "\\$__sophios_rc" -ge {lo} ] && [ "\\$__sophios_rc" -le {hi} ])')
+    cond = " || ".join(clauses)
+    return (
+        f'if [ "\\$__sophios_rc" -ne 0 ]; then if {cond}; '
+        f'then printf \'%s\' "\\$__sophios_rc" > .sophios_tol; else exit "\\$__sophios_rc"; fi; fi'
+    )
 
 
 class Layer1Emitter:

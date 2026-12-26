@@ -804,6 +804,28 @@ class ChooseExpr:
     default: Expr
 
 
+TOLERATE_ANY_CODES: frozenset[int] = frozenset(range(1, 256))
+
+
+def tolerate_code_runs(codes: frozenset[int]) -> tuple[tuple[int, int], ...]:
+    """Group sorted exit codes into maximal inclusive `(lo, hi)` contiguous runs."""
+    ordered = sorted(codes)
+    if not ordered:
+        return ()
+    runs: list[tuple[int, int]] = []
+    lo = ordered[0]
+    hi = ordered[0]
+    for code in ordered[1:]:
+        if code == hi + 1:
+            hi = code
+        else:
+            runs.append((lo, hi))
+            lo = code
+            hi = code
+    runs.append((lo, hi))
+    return tuple(runs)
+
+
 @dataclass(frozen=True, slots=True)
 class TolerateExpr:
     """Catch TaskFailed(exit in codes) -> Inj(Null, unit); explicit non-zero codes only."""

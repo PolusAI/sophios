@@ -1673,14 +1673,20 @@ def _elab_each(
 
 
 def _wrap_modifiers(
-    be: abt.Expr, bt: types.Type, wp: abt.Pred | None, raw_fail: Any
+    be: abt.Expr,
+    bt: types.Type,
+    wp: abt.Pred | None,
+    raw_fail: Any,
+    diags: list[diagnostics.Diagnostic],
+    span: diagnostics.SourceSpan | None,
 ) -> tuple[abt.Expr, types.Type]:
     if raw_fail is None:
         tol = None
     elif raw_fail == "tolerate":
         tol = frozenset({1})
     else:
-        tol = frozenset(int(c) for c in raw_fail["tolerate"])
+        tol, fdiags = syntax.parse_tolerate_codes(raw_fail["tolerate"], span)
+        diags.extend(fdiags)
     if wp is not None and tol is not None:
         opt_bt = types.opt_t(bt)
         arms = (
@@ -1733,7 +1739,8 @@ def _elab_step_expr(
         syntax.parse_pred(step["when"], senv, syntax.span_of(step, path, "when")) if "when" in step else (None, ())
     )
     diags.extend(pd)
-    be, bt = _wrap_modifiers(be, bt, wp, step.get("on_failure"))
+    fail_span = syntax.span_of(step, path, "on_failure") if "on_failure" in step else None
+    be, bt = _wrap_modifiers(be, bt, wp, step.get("on_failure"), diags, fail_span)
     for loop in reversed(loops):
         be = abt.MapExpr(loop.binder, _subst_zip_expr(be, loop.aliases), loop.over)
         bt = types.ListT(bt)

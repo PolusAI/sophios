@@ -15,6 +15,7 @@ from sophios.doors.nextflow import (
     NEXTFLOW_SCRIPT,
     NF_ENGINE_CONFIG,
     NF_OUTPUT_MARKER,
+    NF_TOLERATED_MARKER,
 )
 from ..diagnostics import Diagnostic, SophiosError
 from ..driver import write_artifact
@@ -80,10 +81,11 @@ class Launch:
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
-    """Parsed workflow outputs and failed step statuses after runner exit."""
+    """Parsed workflow outputs, failed step statuses, and tolerated failures after runner exit."""
 
     outputs: Json | None
     failed: Mapping[str, int | str | None]
+    tolerated: tuple[tuple[str, int], ...] = ()
 
 
 class Backend(Protocol):
@@ -199,16 +201,22 @@ class CwltoolBackend(_Cwl):
             "--outdir",
             outdir,
         ]
+        if runner.keep_going:
+            argv += ["--on-error", "continue"]
         if runner.cache_dir:
             argv += ["--cachedir", runner.cache_dir]
         argv += [*runner.flags, *_documents(basepath, request)]
         return Launch(tuple(argv), dict(request.env), None, outdir)
 
     def outcome(self, request: RunRequest, exit_code: int, stdout: str, log: str, read: Read) -> Outcome:
-        """Read `output_<name>.json` summary and failed cwltool job lines."""
+        """Read `output_<name>.json` summary, failed cwltool jobs, and tolerated step records."""
         del stdout
         summary = read(f"output_{request.workflow_name}.json") if exit_code == 0 else None
-        return Outcome(None if summary is None else json.loads(summary), failed_steps(log.splitlines()))
+        return Outcome(
+            None if summary is None else json.loads(summary),
+            failed_steps(log.splitlines()),
+            recorded_tolerated(log),
+        )
 
 
 class ToilBackend(_Cwl):
@@ -230,6 +238,8 @@ class ToilBackend(_Cwl):
         argv = [runner.program, *container_flags(runner.container_engine), "--relax-path-checks"]
         if "slurm" not in runner.flags:
             argv += _provenance_flags(basepath, request)
+        if runner.keep_going:
+            argv += ["--stopOnFirstFailure", "false"]
         argv += [
             "--outdir",
             outdir,
@@ -246,8 +256,8 @@ class ToilBackend(_Cwl):
 
     def outcome(self, request: RunRequest, exit_code: int, stdout: str, log: str, read: Read) -> Outcome:
         """Parse Toil's trailing JSON output object from stdout."""
-        del request, log, read
-        return Outcome(_last_json_object(stdout) if exit_code == 0 else None, {})
+        del request, read
+        return Outcome(_last_json_object(stdout) if exit_code == 0 else None, {}, recorded_tolerated(log))
 
 
 def _last_json_object(text: str) -> Json | None:
@@ -293,6 +303,23 @@ def recorded_outputs(stdout: str) -> Iterator[tuple[str, Any]]:
         elif isinstance(parsed, Mapping):
             for out_name, out_val in parsed.items():
                 yield str(out_name), out_val
+
+
+def recorded_tolerated(text: str) -> tuple[tuple[str, int], ...]:
+    """Extract `(step, exit_code)` pairs from `sophios-tolerated` marker lines."""
+    entries: list[tuple[str, int]] = []
+    prefix = f"{NF_TOLERATED_MARKER} "
+    for line in text.splitlines():
+        _, has_marker, record = line.partition(prefix)
+        if not has_marker:
+            continue
+        try:
+            parsed = json.loads(record)
+        except ValueError:
+            continue
+        if isinstance(parsed, Mapping) and isinstance(parsed.get("step"), str) and isinstance(parsed.get("exit_code"), int):
+            entries.append((parsed["step"], parsed["exit_code"]))
+    return tuple(entries)
 
 
 def cwl_objects(value: Any) -> Any:
@@ -352,7 +379,10 @@ class NextflowBackend:
         wf_name = lowered.workflow.name
         directory = nextflow_directory(basepath, wf_name)
         files = dict(lowered.artifact.files)
-        files[NEXTFLOW_CONFIG] = files.get(NEXTFLOW_CONFIG, "") + "".join(f"{line}\n" for line in run.config)
+        extra_cfg = list(run.config)
+        if run.runner.keep_going:
+            extra_cfg.append("process.errorStrategy = 'finish'")
+        files[NEXTFLOW_CONFIG] = files.get(NEXTFLOW_CONFIG, "") + "".join(f"{line}\n" for line in extra_cfg)
         write_artifact(replace(lowered.artifact, files=files), directory)
         written_docs = [directory / rel for rel in (NEXTFLOW_SCRIPT, NEXTFLOW_CONFIG, NEXTFLOW_PARAMS) if rel in files]
 
@@ -414,10 +444,11 @@ class NextflowBackend:
         proc_map = names.get("processes", {})
         out_map = names.get("outputs", {})
         failed = {proc_map.get(proc, proc): status for proc, status in nextflow_failed_steps(log.splitlines()).items()}
+        tolerated = tuple((proc_map.get(proc, proc), code) for proc, code in recorded_tolerated(stdout))
         if exit_code != 0:
-            return Outcome(None, failed)
+            return Outcome(None, failed, tolerated)
         outputs = {out_map.get(name, name): cwl_objects(val) for name, val in recorded_outputs(stdout)}
-        return Outcome(outputs, failed)
+        return Outcome(outputs, failed, tolerated)
 
 
 _BACKENDS: Final[Mapping[str, Backend]] = MappingProxyType(

@@ -647,6 +647,17 @@ def _encode_json_val(val: abt.Val, typ: types.Type) -> Any:
             raise ValueError(f"Cannot encode {val!r} as {typ}")
 
 
+def tolerate_codes_tag(codes: frozenset[int]) -> str:
+    """Compact filename-safe tag identifying a `TolerateExpr` exit-code set."""
+    if codes == abt.TOLERATE_ANY_CODES:
+        return "any"
+    parts = [str(lo) if lo == hi else f"{lo}-{hi}" for lo, hi in abt.tolerate_code_runs(codes)]
+    tag = "_".join(parts)
+    if len(tag) <= 32:
+        return tag
+    return hashlib.sha256(tag.encode("utf-8")).hexdigest()[:12]
+
+
 def encode_data_val(val: abt.Val, typ: types.Type) -> str:
     """Serialize a pure-data `Val` for `StageData` (raw UTF-8 for `String`, canonical JSON otherwise)."""
     match (typ, val):

@@ -1081,3 +1081,93 @@ def parse_cmd_template(
         return _parse_cmd_words(text, ports, set(), span)
     except _SyntaxFail as exc:
         return None, (diag_err(diagnostics.Code.E102, exc.msg, exc.fix, span),)
+
+
+_TOLERATE_RANGE_RE = re.compile(r"^([1-9][0-9]*)-([1-9][0-9]*)$")
+
+
+def _parse_tolerate_item(item: Any, out: set[int]) -> str | None:
+    match item:
+        case bool():
+            return f"Invalid exit code {item!r}"
+        case int() if 1 <= item <= 255:
+            out.add(item)
+            return None
+        case int():
+            return f"Exit code {item} must be in 1..255"
+        case str() if item == "any":
+            out.update(abt.TOLERATE_ANY_CODES)
+            return None
+        case str():
+            m = _TOLERATE_RANGE_RE.match(item)
+            if m is None:
+                return f"Invalid tolerate exit-code spec {item!r}"
+            lo = int(m.group(1))
+            hi = int(m.group(2))
+            if lo > hi or hi > 255:
+                return f"Invalid exit-code range {item!r} (expected 1 <= lo <= hi <= 255)"
+            out.update(range(lo, hi + 1))
+            return None
+        case _:
+            return f"Invalid tolerate exit-code entry {item!r}"
+
+
+def parse_tolerate_codes(
+    raw: Any, span: diagnostics.SourceSpan | None = None
+) -> tuple[frozenset[int] | None, tuple[diagnostics.Diagnostic, ...]]:
+    """Parse `on_failure.tolerate` (`"any"`, `"lo-hi"`, or list of ints/ranges) into a non-empty `1..255` set."""
+    items: list[Any]
+    match raw:
+        case str():
+            items = [raw]
+        case list() | tuple() | range():
+            items = list(raw)
+        case _:
+            return None, (
+                diag_err(
+                    diagnostics.Code.E102,
+                    f"Invalid `tolerate` specification {raw!r}",
+                    "Use `tolerate`, `'any'`, `'1-125'`, or a list of exit codes/ranges in 1..255.",
+                    span,
+                ),
+            )
+    if not items:
+        return None, (
+            diag_err(
+                diagnostics.Code.E102,
+                "`tolerate` requires at least one exit code",
+                "Pass e.g. `[1, 2]`, `'1-125'`, or `'any'`.",
+                span,
+            ),
+        )
+    codes: set[int] = set()
+    for item in items:
+        err = _parse_tolerate_item(item, codes)
+        if err is not None:
+            return None, (
+                diag_err(
+                    diagnostics.Code.E102,
+                    err,
+                    "Use integers in 1..255, `'lo-hi'` ranges, or `'any'`.",
+                    span,
+                ),
+            )
+    return frozenset(codes), ()
+
+
+def format_tolerate_codes(codes: frozenset[int]) -> Any:
+    """Format a `TolerateExpr` exit-code set into canonical compact `.wic` `on_failure` syntax."""
+    if codes == frozenset({1}):
+        return "tolerate"
+    if codes == abt.TOLERATE_ANY_CODES:
+        return {"tolerate": "any"}
+    runs = abt.tolerate_code_runs(codes)
+    if len(runs) == 1 and runs[0][1] - runs[0][0] >= 2:
+        return {"tolerate": f"{runs[0][0]}-{runs[0][1]}"}
+    items: list[int | str] = []
+    for lo, hi in runs:
+        if hi - lo >= 2:
+            items.append(f"{lo}-{hi}")
+        else:
+            items.extend(range(lo, hi + 1))
+    return {"tolerate": items}

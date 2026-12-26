@@ -36,7 +36,7 @@ type StageDict = StageInputDict | StageTextDict | StageDataDict
 
 ScriptDict = TypedDict("ScriptDict", {"interp": str | list[str], "body": str})
 
-TolerateDict = TypedDict("TolerateDict", {"tolerate": list[int]})
+TolerateDict = TypedDict("TolerateDict", {"tolerate": str | list[int | str]})
 
 # An `each:` block: item names to `!* list` references, with an optional `drop_nulls:` and a nested `each:`.
 type EachDict = dict[str, Any]
@@ -216,12 +216,24 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
         ]
     }
 
+    tol_range_s: dict[str, Any] = {"type": "string", "pattern": "^[1-9][0-9]*-[1-9][0-9]*$"}
+    tol_item_s: dict[str, Any] = {
+        "anyOf": [{"type": "integer", "minimum": 1, "maximum": 255}, tol_range_s]
+    }
     on_failure_s: dict[str, Any] = {
         "anyOf": [
             {"const": "tolerate"},
             {
                 "type": "object",
-                "properties": {"tolerate": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1}},
+                "properties": {
+                    "tolerate": {
+                        "anyOf": [
+                            {"const": "any"},
+                            tol_range_s,
+                            {"type": "array", "items": tol_item_s, "minItems": 1},
+                        ]
+                    }
+                },
                 "required": ["tolerate"],
                 "additionalProperties": False,
             },

@@ -15,6 +15,7 @@ from sophios.doors.protocols import (
     child_exprs,
     lower_code_task,
     sanitize_ident,
+    tolerate_codes_tag,
 )
 from sophios.kernel import abt, statics, types
 from ._bundle import flatten_cwl_artifact
@@ -785,19 +786,13 @@ class _CwlBundle:
                 assert isinstance(payload, Mapping) and "text" in payload
                 raw = self.relocated.get(relocation_key(payload), str(payload["text"]))
                 return self.write_tool(name, raw, "o")
-            case abt.ExecTask() | abt.ScriptTask():
-                doc = _render_portable_tool_doc(task, tolerate_codes, emit_done=emit_done)
-                suffix = f"_tol_{'_'.join(str(c) for c in sorted(tolerate_codes))}" if tolerate_codes else ""
-                if emit_done and not task.outputs:
+            case abt.ExecTask() | abt.ScriptTask() | abt.CodeTask():
+                portable = lower_code_task(task) if isinstance(task, abt.CodeTask) else task
+                doc = _render_portable_tool_doc(portable, tolerate_codes, emit_done=emit_done)
+                suffix = f"_tol_{tolerate_codes_tag(tolerate_codes)}" if tolerate_codes else ""
+                if emit_done and not portable.outputs:
                     suffix = f"{suffix}_done"
-                return self.write_tool(f"{task.name}{suffix}", dump_cwl(doc))
-            case abt.CodeTask():
-                lowered = lower_code_task(task)
-                doc = _render_portable_tool_doc(lowered, tolerate_codes, emit_done=emit_done)
-                suffix = f"_tol_{'_'.join(str(c) for c in sorted(tolerate_codes))}" if tolerate_codes else ""
-                if emit_done and not lowered.outputs:
-                    suffix = f"{suffix}_done"
-                return self.write_tool(f"{lowered.name}{suffix}", dump_cwl(doc))
+                return self.write_tool(f"{portable.name}{suffix}", dump_cwl(doc))
             case _:
                 assert_never(task)
 
@@ -1042,7 +1037,7 @@ class _WorkflowEmit:
         sub_wf = abt.Workflow(
             f"{step_hint}_{tag}_{self.bundle.fresh(tag[0])}",
             tuple(sub_inputs),
-            (abt.Binding("_res", body, abt.StepMeta("body")),),
+            (abt.Binding("_res", body, abt.StepMeta(step_hint)),),
             (("result", abt.Var("_res")),),
         )
         sub_checked = statics.check_workflow(sub_wf)
