@@ -794,7 +794,10 @@ def _lift_step_expr(
             choose_arms.append({"else": _arm_written(runs[-1], foreign, diags, scaffold=scaffold)})
             step["choose"] = choose_arms
         case abt.FlattenExpr(inner):
-            step["flatten"] = _expr_to_val_ref(inner, names)
+            if (dn_src := _is_drop_nulls_over(cur)) is not None:
+                step["drop_nulls"] = _expr_to_val_ref(dn_src, names)
+            else:
+                step["flatten"] = _expr_to_val_ref(inner, names)
         case abt.ProductExpr(lists):
             step["product"] = [_expr_to_val_ref(le, names) for le in lists]
         case abt.GroupByExpr(inner, key):

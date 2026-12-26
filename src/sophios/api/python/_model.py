@@ -1031,29 +1031,33 @@ class Step:
         spec["in"] = {**self._spec.get("in", {}), port: written[0]}
         return self._evolve(spec=spec, declared=_declared_in(raw))
 
-    def bind(self, **values: object) -> Self:
-        """Bind input ports of this step to handles, literals, or item functions.
-
-        Re-binding an already bound port replaces its previous value. When called after
-        `.each(...)`, any keyword value may be a callable receiving the enclosing loop
-        items positionally in the order they were introduced.
-
-        Args:
-            **values: Mapping of target input port names to workflow input handles,
-                upstream step outputs, typed Python constants, `Path` values (for `File`
-                or `Dir` ports), or callables of the loop items.
-
-        Returns:
-            A new `Step` with the bindings applied.
-
-        Raises:
-            SophiosError: With `E203` on unknown port names or type mismatches, `E202` if
-                a port is already bound as an `.each()` item, or `E102` if a callable has
-                the wrong arity.
-        """
+    def bind(self, inputs: Inputs | None = None, /, **values: object) -> Self:
+        """Bind input ports of this step to handles, literals, item functions, or an exact-matching `Inputs`."""
         step = self
         items = {str(item._ref_name) for item in self._items}
-        for port, raw in values.items():
+        bindings: Mapping[str, object] = values
+        if inputs is not None:
+            if not isinstance(inputs, Inputs):
+                raise TypeError(
+                    f"Positional argument to `.bind(...)` must be an `Inputs` instance, not {type(inputs).__name__}"
+                )
+            if values:
+                _fail(
+                    diagnostics.Code.E102,
+                    "Pass either an `Inputs` table or keyword arguments to `.bind(...)`, not both",
+                    "Use `.bind(wf_in)` for an exact match or `.bind(port=...)` for explicit ports.",
+                )
+            all_ports = {p for target in self._runs for p in _ports(target)}
+            unbound = all_ports - set(self._spec.get("in", {})) - items
+            if set(inputs._handles) != unbound:
+                _fail(
+                    diagnostics.Code.E203,
+                    f"`.bind(Inputs)` requires exact port match for step {self.name!r}: "
+                    f"step expects {sorted(unbound)}, Inputs has {sorted(inputs._handles)}",
+                    "Bind ports explicitly with `.bind(port=wf_in.port)` when port names differ.",
+                )
+            bindings = inputs._handles
+        for port, raw in bindings.items():
             if not any(port in _ports(target) for target in self._runs):
                 allowed = sorted({p for target in self._runs for p in _ports(target)})
                 _fail(
@@ -1449,6 +1453,24 @@ class Step:
             _fail(diagnostics.Code.E203, f"`flatten` requires List(List(T)), got {got}", "Pass a nested List handle.")
         spec: wic.StepDict = {"flatten": _arg_to_wic_val(val)}
         return cls._value_step(name, spec, val._typ.elem, val._declared, title=title, after=after)
+
+    @classmethod
+    def drop_nulls(
+        cls,
+        name: str,
+        items: "_SymExpr | Self",
+        *,
+        title: str | None = None,
+        after: Sequence[Self] = (),
+    ) -> Self:
+        """Drop `Null` entries from an optional list (`List(Opt(T)) -> List(T)`)."""
+        val = _as_handle(items)
+        match val:
+            case _SymExpr(_typ=ktypes.ListT(elem)) if (inner := ktypes.opt_elem(elem)) is not None:
+                spec: wic.StepDict = {"drop_nulls": _arg_to_wic_val(val)}
+                return cls._value_step(name, spec, ktypes.ListT(inner), val._declared, title=title, after=after)
+        got = wic.format_type(val._typ) if isinstance(val, _SymExpr) else type(val).__name__
+        _fail(diagnostics.Code.E203, f"`drop_nulls` requires List(Opt(T)), got {got}", "Pass a List(Opt(...)) handle.")
 
     @classmethod
     def product(

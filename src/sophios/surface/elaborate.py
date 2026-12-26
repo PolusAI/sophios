@@ -1176,6 +1176,7 @@ def _elab_step_body(
     diags: list[diagnostics.Diagnostic],
     span: diagnostics.SourceSpan | None = None,
     *,
+    counter: list[int],
     step_name: str = "",
     infer_state: _InferState | None = None,
     inferred_ports: set[str] | None = None,
@@ -1239,7 +1240,7 @@ def _elab_step_body(
             step, path, env, items, resolver, diags,
             step_name=step_name, infer_state=infer_state, inferred_ports=inferred_ports,
         )
-    return _elab_collection_or_dyn_step(step, path, env, sspan, diags)
+    return _elab_collection_or_dyn_step(step, path, env, sspan, counter, diags)
 
 
 def _elab_collection_or_dyn_step(
@@ -1247,6 +1248,7 @@ def _elab_collection_or_dyn_step(
     path: str,
     env: Mapping[str, types.Type],
     sspan: diagnostics.SourceSpan,
+    counter: list[int],
     diags: list[diagnostics.Diagnostic],
 ) -> tuple[abt.Expr | None, types.Type | None]:
     if "in" in step:
@@ -1268,6 +1270,18 @@ def _elab_collection_or_dyn_step(
                  f"`flatten` requires List(List(T)), got {ft}", "Pass a nested List.", fspan)
             return None, None
         return abt.FlattenExpr(fe), ft.elem
+
+    if "drop_nulls" in step:
+        dspan = syntax.span_of(step, path, "drop_nulls")
+        de, dt = _elab_val(step["drop_nulls"], None, dspan, env, diags)
+        if de is None or dt is None:
+            return None, None
+        match dt:
+            case types.ListT(elem) if (inner := types.opt_elem(elem)) is not None:
+                return _drop_nulls(de, inner, counter), types.ListT(inner)
+        _err(diags, diagnostics.Code.E203,
+             f"`drop_nulls` requires List(Opt(T)), got {dt}", "Pass a List(Opt(...)) value.", dspan)
+        return None, None
 
     if "product" in step:
         raw_items = step["product"]
@@ -1661,6 +1675,7 @@ def _elab_step_expr(
         resolver,
         diags,
         span,
+        counter=counter,
         step_name=step_name,
         infer_state=infer_state,
         inferred_ports=inferred_ports,
