@@ -83,8 +83,12 @@ def _is_empty_record(typ: ktypes.Type) -> bool:
             return False
 
 
-def _step_as_handle(step: "Step", expected: ktypes.Type | None = None) -> _SymExpr:
-    """Resolve a bare `Step` used as a value handle, unwrapping 1-output call steps automatically."""
+def _is_record_list(typ: ktypes.Type) -> bool:
+    return isinstance(typ, ktypes.ListT) and isinstance(typ.elem, ktypes.RecordT)
+
+
+def _step_as_handle(step: "Step", accepts: Callable[[ktypes.Type], bool] | None = None) -> _SymExpr:
+    """Resolve a bare `Step` to a handle; unwrap 1-port call steps unless `accepts(whole.typ)` holds."""
     handle = step._handle()
     if step._custom_type is None:
         if _is_empty_record(handle._typ):
@@ -93,15 +97,15 @@ def _step_as_handle(step: "Step", expected: ktypes.Type | None = None) -> _SymEx
                 f"Step {step.name!r} has no outputs",
                 "Reference a step that produces at least one output.",
             )
-        if expected is not None and not wic.coerce_expr(abt.Var("_probe"), handle._typ, expected)[1]:
+        if accepts is not None and accepts(handle._typ):
             return handle
         if (single := _unwrap_single_field(handle._typ)) is not None:
             return _SymExpr(single[1], f"{handle._ref_name}.{single[0]}", handle._declared)
     return handle
 
 
-def _as_handle(raw: object, expected: ktypes.Type | None = None) -> Any:
-    return _step_as_handle(raw, expected) if isinstance(raw, Step) else raw
+def _as_handle(raw: object, accepts: Callable[[ktypes.Type], bool] | None = None) -> Any:
+    return _step_as_handle(raw, accepts) if isinstance(raw, Step) else raw
 
 
 def _has_sym_expr(raw: object) -> bool:
@@ -150,7 +154,8 @@ def _arg_to_wic_val(raw: object, expected: ktypes.Type | None = None) -> Any:
                     _raise_diags(cdiags)
             return label
         case Step():
-            return _arg_to_wic_val(_step_as_handle(raw, expected), expected)
+            fits = (lambda t: not wic.coerce_expr(abt.Var("_probe"), t, expected)[1]) if expected is not None else None
+            return _arg_to_wic_val(_step_as_handle(raw, fits), expected)
         case _SymExpr():
             if expected is not None:
                 _, cdiags = wic.coerce_expr(abt.Var("_probe"), raw._typ, expected)
@@ -1008,18 +1013,19 @@ class Step:
     def _seen_in_case(self, raw: object, label: str | None) -> object:
         """What `raw` means in case `label`: what the case carries when `raw` is the matched name, else `raw`."""
         match = self._spec.get("match")
+        if label is None or match is None:
+            return raw
+        val = _as_handle(raw)
         if (
-            label is None
-            or match is None
-            or not isinstance(raw, _SymExpr)
-            or raw._ref_name != str(match["on"].value)
-            or not isinstance(raw._typ, ktypes.SumT)
+            not isinstance(val, _SymExpr)
+            or val._ref_name != str(match["on"].value)
+            or not isinstance(val._typ, ktypes.SumT)
         ):
             return raw
-        payload = raw._typ.arms[label]
+        payload = val._typ.arms[label]
         if payload == ktypes.UNIT:
             return raw
-        return _SymExpr(payload, raw._ref_name)
+        return _SymExpr(payload, val._ref_name)
 
     def _bind_in(self, port: str, raw: object) -> Self:
         """Bind `port` to `raw` on the step, checked in every branch that has the port as that branch reads it."""
@@ -1031,14 +1037,18 @@ class Step:
         spec["in"] = {**self._spec.get("in", {}), port: written[0]}
         return self._evolve(spec=spec, declared=_declared_in(raw))
 
-    def bind(self, **values: object) -> Self:
-        """Bind input ports of this step to handles, literals, or item functions.
+    def bind(self, inputs: Inputs | None = None, /, **values: object) -> Self:
+        """Bind input ports of this step to handles, literals, item functions, or an exact-matching `Inputs`.
 
         Re-binding an already bound port replaces its previous value. When called after
         `.each(...)`, any keyword value may be a callable receiving the enclosing loop
-        items positionally in the order they were introduced.
+        items positionally in the order they were introduced. Passing an `Inputs` table
+        positionally binds every still-unbound input port of the step (including ports
+        with defaults) by exact port-name match.
 
         Args:
+            inputs: Optional `Inputs` table whose port names must exactly match all
+                still-unbound input ports of this step (mutually exclusive with `**values`).
             **values: Mapping of target input port names to workflow input handles,
                 upstream step outputs, typed Python constants, `Path` values (for `File`
                 or `Dir` ports), or callables of the loop items.
@@ -1047,13 +1057,37 @@ class Step:
             A new `Step` with the bindings applied.
 
         Raises:
-            SophiosError: With `E203` on unknown port names or type mismatches, `E202` if
-                a port is already bound as an `.each()` item, or `E102` if a callable has
-                the wrong arity.
+            TypeError: If the positional argument is not an `Inputs` instance.
+            SophiosError: With `E203` on unknown port names, `Inputs` mismatch, or type
+                mismatches; `E202` if a port is already bound as an `.each()` item; or
+                `E102` if both `inputs` and `**values` are passed or a callable has the
+                wrong arity.
         """
         step = self
         items = {str(item._ref_name) for item in self._items}
-        for port, raw in values.items():
+        bindings: Mapping[str, object] = values
+        if inputs is not None:
+            if not isinstance(inputs, Inputs):
+                raise TypeError(
+                    f"Positional argument to `.bind(...)` must be an `Inputs` instance, not {type(inputs).__name__}"
+                )
+            if values:
+                _fail(
+                    diagnostics.Code.E102,
+                    "Pass either an `Inputs` table or keyword arguments to `.bind(...)`, not both",
+                    "Use `.bind(wf_in)` for an exact match or `.bind(port=...)` for explicit ports.",
+                )
+            all_ports = {p for target in self._runs for p in _ports(target)}
+            unbound = all_ports - set(self._spec.get("in", {})) - items
+            if set(inputs._handles) != unbound:
+                _fail(
+                    diagnostics.Code.E203,
+                    f"`.bind(Inputs)` requires exact port match for step {self.name!r}: "
+                    f"step expects {sorted(unbound)}, Inputs has {sorted(inputs._handles)}",
+                    "Bind ports explicitly with `.bind(port=wf_in.port)` when port names differ.",
+                )
+            bindings = inputs._handles
+        for port, raw in bindings.items():
             if not any(port in _ports(target) for target in self._runs):
                 allowed = sorted({p for target in self._runs for p in _ports(target)})
                 _fail(
@@ -1179,7 +1213,7 @@ class Step:
 
     def __getattr__(self, port: str) -> Any:
         """Access a Record output port directly (`step.<port>`)."""
-        if port.startswith("_"):
+        if port.startswith("_") and not (len(port) > 1 and port[1:].isdigit()):
             raise AttributeError(port)
         return getattr(self._handle(), port)
 
@@ -1381,8 +1415,9 @@ class Step:
         Returns:
             A `Step` producing `Any`.
         """
-        spec: wic.StepDict = {"box": _arg_to_wic_val(value, None)}
-        return cls._value_step(name, spec, ktypes.ANY, _declared_in(value), title=title, after=after)
+        val = _as_handle(value, lambda _: True)
+        spec: wic.StepDict = {"box": _arg_to_wic_val(val, None)}
+        return cls._value_step(name, spec, ktypes.ANY, _declared_in(val), title=title, after=after)
 
     @classmethod
     def unbox(
@@ -1451,6 +1486,24 @@ class Step:
         return cls._value_step(name, spec, val._typ.elem, val._declared, title=title, after=after)
 
     @classmethod
+    def drop_nulls(
+        cls,
+        name: str,
+        items: "_SymExpr | Self",
+        *,
+        title: str | None = None,
+        after: Sequence[Self] = (),
+    ) -> Self:
+        """Drop `Null` entries from an optional list (`List(Opt(T)) -> List(T)`)."""
+        val = _as_handle(items)
+        match val:
+            case _SymExpr(_typ=ktypes.ListT(elem)) if (inner := ktypes.opt_elem(elem)) is not None:
+                spec: wic.StepDict = {"drop_nulls": _arg_to_wic_val(val)}
+                return cls._value_step(name, spec, ktypes.ListT(inner), val._declared, title=title, after=after)
+        got = wic.format_type(val._typ) if isinstance(val, _SymExpr) else type(val).__name__
+        _fail(diagnostics.Code.E203, f"`drop_nulls` requires List(Opt(T)), got {got}", "Pass a List(Opt(...)) handle.")
+
+    @classmethod
     def product(
         cls,
         name: str,
@@ -1517,7 +1570,7 @@ class Step:
             SophiosError: With `E203` if `rows` is not `List(Record)` or the selected field
                 is not `Int` or `String`.
         """
-        val = _as_handle(rows)
+        val = _as_handle(rows, _is_record_list)
         rec_t = _record_rows(val, "group_by")
         (field,) = _row_fields(key, (rec_t,), "group_by")
         kt = _key_field(rec_t, field, "group_by")
@@ -1554,8 +1607,8 @@ class Step:
             SophiosError: With `E203` if either input is not `List(Record)`, key fields are
                 not `Int`/`String`, or left and right key types differ.
         """
-        lval = _as_handle(left)
-        rval = _as_handle(right)
+        lval = _as_handle(left, _is_record_list)
+        rval = _as_handle(right, _is_record_list)
         lrec = _record_rows(lval, "join")
         rrec = _record_rows(rval, "join")
         lk, rk = _row_fields(on, (lrec, rrec), "join")

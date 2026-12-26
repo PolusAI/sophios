@@ -102,7 +102,7 @@ summarize:
 :::
 ::::
 
-Passing `drop_nulls=True` on a plain `List(T)` (not `List(Opt(T))`) or on multiple lists fails immediately with `E203` / `E102`.
+Passing `drop_nulls=True` on a plain `List(T)` (not `List(Opt(T))`) or on multiple lists fails immediately with `E203` / `E102`. To compact a `List(Opt(T))` into a `List(T)` directly as its own step (without running a tool per element), use `Step.drop_nulls("valid", align.bam)` / `drop_nulls: !* aligned_bams`.
 
 ---
 
@@ -253,7 +253,7 @@ Branches in `choose` can either return values (`then:`) or invoke tools/subworkf
 
 ---
 
-## Relational data shaping (`product`, `flatten`, `group_by`, `join`)
+## Relational data shaping (`product`, `flatten`, `drop_nulls`, `group_by`, `join`)
 
 Bioinformatics and imaging pipelines frequently need to pair sample metadata with outputs, group replicates by patient ID, or join two cohorts on a sample key without writing ad-hoc Python wrapper containers. Sophios builds these pure relational steps directly into the Kernel (for lockstep pairing, pass multiple lists directly to `.each(a=..., b=...)` / `each:`):
 
@@ -261,6 +261,7 @@ Bioinformatics and imaging pipelines frequently need to pair sample metadata wit
 |---|---|---|---|
 | `product` | `List(T0)`, `List(T1)`, … | `List(Record(_0: T0, _1: T1, ...))` | Cartesian product of lists |
 | `flatten` | `List(List(T))` | `List(T)` | Collapse one level of nested scatter output |
+| `drop_nulls` | `List(Opt(T))` | `List(T)` | Drop `Null` entries and unwrap surviving elements |
 | `group_by` | `List(Record(...))` + `Int`/`String` key | `List(Record(key: K, items: List(Row)))` | Group rows by key, preserving first-seen order |
 | `join` | Two `List(Record(...))` + matching `Int`/`String` keys | `List(Record(key: K, left: L, right: R))` | Inner-join two tables on matching keys |
 
