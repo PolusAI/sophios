@@ -386,7 +386,13 @@ def _build_constructor_wf(
         elif kind == "tolerate":
             expr = abt.TolerateExpr(frozenset({2}), abt.CallExpr(_MAY_FAIL, (("rc", abt.Lit(abt.IntVal(rc_fn()))),)))
         elif kind == "box":
-            expr = abt.UnboxExpr(abt.BoxExpr(abt.Lit(abt.IntVal(int_fn(-9, 9)))), types.INT)
+            if bool_fn():
+                expr = abt.UnboxExpr(
+                    abt.BoxExpr(abt.CallExpr(_ECHO_STR, (("s", abt.Lit(abt.StringVal("boxed"))),))),
+                    types.RecordT({"out": types.STRING}),
+                )
+            else:
+                expr = abt.UnboxExpr(abt.BoxExpr(abt.Lit(abt.IntVal(int_fn(-9, 9)))), types.INT)
         elif kind == "zip":
             other = abt.Var("s_map") if have_mapped else abt.Var("xs")
             expr = abt.ZipExpr((abt.Var("xs"), other))

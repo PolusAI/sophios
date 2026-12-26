@@ -87,10 +87,10 @@ def workflow() -> Workflow:
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
     append = (
         Step('append', Tool.load('std/append'))
-        .bind(file=touch.outputs.file, str='Hello, Sophios')
+        .bind(file=touch.file, str='Hello, Sophios')
     )
-    count = Step('word_count', word_count).bind(text=append.outputs.file)
-    outputs = Outputs(counts=count.outputs.counts)
+    count = Step('word_count', word_count).bind(text=append.file)
+    outputs = Outputs(counts=count.counts)
     return Workflow(
         'count_words',
         steps=[touch, append, count],
@@ -150,10 +150,10 @@ def workflow() -> Workflow:
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
     append = (
         Step('append', Tool.load('std/append'))
-        .bind(file=touch.outputs.file, str='Hello, Sophios')
+        .bind(file=touch.file, str='Hello, Sophios')
     )
-    cat = Step('cat', Tool.load('std/cat')).bind(file=append.outputs.file)
-    outputs = Outputs(greeting=append.outputs.file, message=cat.outputs.stdout)
+    cat = Step('cat', Tool.load('std/cat')).bind(file=append.file)
+    outputs = Outputs(greeting=append.file, message=cat.stdout)
     return Workflow('greeting', steps=[touch, append, cat], outputs=outputs)
 
 

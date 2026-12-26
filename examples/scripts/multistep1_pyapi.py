@@ -7,17 +7,17 @@ def workflow() -> Workflow:
     append_tool = Tool.load("std/append")
     hello = (
         Step("append_hello", append_tool)
-        .bind(file=touch.outputs.file, str="Hello")
+        .bind(file=touch.file, str="Hello")
     )
     world = (
         Step("append_world", append_tool)
-        .bind(file=hello.outputs.file, str="World!")
+        .bind(file=hello.file, str="World!")
     )
-    cat = Step("cat", Tool.load("std/cat")).bind(file=world.outputs.file)
+    cat = Step("cat", Tool.load("std/cat")).bind(file=world.file)
     return Workflow(
         "multistep1_pyapi_py",
         steps=[touch, hello, world, cat],
-        outputs=Outputs(result=cat.outputs.stdout),
+        outputs=Outputs(result=cat.stdout),
     )
 
 

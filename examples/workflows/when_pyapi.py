@@ -13,12 +13,12 @@ def workflow() -> Workflow:
         command=["printf", "%s", ts_in.input],
     )
     to_string = Step("to_string", to_string_tool).bind(input=27)
-    echo = Step("echo", Tool.load("std/echo")).bind(message=to_string.outputs.output)
-    echo = echo.when(to_string.outputs.output != "27")
+    echo = Step("echo", Tool.load("std/echo")).bind(message=to_string.output)
+    echo = echo.when(to_string.output != "27")
     return Workflow(
         "when_pyapi_py",
         steps=[to_string, echo],
-        outputs=Outputs(printed=echo.outputs.stdout),
+        outputs=Outputs(printed=echo.stdout),
     )
 
 

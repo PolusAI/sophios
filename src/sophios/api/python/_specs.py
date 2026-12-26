@@ -13,10 +13,12 @@ from .types import (
     Enum,
     TypeLike,
     _InputExpr,
+    _JoinArg,
     _RuntimeHole,
     _SymExpr,
     _TypeSpec,
     _fail,
+    _render_join_part,
     as_type_spec,
 )
 
@@ -81,6 +83,24 @@ def _render_capture_template(parts: tuple[object, ...], fn_name: str, example: s
     return rendered
 
 
+def _make_sink(template: str) -> _JoinArg:
+    """Build a `_JoinArg` command/args/env sink token from the same parsed template as the capture."""
+    atoms, diags = syntax.parse_str_template(template)
+    if diags or atoms is None:
+        raise diagnostics.SophiosError(diags)
+    src_parts: list[str] = []
+    env_parts: list[str] = []
+    for atom in atoms:
+        if isinstance(atom, abt.PortRef):
+            hole = f"{{{atom.port}.{atom.field}}}" if atom.field else f"{{{atom.port}}}"
+            src_parts.append(hole)
+            env_parts.append(hole)
+        else:
+            src_parts.append(_render_join_part(atom, quote=True))
+            env_parts.append(_render_join_part(atom, quote=False))
+    return _JoinArg("".join(src_parts), "".join(env_parts))
+
+
 @dataclass(frozen=True, slots=True)
 class _Capture:
     """Typed output capture specification passed directly into `Outputs(...)` for a `Tool`."""
@@ -89,6 +109,7 @@ class _Capture:
     source: str
     stream_kind: str | None = None
     stream_file: str | None = None
+    sink: _JoinArg | None = None
 
     def to_wic_decl(self) -> str:
         """Format as canonical 0.2.0 `out_decl` string."""
@@ -184,7 +205,7 @@ def path(
     if out_spec.default is not None:
         _fail(diagnostics.Code.E102, "Output ports cannot declare `default=`", "Remove `default=` from output type.")
     rel = _render_capture_template(name_parts, "path", "path('cfg.json')")
-    return _Capture(out_spec.typ, f"path({syntax.format_quoted(rel)})")
+    return _Capture(out_spec.typ, f"path({syntax.format_quoted(rel)})", sink=_make_sink(rel))
 
 
 def read(
@@ -224,7 +245,7 @@ def read(
         cap = src_parts[0]
         return _Capture(out_spec.typ, f"read({cap.source})", cap.stream_kind, cap.stream_file)
     rel = _render_capture_template(src_parts, "read", "read(stdout)")
-    return _Capture(out_spec.typ, f"read({syntax.format_quoted(rel)})")
+    return _Capture(out_spec.typ, f"read({syntax.format_quoted(rel)})", sink=_make_sink(rel))
 
 
 class Inputs:
@@ -256,6 +277,11 @@ class Inputs:
             handles[name] = _InputExpr(sp.typ, name, ((name, sp),))
         self._specs = specs
         self._handles = handles
+
+    def __getitem__(self, name: str) -> _InputExpr:
+        if name in self._handles:
+            return self._handles[name]
+        raise KeyError(f"Unknown input port {name!r}")
 
     def __getattr__(self, name: str) -> _InputExpr:
         if name in self._handles:
@@ -337,6 +363,29 @@ class Outputs:
             if not syntax.IDENT_RE.match(name) or name in syntax.RESERVED_IDENTS:
                 _fail(diagnostics.Code.E102, f"Invalid output port name {name!r}", "Use a non-reserved identifier.")
         self._items: dict[str, TypingAny] = dict(outputs)
+
+    def __getitem__(self, name: str) -> TypingAny:
+        if name not in self._items:
+            raise KeyError(f"Unknown output port {name!r}")
+        val = self._items[name]
+        match val:
+            case _Capture(sink=None):
+                _fail(
+                    diagnostics.Code.E102,
+                    f"Output port {name!r} has no sink path ({val.source})",
+                    "Only `path(...)` and `read('<file>')` outputs can be used as command/args sinks.",
+                )
+            case _Capture(sink=sink):
+                return sink
+            case _:
+                return val
+
+    def __getattr__(self, name: str) -> TypingAny:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        if name in self._items:
+            return self[name]
+        raise AttributeError(f"Unknown output port {name!r}")
 
 
 @dataclass(frozen=True, slots=True)

@@ -7,12 +7,12 @@ def workflow() -> Workflow:
     touch = Step('touch', Tool.load('std/touch')).bind(filename='hello.txt')
     append = (
         Step('append', Tool.load('std/append'))
-        .bind(file=touch.outputs.file, str='Hello')
+        .bind(file=touch.file, str='Hello')
     )
     return Workflow(
         'explicit_edge',
         steps=[touch, append],
-        outputs=Outputs(written=append.outputs.file),
+        outputs=Outputs(written=append.file),
     )
 
 

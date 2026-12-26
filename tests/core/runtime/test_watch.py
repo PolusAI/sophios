@@ -32,7 +32,7 @@ def _observer_workflow() -> Workflow:
         command=["cat", t_in.log],
     )
     step = Step("obs", tool).bind(log=o_in.log, tag=o_in.tag)
-    return Workflow("obs_wf", inputs=o_in, steps=[step], outputs=Outputs(out=step.outputs.out))
+    return Workflow("obs_wf", inputs=o_in, steps=[step], outputs=Outputs(out=step.out))
 
 
 def _scatter_observer() -> Workflow:
@@ -45,7 +45,7 @@ def _scatter_observer() -> Workflow:
         script="echo ok\n",
     )
     step = Step("obs", tool).bind(logs=o_in.logs)
-    return Workflow("list_obs_wf", inputs=o_in, steps=[step], outputs=Outputs(out=step.outputs.out))
+    return Workflow("list_obs_wf", inputs=o_in, steps=[step], outputs=Outputs(out=step.out))
 
 
 @pytest.mark.fast
@@ -357,7 +357,7 @@ def test_watch_end_to_end_live_ticks_on_cwltool(monkeypatch: pytest.MonkeyPatch,
         command=["wc", "-l", o_in.log],
     )
     p_step = Step("produce", producer).bind(tag="tick")
-    sim = Workflow("sim_live", steps=[p_step], outputs=Outputs(log=p_step.outputs.log))
+    sim = Workflow("sim_live", steps=[p_step], outputs=Outputs(log=p_step.log))
 
     base = tmp_path / "base"
     out = tmp_path / "out"

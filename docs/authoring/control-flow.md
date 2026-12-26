@@ -83,7 +83,7 @@ When an upstream step used `when:` or `on_failure: tolerate` inside a loop, its 
 ```python
 summarize = (
     Step("summarize", report_tool)
-    .each(bam=align.outputs.bam, drop_nulls=True)
+    .each(bam=align.bam, drop_nulls=True)
 )
 ```
 
@@ -277,7 +277,7 @@ by_patient = Step.group_by(
 matched = Step.join(
     "matched", wf_in.bams, wf_in.clinical, on=lambda a, b: (a.sample_id, b.id)
 )
-flat_reports = Step.flatten("flat_reports", nested_qc.outputs.report)
+flat_reports = Step.flatten("flat_reports", nested_qc.report)
 ```
 
 :::
@@ -305,4 +305,4 @@ steps:
 :::
 ::::
 
-In Python, relational steps return a regular `Step` whose whole value is accessed through `.outputs` (for example `matched.outputs`), which you can feed straight into `.each(row=matched.outputs)`.
+In Python, relational steps return a regular `Step` whose whole value can be passed directly (for example `.each(row=matched)`).

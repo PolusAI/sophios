@@ -20,7 +20,7 @@ def workflow() -> Workflow:
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
     append = (
         Step('append', Tool.load('std/append'))
-        .bind(file=touch.outputs.file, str='Hello, Sophios')
+        .bind(file=touch.file, str='Hello, Sophios')
     )
     tools = {
         Count.Words: Tool.load(HERE / 'word_count.cwl'),
@@ -28,13 +28,13 @@ def workflow() -> Workflow:
     }
     measure = (
         Step.match('measure', inp.count, tools)
-        .bind(text=append.outputs.file)
+        .bind(text=append.file)
     )
     return Workflow(
         'greeting_match',
         inputs=inp,
         steps=[touch, append, measure],
-        outputs=Outputs(counts=measure.outputs.counts),
+        outputs=Outputs(counts=measure.counts),
     )
 
 

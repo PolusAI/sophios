@@ -6,7 +6,7 @@ def workflow() -> Workflow:
     """Map one echo step over a list of strings."""
     inp = Inputs(words=List(String, default=["hello world", "not"]))
     echo_map = Step("echo_map", Tool.load("std/echo")).each(message=inp.words)
-    outputs = Outputs(printed=echo_map.outputs.stdout)
+    outputs = Outputs(printed=echo_map.stdout)
     return Workflow("scatter_single_pyapi_py", inputs=inp, steps=[echo_map], outputs=outputs)
 
 

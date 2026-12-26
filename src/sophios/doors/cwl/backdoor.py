@@ -1224,7 +1224,8 @@ class _WorkflowEmit:
                 return _BindingRef(to_type, source=ref.source, step_ports=ref.step_ports)
             case abt.BoxExpr(inner):
                 ref = self._lower_expr(inner, step_hint, after_deps, need_done)
-                return _BindingRef(types.ANY, source=ref.source, step_ports=ref.step_ports)
+                src = self._materialize(ref, f"{step_hint}_box") if ref.source is None else ref.source
+                return _BindingRef(types.ANY, source=src)
             case abt.UnboxExpr(inner, to_type):
                 iref = self._lower_expr(inner, f"{step_hint}_in")
                 src = self._materialize(iref, f"{step_hint}_mat")

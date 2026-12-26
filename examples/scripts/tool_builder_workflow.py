@@ -59,12 +59,12 @@ def build_workflow(message: str = "hello from tool_builder") -> Workflow:
     emit_step = Step("emit_text", build_emit_text_tool()).bind(message=message)
     read_step = (
         Step("read_text", build_read_text_tool())
-        .bind(text_file=emit_step.outputs.text_file)
+        .bind(text_file=emit_step.text_file)
     )
     return Workflow(
         "tool_builder_workflow_demo",
         steps=[emit_step, read_step],
-        outputs=Outputs(result=read_step.outputs.result),
+        outputs=Outputs(result=read_step.result),
     )
 
 

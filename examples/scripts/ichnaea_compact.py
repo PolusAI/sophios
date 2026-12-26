@@ -61,7 +61,7 @@ def workflow(workflow_name: str = "autoseg_workflow") -> Workflow:
         workflow_name,
         inputs=wf_in,
         steps=[autoseg],
-        outputs=Outputs(autoseg_output=autoseg.outputs.output),
+        outputs=Outputs(autoseg_output=autoseg.output),
     )
 
 

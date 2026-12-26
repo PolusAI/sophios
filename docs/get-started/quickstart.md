@@ -121,7 +121,7 @@ These exact paired files already live in `docs/cookbook/` inside your `sophios` 
 Reading it line by line:
 
 - **`Tool.load(...)`** reads any tool file — `.wic`, `.cwl`, or `.nf#PROCESS` — and checks its input/output names immediately.
-- **`Step("append", ...).bind(...)`** creates a step and plugs values into its inputs. Passing `touch.outputs.file` connects `touch`'s output directly to `append`'s input. Misspell a port name or pass the wrong kind of value, and Python tells you immediately on that line.
+- **`Step("append", ...).bind(...)`** creates a step and plugs values into its inputs. Passing `touch.file` connects `touch`'s output directly to `append`'s input. Misspell a port name or pass the wrong kind of value, and Python tells you immediately on that line.
 - **`Workflow("greeting", steps=[...], outputs=...)`** assembles the pipeline and checks the entire graph before anything runs.
 
 :::

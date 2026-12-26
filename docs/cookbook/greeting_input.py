@@ -9,14 +9,14 @@ def workflow() -> Workflow:
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
     append = (
         Step('append', Tool.load('std/append'))
-        .bind(file=touch.outputs.file, str=inp.message)
+        .bind(file=touch.file, str=inp.message)
     )
-    cat = Step('cat', Tool.load('std/cat')).bind(file=append.outputs.file)
+    cat = Step('cat', Tool.load('std/cat')).bind(file=append.file)
     return Workflow(
         'greeting_input',
         inputs=inp,
         steps=[touch, append, cat],
-        outputs=Outputs(printed=cat.outputs.stdout),
+        outputs=Outputs(printed=cat.stdout),
     )
 
 

@@ -9,14 +9,14 @@ def workflow() -> Workflow:
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
     append = (
         Step('append', Tool.load('std/append'))
-        .bind(file=touch.outputs.file, str='Hello, Sophios')
+        .bind(file=touch.file, str='Hello, Sophios')
     )
     tally_tool = Tool.load(Path(__file__).with_name('tally_words.wic'))
-    tally = Step('tally_words', tally_tool).bind(text=append.outputs.file)
+    tally = Step('tally_words', tally_tool).bind(text=append.file)
     return Workflow(
         'tool_document',
         steps=[touch, append, tally],
-        outputs=Outputs(counts=tally.outputs.counts),
+        outputs=Outputs(counts=tally.counts),
     )
 
 
