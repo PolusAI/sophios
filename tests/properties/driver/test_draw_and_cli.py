@@ -156,7 +156,7 @@ def test_cli_graphviz_writes_artifacts_and_emits_e402_note_without_dot(
     search_config(tmp_path, [ADAPTERS])
     inp = Inputs(msg=types.String(default="hi"))
     echo = Step("echo", Tool.load(ADAPTERS / "echo.cwl")).bind(message=inp.msg)
-    wf = Workflow("hello", inputs=inp, steps=[echo], outputs=Outputs(out=echo.outputs.stdout))
+    wf = Workflow("hello", inputs=inp, steps=[echo], outputs=Outputs(out=echo.stdout))
     wf.write(wf_path)
 
     gv_out = tmp_path / "direct.gv"

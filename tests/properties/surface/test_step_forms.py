@@ -111,18 +111,36 @@ def test_binding_again_or_guarding_again_keeps_only_the_last(first: int, last: i
 def test_a_branch_that_gives_a_record_runs_nothing(value_first: bool, present: bool, count: int) -> None:
     """A record value in a match table or a choose is a value wherever it sits; only tools take a binding."""
     shout = tool("shout")
-    wf_in = Inputs(msg=T.Opt(T.String), count=T.Int)
+    pair = tool("pair")
+    wf_in = Inputs(msg=T.Opt(T.String), count=T.Int, n=T.String, cfg=T.Record(n=T.Opt(T.Int), tag=T.String))
     none = {"out": "none"}
     table: dict[Any, Any] = {T.Null: none, T.Some: shout} if value_first else {T.Some: shout, T.Null: none}
     said = Step.match("said", wf_in.msg, table).bind(msg=wf_in.msg)
+    dotted = Step.match("dotted", wf_in.cfg.n, {T.Some: pair, T.Null: {"out": wf_in.cfg.tag}}).bind(
+        n=wf_in.cfg.n, s=wf_in.n,
+    )
     picked = Step.choose("picked", (wf_in.count > 1, none), default=shout).bind(msg="x")
-    outputs = Outputs(picked=picked.outputs.out, said=said.outputs.out)
-    built = Workflow("values", inputs=wf_in, steps=[said, picked], outputs=outputs).to_kernel()
+    outputs = Outputs(dotted=dotted.out, picked=picked.out, said=said.out)
+    built = Workflow("values", inputs=wf_in, steps=[said, dotted, picked], outputs=outputs).to_kernel()
+    doc, ldiags = lift.to_wic_doc(built)
+    assert doc is not None and not ldiags and abt.alpha_equiv(built, Workflow.load(text=wic.write_wic(doc)).to_kernel())
     msg = abt.InjVal("Some", abt.StringVal("hi")) if present else abt.InjVal("Null", abt.UNIT_VAL)
-    res = dynamics.evaluate_workflow(built, {"msg": msg, "count": abt.IntVal(count)}, ArgsExec())
+    cfg_n = abt.InjVal("Some", abt.IntVal(count)) if present else abt.InjVal("Null", abt.UNIT_VAL)
+    run_args: dict[str, abt.Val] = {
+        "msg": msg,
+        "count": abt.IntVal(count),
+        "n": abt.StringVal("outer"),
+        "cfg": abt.RecordVal((("n", cfg_n), ("tag", abt.StringVal("sib")))),
+    }
+    res = dynamics.evaluate_workflow(built, run_args, ArgsExec())
+    expected_dotted = f"pair(n={count},s=outer)" if present else "sib"
     expected_said = "shout(msg=hi)" if present else "none"
     expected_picked = "none" if count > 1 else "shout(msg=x)"
-    expected = (("picked", abt.StringVal(expected_picked)), ("said", abt.StringVal(expected_said)))
+    expected = (
+        ("dotted", abt.StringVal(expected_dotted)),
+        ("picked", abt.StringVal(expected_picked)),
+        ("said", abt.StringVal(expected_said)),
+    )
     assert res == dynamics.Ok(abt.RecordVal(expected))
 
 

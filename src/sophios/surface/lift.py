@@ -461,7 +461,7 @@ def _expr_to_val_ref(expr: abt.Expr, var_aliases: _Names) -> Any:
                 return None if lbl == "Null" else _expr_to_val_ref(payload, var_aliases)
             if types.is_enum(as_t):
                 return lbl
-            return _expr_to_val_ref(payload, var_aliases)
+            return {lbl: _expr_to_val_ref(payload, var_aliases)}
         case abt.WidenExpr(inner) | abt.BoxExpr(inner):
             return _expr_to_val_ref(inner, var_aliases)
         case _:
@@ -690,22 +690,49 @@ def _arm_written(
     return _expr_to_val_ref(arm.value, arm.names)
 
 
+def _field_root(expr: abt.Expr) -> str | None:
+    while isinstance(expr, abt.FieldExpr):
+        expr = expr.target
+    return expr.name if isinstance(expr, abt.Var) else None
+
+
+def _reads_path(expr: abt.Expr, target: list[str], names: _Names, skip: str) -> bool:
+    """True if `expr` (ignoring `skip`) reads an un-narrowed reference starting with `target`."""
+    match expr:
+        case abt.Var() | abt.FieldExpr():
+            if _field_root(expr) == skip:
+                return False
+            try:
+                written = _expr_to_val_ref(expr, names)
+            except _CannotWrite:
+                return isinstance(expr, abt.FieldExpr) and _reads_path(expr.target, target, names, skip)
+            if isinstance(written, TaggedScalar) and str(written.value).split(".")[:len(target)] == target:
+                return True
+            return isinstance(expr, abt.FieldExpr) and _reads_path(expr.target, target, names, skip)
+        case abt.CallExpr(_, args):
+            return any(_reads_path(val, target, names, skip) for _, val in args)
+        case abt.ListExpr(items):
+            return any(_reads_path(it, target, names, skip) for it in items)
+        case abt.RecordExpr(fields):
+            return any(_reads_path(val, target, names, skip) for _, val in fields)
+        case abt.InjExpr(_, payload) | abt.WidenExpr(payload) | abt.BoxExpr(payload) | abt.UnboxExpr(payload):
+            return _reads_path(payload, target, names, skip)
+        case _:
+            return False
+
+
 def _match_arms(scrut: abt.Expr, arms: Sequence[abt.CaseArm], names: _Names) -> tuple[Any, list[_Arm]]:
-    """`on:` and each case; inside a case that binds a value the matched name means that value, so nothing else
-    may use it there."""
+    """`on:` and each case; inside a case that binds a value the matched path means that value, so nothing else
+    may read that path there."""
     on = _expr_to_val_ref(scrut, names)
     if not isinstance(on, TaggedScalar):
         raise _CannotWrite(scrut)
     matched = str(on.value)
+    target = matched.split(".")
     written_arms: list[_Arm] = []
     for arm in arms:
-        free = abt.free_vars_expr(arm.body) - {arm.binder}
-        if "." in matched and arm.binder in abt.free_vars_expr(arm.body):
+        if arm.binder != "_" and _reads_path(arm.body, target, names, arm.binder):
             raise _CannotWrite(arm.body)
-        for var in free:
-            written = names.get(var, var)
-            if arm.binder != "_" and isinstance(written, str) and written.split(".")[0] == matched:
-                raise _CannotWrite(arm.body)
         arm_names: dict[str, str | _Inline] = dict(names)
         if arm.binder != "_":
             arm_names[arm.binder] = matched
@@ -767,7 +794,10 @@ def _lift_step_expr(
             choose_arms.append({"else": _arm_written(runs[-1], foreign, diags, scaffold=scaffold)})
             step["choose"] = choose_arms
         case abt.FlattenExpr(inner):
-            step["flatten"] = _expr_to_val_ref(inner, names)
+            if (dn_src := _is_drop_nulls_over(cur)) is not None:
+                step["drop_nulls"] = _expr_to_val_ref(dn_src, names)
+            else:
+                step["flatten"] = _expr_to_val_ref(inner, names)
         case abt.ProductExpr(lists):
             step["product"] = [_expr_to_val_ref(le, names) for le in lists]
         case abt.GroupByExpr(inner, key):
@@ -860,18 +890,31 @@ def _lift_workflow(
             sdict["labels"] = sorted(b.meta.labels)
 
         proj = projected_of.get(b.var, {})
-        for _, out_expr in wf.outputs:
-            if (port := _extract_projected_port(out_expr, b.var)) is not None and port not in proj:
-                bname = f"{sname}_{port}"
-                proj[port] = bname
-        if proj:
-            sdict["out"] = {p: syntax.tagged("!&", bname) for p, bname in proj.items()}
-        elif b.var in direct_out_of:
-            sdict["out"] = syntax.tagged("!&", direct_out_of[b.var])
-        elif any(oe == abt.Var(b.var) for _, oe in wf.outputs) or not b.var.startswith("_step_"):
-            bname = b.var if not b.var.startswith("_") else f"{sname}_out"
-            var_aliases[b.var] = bname
-            sdict["out"] = syntax.tagged("!&", bname)
+        needs_whole = (
+            b.var in direct_out_of
+            or any(oe == abt.Var(b.var) for _, oe in wf.outputs)
+            or any(
+                b.var in abt.free_vars_expr(other.expr)
+                for other in wf.bindings
+                if other.var not in skip_vars and other.var != b.var
+            )
+        )
+        if needs_whole:
+            whole = direct_out_of.get(b.var) or (b.var if not b.var.startswith("_") else f"{sname}_out")
+            var_aliases[b.var] = whole
+            for port, pvar in proj.items():
+                var_aliases[pvar] = f"{whole}.{port}"
+            sdict["out"] = syntax.tagged("!&", whole)
+        else:
+            for _, out_expr in wf.outputs:
+                if (port := _extract_projected_port(out_expr, b.var)) is not None and port not in proj:
+                    proj[port] = f"{sname}_{port}"
+            if proj:
+                sdict["out"] = {p: syntax.tagged("!&", bname) for p, bname in proj.items()}
+            elif not b.var.startswith("_step_"):
+                bname = b.var if not b.var.startswith("_") else f"{sname}_out"
+                var_aliases[b.var] = bname
+                sdict["out"] = syntax.tagged("!&", bname)
         steps_map[sname] = sdict
 
     if steps_map:
@@ -880,18 +923,12 @@ def _lift_workflow(
     out_d: dict[str, Any] = {}
     for oname, oexpr in wf.outputs:
         assigned = False
-        for sv, proj_map in projected_of.items():
-            if (port := _extract_projected_port(oexpr, sv)) is not None and port in proj_map:
-                out_d[oname] = syntax.tagged("!*", proj_map[port])
+        for sv, sname in var_to_step.items():
+            s_outs = steps_map[sname].get("out")
+            if isinstance(s_outs, dict) and (port := _extract_projected_port(oexpr, sv)) is not None and port in s_outs:
+                out_d[oname] = syntax.tagged("!*", str(s_outs[port].value))
                 assigned = True
                 break
-        if not assigned:
-            for sv, sname in var_to_step.items():
-                s_outs = steps_map[sname].get("out")
-                if isinstance(s_outs, dict) and (port := _extract_projected_port(oexpr, sv)) is not None and port in s_outs:
-                    out_d[oname] = syntax.tagged("!*", str(s_outs[port].value))
-                    assigned = True
-                    break
         if not assigned:
             try:
                 out_d[oname] = _expr_to_val_ref(oexpr, var_aliases)

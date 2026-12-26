@@ -15,7 +15,7 @@ def workflow() -> Workflow:
         'when_wf',
         inputs=inp,
         steps=[echo],
-        outputs=Outputs(printed=echo.outputs.stdout),
+        outputs=Outputs(printed=echo.stdout),
     )
 
 

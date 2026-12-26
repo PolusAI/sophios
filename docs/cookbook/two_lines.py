@@ -8,17 +8,17 @@ def workflow() -> Workflow:
     touch = Step('touch', Tool.load('std/touch')).bind(filename='greeting.txt')
     hello = (
         Step('hello', append_tool)
-        .bind(file=touch.outputs.file, str='Hello, Sophios')
+        .bind(file=touch.file, str='Hello, Sophios')
     )
     goodbye = (
         Step('goodbye', append_tool)
-        .bind(file=hello.outputs.file, str='Goodbye for now')
+        .bind(file=hello.file, str='Goodbye for now')
     )
-    cat = Step('cat', Tool.load('std/cat')).bind(file=goodbye.outputs.file)
+    cat = Step('cat', Tool.load('std/cat')).bind(file=goodbye.file)
     return Workflow(
         'two_lines',
         steps=[touch, hello, goodbye, cat],
-        outputs=Outputs(message=cat.outputs.stdout),
+        outputs=Outputs(message=cat.stdout),
     )
 
 
