@@ -256,7 +256,7 @@ class Inputs:
     access, predicates, and port bindings before compilation.
     """
 
-    def __init__(self, **ports: TypeLike) -> None:
+    def __init__(self, /, **ports: TypeLike) -> None:
         """Declare named input ports.
 
         Args:
@@ -289,7 +289,7 @@ class Inputs:
         raise AttributeError(f"Unknown input port {name!r}")
 
     @classmethod
-    def of(cls, **values: TypingAny) -> runners.InputValues:
+    def of(cls, /, **values: TypingAny) -> runners.InputValues:
         """Build typed runtime workflow input values for `Workflow.run`, `sites`, or `compute`.
 
         Args:
@@ -349,7 +349,7 @@ class Outputs:
     when declaring a `Tool`, or step output handles / constants when declaring a `Workflow`.
     """
 
-    def __init__(self, **outputs: TypingAny) -> None:
+    def __init__(self, /, **outputs: TypingAny) -> None:
         """Declare named output ports.
 
         Args:

@@ -9,10 +9,10 @@ import types as pytypes
 from typing import Any, Annotated, NoReturn, TypeAliasType, Union, get_args, get_origin, get_type_hints, overload
 
 from sophios import diagnostics
-from sophios.kernel import abt, statics, types as ktypes
+from sophios.kernel import abt, types as ktypes
 from sophios.surface import lift, syntax, wic
-from ._model import Tool, _labels_list
-from ._specs import Needs, needs_wic_dict
+from ._model import Tool
+from ._specs import Inputs, Needs, Outputs
 from .types import Null, _EnumMeta, _TypeSpec, as_type_spec, check_python_constant
 
 __all__ = ["task"]
@@ -235,24 +235,17 @@ def _build_code_tool(
         )
     outputs = _outputs_from_return(hints["return"])
 
-    data: wic.ToolDict = {"tool": task_name}
-    if container is not None:
-        data["container"] = container
-    if needs is not None and (nd := needs_wic_dict(needs)):
-        data["needs"] = nd
-    if labels:
-        data["labels"] = _labels_list(labels)
-    if ports:
-        data["inputs"] = {p.name: lift.format_port_decl(p) for p in ports}
-    if outputs:
-        data["outputs"] = {o.name: wic.format_type(o.typ) for o in outputs}
-    data["python"] = fn_ref
-    compiled, diags = wic.elaborate_tool(wic.ToolWicDoc(data))
-    if diags or not isinstance(compiled, abt.CodeTask):
-        raise diagnostics.SophiosError(diags[0])
-    checked = statics.check_task(compiled)
-    if checked:
-        raise diagnostics.SophiosError(wic.static_error_to_diagnostic(checked[0]))
+    tool = Tool(
+        task_name,
+        inputs=Inputs(**{p.name: _TypeSpec(p.typ, p.default) for p in ports}) if ports else None,
+        outputs=Outputs(**{o.name: _TypeSpec(o.typ) for o in outputs}) if outputs else None,
+        python=fn_ref,
+        container=container,
+        needs=needs,
+        labels=labels,
+    )
+    compiled = tool.to_kernel()
+    assert isinstance(compiled, abt.CodeTask)
     lifted, ldiags = lift.to_wic_doc(compiled)
     assert isinstance(lifted, wic.ToolWicDoc) and not ldiags, ldiags
     return _CodeTool(compiled, lifted, fn)

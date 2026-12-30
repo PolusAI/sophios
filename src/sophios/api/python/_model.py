@@ -24,6 +24,7 @@ from ._specs import (
     StageData,
     StageText,
     _Capture,
+    _is_type_like,
     inputs_wic_dict,
     needs_wic_dict,
     stage_wic_dict,
@@ -290,6 +291,7 @@ class Tool:
         command: Sequence[CommandArg] | None = None,
         entrypoint: Sequence[CommandArg] | None = None,
         script: str | None = None,
+        python: str | None = None,
         args: Sequence[CommandArg] | None = None,
         interp: str | Sequence[str] | None = None,
         container: str | None = None,
@@ -333,13 +335,15 @@ class Tool:
             if val is not None and not isinstance(val, cls_t):
                 raise TypeError(f"`{param}` must be a `sophios.api.python.{cls_t.__name__}` instance, not a plain dict")
 
-        modes = [m for m in (command, entrypoint, script) if m is not None]
+        modes = [m for m in (command, entrypoint, script, python) if m is not None]
         if len(modes) != 1:
             _fail(
                 diagnostics.Code.E102,
-                f"Tool {name!r} requires exactly one of `command=`, `entrypoint=`, or `script=`",
-                "Specify one execution body (`command=[...]`, `entrypoint=[...]`, or `script='...'`).",
+                f"Tool {name!r} requires exactly one of `command=`, `entrypoint=`, `script=`, or `python=`",
+                "Specify one execution body (`command=[...]`, `entrypoint=[...]`, `script='...'`, or `python='pkg.mod.fn'`).",
             )
+        if python is not None and not isinstance(python, str):
+            raise TypeError("`python=` must be a dotted `module.function` string")
         if interp is not None and script is None:
             _fail(diagnostics.Code.E102, "`interp=` is only valid alongside `script=`", "Remove `interp=` or use `script=`.")
         if args is not None and script is None:
@@ -384,28 +388,49 @@ class Tool:
             data["inputs"] = in_d
         if outputs is not None and outputs._items:
             out_d: dict[str, str] = {}
-            for oname, spec in outputs._items.items():
-                if not isinstance(spec, _Capture):
-                    raise TypeError(
-                        f"Tool output {oname!r} must be a capture (`stdout`, `stderr`, `path(...)`, `glob(...)`, or `read(...)`)"
-                    )
-                out_d[oname] = spec.to_wic_decl()
-                if spec.stream_kind == "stdout" and spec.stream_file is not None:
-                    if eff_stdout is not None and eff_stdout != spec.stream_file:
+            if python is not None:
+                for oname, spec in outputs._items.items():
+                    if isinstance(spec, _Capture):
                         _fail(
                             diagnostics.Code.E102,
-                            f"Conflicting stdout filenames {eff_stdout!r} and {spec.stream_file!r}",
-                            "Name the stdout file once (for example `stdout('counts.txt')`).",
+                            f"`python=` tool output {oname!r} cannot declare a capture",
+                            "Pass a bare type (for example `Outputs(result=types.Int)`).",
                         )
-                    eff_stdout = spec.stream_file
-                elif spec.stream_kind == "stderr" and spec.stream_file is not None:
-                    if eff_stderr is not None and eff_stderr != spec.stream_file:
+                    if not _is_type_like(spec):
+                        raise TypeError(
+                            f"`python=` tool output {oname!r} must be a type specification, got {spec!r}"
+                        )
+                    out_spec = as_type_spec(spec)
+                    if out_spec.default is not None:
                         _fail(
                             diagnostics.Code.E102,
-                            f"Conflicting stderr filenames {eff_stderr!r} and {spec.stream_file!r}",
-                            "Name the stderr file once (for example `stderr('err.log')`).",
+                            f"Output port {oname!r} cannot declare `default=`",
+                            "Remove `default=` from the output type.",
                         )
-                    eff_stderr = spec.stream_file
+                    out_d[oname] = wic.format_type(out_spec.typ)
+            else:
+                for oname, spec in outputs._items.items():
+                    if not isinstance(spec, _Capture):
+                        raise TypeError(
+                            f"Tool output {oname!r} must be a capture (`stdout`, `stderr`, `path(...)`, `glob(...)`, or `read(...)`)"
+                        )
+                    out_d[oname] = spec.to_wic_decl()
+                    if spec.stream_kind == "stdout" and spec.stream_file is not None:
+                        if eff_stdout is not None and eff_stdout != spec.stream_file:
+                            _fail(
+                                diagnostics.Code.E102,
+                                f"Conflicting stdout filenames {eff_stdout!r} and {spec.stream_file!r}",
+                                "Name the stdout file once (for example `stdout('counts.txt')`).",
+                            )
+                        eff_stdout = spec.stream_file
+                    elif spec.stream_kind == "stderr" and spec.stream_file is not None:
+                        if eff_stderr is not None and eff_stderr != spec.stream_file:
+                            _fail(
+                                diagnostics.Code.E102,
+                                f"Conflicting stderr filenames {eff_stderr!r} and {spec.stream_file!r}",
+                                "Name the stderr file once (for example `stderr('err.log')`).",
+                            )
+                        eff_stderr = spec.stream_file
             data["outputs"] = out_d
         if eff_stdout is not None:
             data["stdout"] = eff_stdout
@@ -422,6 +447,8 @@ class Tool:
             if isinstance(entrypoint, str):
                 raise TypeError("`entrypoint=` must be a sequence of argv words/handles, not a bare string")
             data["entrypoint"] = " ".join(render_cmd_arg(a) for a in entrypoint)
+        elif python is not None:
+            data["python"] = python
         else:
             assert script is not None
             if args is not None:

@@ -379,7 +379,7 @@ def test_codetask_and_at_task_refusals(
         task(_async_fn)
     assert exc_async.value.diagnostic.code is diagnostics.Code.E102
 
-    # `.wic` `python:` tool forbids `env:`, explicit output captures, and invalid Python callable paths.
+    # `.wic` `python:` tool and `Tool(..., python=...)` forbid `env:`, output captures, and invalid callable paths.
     for bad_wic in (
         "tool: p1\npython: os.path.join\nenv: { A: b }\n",
         "tool: p2\npython: os.path.join\noutputs: { x: String = read(stdout) }\n",
@@ -388,6 +388,15 @@ def test_codetask_and_at_task_refusals(
     ):
         _, bdiags = wic.from_wic(bad_wic)
         assert any(d.code is diagnostics.Code.E102 for d in bdiags)
+    for bad_py_tool in (
+        lambda: Tool("p1", python="os.path.join", env={"A": "b"}),
+        lambda: Tool("p2", python="os.path.join", outputs=Outputs(x=read("a.txt"))),
+        lambda: Tool("p3", python="__main__.fn", outputs=Outputs(x=T.Int)),
+        lambda: Tool("p4", python="os.path.join", command=["echo"]),
+    ):
+        with pytest.raises(diagnostics.SophiosError) as exc_pt:
+            bad_py_tool()
+        assert exc_pt.value.diagnostic.code is diagnostics.Code.E102
 
     # Kernel statics stays language-neutral (non-python runtime is valid; blank runtime/fn_ref fail);
     # invalid Python fn_ref on direct CodeTask is refused at Stage 3 / lift with E302.
@@ -639,8 +648,15 @@ def test_keep_going_and_local_module_on_cwl_runners(
     with monkeypatch.context() as mp_sym:
         mp_sym.syspath_prepend(str(link_dir))
         sym_mod = importlib.import_module(sym_name)
-    raw_tool = Tool.load(
-        text=f"tool: raw_bump\npython: {mod_name}.unhinted\ninputs: {{ x: Float }}\noutputs: {{ result: String }}\n"
+    raw_tool = Tool(
+        "raw_bump",
+        inputs=Inputs(x=T.Float),
+        outputs=Outputs(result=T.String),
+        python=f"{mod_name}.unhinted",
+    )
+    assert abt.alpha_equiv(
+        Workflow("rt_py", steps=[Step("r", raw_tool)]).to_kernel(),
+        Workflow.load(text=Workflow("rt_py", steps=[Step("r", raw_tool)]).write()).to_kernel(),
     )
     sub_in = Inputs(x=T.Float)
     sub_step = Step("sb", mod.bump).bind(x=sub_in.x)
