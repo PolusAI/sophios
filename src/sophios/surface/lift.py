@@ -340,7 +340,7 @@ def _lift_task(
     task: abt.Task, *, scaffold: bool
 ) -> tuple[ToolWicDoc | None, tuple[diagnostics.Diagnostic, ...]]:
     match task:
-        case abt.CodeTask(name, runtime, fn_ref, inputs, outputs, container, needs, labels):
+        case abt.CodeTask(name, runtime, fn_ref, inputs, outputs, container, needs, labels, secrets):
             if runtime != "python":
                 return None, (
                     syntax.diag_err(
@@ -362,6 +362,8 @@ def _lift_task(
                 data["container"] = container
             if (nd := format_needs(needs)):
                 data["needs"] = nd
+            if secrets:
+                data["secrets"] = sorted(secrets)
             if labels:
                 data["labels"] = sorted(labels)
             if inputs:
@@ -407,6 +409,8 @@ def _lift_task(
         data["needs"] = nd
     if task.env:
         data["env"] = {k: format_template(v) for k, v in task.env}
+    if task.secrets:
+        data["secrets"] = sorted(task.secrets)
     if task.labels:
         data["labels"] = sorted(task.labels)
     if task.inputs:

@@ -15,7 +15,7 @@ from typing import Any, Final
 
 from sophios.doors.cwl.codec import EdamCodec
 from sophios.doors.nextflow import NEXTFLOW_CONFIG, NEXTFLOW_SCRIPT, NF_ENGINE_CONFIG
-from sophios.doors.protocols import sanitize_ident
+from sophios.doors.protocols import sanitize_ident, workflow_secrets
 from sophios.driver import load as load_target
 from sophios.kernel import abt, types
 from sophios.surface import syntax
@@ -238,6 +238,15 @@ def _validate_watch_ports(
     target: str,
 ) -> tuple[dict[str, LivePortSpec], tuple[str, ...]]:
     errors: list[Diagnostic] = []
+    if workflow_secrets(wf):
+        errors.append(
+            Diagnostic(
+                Severity.ERROR,
+                Code.E403,
+                "Watch observer cannot declare task `secrets`.",
+                fix="Remove `secrets` from the observer tool or run it as a standalone workflow.",
+            )
+        )
     if isinstance(watch.interval, bool) or watch.interval <= 0:
         errors.append(
             Diagnostic(

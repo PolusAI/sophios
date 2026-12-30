@@ -201,7 +201,7 @@ def render_process_directives(
     *,
     extra_labels: frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Emit Nextflow process directives (label, container, resources, accelerator)."""
+    """Emit Nextflow process directives (label, secret, container, resources, accelerator)."""
     container = task.cmd.container if isinstance(task, abt.ExecTask) else task.container
     is_sing = engine == "singularity"
     is_ep = isinstance(task, abt.ExecTask) and isinstance(task.cmd, abt.Entrypoint)
@@ -210,6 +210,8 @@ def render_process_directives(
         for lbl in sorted(task.labels | extra_labels)
         if is_valid_nf_label(lbl)
     ]
+    for sec in sorted(task.secrets):
+        directives.append(f"    secret {groovy_single_quote(sec)}")
     if container is not None:
         directives.append(f"    container {groovy_single_quote(container)}")
         has_gpu = (task.needs.gpus or 0) > 0

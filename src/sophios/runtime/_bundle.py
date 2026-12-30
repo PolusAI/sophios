@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import enum
 import importlib.machinery
 import importlib.util
+import json
 import math
 import os
 from pathlib import Path
@@ -25,7 +26,14 @@ from sophios.doors.nextflow import (
     encode_nextflow,
     find_service_output_folders,
 )
-from sophios.doors.protocols import Artifact, Lowered, Refused, code_task_refusal, lower_code_task
+from sophios.doors.protocols import (
+    Artifact,
+    Lowered,
+    Refused,
+    code_task_refusal,
+    lower_code_task,
+    workflow_secrets,
+)
 from sophios.kernel import abt, statics, types
 from sophios.surface import values, wic
 from ._job_folders import name_folders_in_job
@@ -560,7 +568,11 @@ def write_cwl_bundle(
         merged.update(extra)
     rendered_job = runner_job_inputs(merged, lowered.output_targets, empty_directory=empty_directory)
     job_path = basepath / f"{root_cwl.stem}_inputs.yml"
-    job_path.write_text(dump_cwl(rendered_job), encoding="utf-8")
+    if workflow_secrets(lowered.workflow):
+        job_text = json.dumps(rendered_job, indent=2) + "\n"
+    else:
+        job_text = dump_cwl(rendered_job)
+    job_path.write_text(job_text, encoding="utf-8")
     return root_cwl
 
 

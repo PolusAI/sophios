@@ -338,7 +338,16 @@ outputs:
 | `time` | `ToolTimeLimit.timelimit` (seconds) | `time "<sec> s"` |
 | `gpus` | `cwltool:CUDARequirement.cudaDeviceCountMin` | `accelerator <n>` + `--gpus all` (Docker) or `--nv` (Singularity) |
 | `gpu_runtime`, `gpu_capability` | `cudaVersionMin`, `cudaComputeCapability` | Emits an informational `E303` note and still requests `gpus` |
-| `network` | `NetworkAccess.networkAccess` | Native container networking |
+| `network` | `NetworkAccess.networkAccess` | Emits an informational `E303` note (no per-process network isolation) |
+
+### Task secrets (`secrets:`)
+
+Declare credential environment-variable names on any `Tool` or `@task` via `secrets=["API_TOKEN"]` (or `secrets: [API_TOKEN]` in `.wic`). Secret values are never stored in workflow files, job inputs, `run.sh`, `job.sh`, logs, or provenance archives:
+
+- **`cwltool`:** Lowers to `cwltool:Secrets` hints and `EnvVarRequirement` with `--enable-ext`; values are piped directly from the environment into runner stdin (`-`) with no temporary secret files on disk, and `cwltool` masks them in logs and `--provenance`.
+- **`Toil`:** Lowers to `cwltool:Secrets` piped over stdin (`-`), **but a failed local Toil run leaves secret values in plain text on disk** inside `jobStore_<workflow>/` (`shared/environment.pickle` and job files) because local Toil defaults to `--clean onSuccess`. Pass `Toil("--clean", "always")` when failed runs must not retain `jobStore_<workflow>/` on disk.
+- **Nextflow:** Lowers to native `secret '<NAME>'` process directives backed by Nextflow's secret store (`nextflow secrets set <NAME> <value>`).
+- **Compute service:** Refuses workflows declaring `secrets` (`cmp001`); run locally or on a site (`Machine`/`Slurm`).
 
 :::{admonition} When do you still need raw CWL?
 :class: tip

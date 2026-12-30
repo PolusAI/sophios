@@ -25,6 +25,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Final, IO
 
 from .. import auto_gen_header, diagnostics, runners
+from ..doors.protocols import cwl_secret_ports, workflow_secrets
 from ..kernel import abt
 from . import backends, preflight, setup, watch
 from ._bundle import lower_for_runtime
@@ -82,6 +83,13 @@ def log_path(request: RunRequest) -> Path:
 STOP_GRACE_SECONDS: Final = 30.0
 
 
+def _feed_stdin(pipe: IO[bytes], payload: bytes) -> None:
+    with suppress(BrokenPipeError, OSError):
+        pipe.write(payload)
+    with suppress(OSError):
+        pipe.close()
+
+
 def _spawn(launched: Launch) -> sub.Popen[bytes]:
     """Start `launched` with its streams piped, in its own session, where a terminal's Ctrl-C does not reach it:
     Sophios stops it.
@@ -92,8 +100,14 @@ def _spawn(launched: Launch) -> sub.Popen[bytes]:
     if sys.platform == 'win32':
         raise AssertionError('the pre-flight stops a run on Windows')
     executable = preflight.runner_program(launched.argv[0])
-    return sub.Popen(launched.argv, executable=executable, env=dict(launched.env), cwd=launched.cwd,
-                     stdin=sub.DEVNULL, stdout=sub.PIPE, stderr=sub.PIPE, start_new_session=True)
+    if launched.stdin is None:
+        return sub.Popen(launched.argv, executable=executable, env=dict(launched.env), cwd=launched.cwd,
+                         stdin=sub.DEVNULL, stdout=sub.PIPE, stderr=sub.PIPE, start_new_session=True)
+    proc = sub.Popen(launched.argv, executable=executable, env=dict(launched.env), cwd=launched.cwd,
+                     stdin=sub.PIPE, stdout=sub.PIPE, stderr=sub.PIPE, start_new_session=True)
+    assert proc.stdin is not None
+    threading.Thread(target=_feed_stdin, args=(proc.stdin, launched.stdin), daemon=True).start()
+    return proc
 
 
 #: Runs beside every runner, in a session of its own, reading a pipe only Sophios writes to. When
@@ -486,13 +500,23 @@ def launch(request: RunRequest, backend: Backend, *, inherit_env: bool = True) -
     return replace(launched, env={**os.environ, **launched.env})
 
 
-def _script_command(launched: Launch) -> str:
+def _script_command(
+    launched: Launch,
+    secrets: Sequence[tuple[str, str]] = (),
+    *,
+    cwl_target: bool = False,
+) -> str:
+    secret_names = {name for name, _ in secrets}
     lines: list[str] = []
     for key, val in sorted(launched.env.items()):
-        lines.append(f"export {key}={shlex.quote(val)}")
+        if key not in secret_names:
+            lines.append(f"export {key}={shlex.quote(val)}")
     if launched.cwd is not None:
         lines.append(f"cd {shlex.quote(str(launched.cwd))}")
-    lines.append(shlex.join(launched.argv))
+    if secrets and cwl_target:
+        lines.append(backends.cwl_secret_pipe_sh(launched.argv, secrets))
+    else:
+        lines.append(shlex.join(launched.argv))
     return "\n".join(lines)
 
 
@@ -505,13 +529,17 @@ def start(request: RunRequest) -> RunHandle:
     if request.run.script_only:
         raise ValueError('a run script is written by run(), not started')
     backend = backends.backend(request.run.runner)
-    return RunHandle(request, backend, launch(request, backend))
+    launched = launch(request, backend)
+    if request.secrets and request.run.runner.target == 'cwl':
+        job_bytes = backends.cwl_secret_stdin(Path(launched.argv[-1]), request.secrets, launched.env)
+        launched = replace(launched, argv=(*launched.argv[:-1], '-'), stdin=job_bytes)
+    return RunHandle(request, backend, launched)
 
 
 def _write_run_script(request: RunRequest) -> Launch:
     backend = backends.backend(request.run.runner)
     launched = launch(request, backend, inherit_env=False)
-    cmdline = _script_command(launched)
+    cmdline = _script_command(launched, request.secrets, cwl_target=(request.run.runner.target == 'cwl'))
     if request.script_wrapper is not None:
         cmdline = request.script_wrapper(cmdline)
     generate_run_script(cmdline, request.basepath / 'run.sh')
@@ -618,13 +646,21 @@ def prepare_request(
         local_host=True,
         env=run_env,
     )
+    if eff_target == "cwl":
+        req_secrets = cwl_secret_ports(lowered.workflow)
+        if req_secrets and not script_only:
+            backends.check_cwl_secrets(req_secrets, {**os.environ, **run_env})
+    else:
+        req_secrets = tuple((name, name) for name in sorted(workflow_secrets(lowered.workflow)))
+    secret_names = {name for name, _ in req_secrets}
+    watch_env = {k: v for k, v in run_env.items() if k not in secret_names}
     compiled_watches = watch.compile_watches(
         read_cfg.watches,
         default_runner=eff_runner,
         root_dir=root_dir,
         resolve_relative=True,
         local_host=True,
-        env=run_env,
+        env=watch_env,
         search_dirs=(root_dir, *search_dirs),
         namespace_dirs=namespace_dirs,
     )
@@ -651,7 +687,7 @@ def prepare_request(
         prepared.name,
         stage_settings,
         outdir=outdir,
-        env=run_env,
+        env=watch_env,
     )
     script_wrap = (
         (lambda cmd, wp=watch_prep: watch.run_script_lines(cmd, wp))
@@ -672,6 +708,7 @@ def prepare_request(
         beside=watch_prep.context,
         diagnostics=notes,
         script_wrapper=script_wrap,
+        secrets=req_secrets,
     )
 
 

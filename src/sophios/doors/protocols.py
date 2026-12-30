@@ -1,5 +1,5 @@
 """Door protocols, target result types, disk hashing, and shared Stage-3 capability auditing."""
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
 import json
@@ -23,9 +23,11 @@ __all__ = [
     "Lowered",
     "Refused",
     "TargetReport",
+    "alloc_secret_ports",
     "audit_workflow_common",
     "child_exprs",
     "code_task_refusal",
+    "cwl_secret_ports",
     "encode_data_val",
     "file_uri_to_path",
     "lower_code_task",
@@ -35,6 +37,7 @@ __all__ = [
     "sha256_file",
     "target_diag",
     "validate_read_capture",
+    "workflow_secrets",
 ]
 
 type TypeAuditHook = Callable[[types.Type, object | None], tuple[diagnostics.Diagnostic, ...]]
@@ -109,6 +112,57 @@ def child_exprs(expr: abt.Expr) -> tuple[abt.Expr, ...]:
             return (b, o)
         case _:
             return ()
+
+
+def workflow_secrets(wf: abt.Workflow) -> frozenset[str]:
+    """Collect every task secret name declared transitively anywhere inside `wf`."""
+    found: set[str] = set()
+    visited: set[int] = set()
+
+    def _walk_expr(expr: abt.Expr) -> None:
+        if isinstance(expr, abt.CallExpr):
+            target = expr.target
+            if isinstance(target, abt.Workflow):
+                _walk_wf(target)
+            elif isinstance(target, (abt.ExecTask, abt.ScriptTask, abt.CodeTask)):
+                found.update(target.secrets)
+        for ch in child_exprs(expr):
+            _walk_expr(ch)
+
+    def _walk_wf(cur: abt.Workflow) -> None:
+        if id(cur) in visited:
+            return
+        visited.add(id(cur))
+        for b in cur.bindings:
+            _walk_expr(b.expr)
+        for _, oe in cur.outputs:
+            _walk_expr(oe)
+
+    _walk_wf(wf)
+    return frozenset(found)
+
+
+def alloc_secret_ports(secrets: frozenset[str], existing: Collection[str]) -> dict[str, str]:
+    """Deterministically assign collision-free CWL input port IDs for declared `secrets`."""
+    used = set(existing)
+    ports: dict[str, str] = {}
+    for sec in sorted(secrets):
+        cand = f"_secret_{sec}"
+        suffix = 1
+        while cand in used:
+            suffix += 1
+            cand = f"_secret_{sec}_{suffix}"
+        used.add(cand)
+        ports[sec] = cand
+    return ports
+
+
+def cwl_secret_ports(wf: abt.Workflow) -> tuple[tuple[str, str], ...]:
+    """Return sorted `(env_name, cwl_port_id)` pairs for every secret declared transitively in `wf`."""
+    secs = workflow_secrets(wf)
+    if not secs:
+        return ()
+    return tuple(sorted(alloc_secret_ports(secs, {p.name for p in wf.inputs}).items()))
 
 
 def sanitize_ident(raw: str) -> str:
@@ -852,4 +906,5 @@ def lower_code_task(
         needs=task.needs,
         labels=task.labels,
         args=tuple(args),
+        secrets=task.secrets,
     )

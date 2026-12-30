@@ -328,6 +328,11 @@ def test_a_request_is_refused_or_sent_as_the_vendored_schema_says(tmp_path: Path
     """Invalid `RunConfig` / `SlurmSettings` fields and `cwl_subinterpreter` declarations fail closed."""
     Draft202012Validator.check_schema(compute.SCHEMA)
     assert Draft202012Validator(compute.SCHEMA).is_valid(compute.SCHEMA["examples"][0])
+    sec_tool = Tool("sec_t", command=["true"], secrets=["API_TOKEN"])
+    sec_wf = Workflow("sec_wf", steps=[Step("s", sec_tool)])
+    for target in ("cwl", "nextflow"):
+        with pytest.raises(compute.RequestRefused, match="task secrets"):
+            compute.build_request(sec_wf, target=target)
     wf, inputs = _workflow()
     with pytest.raises(compute.RequestRefused) as refused:
         compute.build_request(

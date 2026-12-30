@@ -12,11 +12,13 @@ from sophios.doors.protocols import (
     Lowered,
     Refused,
     TargetReport,
+    alloc_secret_ports,
     child_exprs,
     lower_code_task,
     lower_tolerate_workflows,
     sanitize_ident,
     tolerate_codes_tag,
+    workflow_secrets,
 )
 from sophios.kernel import abt, statics, types
 from ._bundle import flatten_cwl_artifact
@@ -616,21 +618,28 @@ def _cwl_data_obj_js(expr: str, typ: types.Type, depth: int = 0) -> str:
             return expr
 
 
+_CWLTOOL_NS = "http://commonwl.org/cwltool#"
+
+
 def _render_portable_tool_doc(
     task: abt.ExecTask | abt.ScriptTask, tolerate_codes: frozenset[int] | None, *, emit_done: bool = False
 ) -> dict[str, Any]:
     port_types = {p.name: p.typ for p in task.inputs}
+    secret_ports = alloc_secret_ports(task.secrets, port_types)
     reqs, hints, ns = _needs_reqs(task.needs)
     staged_as: dict[str, str] = {
         st.port: _tmpl_js(st.as_name, port_types)
         for st in task.stage
         if isinstance(st, abt.StageInput)
     }
-    if task.env:
-        reqs.append({
-            "class": "EnvVarRequirement",
-            "envDef": [{"envName": k, "envValue": _tmpl_str_or_js(v, port_types, staged_as)} for k, v in task.env],
-        })
+    env_defs = [{"envName": k, "envValue": _tmpl_str_or_js(v, port_types, staged_as)} for k, v in task.env]
+    for sec, port_id in secret_ports.items():
+        env_defs.append({"envName": sec, "envValue": f"$(inputs.{port_id})"})
+    if env_defs:
+        reqs.append({"class": "EnvVarRequirement", "envDef": env_defs})
+    if secret_ports:
+        ns["cwltool"] = _CWLTOOL_NS
+        hints.append({"class": "cwltool:Secrets", "secrets": list(secret_ports.values())})
     container = task.cmd.container if isinstance(task, abt.ExecTask) else task.container
     if container is not None:
         reqs.append({"class": "DockerRequirement", "dockerPull": container})
@@ -690,6 +699,8 @@ def _render_portable_tool_doc(
         if (in_file_t := _unwrap_file_type(p.typ)) is not None and in_file_t.companions:
             idef["secondaryFiles"] = sorted(in_file_t.companions)
         cwl_inputs[p.name] = idef
+    for port_id in secret_ports.values():
+        cwl_inputs[port_id] = {"type": "string"}
 
     tol = tolerate_codes is not None
     cwl_outputs: dict[str, Any] = {}
@@ -878,6 +889,7 @@ class _WorkflowEmit:
             name for expr in (*self.bound.values(), *(oe for _, oe in wf.outputs)) for name in abt.free_vars_expr(expr)
         )
         self.cwl_inputs: dict[str, Any] = {}
+        self.secret_ports = alloc_secret_ports(workflow_secrets(wf), {p.name for p in wf.inputs})
         self.steps: dict[str, dict[str, Any]] = {}
         self.env_types: dict[str, types.Type] = {}
         self.env_refs: dict[str, _BindingRef] = {}
@@ -886,6 +898,19 @@ class _WorkflowEmit:
             "StepInputExpressionRequirement",
             "MultipleInputFeatureRequirement",
         }
+
+    def _wire_secrets(self, step_in: dict[str, Any], target: abt.Task | abt.Workflow) -> None:
+        if isinstance(target, abt.Workflow):
+            callee_secrets = workflow_secrets(target)
+        elif isinstance(target, (abt.ExecTask, abt.ScriptTask, abt.CodeTask)):
+            callee_secrets = target.secrets
+        else:
+            callee_secrets = frozenset()
+        if not callee_secrets:
+            return
+        callee_ports = alloc_secret_ports(callee_secrets, {p.name for p in target.inputs})
+        for sec, port_id in callee_ports.items():
+            step_in[port_id] = self.secret_ports[sec]
 
     def _add_step(
         self,
@@ -1084,6 +1109,7 @@ class _WorkflowEmit:
             label_prefix=self.label_prefix,
             fixed_label=self._cur_step_label,
         )
+        self._wire_secrets(step_in, sub_wf)
         sid = self._add_step(step_hint, sub_path, step_in, ["result"], after_deps, when_js, when_in, scatter=scatter)
         res_t = sub_checked.output_types["result"]
         return _BindingRef(types.ListT(res_t) if scatter is not None else res_t, source=f"{sid}/result")
@@ -1147,6 +1173,7 @@ class _WorkflowEmit:
 
         decls = {p.name: p for p in target.inputs}
         step_in = self._lower_call_args(args, decls, opaque_in, step_hint)
+        self._wire_secrets(step_in, target)
         out_names = [*out_types, "_done"] if add_done else list(out_types)
         sid = self._add_step(step_hint, tpath, step_in, out_names, after_deps)
         step_ports: dict[str, str] = {}
@@ -1264,6 +1291,7 @@ class _WorkflowEmit:
 
         self.reqs.add("ScatterFeatureRequirement")
         tpath = self.bundle.emit_task(target)
+        self._wire_secrets(step_in, target)
         out_types = {o.name: o.typ for o in target.outputs}
         sid = self._add_step(
             step_hint,
@@ -1397,6 +1425,7 @@ class _WorkflowEmit:
             case abt.TolerateExpr(codes, abt.CallExpr(target, args)) if not isinstance(target, abt.Workflow):
                 tpath = self.bundle.emit_task(target, tolerate_codes=codes, step_label=self._cur_step_label)
                 step_in = self._lower_call_args(args, {p.name: p for p in target.inputs}, {}, step_hint)
+                self._wire_secrets(step_in, target)
                 out_names = [o.name for o in target.outputs]
                 sid = self._add_step(step_hint, tpath, step_in, [*out_names, "_exit_code"], after_deps)
                 rec_t = types.RecordT({o.name: o.typ for o in target.outputs})
@@ -1577,6 +1606,8 @@ class _WorkflowEmit:
                 )
             else:
                 self.env_refs[p.name] = _BindingRef(p.typ, source=p.name)
+        for port_id in self.secret_ports.values():
+            self.cwl_inputs[port_id] = {"type": "string"}
 
         for b in self.wf.bindings:
             prev_label = self._cur_step_label
@@ -1607,6 +1638,12 @@ class _WorkflowEmit:
         doc: dict[str, Any] = {
             "cwlVersion": "v1.2",
             "class": "Workflow",
+            **({"$namespaces": {"cwltool": _CWLTOOL_NS}} if self.secret_ports else {}),
+            **(
+                {"hints": [{"class": "cwltool:Secrets", "secrets": list(self.secret_ports.values())}]}
+                if self.secret_ports
+                else {}
+            ),
             "requirements": [{"class": r} for r in sorted(self.reqs)],
             "inputs": self.cwl_inputs,
             "outputs": cwl_outputs,

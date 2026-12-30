@@ -273,7 +273,7 @@ class Tool:
     inputs, output captures, optional working-directory staging, environment
     variables, and hardware/scheduler requirements (`Needs`).
 
-    Provide exactly one execution body: `command=`, `entrypoint=`, or `script=`.
+    Provide exactly one execution body: `command=`, `entrypoint=`, `script=`, or `python=`.
     """
 
     __slots__ = ("_compiled", "_doc", "_run_ref", "name")
@@ -300,6 +300,7 @@ class Tool:
         stage: Sequence[Stage | StageData | StageText] = (),
         stdin: _SymExpr | None = None,
         labels: Sequence[str] = (),
+        secrets: Sequence[str] = (),
     ) -> None:
         """Build and statically validate a 0.2.0 `Tool`.
 
@@ -307,13 +308,16 @@ class Tool:
             name: Identifier matching `[A-Za-z_][A-Za-z0-9_]*` and not reserved.
             inputs: Declared input ports (`Inputs(...)`).
             outputs: Declared output ports (`Outputs(...)`) mapping port names to
-                captures (`stdout`, `stderr`, `path(...)`, `glob(...)`, or `read(...)`).
+                captures (`stdout`, `stderr`, `path(...)`, `glob(...)`, or `read(...)`),
+                or bare types when `python=` is set.
             command: Explicit argv sequence overriding the container entrypoint.
-                Mutually exclusive with `entrypoint` and `script`.
+                Mutually exclusive with `entrypoint`, `script`, and `python`.
             entrypoint: Arguments passed to the container image's `ENTRYPOINT`.
-                Mutually exclusive with `command` and `script`.
+                Mutually exclusive with `command`, `script`, and `python`.
             script: Script body executed by `interp` (defaults to `bash -euo pipefail`).
-                Mutually exclusive with `command` and `entrypoint`.
+                Mutually exclusive with `command`, `entrypoint`, and `python`.
+            python: Importable dotted `pkg.mod.fn` callable reference executed as a
+                portable `CodeTask`. Mutually exclusive with `command`, `entrypoint`, and `script`.
             interp: Interpreter command for `script` (for example `'python3'` or
                 `['python3', '-u']`). Only valid alongside `script`.
             container: Container image reference (for example `'debian:bookworm-slim'`).
@@ -322,6 +326,8 @@ class Tool:
             needs: Hardware and scheduler requirements (`Needs(...)`).
             stage: Files, directories, or templated text materialized into the task workdir.
             stdin: Tool input port handle (`inp.<file_port>`) connected to standard input.
+            labels: Scheduling labels attached to the tool (emitted as Nextflow `label` directives).
+            secrets: Credential environment-variable names injected securely at runtime.
 
         Raises:
             TypeError: If `inputs`, `outputs`, `needs`, `stage`, `command`,
@@ -357,6 +363,8 @@ class Tool:
             data["needs"] = nd
         if labels:
             data["labels"] = _labels_list(labels)
+        if secrets:
+            data["secrets"] = _secrets_list(secrets)
         if env:
             env_d: dict[str, str] = {}
             for ek, ev in env.items():
@@ -839,6 +847,19 @@ def _labels_list(labels: Sequence[str]) -> list[str]:
     if any(not isinstance(lbl, str) or not lbl for lbl in label_list):
         _fail(diagnostics.Code.E102, "`labels=` items must be non-empty strings", "Pass e.g. `labels=['gpu']`.")
     return label_list
+
+
+def _secrets_list(secrets: Sequence[str]) -> list[str]:
+    if isinstance(secrets, str):
+        raise TypeError("`secrets=` must be a sequence of secret names, not a bare string")
+    secret_list = list(secrets)
+    if any(not isinstance(sec, str) or not syntax.IDENT_RE.match(sec) for sec in secret_list):
+        _fail(
+            diagnostics.Code.E102,
+            "`secrets=` items must be valid environment variable identifiers ([A-Za-z_][A-Za-z0-9_]*)",
+            "Pass e.g. `secrets=['API_TOKEN']`.",
+        )
+    return secret_list
 
 
 type TolerateSpec = Sequence[int | str] | str | bool | None

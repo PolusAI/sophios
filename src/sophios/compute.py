@@ -55,7 +55,7 @@ from jsonschema import Draft202012Validator
 
 from . import diagnostics
 from .doors.nextflow import NextflowBackdoor, ServiceBundle
-from .doors.protocols import Refused
+from .doors.protocols import Refused, workflow_secrets
 from .kernel import abt
 from .runners import (  # SlurmSettings is re-exported
     InputValues,
@@ -174,6 +174,10 @@ def build_request(
         raise ValueError(f'unknown target {target!r}; the targets are cwl, nextflow')
     raw_inputs, _ = unwrap_inputs(inputs)
     abt_wf = workflow if isinstance(workflow, abt.Workflow) else workflow.to_kernel()
+    if workflow_secrets(abt_wf):
+        raise RequestRefused(
+            "the compute service does not support task secrets yet: run locally or on a site"
+        )
 
     if target == 'nextflow':
         bound, _ = bind_workflow_inputs(abt_wf, raw_inputs, target='nextflow', require_all=True)

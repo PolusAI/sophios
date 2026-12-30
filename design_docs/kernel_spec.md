@@ -129,15 +129,15 @@ ExecCmd ::= Command(program: Word, args: [Word], container: ContainerRef?)
 Task t ::=
   | Exec(name, inputs: [(kᵢ, τᵢ, defᵢ?)], outputs: [(oⱼ, τⱼ, Captureⱼ)],
          cmd: ExecCmd, stdin: PortRef?, stdout: Template?, stderr: Template?,
-         env: [(str, Template)], stage: [Stage], needs: Needs, labels: frozenset[Label])
-         -- direct argv execution (no shell)
+         env: [(str, Template)], stage: [Stage], needs: Needs, labels: frozenset[Label], secrets: frozenset[Name])
+         -- direct argv execution (no shell); `secrets` are env var names injected at runtime without hitting disk
   | Script(name, inputs, outputs, interp: [str], body: str, container: ContainerRef?,
            args: [Word], stdin: PortRef?, stdout: Template?, stderr: Template?,
-           env: [(str, Template)], stage: [Stage], needs: Needs, labels)
+           env: [(str, Template)], stage: [Stage], needs: Needs, labels, secrets: frozenset[Name])
          -- raw script text (no template interpolation; pass values via args/env/stage/stdin); default interp ["bash", "-euo", "pipefail"]
   | Opaque(name, dialect: str, payload: Any, inputs, outputs: [(oⱼ, τⱼ)], container: ContainerRef?, needs, labels)
          -- foreign payload opaque to the Kernel; typed boundary so DAG still checks
-  | Code(name, runtime: str, fn_ref: str, inputs, outputs: [(oⱼ, τⱼ)], container: ContainerRef?, needs, labels)
+  | Code(name, runtime: str, fn_ref: str, inputs, outputs: [(oⱼ, τⱼ)], container: ContainerRef?, needs, labels, secrets: frozenset[Name])
          -- Python `@task` / `.wic` `python: pkg.mod.fn`, lowered to a portable `Script` via `StageData` / `ReadCapture` / `GlobCapture`
 ```
 

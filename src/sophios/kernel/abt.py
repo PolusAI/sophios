@@ -613,6 +613,7 @@ class ExecTask:
     stage: tuple[Stage, ...] = ()
     needs: Needs = Needs()
     labels: frozenset[str] = frozenset()
+    secrets: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -633,6 +634,7 @@ class ScriptTask:
     stdin: PortRef | None = None
     stdout: Template | None = None
     stderr: Template | None = None
+    secrets: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -661,6 +663,7 @@ class CodeTask:
     container: str | None = None
     needs: Needs = Needs()
     labels: frozenset[str] = frozenset()
+    secrets: frozenset[str] = frozenset()
 
 
 # ---------------------------------------------------------------------------

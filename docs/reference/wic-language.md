@@ -133,7 +133,7 @@ A `tool:` document requires **exactly one** of:
 - `command: prog --opt {x} {flag: --quiet} {opt_arg: --k {opt_arg}} {xs: --tag {xs}}`
 - `entrypoint: --arg {x}`
 - `script: | ...` (or `script: {interp: [python3, -u], body: | ...}`)
-- `python: pkg.mod.fn` (typed Python `CodeTask`; `env:` and explicit output captures are disallowed)
+- `python: pkg.mod.fn` (typed Python `CodeTask`; `env:` and explicit output captures are disallowed; `secrets: [NAME]` is supported on all tool modes)
 
 Workdir staging (`stage:`) accepts `{input: port, as: "rel/path", writable: false}`, `{name: "rel/path", text: "..."}`, and `{data: port, as: "rel/path"}` (`StageData`: raw UTF-8 for `String`, canonical JSON otherwise; non-path inputs only).
 

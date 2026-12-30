@@ -1058,6 +1058,64 @@ def test_run_log_is_only_added_to_whoever_writes_it(tmp_path: Path) -> None:
     lines = (run / 'run.log').read_text(encoding='utf-8').splitlines()
     assert lines[:2] == ['profile', 'runner'] and len(lines) == 3 and 'toil/tmp' in lines[2]
 
+    # Secret-bearing CWL/Toil job.sh uses --enable-ext and pipes stdin (`-`) with zero temp files or EXIT-trap conflicts.
+    sec_run = tmp_path / 'sec_run'
+    sec_val = 'SITE_SECRET_998877'
+    (tmp_path / '.bash_profile').write_text(f'export API_TOKEN={shlex.quote(sec_val)}\n', encoding='utf-8')
+    runner.write_text(
+        '#!/bin/sh\n'
+        'last=""\nfor a in "$@"; do last="$a"; done\n'
+        '[ "$last" = "-" ] || exit 2\n'
+        'python3 -c \'import json,sys; d=json.load(sys.stdin); print("GOT:"+d["_secret_API_TOKEN"])\'\n',
+        encoding='utf-8',
+    )
+    runner.chmod(0o755)
+    sec_job = machine._job(
+        RunRequest('wf', sec_run, RunSettings(Toil(), f'{sec_run}/out'), secrets=(('API_TOKEN', '_secret_API_TOKEN'),)),
+        {'clean': 'always'},
+        (),
+    )
+    assert '--enable-ext' in sec_job and 'mktemp' not in sec_job and sec_val not in sec_job
+    with _local(tmp_path):
+        _ssh._call(
+            machine.url,
+            machine._start(
+                str(sec_run),
+                {'outdir': [f'{sec_run}/out', "the run's own folder"]},
+                {'job.sh': sec_job, 'wf_inputs.yml': '{}\n'},
+            ),
+        )
+    while not (sec_run / 'exit').exists():
+        time.sleep(0.1)
+    assert (sec_run / 'exit').read_text(encoding='utf-8') == '0\n'
+    assert (sec_run / 'stdout').read_text(encoding='utf-8').strip() == f'GOT:{sec_val}'
+
+    # Unset secret on macOS/Linux bash must exit non-zero and record non-zero in `<run>/exit`.
+    miss_run = tmp_path / 'miss_sec_run'
+    (tmp_path / '.bash_profile').write_text('unset API_TOKEN\n', encoding='utf-8')
+    miss_job = machine._job(
+        RunRequest(
+            'wf',
+            miss_run,
+            RunSettings(Toil(), f'{miss_run}/out'),
+            secrets=(('API_TOKEN', '_secret_API_TOKEN'),),
+        ),
+        {'clean': 'always'},
+        (),
+    )
+    with _local(tmp_path):
+        _ssh._call(
+            machine.url,
+            machine._start(
+                str(miss_run),
+                {'outdir': [f'{miss_run}/out', "the run's own folder"]},
+                {'job.sh': miss_job, 'wf_inputs.yml': '{}\n'},
+            ),
+        )
+    while not (miss_run / 'exit').exists():
+        time.sleep(0.1)
+    assert (miss_run / 'exit').read_text(encoding='utf-8').strip() != '0'
+
 
 @pytest.mark.fast
 @pytest.mark.parametrize(

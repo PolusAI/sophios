@@ -193,6 +193,7 @@ def _build_code_tool(
     container: str | None,
     needs: Needs | None,
     labels: Sequence[str],
+    secrets: Sequence[str],
 ) -> _CodeTool:
     fn_ref = _resolve_fn_ref(fn)
     task_name = fn.__name__ if name is None else name
@@ -243,6 +244,7 @@ def _build_code_tool(
         container=container,
         needs=needs,
         labels=labels,
+        secrets=secrets,
     )
     compiled = tool.to_kernel()
     assert isinstance(compiled, abt.CodeTask)
@@ -262,6 +264,7 @@ def task(
     container: str | None = None,
     needs: Needs | None = None,
     labels: Sequence[str] = (),
+    secrets: Sequence[str] = (),
 ) -> Callable[[Callable[..., Any]], _CodeTool]: ...
 
 
@@ -272,6 +275,7 @@ def task(
     container: str | None = None,
     needs: Needs | None = None,
     labels: Sequence[str] = (),
+    secrets: Sequence[str] = (),
 ) -> _CodeTool | Callable[[Callable[..., Any]], _CodeTool]:
     """Decorate a typed top-level Python function as a portable Sophios `CodeTask` `Tool`.
 
@@ -279,5 +283,7 @@ def task(
     and directly callable in Python.
     """
     if fn is not None:
-        return _build_code_tool(fn, name=name, container=container, needs=needs, labels=labels)
-    return lambda target: _build_code_tool(target, name=name, container=container, needs=needs, labels=labels)
+        return _build_code_tool(fn, name=name, container=container, needs=needs, labels=labels, secrets=secrets)
+    return lambda target: _build_code_tool(
+        target, name=name, container=container, needs=needs, labels=labels, secrets=secrets
+    )

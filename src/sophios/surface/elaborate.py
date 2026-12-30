@@ -349,6 +349,7 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
     ]
     needs = _elab_needs(data.get("needs"), path, diags)
     labels = frozenset(data.get("labels") or ())
+    secrets = frozenset(data.get("secrets") or ())
     container = data.get("container")
     if is_python:
         bad_keys = [k for k in ("env", "stage", "args", "stdin", "stdout", "stderr") if k in data]
@@ -371,7 +372,7 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
         if diags:
             return None, tuple(diags)
         task_code = abt.CodeTask(
-            data["tool"], "python", data["python"], tuple(ports), tuple(outs), container, needs, labels,
+            data["tool"], "python", data["python"], tuple(ports), tuple(outs), container, needs, labels, secrets,
         )
         return _check_task_result(task_code, doc.span)
     env = _elab_env(data.get("env"), path, diags)
@@ -435,7 +436,7 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
             script_args = parsed_args
         task_s = abt.ScriptTask(
             data["tool"], tuple(ports), tuple(outs), body_s, interp, container, env, tuple(stages), needs, labels,
-            script_args, stdin_ref, stdout_t, stderr_t,
+            script_args, stdin_ref, stdout_t, stderr_t, secrets,
         )
         return _check_task_result(task_s, doc.span)
 
@@ -478,6 +479,7 @@ def elaborate_tool(doc: ToolWicDoc) -> tuple[abt.Task | None, tuple[diagnostics.
         tuple(stages),
         needs,
         labels,
+        secrets,
     )
     return _check_task_result(task, doc.span)
 

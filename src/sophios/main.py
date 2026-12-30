@@ -3,6 +3,7 @@ import argparse
 from dataclasses import replace
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess as sub
@@ -15,6 +16,7 @@ import graphviz
 
 from . import cli, config, driver
 from .diagnostics import Code, Diagnostic, Severity, SophiosError, explain_code, report
+from .doors.protocols import cwl_secret_ports, workflow_secrets
 from .kernel import abt
 from .runners import Cwltool, RunSettings
 from .runtime import backends, local, preflight, setup, watch
@@ -271,6 +273,12 @@ def _cmd_execute(args: argparse.Namespace, passthrough: list[str], *, check: boo
                          f"outdir_{eff_run.runner.name.partition('-')[0]}_{lowered.workflow.name}_{stamp}")
         eff_run = replace(eff_run, outdir=eff_outdir)
     settings_here = setup.Settings(eff_run, root_dir, lowered.bound_inputs, check=check)
+    if args.target == "cwl":
+        req_secrets = cwl_secret_ports(lowered.workflow)
+        if req_secrets and not eff_run.script_only:
+            backends.check_cwl_secrets(req_secrets, os.environ)
+    else:
+        req_secrets = tuple((name, name) for name in sorted(workflow_secrets(lowered.workflow)))
     prepared = backends.backend(eff_run.runner).prepare(lowered, basepath, settings_here)
     watch_prep = watch.prepare_local(compiled_watches, basepath, prepared.name, settings_here, outdir=eff_run.outdir)
     if check:
@@ -281,8 +289,14 @@ def _cmd_execute(args: argparse.Namespace, passthrough: list[str], *, check: boo
         if eff_run.script_only and watch_prep.manifest_path is not None
         else None
     )
-    request = backends.RunRequest(prepared.name, basepath, watch_prep.run,
-                                  beside=watch_prep.context, script_wrapper=script_wrap)
+    request = backends.RunRequest(
+        prepared.name,
+        basepath,
+        watch_prep.run,
+        beside=watch_prep.context,
+        script_wrapper=script_wrap,
+        secrets=req_secrets,
+    )
     try:
         retval = local.run(request)
     except KeyboardInterrupt:
