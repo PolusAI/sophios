@@ -321,15 +321,22 @@ def native_process_refusal(task: abt.ExecTask | abt.ScriptTask) -> str | None:
             return f"writable dir port {wp!r}"
     staged_ports: set[str] = set()
     for st in task.stage:
-        if isinstance(st, abt.StageInput):
-            pt = port_types.get(st.port)
-            if st.port in staged_ports or pt is None or not _is_flat_path(pt, allow_companions=False):
-                return f"staged input {st.port!r}"
-            if not _check_native_template(st.as_name, port_types):
-                return f"stage path template for {st.port!r}"
-            staged_ports.add(st.port)
-        elif not _check_native_template(st.name, port_types) or not _check_native_template(st.content, port_types):
-            return "staged text template"
+        match st:
+            case abt.StageInput(port, as_name):
+                pt = port_types.get(port)
+                if port in staged_ports or pt is None or not _is_flat_path(pt, allow_companions=False):
+                    return f"staged input {port!r}"
+                if not _check_native_template(as_name, port_types):
+                    return f"stage path template for {port!r}"
+                staged_ports.add(port)
+            case abt.StageText(name, content):
+                if not _check_native_template(name, port_types) or not _check_native_template(content, port_types):
+                    return "staged text template"
+            case abt.StageData(port, as_name):
+                if port not in port_types or not _check_native_template(as_name, port_types):
+                    return f"staged data {port!r}"
+            case _:
+                assert_never(st)
     for ek, ev in task.env:
         if not _check_native_template(ev, port_types):
             return f"env var {ek!r}"
@@ -605,12 +612,12 @@ class _TaskEmit:
         out_specs: list[NativeOutSpec] = []
         output_lines: list[str] = []
         need_done = bool(self.tol_codes)
-        tol_opt = ", optional: true" if self.tol_codes else ""
 
-        def _emit_path(path_body: str, ename: str) -> str:
+        def _emit_path(path_body: str, ename: str, *, optional: bool = False) -> str:
+            opt_s = ", optional: true" if optional else ""
             if self.rank is Rank.RANK_1:
-                return f"    tuple val(_k), path({path_body}), emit: {ename}"
-            return f"    path {path_body}, emit: {ename}"
+                return f"    tuple val(_k), path({path_body}), emit: {ename}{opt_s}"
+            return f"    path {path_body}{opt_s}, emit: {ename}"
 
         for out in self.task.outputs:
             ename = alloc_ident(out.name, used_emits, prefix="out")
@@ -621,7 +628,8 @@ class _TaskEmit:
             if is_opt or is_list:
                 need_done = True
             nf_type = "dir" if isinstance(base, types.DirT) else "file"
-            extra = tol_opt
+            extra = ""
+            opt_out = bool(self.tol_codes)
             match out.capture:
                 case abt.StdoutCapture():
                     needs_stdout = True
@@ -632,15 +640,16 @@ class _TaskEmit:
                 case abt.PathCapture(tmpl):
                     out_tmpl = tmpl
                     if is_opt:
-                        extra = ", optional: true"
+                        opt_out = True
                 case abt.GlobCapture(tmpl):
                     out_tmpl = tmpl
                     if is_list:
-                        extra = ", arity: '0..*', optional: true"
-                    elif is_opt:
-                        extra = ", optional: true"
+                        extra = ", arity: '0..*'"
+                        opt_out = True
+                    elif is_opt or opt_out:
+                        opt_out = True
                     else:
-                        extra = ", arity: '1'" + tol_opt
+                        extra = ", arity: '1'"
                 case abt.ReadCapture(src):
                     if isinstance(src, abt.StdoutCapture):
                         needs_stdout = True
@@ -657,17 +666,21 @@ class _TaskEmit:
             if isinstance(out.capture, (abt.StdoutCapture, abt.StderrCapture)):
                 hid = ""
             pexpr = self.nf_path(out_tmpl)
-            output_lines.append(_emit_path(f"{pexpr}, type: '{nf_type}'{extra}{hid}", ename))
+            output_lines.append(_emit_path(f"{pexpr}, type: '{nf_type}'{extra}{hid}", ename, optional=opt_out))
             comp_emits: list[tuple[str, str]] = []
             if isinstance(base, types.FileT) and base.companions:
                 for cidx, sfx in enumerate(sorted(base.companions)):
                     cemit = alloc_ident(f"{ename}__c{cidx}", used_emits, prefix="comp")
-                    output_lines.append(_emit_path(f"{self.nf_path(out_tmpl + (sfx,))}, type: 'file'{tol_opt}", cemit))
+                    output_lines.append(
+                        _emit_path(
+                            f"{self.nf_path(out_tmpl + (sfx,))}, type: 'file'", cemit, optional=bool(self.tol_codes)
+                        )
+                    )
                     comp_emits.append((sfx, cemit))
             out_specs.append(NativeOutSpec(out.name, ename, out.typ, is_text, is_opt, is_list, tuple(comp_emits)))
 
         if self.tol_codes:
-            output_lines.append(_emit_path("'.sophios_tol', hidden: true, optional: true", "_tol"))
+            output_lines.append(_emit_path("'.sophios_tol', hidden: true", "_tol", optional=True))
         has_done_key = (self.rank is Rank.RANK_1 and need_done) or bool(self.tol_codes) or (not output_lines)
         if has_done_key:
             done_decl = "    val(_k), emit: _k_done" if self.rank is Rank.RANK_1 else "    val(true), emit: _k_done"
@@ -680,35 +693,51 @@ class _TaskEmit:
         bash_lines: list[str] = []
 
         for st in self.task.stage:
-            if isinstance(st, abt.StageInput):
-                v = self.raw_var_map[st.port]
-                sv = f"_st_{v}"
-                groovy_defs.append(f"    def {sv} = {self.tmpl(st.as_name)}")
-                bash_lines.extend([
-                    f"    if [ -e ${{_nf_sh({sv})}} ] || [ -L ${{_nf_sh({sv})}} ]; then echo StageInput_exists >&2; exit 1; fi",
-                    f'    mkdir -p "\\$(dirname -- ${{_nf_sh({sv})}})"',
-                ])
-                if st.port in self.wports:
-                    bash_lines.append(
-                        f'    ${{{v}_src ? "cp -RL -- ${{_nf_sh({v}_src)}} ${{_nf_sh({sv})}}" : "mkdir -p -- ${{_nf_sh({sv})}}"}}'
-                    )
-                elif st.writable:
-                    bash_lines.append(f"    cp -RL -- ${{_nf_sh({v})}} ${{_nf_sh({sv})}}")
-                else:
-                    bash_lines.append(
-                        f'    ${{{v}.toString().startsWith("/") ? '
-                        f'"ln -s -- ${{_nf_sh({v})}} ${{_nf_sh({sv})}}" : '
-                        f'"ln -s -- \\"\\$PWD\\"/${{_nf_sh({v})}} ${{_nf_sh({sv})}}"}}'
-                    )
-                self.staged_vars[st.port] = sv
-            else:
-                nv = alloc_ident("st_name", self.used_vars, prefix="st")
-                bv = alloc_ident("st_body", self.used_vars, prefix="st")
-                groovy_defs.extend([f"    def {nv} = {self.tmpl(st.name)}", f"    def {bv} = {self.tmpl(st.content)}"])
-                bash_lines.extend([
-                    f'    mkdir -p "\\$(dirname -- ${{_nf_sh({nv})}})"',
-                    f"    printf '%s' ${{_nf_sh({bv})}} > ${{_nf_sh({nv})}}",
-                ])
+            match st:
+                case abt.StageInput(port, as_name, writable):
+                    v = self.raw_var_map[port]
+                    sv = f"_st_{v}"
+                    groovy_defs.append(f"    def {sv} = {self.tmpl(as_name)}")
+                    bash_lines.extend([
+                        f"    if [ -e ${{_nf_sh({sv})}} ] || [ -L ${{_nf_sh({sv})}} ]; then echo StageInput_exists >&2; exit 1; fi",
+                        f'    mkdir -p "\\$(dirname -- ${{_nf_sh({sv})}})"',
+                    ])
+                    if port in self.wports:
+                        bash_lines.append(
+                            f'    ${{{v}_src ? "cp -RL -- ${{_nf_sh({v}_src)}} ${{_nf_sh({sv})}}" : "mkdir -p -- ${{_nf_sh({sv})}}"}}'
+                        )
+                    elif writable:
+                        bash_lines.append(f"    cp -RL -- ${{_nf_sh({v})}} ${{_nf_sh({sv})}}")
+                    else:
+                        bash_lines.append(
+                            f'    ${{{v}.toString().startsWith("/") ? '
+                            f'"ln -s -- ${{_nf_sh({v})}} ${{_nf_sh({sv})}}" : '
+                            f'"ln -s -- \\"\\$PWD\\"/${{_nf_sh({v})}} ${{_nf_sh({sv})}}"}}'
+                        )
+                    self.staged_vars[port] = sv
+                case abt.StageText(name, content):
+                    nv = alloc_ident("st_name", self.used_vars, prefix="st")
+                    bv = alloc_ident("st_body", self.used_vars, prefix="st")
+                    groovy_defs.extend([f"    def {nv} = {self.tmpl(name)}", f"    def {bv} = {self.tmpl(content)}"])
+                    bash_lines.extend([
+                        f'    mkdir -p "\\$(dirname -- ${{_nf_sh({nv})}})"',
+                        f"    printf '%s' ${{_nf_sh({bv})}} > ${{_nf_sh({nv})}}",
+                    ])
+                case abt.StageData(port, as_name):
+                    v = self.raw_var_map[port]
+                    nv = alloc_ident("st_name", self.used_vars, prefix="st")
+                    bv = alloc_ident("st_data", self.used_vars, prefix="st")
+                    spec_lit = g_lit(type_spec(self.port_types[port]))
+                    groovy_defs.extend([
+                        f"    def {nv} = {self.tmpl(as_name)}",
+                        f"    def {bv} = _nf_stage_data({v}, {spec_lit})",
+                    ])
+                    bash_lines.extend([
+                        f'    mkdir -p "\\$(dirname -- ${{_nf_sh({nv})}})"',
+                        f"    printf '%s' ${{_nf_sh({bv})}} > ${{_nf_sh({nv})}}",
+                    ])
+                case _:
+                    assert_never(st)
 
         if self.engine == "singularity" and container is not None:
             bash_lines.append('    export HOME="\\$PWD"')

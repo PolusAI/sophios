@@ -496,7 +496,15 @@ class StageText:
     content: Template
 
 
-type Stage = StageInput | StageText
+@dataclass(frozen=True, slots=True)
+class StageData:
+    """Materialize a pure-data input port into a file in the task workdir."""
+
+    port: str
+    as_name: Template
+
+
+type Stage = StageInput | StageText | StageData
 
 
 @dataclass(frozen=True, slots=True)
@@ -628,7 +636,7 @@ class OpaqueTask:
 
 @dataclass(frozen=True, slots=True)
 class CodeTask:
-    """Reserved Python @task / Flyte 2 task slot (rejected by Stage 3 E302 in 0.8.0)."""
+    """Typed host/container code task referencing a callable in a named runtime."""
 
     name: str
     runtime: str

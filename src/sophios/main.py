@@ -102,6 +102,7 @@ def _lower(
     resolve_relative: bool,
     inline: bool,
     engine: str,
+    local_host: bool = False,
 ) -> PreparedLowered:
     assert res.workflow is not None
     nf_inputs = read_inputs_yaml(inputs_file) if (target == "nextflow" and inputs_file) else None
@@ -115,6 +116,7 @@ def _lower(
         resolve_relative=resolve_relative,
         inline_cwl=inline,
         container_engine=engine,
+        local_host=local_host,
         notes=res.diagnostics,
     )
 
@@ -253,12 +255,14 @@ def _cmd_execute(args: argparse.Namespace, passthrough: list[str], *, check: boo
     raw_watches = [w for wf_path in args.watch for w in watch.load_watch_file(Path(wf_path))]
     compiled_watches = watch.compile_watches(
         raw_watches, default_runner=run.runner, root_dir=root_dir,
-        resolve_relative=True, search_dirs=[root_dir, *search_dirs], namespace_dirs=namespace_dirs,
+        resolve_relative=True, local_host=True,
+        search_dirs=[root_dir, *search_dirs], namespace_dirs=namespace_dirs,
     )
     report((*res.diagnostics, *(note for cw in compiled_watches for note in cw.notes)), args.diagnostics)
     lowered = _lower(
         res, target=args.target, root_dir=root_dir, inputs_file=args.inputs,
         resolve_relative=True, inline=bool(getattr(args, "inline", False)), engine=run.runner.container_engine,
+        local_host=True,
     )
     eff_run = run
     if compiled_watches and not eff_run.outdir:

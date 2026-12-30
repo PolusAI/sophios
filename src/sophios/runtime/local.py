@@ -595,6 +595,7 @@ def prepare_request(
         if (prob := preflight.unwritable(base_dir_path, "the compiled workflow", "choose a writable `basepath=`")) is not None:
             raise diagnostics.SophiosError(prob)
 
+    run_env = dict(env or {})
     run_settings = runners.RunSettings(
         runner=eff_runner,
         outdir=outdir,
@@ -610,12 +611,16 @@ def prepare_request(
         resolve_relative=True,
         inline_cwl=True,
         container_engine=eff_runner.container_engine,
+        local_host=True,
+        env=run_env,
     )
     compiled_watches = watch.compile_watches(
         read_cfg.watches,
         default_runner=eff_runner,
         root_dir=root_dir,
         resolve_relative=True,
+        local_host=True,
+        env=run_env,
         search_dirs=(root_dir, *search_dirs),
         namespace_dirs=namespace_dirs,
     )

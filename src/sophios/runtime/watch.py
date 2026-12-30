@@ -29,7 +29,7 @@ AGENT_FILENAME: Final = "_watch_agent.py"
 MANIFEST_FILENAME: Final = "watch.json"
 DONE_FILENAME: Final = ".done"
 _AGENT_SOURCE: Final = Path(__file__).with_name(AGENT_FILENAME)
-_TASK_TYPES: Final = (abt.ExecTask, abt.ScriptTask, abt.OpaqueTask)
+_TASK_TYPES: Final = (abt.ExecTask, abt.ScriptTask, abt.OpaqueTask, abt.CodeTask)
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,6 +398,8 @@ def compile_watches(
     default_runner: Runner,
     root_dir: Path,
     resolve_relative: bool = True,
+    local_host: bool = False,
+    env: Mapping[str, str] | None = None,
     search_dirs: Sequence[Path] = (),
     namespace_dirs: Mapping[str, Sequence[Path]] | None = None,
 ) -> tuple[CompiledWatch, ...]:
@@ -433,6 +435,8 @@ def compile_watches(
             resolve_relative=resolve_relative,
             inline_cwl=(obs_target == "cwl"),
             container_engine=nf_engine,
+            local_host=local_host,
+            env=env,
             notes=load_notes,
         )
         compiled.append(CompiledWatch(name, watch, obs_runner, lowered, live_specs, triggers, lowered.notes))

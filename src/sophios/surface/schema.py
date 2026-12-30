@@ -30,7 +30,9 @@ StageInputDict = TypedDict(
 
 StageTextDict = TypedDict("StageTextDict", {"text": str, "as": str})
 
-type StageDict = StageInputDict | StageTextDict
+StageDataDict = TypedDict("StageDataDict", {"data": str, "as": str})
+
+type StageDict = StageInputDict | StageTextDict | StageDataDict
 
 ScriptDict = TypedDict("ScriptDict", {"interp": str | list[str], "body": str})
 
@@ -99,6 +101,7 @@ ToolDict = TypedDict(
         "command": NotRequired[str],
         "entrypoint": NotRequired[str],
         "script": NotRequired[str | ScriptDict],
+        "python": NotRequired[str],
         "args": NotRequired[str],
         "stdin": NotRequired[str],
         "stdout": NotRequired[str],
@@ -182,6 +185,12 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
                 "type": "object",
                 "properties": {"text": str_s, "as": str_s},
                 "required": ["text", "as"],
+                "additionalProperties": False,
+            },
+            {
+                "type": "object",
+                "properties": {"data": str_s, "as": str_s},
+                "required": ["data", "as"],
                 "additionalProperties": False,
             },
         ]
@@ -365,6 +374,7 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "command": str_s,
             "entrypoint": str_s,
             "script": script_s,
+            "python": str_s,
             "args": str_s,
             "stdin": str_s,
             "stdout": str_s,
@@ -372,7 +382,12 @@ def _schemas() -> tuple[dict[str, Any], dict[str, jsonschema.Draft7Validator]]:
             "stage": {"type": "array", "items": stage_s},
         },
         "required": ["tool"],
-        "oneOf": [{"required": ["command"]}, {"required": ["entrypoint"]}, {"required": ["script"]}],
+        "oneOf": [
+            {"required": ["command"]},
+            {"required": ["entrypoint"]},
+            {"required": ["script"]},
+            {"required": ["python"]},
+        ],
         "additionalProperties": False,
     }
 

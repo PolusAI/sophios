@@ -1,6 +1,7 @@
 """User-facing 0.2.0 pure data types, constructors, and `Opt` sentinels."""
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+import enum
 import functools
 import inspect
 import math
@@ -194,16 +195,20 @@ def _reject_sym_expr(raw: TypingAny) -> None:
         )
 
 
+def _check_python_enum(raw: TypingAny, et: ktypes.SumT) -> abt.InjVal | None:
+    if isinstance(raw, _CaseToken) and raw._typ == et:
+        return abt.InjVal(raw._enum_label, abt.UNIT_VAL)
+    if isinstance(raw, enum.Enum) and frozenset(m.name for m in type(raw)) == frozenset(et.arms):
+        return abt.InjVal(raw.name, abt.UNIT_VAL)
+    return None
+
+
 _PYTHON_VALUE_POLICY = values.ValuePolicy(
     check_file=lambda raw, ft: (
         abt.FileVal(raw.as_posix(), raw.name, "", ft.default_fmt, ft.enc) if isinstance(raw, Path) else None
     ),
     check_dir=lambda raw, dt: abt.DirVal(raw.as_posix(), (), dt.fmt) if isinstance(raw, Path) else None,
-    check_enum=lambda raw, et: (
-        abt.InjVal(raw._enum_label, abt.UNIT_VAL)
-        if isinstance(raw, _CaseToken) and raw._typ == et
-        else None
-    ),
+    check_enum=_check_python_enum,
     null_sentinel=Null,
     reject_none="`None` is not a valid 0.2.0 port binding or default",
     any_accepts_null=True,

@@ -1,16 +1,16 @@
 """Door protocols, target result types, disk hashing, and shared Stage-3 capability auditing."""
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
 import json
 import math
 from pathlib import Path
 import re
-from typing import Any, Protocol, assert_never
+from typing import Any, Final, Protocol, assert_never
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from sophios import diagnostics
+from sophios import conventions, diagnostics
 from sophios.kernel import abt, dynamics, statics, types
 
 __all__ = [
@@ -24,7 +24,10 @@ __all__ = [
     "TargetReport",
     "audit_workflow_common",
     "child_exprs",
+    "code_task_refusal",
+    "encode_data_val",
     "file_uri_to_path",
+    "lower_code_task",
     "sanitize_ident",
     "scan_dir_entries",
     "sha256_file",
@@ -235,15 +238,19 @@ def audit_workflow_common(
                 if on_portable is not None:
                     on_portable(task, origin, out)
             case abt.CodeTask(name):
-                out.append(
-                    target_diag(
-                        target,
-                        diagnostics.Code.E302,
-                        f"CodeTask {name!r} is not supported on {target} target in 0.8.0",
-                        "Wrap the callable inside an ExecTask or ScriptTask.",
-                        origin,
+                reason = code_task_refusal(task)
+                if reason is not None:
+                    out.append(
+                        target_diag(
+                            target,
+                            diagnostics.Code.E302,
+                            f"CodeTask {name!r} cannot be lowered on {target} target: {reason}",
+                            "Use `python` runtime with pure-data or flat File/Dir/Opt/List ports.",
+                            origin,
+                        )
                     )
-                )
+                elif on_portable is not None:
+                    on_portable(lower_code_task(task), origin, out)
             case abt.OpaqueTask(name, dialect):
                 if dialect != target:
                     out.append(
@@ -328,16 +335,19 @@ def audit_workflow_common(
                     audit_expr(br.body, env, map_ctx, True, zero_opaque, origin)
                 audit_expr(default, env, map_ctx, True, zero_opaque, origin)
             case abt.TolerateExpr(_, body):
-                if not (isinstance(body, abt.CallExpr) and isinstance(body.target, (abt.ExecTask, abt.ScriptTask))):
-                    out.append(
-                        target_diag(
-                            target,
-                            diagnostics.Code.E303,
-                            f"{target} target supports Tolerate only on direct portable ExecTask/ScriptTask calls",
-                            "Apply tolerate(...) directly to a portable ExecTask or ScriptTask call.",
-                            origin,
+                match body:
+                    case abt.CallExpr(abt.ExecTask() | abt.ScriptTask() | abt.CodeTask()):
+                        pass
+                    case _:
+                        out.append(
+                            target_diag(
+                                target,
+                                diagnostics.Code.E303,
+                                f"{target} target supports Tolerate only on direct portable task calls",
+                                "Apply tolerate(...) directly to a portable ExecTask, ScriptTask, or CodeTask call.",
+                                origin,
+                            )
                         )
-                    )
                 audit_expr(body, env, map_ctx, gated_ctx, zero_opaque, origin)
             case abt.AfterExpr(deps, body):
                 if on_after is not None:
@@ -603,3 +613,222 @@ def validate_read_capture(
         return dynamics.Ok(_decode_json_val(parsed, typ))
     except ValueError:
         return dynamics.Fail(dynamics.CaptureFailed(step_id, output_name, "TYPE_MISMATCH"))
+
+
+def _encode_json_val(val: abt.Val, typ: types.Type) -> Any:
+    """Encode a pure-data Kernel `Val` into a JSON-ready Python object (exact inverse of `_decode_json_val`)."""
+    match (typ, val):
+        case (types.BoolT(), abt.BoolVal(b)):
+            return b
+        case (types.IntT(), abt.IntVal(n)):
+            return n
+        case (types.FloatT(), abt.FloatVal(f)):
+            return f
+        case (types.StringT(), abt.StringVal(s)):
+            return s
+        case (types.ListT(elem), abt.ListVal(items)):
+            return [_encode_json_val(it, elem) for it in items]
+        case (types.MapT(val_t), abt.MapVal(items)):
+            return {k: _encode_json_val(v, val_t) for k, v in items}
+        case (types.RecordT(()), abt.RecordVal(())):
+            return None
+        case (types.RecordT(fields), abt.RecordVal(items)):
+            fmap = dict(items)
+            return {fn: _encode_json_val(fmap[fn], ft) for fn, ft in fields}
+        case (types.SumT() as st, abt.InjVal(lbl, payload)) if types.is_opt(st):
+            return None if lbl == "Null" else _encode_json_val(payload, st.arms["Some"])
+        case (types.SumT() as st, abt.InjVal(lbl, _)) if types.is_enum(st):
+            return lbl
+        case (types.SumT() as st, abt.InjVal(lbl, payload)):
+            return {lbl: _encode_json_val(payload, st.arms[lbl])}
+        case (types.AnyT(), abt.DynVal(inner)):
+            return _encode_json_val(inner, abt.runtime_val_type(inner))
+        case _:
+            raise ValueError(f"Cannot encode {val!r} as {typ}")
+
+
+def encode_data_val(val: abt.Val, typ: types.Type) -> str:
+    """Serialize a pure-data `Val` for `StageData` (raw UTF-8 for `String`, canonical JSON otherwise)."""
+    match (typ, val):
+        case (types.StringT(), abt.StringVal(s)):
+            return s
+        case _:
+            return json.dumps(_encode_json_val(val, typ), allow_nan=False)
+
+
+def _code_port_kind(typ: types.Type, *, is_output: bool = False) -> str | None:
+    """Classify a `CodeTask` port for lowering: `'data'`, `'path'`, `'opt_path'`, `'list_path'`, or `'opt_list_path'`."""
+    if not types.contains_path(typ):
+        return "data"
+    match typ:
+        case types.FileT() | types.DirT():
+            return "path"
+        case types.SumT() as st if types.is_opt(st):
+            match st.arms["Some"]:
+                case types.FileT() | types.DirT():
+                    return "opt_path"
+                case types.ListT(types.FileT() | types.DirT()) if not is_output:
+                    return "opt_list_path"
+                case _:
+                    return None
+        case types.ListT(types.FileT() | types.DirT()):
+            return "list_path"
+        case _:
+            return None
+
+
+def _contains_tagged_sum(typ: types.Type) -> bool:
+    """True when `typ` contains a non-`Opt`, non-`Enum` `SumT`."""
+    match typ:
+        case types.SumT(items) as st:
+            if types.is_opt(st):
+                return _contains_tagged_sum(st.arms["Some"])
+            if types.is_enum(st):
+                return False
+            return True
+        case types.ListT(elem):
+            return _contains_tagged_sum(elem)
+        case types.MapT(val_t):
+            return _contains_tagged_sum(val_t)
+        case types.RecordT(items):
+            return any(_contains_tagged_sum(ft) for _, ft in items)
+        case _:
+            return False
+
+
+def _float_shape(typ: types.Type) -> Any:
+    """Compact descriptor marking `FloatT` positions so whole-number JSON ints coerce to `float`."""
+    match typ:
+        case types.FloatT():
+            return "f"
+        case types.ListT(elem):
+            inner = _float_shape(elem)
+            return None if inner is None else ["l", inner]
+        case types.MapT(val_t):
+            inner = _float_shape(val_t)
+            return None if inner is None else ["m", inner]
+        case types.SumT() as st if types.is_opt(st):
+            inner = _float_shape(st.arms["Some"])
+            return None if inner is None else ["o", inner]
+        case types.RecordT(items):
+            fields = {fn: s for fn, ft in items if (s := _float_shape(ft)) is not None}
+            return fields or None
+        case _:
+            return None
+
+
+def code_task_refusal(task: abt.CodeTask) -> str | None:
+    """Return a short reason if `task` cannot be lowered to a portable `ScriptTask`, else `None`."""
+    if task.runtime != "python":
+        return f"unsupported runtime {task.runtime!r}"
+    if not conventions.is_valid_python_fn_ref(task.fn_ref):
+        return f"invalid Python callable {task.fn_ref!r}"
+    for p in task.inputs:
+        if _contains_tagged_sum(p.typ):
+            return f"unsupported union/Sum input {p.name!r} ({p.typ})"
+        if _code_port_kind(p.typ, is_output=False) is None:
+            return f"unsupported path-bearing input {p.name!r} ({p.typ})"
+    for o in task.outputs:
+        if _contains_tagged_sum(o.typ):
+            return f"unsupported union/Sum output {o.name!r} ({o.typ})"
+        if _code_port_kind(o.typ, is_output=True) is None:
+            return f"unsupported path-bearing output {o.name!r} ({o.typ})"
+    return None
+
+
+_PY_SHIM_SOURCE: Final[str] = Path(__file__).with_name("_py_shim.py").read_text(encoding="utf-8")
+
+
+def lower_code_task(
+    task: abt.CodeTask,
+    *,
+    interp: tuple[str, ...] = ("python3",),
+    sys_paths: Sequence[str] = (),
+) -> abt.ScriptTask:
+    """Lower a Python `CodeTask` into a portable `ScriptTask` using `StageData`, `ReadCapture`, and `GlobCapture`."""
+    stages: list[abt.Stage] = []
+    args: list[abt.Word] = []
+    in_spec: list[tuple[str, str, bool, Any]] = []
+    for p in task.inputs:
+        kind = _code_port_kind(p.typ, is_output=False)
+        assert kind is not None
+        in_spec.append((p.name, kind, p.typ == types.STRING, _float_shape(p.typ) if kind == "data" else None))
+        match kind:
+            case "data":
+                stages.append(abt.StageData(p.name, (f"_sophios_in/{p.name}",)))
+            case "path":
+                args.extend((abt.LitWord("--p"), abt.LitWord(p.name), abt.HoleWord(abt.PortRef(p.name))))
+            case "opt_path":
+                b = f"_v_{p.name}"
+                args.append(
+                    abt.OptWord(
+                        abt.PortRef(p.name),
+                        b,
+                        (abt.LitWord("--p"), abt.LitWord(p.name), abt.HoleWord(abt.PortRef(b))),
+                    )
+                )
+            case "list_path":
+                b = f"_v_{p.name}"
+                args.append(
+                    abt.RepeatWord(
+                        abt.PortRef(p.name),
+                        b,
+                        (abt.LitWord("--l"), abt.LitWord(p.name), abt.HoleWord(abt.PortRef(b))),
+                    )
+                )
+            case "opt_list_path":
+                ob = f"_o_{p.name}"
+                vb = f"_v_{p.name}"
+                args.append(
+                    abt.OptWord(
+                        abt.PortRef(p.name),
+                        ob,
+                        (
+                            abt.LitWord("--op"),
+                            abt.LitWord(p.name),
+                            abt.RepeatWord(
+                                abt.PortRef(ob),
+                                vb,
+                                (abt.LitWord("--l"), abt.LitWord(p.name), abt.HoleWord(abt.PortRef(vb))),
+                            ),
+                        ),
+                    )
+                )
+
+    outputs: list[abt.OutputDecl] = []
+    out_spec: list[tuple[str, str, bool]] = []
+    for o in task.outputs:
+        kind = _code_port_kind(o.typ, is_output=True)
+        assert kind is not None
+        out_spec.append((o.name, kind, o.typ == types.STRING))
+        cap: abt.Capture = (
+            abt.ReadCapture((f"_sophios_out/{o.name}",))
+            if kind == "data"
+            else abt.GlobCapture((f"_sophios_out/{o.name}/*/*",))
+            if kind == "list_path"
+            else abt.GlobCapture((f"_sophios_out/{o.name}/*",))
+        )
+        outputs.append(abt.OutputDecl(o.name, o.typ, cap))
+
+    run_call = (
+        f"_run({task.fn_ref!r}, {in_spec!r}, {out_spec!r}, {tuple(sys_paths)!r})"
+        if sys_paths
+        else f"_run({task.fn_ref!r}, {in_spec!r}, {out_spec!r})"
+    )
+    body = (
+        f"{_PY_SHIM_SOURCE}\n"
+        f"if __name__ == '__main__':\n"
+        f"    {run_call}\n"
+    )
+    return abt.ScriptTask(
+        name=task.name,
+        inputs=task.inputs,
+        outputs=tuple(outputs),
+        body=body,
+        interp=interp,
+        container=task.container,
+        stage=tuple(stages),
+        needs=task.needs,
+        labels=task.labels,
+        args=tuple(args),
+    )
