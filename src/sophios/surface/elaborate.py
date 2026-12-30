@@ -6,9 +6,8 @@ from pathlib import Path
 from typing import Any, assert_never
 from ruamel.yaml.comments import TaggedScalar
 
-from sophios import diagnostics
+from sophios import conventions, diagnostics
 from sophios.kernel import abt, statics, types
-from sophios.kernel.step_outputs import bind_step_outputs
 from . import infer, syntax, values
 from .schema import (
     EachDict,
@@ -808,7 +807,7 @@ def _call(
     """Call `target` with `in:`, `each:` items, edge inference, defaults, or promoted workflow inputs."""
     err_start = sum(1 for d in diags if d.severity is diagnostics.Severity.ERROR)
     bargs: list[tuple[str, abt.Expr]] = []
-    writes_into = abt.writable_output_dir_ports(target)
+    writes_into = conventions.writable_output_dir_ports(target)
     edge_records: list[infer.EdgeRecord] = []
 
     item_producers: list[infer.Producer] = [
@@ -1923,7 +1922,7 @@ def elaborate_workflow(
         wf_outs = _derive_unread_outputs(wf_name, state.step_producers, bindings, alias_origin, used, doc.span, diags)
     if any(d.severity is diagnostics.Severity.ERROR for d in diags):
         return None, tuple(diags)
-    wf = bind_step_outputs(
+    wf = conventions.bind_step_outputs(
         abt.Workflow(wf_name, tuple(inputs), tuple(bindings), tuple(wf_outs), title=data.get("title"))
     )
     checked = statics.check_workflow(wf)
