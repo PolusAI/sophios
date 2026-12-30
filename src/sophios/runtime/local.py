@@ -427,6 +427,10 @@ class RunHandle:
         steps = tuple(StepStatus(name, RunState.FAILED, ended if isinstance(ended, int) else None,
                                  ended if isinstance(ended, str) else None)
                       for name, ended in outcome.failed.items())
+        if outcome.tolerated:
+            print(f'Tolerated failures ({len(outcome.tolerated)}):', file=sys.stderr)
+            for step_name, code in outcome.tolerated:
+                print(f'  - {step_name} (exit {code})', file=sys.stderr)
         if exit_code == 0:
             print(f'Success! Runner outputs are under {self._launch.outdir}/')
             self._status = RunStatus(RunState.COMPLETED, None, self._status.started_at, datetime.now(),
@@ -564,7 +568,7 @@ def prepare_request(
         raise ValueError("\n".join(read_cfg.problems))
 
     eff_policy = read_cfg.policy if read_cfg.policy is not None else runners.RunPolicy()
-    given = runners.answer_policy(eff_policy, eff_runner.name)
+    given = runners.answer_policy(eff_policy, eff_runner.name, keep_going=eff_runner.keep_going)
     eff_runner = eff_runner.evolve(flags=(*given.flags, *eff_runner.flags))
     if read_cfg.log_level is not None and eff_runner.name == runners.Toil.name:
         eff_runner = eff_runner.evolve(flags=("--logLevel", read_cfg.log_level, *eff_runner.flags))
@@ -647,7 +651,7 @@ def prepare_request(
         prepared.name,
         stage_settings,
         outdir=outdir,
-        env=env,
+        env=run_env,
     )
     script_wrap = (
         (lambda cmd, wp=watch_prep: watch.run_script_lines(cmd, wp))
@@ -664,7 +668,7 @@ def prepare_request(
         workflow_name=prepared.name,
         basepath=base_dir_path,
         run=watch_prep.run,
-        env=dict(env or {}),
+        env=run_env,
         beside=watch_prep.context,
         diagnostics=notes,
         script_wrapper=script_wrap,
@@ -685,17 +689,38 @@ def run_script_result(request: RunRequest) -> RunResult:
 
 
 def cwltool_main() -> int:
-    """cwltool on this process's arguments, with the known noise in its output silenced.
+    """cwltool on this process's arguments, with known noise silenced and tolerated exits recorded.
 
     `cwltool.main.run`, not `main`: it stops the containers the run started when the run is sent SIGTERM.
     """
+    import cwltool.command_line_tool as _clt
     import cwltool.main
-    # cwltool says what URI it resolved the workflow's path to, and writes its provenance as N-Triples naming no
-    # encoding, so on every run rdflib warns that it writes UTF-8 anyway. Both are silenced here, in the runner's
-    # own process, the only one that says them. schema-salad's warning of a shared id, which a compile gets too,
-    # is silenced by `utils_cwl`.
+
     logging.getLogger('cwltool').addFilter(
         lambda record: not (record.getMessage().startswith("Resolved '") and "' to '" in record.getMessage()))
     warnings.filterwarnings('ignore', message='NTSerializer always uses UTF-8 encoding', category=UserWarning)
-    retval: int = cwltool.main.run(sys.argv[1:])
+
+    orig_collect = _clt.CommandLineTool.collect_output_ports
+
+    def _collect_with_tolerated(
+        self: Any,
+        ports: Any,
+        builder: Any,
+        outdir: str,
+        rcode: int,
+        compute_checksum: bool = True,
+        jobname: str = '',
+        readers: Any = None,
+    ) -> Any:
+        if rcode != 0 and rcode in (self.tool.get('successCodes') or ()):
+            step_name = str(self.tool.get('label') or jobname or self.tool.get('id', ''))
+            marker = json.dumps({'step': step_name, 'exit_code': rcode})
+            print(f'{backends.NF_TOLERATED_MARKER} {marker}', file=sys.stderr, flush=True)
+        return orig_collect(self, ports, builder, outdir, rcode, compute_checksum, jobname, readers)
+
+    _clt.CommandLineTool.collect_output_ports = _collect_with_tolerated  # type: ignore[method-assign]
+    try:
+        retval: int = cwltool.main.run(sys.argv[1:])
+    finally:
+        _clt.CommandLineTool.collect_output_ports = orig_collect  # type: ignore[method-assign]
     return retval

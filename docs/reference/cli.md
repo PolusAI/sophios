@@ -68,5 +68,6 @@ sophios schema
 | `sophios run w.wic --runner toil-cwl-runner` | `flow.run(runner=Toil(...))` |
 | `sophios run w.wic --engine singularity` | `flow.run(runner=Cwltool(container_engine="singularity"))` / `Nextflow(container_engine="singularity")` |
 | `sophios run w.wic --cache-dir cache` | `flow.run(runner=Cwltool(cache_dir="cache"))` |
+| `sophios run w.wic --keep-going` | `flow.run(runner=Cwltool(keep_going=True))` / `Toil(keep_going=True)` / `Nextflow(keep_going=True)` |
 | `sophios run w.wic -t nextflow -- -resume` | `flow.run(runner=Nextflow("-resume"))` |
 | `sophios draw w.wic --label-edges` | `flow.draw(label_edges=True)` |

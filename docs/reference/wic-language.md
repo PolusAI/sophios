@@ -122,7 +122,7 @@ Every step must contain **exactly one** of these 11 operational keys:
 | `box:` | Wrap value into `Any` | `Any` |
 | `unbox:` | `{value: !* x, as: Type}` runtime-checked narrow (`E504` on mismatch) | `Type` |
 
-Modifiers allowed alongside steps: `title:`, `in:`, `out:`, `each:` (lockstep, nested, `drop_nulls: true`), `when:`, `on_failure: tolerate` (or `{tolerate: [1, 2]}`), `after: [step_a]`, `labels: [gpu]`.
+Modifiers allowed alongside steps: `title:`, `in:`, `out:`, `each:` (lockstep, nested, `drop_nulls: true`), `when:`, `on_failure: tolerate` (or `{tolerate: [1, "2-10"]}` / `{tolerate: "any"}`), `after: [step_a]`, `labels: [gpu]`.
 
 ---
 
@@ -133,6 +133,9 @@ A `tool:` document requires **exactly one** of:
 - `command: prog --opt {x} {flag: --quiet} {opt_arg: --k {opt_arg}} {xs: --tag {xs}}`
 - `entrypoint: --arg {x}`
 - `script: | ...` (or `script: {interp: [python3, -u], body: | ...}`)
+- `python: pkg.mod.fn` (typed Python `CodeTask`; `env:` and explicit output captures are disallowed)
+
+Workdir staging (`stage:`) accepts `{input: port, as: "rel/path", writable: false}`, `{name: "rel/path", text: "..."}`, and `{data: port, as: "rel/path"}` (`StageData`: raw UTF-8 for `String`, canonical JSON otherwise; non-path inputs only).
 
 Output declarations pair type and capture source (`name: Type = source`):
 
