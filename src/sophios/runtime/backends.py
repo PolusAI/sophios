@@ -300,13 +300,14 @@ class ToilBackend(_Cwl):
             argv += _provenance_flags(basepath, request)
         if runner.keep_going:
             argv += ["--stopOnFirstFailure", "false"]
+        has_clean = any(flag == "--clean" or flag.startswith("--clean=") for flag in runner.flags)
+        default_clean = "always" if request.run.script_only else "onSuccess"
         argv += [
             "--outdir",
             outdir,
             "--jobStore",
             f"file:{basepath}/jobStore_{request.workflow_name}",
-            "--clean",
-            "always",
+            *([] if has_clean else ["--clean", default_clean]),
             "--noLinkImports",
             "--disableProgress",
             *runner.flags,

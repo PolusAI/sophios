@@ -126,7 +126,7 @@ Tools that declare no `container` execute directly on the host machine regardles
 
 ## Caching, verbosity, environment, and entrypoints
 
-- **Step caching (`cwltool`):** Pass `--cache-dir cache` (or `Cwltool(cache_dir="cache")`) so unchanged steps reuse prior results. Toil manages resume state through `jobStore_<workflow>/`; Nextflow uses `Nextflow("-resume")`.
+- **Step caching & resume:** On `cwltool`, pass `--cache-dir cache` (or `Cwltool(cache_dir="cache")`) so unchanged steps reuse prior results. Live local `Toil` runs default to `--clean onSuccess` (`--clean always` for `--script-only` scripts) so a failed run keeps `jobStore_<workflow>/` for `Toil("--restart")` (or `sophios run ... -- --restart`); remove or `toil clean` that job store before starting a fresh run without `--restart`. `Nextflow` resumes with `Nextflow("-resume")`.
 - **Log verbosity:** Both the CLI and Python default to `quiet=True` on `cwltool` (hiding `cwltool` chatter while keeping tool output). Pass `--no-quiet` on the CLI or `Cwltool(quiet=False)` in Python for verbose logs. In all cases, full runner output is saved to `<basepath>/run_<workflow>.log`.
 - **Environment variables:** Containerized tools never inherit your shell environment; declare tool variables explicitly via `Tool(..., env=...)`. Passing `run(env={"VAR": "val"})` sets variables for the runner process (visible to host-executed tools).
 - **Provenance:** CWL runs record RO-Crate/CWLProv metadata under `<basepath>/provenance/<workflow>/` unless `--no-provenance` / `provenance=False` is set.
