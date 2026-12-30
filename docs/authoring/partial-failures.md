@@ -79,14 +79,14 @@ flow = Workflow("test_rand_fail", inputs=wf_in, steps=[fail, echo])
 
 Passing `tolerate=True` (`on_failure: tolerate`) tolerates **exit code `1` only** — infrastructure failures like `127` (missing executable) or `137` (OOM-kill) still abort the run immediately so real environment bugs are never silently swallowed.
 
-To tolerate other expected domain exit codes (for example exit code `2` or `3` meaning "insufficient reads"), pass an explicit list of positive exit codes:
+To tolerate other expected domain exit codes, pass integers, inclusive range strings (`"1-125"`), lists mixing both (`[1, "2-10"]`), or `"any"` (every non-zero exit code `1..255`):
 
 ::::{tab-set}
 :::{tab-item} Python
 :sync: python
 
 ```python
-align = Step("align", align_tool, tolerate=[2, 3]).each(sample=wf_in.samples)
+align = Step("align", align_tool, tolerate="1-125").each(sample=wf_in.samples)
 ```
 
 :::
@@ -97,7 +97,7 @@ align = Step("align", align_tool, tolerate=[2, 3]).each(sample=wf_in.samples)
 align:
   run: align_tool
   on_failure:
-    tolerate: [2, 3]
+    tolerate: "1-125"
   each:
     sample: !* samples
 ```
@@ -105,15 +105,22 @@ align:
 :::
 ::::
 
-Exit codes `2` and `3` produce `Null`; exit code `137` still aborts the run so an out-of-memory bug is never silently swallowed.
+Exit codes `1..125` produce `Null`; exit code `137` still aborts the run so an out-of-memory bug is never silently swallowed.
+
+---
+
+## Keeping independent branches running (`--keep-going`)
+
+`on_failure: tolerate` handles expected per-step failures in the type system. For *unexpected* failures, pass `--keep-going` on `sophios run` (or `keep_going=True` on `Cwltool`, `Toil`, or `Nextflow`) so independent branches still finish before the run exits non-zero (`cwltool --on-error continue`, `toil-cwl-runner --stopOnFirstFailure false`, Nextflow `process.errorStrategy = 'ignore'` + `workflow.failOnIgnore = true`, composing with `RunPolicy(retries=...)`).
 
 ---
 
 ## Target behavior & current boundaries
 
-On **both** CWL and Nextflow, `on_failure: tolerate` is supported on direct calls to portable `ExecTask` and `ScriptTask` tools (`src/sophios/doors/protocols.py`). Applying `tolerate` to a whole subworkflow or an opaque foreign task refuses at compile time with **`E303`** — place `tolerate` on the failing tool step *inside* the subworkflow instead.
+On **both** CWL and Nextflow, `on_failure: tolerate` is supported on direct calls to portable `ExecTask`, `ScriptTask`, and `CodeTask` tools, and on **portable subworkflows** (lowered before both doors via an Option-monad short-circuiting pass so a failed inner step skips downstream inner steps and yields `Null`). Applying `tolerate` to an opaque foreign task or a subworkflow with an un-tolerated inner `each:` refuses at compile time with **`E303`**. On CWL, a tolerated step or subworkflow step with zero outputs (`Opt(Record())`), or a tolerated subworkflow whose output is already optional (for example from an inner `when:` or an inner `tolerate`, yielding `Opt(Opt(T))`), is also refused with `E303` because CWL cannot represent those Option types injectively (Nextflow accepts both).
 
-| Target | How it lowers | Notes |
+| Target | How it lowers | Tolerated failures summary |
 |---|---|---|
-| **CWL (`cwltool` / `Toil`)** | Emits `successCodes: [0, <codes>]` on the tool plus an exit-code check step returning `Opt` | Combines freely with `each:` and `when:`. |
-| **Nextflow (`nextflow`)** | Captures the task exit status and wraps tolerated exits as `Null` in the typed `Opt` channel | Combines freely with `each:` and `when:`. |
+| **CWL (`cwltool`)** | Emits `successCodes: [0, <codes>]` on the tool plus an exit-code check step returning `Opt` | Prints `Tolerated failures (N):` with real step names (`step` / `sub~step`) to `stderr`. |
+| **CWL (`Toil`)** | Same CWL lowering | Not printed (Toil runs outside `cwltool_main`). |
+| **Nextflow (`nextflow`)** | Captures the task exit status and wraps tolerated exits as `Null` in the typed `Opt` channel | Prints `Tolerated failures (N):` with real step names (`step` / `sub~step`) to `stderr`. |

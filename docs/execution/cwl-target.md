@@ -112,7 +112,7 @@ To inspect the exact runner command Sophios itself uses (including `--provenance
 | Diagnostic / Symptom | Cause | Fix |
 |---|---|---|
 | `error [E301]` naming a step with `foreign dialect 'nextflow'` | Step invokes an opaque `.nf` process or `nf-core` subworkflow | Compile with `--target nextflow`, or rewrite the step as a portable 0.2.0 tool |
-| `error [E303]` on `Tolerate` applied to a subworkflow or opaque task | `on_failure: tolerate` requires a direct portable `ExecTask`/`ScriptTask` call on both CWL and Nextflow | Place `on_failure: tolerate` on the failing tool step inside the subworkflow |
+| `error [E303]` on `Tolerate` applied to an opaque task, un-tolerated inner scatter, or 0-output tool | `on_failure: tolerate` supports portable tools and subworkflows, but not opaque tasks, un-tolerated inner `each:`, or `Opt(Record())` (non-injective on CWL) | Tolerate the inner scatter item directly, declare an output on the tool, or compile to Nextflow |
 | `error [E303]` on `after:` naming a 0-output opaque CWL step | CWL cannot order a step after an opaque CWL step that declares zero outputs | Declare an output port on the opaque CWL tool or compile to Nextflow |
 | `error [E303]` integer literal out of CWL range | Integer literal exceeds CWL's 53-bit IEEE-754 exact JavaScript range | Keep integer literals within `±(2^53 - 1)` on CWL (or target Nextflow for 64-bit signed Longs) |
 | `error [E103]` quoting `cwltool` | Referenced external `.cwl` file fails CWL schema validation | Fix the external `.cwl` file at the field quoted by `cwltool` |
