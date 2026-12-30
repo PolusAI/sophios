@@ -6,6 +6,31 @@ Each release's generated notes list what changed. Where a release breaks
 something that worked in the one before it, an upgrade section beneath its
 notes says what to change in your files and code.
 
+## [0.8.1](https://github.com/PolusAI/sophios/compare/v0.8.0...v0.8.1) (2026-12-30)
+
+
+### Features
+
+* add StageData, CodeTask, and Python [@task](https://github.com/task) ([bfcbfa2](https://github.com/PolusAI/sophios/commit/bfcbfa283c27e75738b3ea4919bcc64c600bd51d))
+* add tolerate ranges, tolerated summary, and --keep-going ([0753e03](https://github.com/PolusAI/sophios/commit/0753e0365af8aeebbdddb5490551764513055138))
+* **api:** add Step.drop_nulls and exact Step.bind(Inputs) ([c284ef5](https://github.com/PolusAI/sophios/commit/c284ef5a653746e700db37c499b5d56ab3c72872))
+* **doors:** support tolerate on sub-workflow calls ([9196811](https://github.com/PolusAI/sophios/commit/919681116892f6178d1560ab5f2ddb4c6e7656b0))
+* **kernel,doors,api:** typed read(), script args, fixes ([897104a](https://github.com/PolusAI/sophios/commit/897104a3747e7f9a72ee8f2ede30589f0488efa4))
+
+
+### Bug Fixes
+
+* **cli,runtime:** harden CLI, config, and runtime ([926a448](https://github.com/PolusAI/sophios/commit/926a4489757ba6c36748b4547f4339bc264144ba))
+* **surface:** fix lift round-trip and validation bugs ([0e4a2c3](https://github.com/PolusAI/sophios/commit/0e4a2c31daffbeb0ecbffe115132a49ef97be6ce))
+* **surface:** narrow dotted match.on by full path ([bc11132](https://github.com/PolusAI/sophios/commit/bc111323e80174cd435fa823d6cf7bca5db48a3e))
+
+
+### Code Refactoring
+
+* **api:** drop Step.outputs and add Outputs sink handles ([77dc92a](https://github.com/PolusAI/sophios/commit/77dc92a23e623d6084f07101a8cb75c8e9c7b0d2))
+* **api:** split _PredExpr base from _SymExpr ([6f65b8e](https://github.com/PolusAI/sophios/commit/6f65b8e179d509738ea7a32813c8902f40880033))
+* **kernel:** move door/surface conventions out of kernel ([60d4aa6](https://github.com/PolusAI/sophios/commit/60d4aa6067f569df9fd3e702447c8381e8b565d2))
+
 ## [0.8.0](https://github.com/PolusAI/sophios/compare/v0.7.0...v0.8.0) (2026-12-18)
 
 
