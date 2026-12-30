@@ -14,6 +14,7 @@ from sophios.doors.protocols import (
     TargetReport,
     child_exprs,
     lower_code_task,
+    lower_tolerate_workflows,
     sanitize_ident,
     tolerate_codes_tag,
 )
@@ -779,7 +780,12 @@ class _CwlBundle:
         return rel
 
     def emit_task(
-        self, task: abt.Task, tolerate_codes: frozenset[int] | None = None, *, emit_done: bool = False
+        self,
+        task: abt.Task,
+        tolerate_codes: frozenset[int] | None = None,
+        *,
+        emit_done: bool = False,
+        step_label: str = "",
     ) -> str:
         match task:
             case abt.OpaqueTask(name, _, payload):
@@ -789,6 +795,8 @@ class _CwlBundle:
             case abt.ExecTask() | abt.ScriptTask() | abt.CodeTask():
                 portable = lower_code_task(task) if isinstance(task, abt.CodeTask) else task
                 doc = _render_portable_tool_doc(portable, tolerate_codes, emit_done=emit_done)
+                if tolerate_codes and step_label:
+                    doc["label"] = step_label
                 suffix = f"_tol_{tolerate_codes_tag(tolerate_codes)}" if tolerate_codes else ""
                 if emit_done and not portable.outputs:
                     suffix = f"{suffix}_done"
@@ -816,8 +824,18 @@ class _CwlBundle:
         is_root: bool = True,
         narrow_inputs: Mapping[str, types.Type] | None = None,
         emit_done: bool = False,
+        label_prefix: str = "",
+        fixed_label: str | None = None,
     ) -> str:
-        return _WorkflowEmit(self, wf, is_root=is_root, narrow_inputs=narrow_inputs, emit_done=emit_done).emit()
+        return _WorkflowEmit(
+            self,
+            wf,
+            is_root=is_root,
+            narrow_inputs=narrow_inputs,
+            emit_done=emit_done,
+            label_prefix=label_prefix,
+            fixed_label=fixed_label,
+        ).emit()
 
 
 class _WorkflowEmit:
@@ -831,12 +849,17 @@ class _WorkflowEmit:
         is_root: bool = True,
         narrow_inputs: Mapping[str, types.Type] | None = None,
         emit_done: bool = False,
+        label_prefix: str = "",
+        fixed_label: str | None = None,
     ) -> None:
         self.bundle = bundle
         self.wf = wf
         self.is_root = is_root
         self.narrow = narrow_inputs or {}
         self.emit_done = emit_done
+        self.label_prefix = label_prefix
+        self.fixed_label = fixed_label
+        self._cur_step_label = fixed_label or ""
         self.after_targets = _collect_after_targets(wf)
         self.bound = {b.var: b.expr for b in wf.bindings}
         self.readers = Counter(
@@ -1042,7 +1065,13 @@ class _WorkflowEmit:
         )
         sub_checked = statics.check_workflow(sub_wf)
         assert sub_checked.ok
-        sub_path = self.bundle.emit_workflow(sub_wf, is_root=False, narrow_inputs=sub_narrow)
+        sub_path = self.bundle.emit_workflow(
+            sub_wf,
+            is_root=False,
+            narrow_inputs=sub_narrow,
+            label_prefix=self.label_prefix,
+            fixed_label=self._cur_step_label,
+        )
         sid = self._add_step(step_hint, sub_path, step_in, ["result"], after_deps, when_js, when_in, scatter=scatter)
         res_t = sub_checked.output_types["result"]
         return _BindingRef(types.ListT(res_t) if scatter is not None else res_t, source=f"{sid}/result")
@@ -1092,7 +1121,9 @@ class _WorkflowEmit:
             self.reqs.add("SubworkflowFeatureRequirement")
             out_types = statics.check_workflow(target).output_types
             add_done = need_done and not out_types
-            tpath = self.bundle.emit_workflow(target, is_root=False, emit_done=add_done)
+            tpath = self.bundle.emit_workflow(
+                target, is_root=False, emit_done=add_done, label_prefix=self._cur_step_label
+            )
         else:
             if isinstance(target, abt.OpaqueTask):
                 if isinstance(target.payload, Mapping) and target.payload.get("is_workflow"):
@@ -1352,7 +1383,7 @@ class _WorkflowEmit:
                 bref = self._emit_subwf_step("cond", body, step_hint, after_deps, when_js=pjs, when_in=w_in)
                 return _BindingRef(types.opt_t(bref.typ), source=bref.source)
             case abt.TolerateExpr(codes, abt.CallExpr(target, args)) if not isinstance(target, abt.Workflow):
-                tpath = self.bundle.emit_task(target, tolerate_codes=codes)
+                tpath = self.bundle.emit_task(target, tolerate_codes=codes, step_label=self._cur_step_label)
                 step_in = self._lower_call_args(args, {p.name: p for p in target.inputs}, {}, step_hint)
                 out_names = [o.name for o in target.outputs]
                 sid = self._add_step(step_hint, tpath, step_in, [*out_names, "_exit_code"], after_deps)
@@ -1536,8 +1567,16 @@ class _WorkflowEmit:
                 self.env_refs[p.name] = _BindingRef(p.typ, source=p.name)
 
         for b in self.wf.bindings:
+            prev_label = self._cur_step_label
+            if self.fixed_label is not None:
+                self._cur_step_label = self.fixed_label
+            else:
+                self._cur_step_label = (
+                    f"{self.label_prefix}~{b.meta.step_id}" if self.label_prefix else b.meta.step_id
+                )
             need_done = self.emit_done or b.var in self.after_targets
             bref = self._lower_expr(b.expr, sanitize_ident(b.meta.step_id), need_done=need_done)
+            self._cur_step_label = prev_label
             self.env_types[b.var] = bref.typ
             self.env_refs[b.var] = bref
 
@@ -1587,6 +1626,11 @@ class CwlBackdoor:
         audit_cwl_workflow(workflow, diags, relocated)
         if diags:
             return Refused(tuple(diags))
+        lowered_wf = lower_tolerate_workflows(workflow)
+        if lowered_wf is not workflow:
+            audit_cwl_workflow(lowered_wf, diags, relocated)
+            if diags:
+                return Refused(tuple(diags))
         files: dict[str, str] = {}
-        root_file = _CwlBundle(files, relocated).emit_workflow(workflow, is_root=True)
+        root_file = _CwlBundle(files, relocated).emit_workflow(lowered_wf, is_root=True)
         return Lowered(flatten_cwl_artifact(Artifact("cwl", root_file, files)))
