@@ -1,7 +1,8 @@
 """Shared surface and door conventions over Kernel ABTs.
 
 Pure stdlib + `sophios.kernel` only: holds cross-door conventions that sit outside
-the normative Kernel specification (step-output binding and in-place writable folders).
+the normative Kernel specification (step-output binding, in-place writable folders,
+and Python dotted callable references).
 """
 from dataclasses import fields, replace
 from typing import Any
@@ -10,8 +11,15 @@ from sophios.kernel import abt, types
 
 __all__ = [
     "bind_step_outputs",
+    "is_valid_python_fn_ref",
     "writable_output_dir_ports",
 ]
+
+
+def is_valid_python_fn_ref(fn_ref: str) -> bool:
+    """True iff `fn_ref` is an importable dotted `module.function` Python path (not `__main__`)."""
+    parts = fn_ref.split(".")
+    return len(parts) >= 2 and parts[0] != "__main__" and all(p.isascii() and p.isidentifier() for p in parts)
 
 
 def writable_output_dir_ports(task: abt.Task | abt.Workflow) -> set[str]:

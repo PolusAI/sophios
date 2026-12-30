@@ -13,6 +13,7 @@ from sophios import sites
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, path as path_expr, stdout
 from sophios.api.python.types import File, List, Opt, String
 from sophios.diagnostics import Code, SophiosError
+from sophios.kernel import abt, types as ktypes
 from sophios.runners import Cwltool, Nextflow, RunConfig, Toil, Watch
 from sophios.runtime import _watch_agent, preflight, watch
 
@@ -82,6 +83,26 @@ def test_compile_watches_validates_ports_types_triggers_and_required_inputs(tmp_
     assert compiled[0].live_ports["aux"].optional is True and compiled[0].live_ports["aux"].required is False
     assert compiled[0].triggers == ("log",)
     assert compiled[1].live_ports["logs"].many is True
+
+    code_obs = abt.CodeTask("code_obs", "python", "os.path.basename", (abt.PortDecl("log", ktypes.FileT()),), ())
+    remote_c = watch.compile_watches(
+        [Watch(code_obs, live={"log": "*.log"})],
+        default_runner=Cwltool(),
+        root_dir=tmp_path,
+        resolve_relative=True,
+        local_host=False,
+    )
+    local_c = watch.compile_watches(
+        [Watch(code_obs, live={"log": "*.log"})],
+        default_runner=Cwltool(),
+        root_dir=tmp_path,
+        resolve_relative=True,
+        local_host=True,
+    )
+    remote_txt = "\n".join(remote_c[0].lowered.artifact.files.values())
+    local_txt = "\n".join(local_c[0].lowered.artifact.files.values())
+    assert "python3" in remote_txt and sys.executable not in remote_txt
+    assert sys.executable in local_txt
 
 
 @pytest.mark.fast
@@ -283,10 +304,17 @@ def test_watch_works_with_run_sh_run_async_cli_and_remote_sites(
             },
         ),
     )
-    site_cfg = RunConfig("/out/res").watch(Watch(obs, live={"file": "greeting.txt"}, max_runs=3))
+    code_obs = abt.CodeTask("code_obs", "python", "os.path.basename", (abt.PortDecl("log", ktypes.FileT()),), ())
+    site_cfg = (
+        RunConfig("out/res")
+        .relative_to("/proj")
+        .watch(Watch(obs, live={"file": "greeting.txt"}, max_runs=3), Watch(code_obs, live={"log": "greeting.txt"}))
+    )
     diags, _rec, files = site._prepare(wf, site_cfg, "cwl", Toil(), None)
     assert not [d for d in diags if d.severity.value == "error"], diags
     assert "watch/_watch_agent.py" in files and "watch/watch.json" in files
+    code_watch_cwl = "\n".join(v for k, v in files.items() if k.startswith("watch/code_obs/") and k.endswith(".cwl"))
+    assert "python3" in code_watch_cwl and sys.executable not in code_watch_cwl
     manifest = json.loads(files["watch/watch.json"])
     assert "--batchSystem" in manifest["observers"][0]["argv_template"]
     assert "single_machine" in manifest["observers"][0]["argv_template"]

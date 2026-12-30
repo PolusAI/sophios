@@ -1,6 +1,6 @@
 """Shared structural value coercion across `.wic` literals, Python constants, and runtime job inputs."""
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 import math
 from typing import Any
 
@@ -76,6 +76,14 @@ def _coerce_any(raw: Any, policy: ValuePolicy, diags: list[diagnostics.Diagnosti
         case _:
             _add_err(diags, f"Unsupported Any value {raw!r}", "Use a scalar, list, or string-keyed map.", policy.span)
             return None
+
+
+def _as_record_mapping(raw: Any, null_sentinel: object) -> Mapping[Any, Any] | None:
+    if is_dataclass(raw) and not isinstance(raw, type):
+        return {f.name: (null_sentinel if (v := getattr(raw, f.name)) is None else v) for f in fields(raw)}
+    if isinstance(raw, tuple) and hasattr(raw, "_fields"):
+        return {fn: (null_sentinel if (v := getattr(raw, fn)) is None else v) for fn in raw._fields}
+    return None
 
 
 def coerce_value(
@@ -181,18 +189,20 @@ def coerce_value(
                 elif (v := coerce_value(rv, val_t, policy, diags)) is not None:
                     mp.append((k, v))
             return abt.MapVal(tuple(mp)) if len(diags) == start else None
-        case types.RecordT(items) if is_map:
+        case types.RecordT(items) if is_map or (rec := _as_record_mapping(raw, policy.null_sentinel)) is not None:
+            rec_map = raw if is_map else rec
+            assert rec_map is not None
             start = len(diags)
             expected_keys = set(expected.fields)
-            for extra_k in raw:
+            for extra_k in rec_map:
                 if extra_k not in expected_keys:
                     _add_err(diags, f"Unexpected record field {extra_k!r}",
                              f"Allowed: {sorted(expected_keys)}.", policy.span)
             rp: list[tuple[str, abt.Val]] = []
             for fn, ft in items:
-                if fn not in raw:
+                if fn not in rec_map:
                     _add_err(diags, f"Missing record field {fn!r}", f"Provide field `{fn}`.", policy.span)
-                elif (fv := coerce_value(raw[fn], ft, policy, diags)) is not None:
+                elif (fv := coerce_value(rec_map[fn], ft, policy, diags)) is not None:
                     rp.append((fn, fv))
             return abt.RecordVal(tuple(rp)) if len(diags) == start else None
 

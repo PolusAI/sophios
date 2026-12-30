@@ -90,7 +90,7 @@ A `Tool` built in Python goes straight into `Step("count", tool())` with no extr
 
 ---
 
-## Three execution bodies: `command`, `entrypoint`, `script`
+## Four execution bodies: `command`, `entrypoint`, `script`, `python` (`@task`)
 
 Every tool declares **exactly one** execution body (`E102` if none or more than one):
 
@@ -99,6 +99,45 @@ Every tool declares **exactly one** execution body (`E102` if none or more than 
 | **`command`** | Standard CLI invocations naming the executable explicitly (`['samtools', 'sort', ...]`). **Preferred** for portability. | On host: runs the command directly. In a container: overrides the image's `ENTRYPOINT` so `command` runs cleanly on both CWL and Nextflow. |
 | **`entrypoint`** | Container images whose `ENTRYPOINT` *is* the program and expects only arguments (common in PolusAI / BioContainers plugins). | Preserves the image's `ENTRYPOINT` and passes your argument words on both CWL and Nextflow. |
 | **`script`** | Multi-line Bash, Python, R, or Perl scripts (`bash -euo pipefail` by default, or any custom `interp`). | Executes the script body in the task working directory (on host or inside `container`) with `{port}` interpolation. |
+| **`python` / `@task`** | Typed top-level Python functions (`@task` in Python, `python: pkg.mod.fn` in `.wic`) callable directly in Python and lowered portably to CWL and Nextflow. | On host: local runs (`Workflow.run` and `sophios run`) bind each task to the current Python interpreter and its resolved module root (or fail pre-flight with `E401` if unimportable) without altering the runner's environment; `sophios compile` stays portable (`python3`). In a container: the image must have both the task module **and** `sophios` installed (since the module imports `@task`). |
+
+### Typed Python functions (`@task` / `python:`)
+
+Decorate any synchronous top-level Python function with `@task` to turn it into a portable `Tool` that remains directly callable in Python. Annotate file/directory paths with `types.File`/`types.Dir` (or `Annotated[Path, types.File]`); multi-arm unions, positional-only parameters, and `async def` are refused at decoration time (`E102`), and dotfile output basenames are refused at run time:
+
+::::{tab-set}
+:::{tab-item} Python
+:sync: python
+
+```python
+from pathlib import Path
+from typing import Annotated
+from sophios.api.python import task
+from sophios.api.python.types import File
+
+type FilePath = Annotated[Path, File]
+
+@task
+def scale_value(src: FilePath, factor: float = 2.0) -> float:
+    return float(src.read_text(encoding="utf-8").strip()) * factor
+```
+
+:::
+:::{tab-item} .wic
+:sync: wic
+
+```yaml
+tool: scale_value
+inputs:
+  src: File
+  factor: Float = 2.0
+outputs:
+  result: Float
+python: my_pkg.tasks.scale_value
+```
+
+:::
+::::
 
 ### Inline script with custom interpreter (Python, R, Bash, …)
 
@@ -217,7 +256,7 @@ Every tool output declares both its **type** and its **capture source** (`stdout
 
 ## Resources, GPUs, environment, and staging
 
-Declare hardware/scheduler needs with `needs:` (`Needs(...)`), environment variables at top-level `env:`, and workdir file staging with `stage:` (`Stage`, `StageText`):
+Declare hardware/scheduler needs with `needs:` (`Needs(...)`), environment variables at top-level `env:`, and workdir file staging with `stage:` (`Stage`, `StageText`, `StageData` — where `StageData(port, as_path=...)` / `stage: [{data: port, as: ...}]` stages pure-data inputs as raw UTF-8 for `String` or canonical JSON otherwise, rejecting `File`/`Dir`):
 
 ::::{tab-set}
 :::{tab-item} Python

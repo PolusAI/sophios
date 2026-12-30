@@ -118,6 +118,8 @@ Word    ::= Lit(str) | Hole(PortRef) | Join([Lit | Hole, ...])
           | RepeatWord(src: PortRef, x. words: [Word])      -- List(τ): fresh binder x : τ (shadowing/reuse -> E202)
 Stage   ::= StageInput(port: Name, as_name: Template, writable: Bool)
           | StageText(name: Template, content: Template)
+          | StageData(port: Name, as_name: Template)
+            -- pure-data inbound dual of ReadCapture: raw UTF-8 for String, canonical JSON otherwise; rejects File/Dir
 Capture ::= Glob(Template) | Path(Template) | Stdout | Stderr | Read(Template | Stdout | Stderr)
 ExecCmd ::= Command(program: Word, args: [Word], container: ContainerRef?)
           | Entrypoint(container: ContainerRef, args: [Word])
@@ -135,7 +137,7 @@ Task t ::=
   | Opaque(name, dialect: str, payload: Any, inputs, outputs: [(oⱼ, τⱼ)], container: ContainerRef?, needs, labels)
          -- foreign payload opaque to the Kernel; typed boundary so DAG still checks
   | Code(name, runtime: str, fn_ref: str, inputs, outputs: [(oⱼ, τⱼ)], container: ContainerRef?, needs, labels)
-         -- [RESERVED 0.9.0: Python @task / Flyte 2]
+         -- Python `@task` / `.wic` `python: pkg.mod.fn`, lowered to a portable `Script` via `StageData` / `ReadCapture` / `GlobCapture`
 ```
 
 ### 2.4 Expressions (`e`), Erasable `StepMeta`, & Workflows (`W`)

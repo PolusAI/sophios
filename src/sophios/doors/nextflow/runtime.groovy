@@ -323,7 +323,7 @@ def _nf_utf8_cmp(String a, String b) {
 
 def _nf_sort_paths(v) {
     def xs = (v instanceof List) ? v : [v]
-    return xs.sort { a, b -> _nf_utf8_cmp(a.toString(), b.toString()) }
+    return xs.sort(false) { a, b -> _nf_utf8_cmp(a.toString(), b.toString()) }
 }
 
 def _nf_stage_file(p) {
@@ -643,4 +643,34 @@ def _nf_read(p, Map spec) {
             throw err
         throw new IllegalStateException('CaptureFailed: ' + err.message)
     }
+}
+
+def _nf_to_data_obj(val, Map spec) {
+    def k = spec.k
+    if( k == 'List' )
+        return val.collect { item -> _nf_to_data_obj(item, spec.elem) }
+    if( k == 'Map' )
+        return val.collectEntries { mk, mv -> [mk, _nf_to_data_obj(mv, spec.val)] }
+    if( k == 'Record' ) {
+        if( spec.fields.isEmpty() )
+            return null
+        return spec.fields.collectEntries { fn, fs -> [fn, _nf_to_data_obj(val[fn], fs)] }
+    }
+    if( k == 'Sum' ) {
+        def tag = val.__tag__.toString()
+        if( spec.arms.size() == 2 && spec.arms.containsKey('Some') && spec.arms.containsKey('Null') )
+            return tag == 'Null' ? null : _nf_to_data_obj(val.__val__, spec.arms['Some'])
+        if( spec.arms.values().every { a -> a.k == 'Record' && a.fields.isEmpty() } )
+            return tag
+        return [(tag): _nf_to_data_obj(val.__val__, spec.arms[tag])]
+    }
+    if( k == 'Any' && val instanceof Map && val.__kind__ == 'Dyn' )
+        return _nf_to_data_obj(val.__val__, val.spec)
+    return val
+}
+
+def _nf_stage_data(val, Map spec) {
+    if( spec.k == 'String' )
+        return val.toString()
+    return groovy.json.JsonOutput.toJson(_nf_to_data_obj(val, spec))
 }

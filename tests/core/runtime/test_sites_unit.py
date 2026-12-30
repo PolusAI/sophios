@@ -26,6 +26,7 @@ from sophios import runners, sites
 from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, types
 from sophios.diagnostics import Code, SophiosError
 from sophios.doors.cwl import CwlImporter
+from sophios.kernel import abt
 from sophios.runners import Cwltool, Nextflow, RunConfig, Runner, RunSettings, SlurmSettings, Toil
 from sophios.runtime._bundle import workflow_resource_summary
 from sophios.runtime.backends import RunRequest
@@ -935,6 +936,22 @@ def test_a_runs_one_job_asks_for_the_most_any_step_states(
     ]
     workflow = Workflow('site', inputs=wf_in, steps=steps, outputs=Outputs(out=steps[-1].out))
     assert workflow_resource_summary(workflow.to_kernel())[0] == needs
+    if tools == ('needs_gpu',):
+        ct_sized = abt.CodeTask(
+            'sized', 'python', 'os.path.basename', (), (),
+            needs=abt.Needs(cores=4, memory_bytes=512 * 1024 * 1024, gpus=2),
+        )
+        ct_nomem = abt.CodeTask('nomem', 'python', 'os.path.basename', (), ())
+        ct_wf = abt.Workflow(
+            'ct_res', (),
+            (
+                abt.Binding('a', abt.CallExpr(ct_sized, ()), abt.StepMeta('a')),
+                abt.Binding('b', abt.CallExpr(ct_nomem, ()), abt.StepMeta('b')),
+            ),
+            (),
+        )
+        peak, missing = workflow_resource_summary(ct_wf)
+        assert peak == (4, 512, 2) and [step for step, _ in missing] == ['b']
 
 
 @pytest.mark.fast

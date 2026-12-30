@@ -1,9 +1,9 @@
 """Public 0.2.0 Python authoring SDK.
 
-Authoring nouns (`Tool`, `Step`, `Workflow`), port tables (`Inputs`, `Outputs`),
+Authoring nouns (`Tool`, `Step`, `Workflow`, `task`), port tables (`Inputs`, `Outputs`),
 tool output captures (`stdout`, `stderr`, `path`, `glob`, `read`), and execution
-specs (`Needs`, `Stage`, `StageText`, `Runtime`) live here. Pure data types live
-in `sophios.api.python.types`.
+specs (`Needs`, `Stage`, `StageData`, `StageText`, `Runtime`) live here. Pure data
+types live in `sophios.api.python.types`.
 """
 from ._model import Step, Tool, Workflow
 from ._specs import (
@@ -12,6 +12,7 @@ from ._specs import (
     Outputs,
     Runtime,
     Stage,
+    StageData,
     StageText,
     glob,
     path,
@@ -19,6 +20,7 @@ from ._specs import (
     stderr,
     stdout,
 )
+from ._task import task
 
 __all__ = [
     "Inputs",
@@ -26,6 +28,7 @@ __all__ = [
     "Outputs",
     "Runtime",
     "Stage",
+    "StageData",
     "StageText",
     "Step",
     "Tool",
@@ -35,4 +38,5 @@ __all__ = [
     "read",
     "stderr",
     "stdout",
+    "task",
 ]
