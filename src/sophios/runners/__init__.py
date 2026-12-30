@@ -59,6 +59,7 @@ class _Runner:
     """What every runner holds: the arguments it is given, before the documents, unchecked."""
 
     flags: tuple[str, ...]
+    keep_going: bool
 
     #: As `--runner` and the diagnostics name it.
     name: ClassVar[str]
@@ -90,10 +91,12 @@ class _CwlRunner(_Runner):
     target: ClassVar[str] = 'cwl'
 
     def __init__(self, *flags: str, container_engine: str = 'docker', pull_dir: str = '', ignore_install: bool = False,
-                 ignore_processes: bool = False, provenance: bool = True, remove_entrypoints: bool = False) -> None:
+                 ignore_processes: bool = False, provenance: bool = True, remove_entrypoints: bool = False,
+                 keep_going: bool = False) -> None:
         for name, value in (('flags', flags), ('container_engine', container_engine), ('pull_dir', pull_dir),
                             ('ignore_install', ignore_install), ('ignore_processes', ignore_processes),
-                            ('provenance', provenance), ('remove_entrypoints', remove_entrypoints)):
+                            ('provenance', provenance), ('remove_entrypoints', remove_entrypoints),
+                            ('keep_going', keep_going)):
             object.__setattr__(self, name, value)
 
 
@@ -121,10 +124,10 @@ class Cwltool(_CwlRunner):
 
     def __init__(self, *flags: str, container_engine: str = 'docker', pull_dir: str = '', ignore_install: bool = False,
                  ignore_processes: bool = False, provenance: bool = True, remove_entrypoints: bool = False,
-                 cache_dir: str = '', quiet: bool = True) -> None:
+                 cache_dir: str = '', quiet: bool = True, keep_going: bool = False) -> None:
         super().__init__(*flags, container_engine=container_engine, pull_dir=pull_dir, ignore_install=ignore_install,
                          ignore_processes=ignore_processes, provenance=provenance,
-                         remove_entrypoints=remove_entrypoints)
+                         remove_entrypoints=remove_entrypoints, keep_going=keep_going)
         object.__setattr__(self, 'cache_dir', cache_dir)
         object.__setattr__(self, 'quiet', quiet)
 
@@ -165,9 +168,10 @@ class Nextflow(_Runner):
     cache_dir: ClassVar[str] = ''
     quiet: ClassVar[bool] = False
 
-    def __init__(self, *flags: str, container_engine: str = 'docker') -> None:
+    def __init__(self, *flags: str, container_engine: str = 'docker', keep_going: bool = False) -> None:
         object.__setattr__(self, 'flags', flags)
         object.__setattr__(self, 'container_engine', container_engine)
+        object.__setattr__(self, 'keep_going', keep_going)
 
 
 Runner: TypeAlias = Cwltool | Toil | Nextflow

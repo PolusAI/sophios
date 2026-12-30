@@ -121,18 +121,8 @@ def test_stage_data_roundtrip_oracle_and_doors(tmp_path: Path) -> None:
     step = Step("s", tool).bind(
         msg=wf_in.msg, cfg=wf_in.cfg, weights=wf_in.weights, opt_s=wf_in.opt_s, shape=wf_in.shape,
     )
-    wf = Workflow(
-        "stage_data_wf",
-        inputs=wf_in,
-        steps=[step],
-        outputs=Outputs(
-            msg=step.outputs.msg,
-            cfg=step.outputs.cfg,
-            weights=step.outputs.weights,
-            opt_s=step.outputs.opt_s,
-            shape=step.outputs.shape,
-        ),
-    ).to_kernel()
+    wf_out = Outputs(msg=step.msg, cfg=step.cfg, weights=step.weights, opt_s=step.opt_s, shape=step.shape)
+    wf = Workflow("stage_data_wf", inputs=wf_in, steps=[step], outputs=wf_out).to_kernel()
     args: dict[str, abt.Val] = {
         "msg": abt.StringVal("hello\nworld"),
         "cfg": abt.RecordVal({"n": abt.IntVal(3), "xs": abt.ListVal((abt.StringVal("a"), abt.StringVal("b")))}),
@@ -174,14 +164,10 @@ def test_codetask_and_at_task_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
         extra=T.Opt(T.Map(T.Int)),
     )
     dirs = Step("dirs", _list_subdirs).bind(root=wf_in.root)
-    proc = Step("proc", _process_dir).each(sample=dirs.outputs.result).bind(cfg=wf_in.cfg, extra=wf_in.extra)
+    proc = Step("proc", _process_dir).each(sample=dirs).bind(cfg=wf_in.cfg, extra=wf_in.extra)
     done = Step("done", _touch_none).bind(msg="hi")
-    wf_obj = Workflow(
-        "py_wf",
-        inputs=wf_in,
-        steps=[dirs, proc, done],
-        outputs=Outputs(files=proc.outputs.out_file, notes=proc.outputs.note, copies=proc.outputs.opt_copy),
-    )
+    wf_out = Outputs(files=proc.out_file, notes=proc.note, copies=proc.opt_copy)
+    wf_obj = Workflow("py_wf", inputs=wf_in, steps=[dirs, proc, done], outputs=wf_out)
     wf = wf_obj.to_kernel()
     lifted, ldiags = lift.to_wic_doc(wf)
     assert lifted is not None and not ldiags
@@ -211,18 +197,31 @@ def test_codetask_and_at_task_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
     )
 
     assert isinstance(NextflowBackdoor().compile(wf), Lowered)
-    tol_step = Step("proc_tol", _process_dir, tolerate=True).each(sample=dirs.outputs.result).bind(
-        cfg=wf_in.cfg, extra=wf_in.extra,
-    )
-    tol_nf = NextflowBackdoor().compile(
-        Workflow("py_tol_wf", inputs=wf_in, steps=[dirs, tol_step], outputs=Outputs()).to_kernel()
-    )
-    assert isinstance(tol_nf, Lowered)
-    assert not any(
-        "arity: '1'" in ln and "optional: true" in ln
-        for src in tol_nf.artifact.files.values()
-        for ln in src.splitlines()
-    )
+    for spec, exp_codes, nf_needle in (
+        ("1-125", 126, "-ge 1"),
+        ("any", 256, '-ne 0 ]; then printf'),
+    ):
+        tol_step = Step("proc_tol", _process_dir, tolerate=spec).each(sample=dirs).bind(
+            cfg=wf_in.cfg, extra=wf_in.extra,
+        )
+        tol_wf = Workflow("py_tol_wf", inputs=wf_in, steps=[dirs, tol_step], outputs=Outputs()).to_kernel()
+        tol_lifted, tol_ldiags = lift.to_wic_doc(tol_wf)
+        assert tol_lifted is not None and not tol_ldiags
+        assert abt.alpha_equiv(tol_wf, Workflow.load(text=wic.write_wic(tol_lifted)).to_kernel())
+        tol_cwl = CwlBackdoor().compile(tol_wf)
+        assert isinstance(tol_cwl, Lowered)
+        assert all(len(Path(fn).name) < 100 for fn in tol_cwl.artifact.files)
+        assert "py_tol_wf~proc_tol~proc_tol.cwl" in tol_cwl.artifact.files
+        assert any(f"- {exp_codes - 1}\n" in src and "successCodes:" in src for src in tol_cwl.artifact.files.values())
+        tol_nf = NextflowBackdoor().compile(tol_wf)
+        assert isinstance(tol_nf, Lowered)
+        nf_texts = list(tol_nf.artifact.files.values())
+        assert any(nf_needle in src and "sophios-tolerated" in src for src in nf_texts)
+        assert not any(
+            "arity: '1'" in ln and "optional: true" in ln
+            for src in nf_texts
+            for ln in src.splitlines()
+        )
     pkg_dir = tmp_path / "cwl_pkg"
     comp = driver.compile_workflow(wf, target="cwl", out=pkg_dir)
     assert comp.ok and comp.root_path is not None

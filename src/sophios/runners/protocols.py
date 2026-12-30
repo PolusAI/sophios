@@ -43,13 +43,14 @@ def _refused(runner_name: str, setting: str, fix: str) -> diagnostics.Diagnostic
     )
 
 
-def _nextflow_error_strategy(policy: RunPolicy) -> str | None:
-    """Nextflow's `process.errorStrategy` for the policy's `retries` and `after_failure`, or None for neither."""
-    after = None
-    if policy.after_failure == "finish_running":
-        after = "'finish'"
-    elif policy.after_failure == "stop":
-        after = "'terminate'"
+def _nextflow_error_strategy(policy: RunPolicy, *, keep_going: bool = False) -> str | None:
+    """Nextflow's `process.errorStrategy` for `policy` and `keep_going`, or None for neither."""
+    after = "'ignore'" if keep_going else None
+    if after is None:
+        if policy.after_failure == "finish_running":
+            after = "'finish'"
+        elif policy.after_failure == "stop":
+            after = "'terminate'"
     if policy.retries is not None and after is not None:
         return f"{{ task.attempt <= {policy.retries} ? 'retry' : {after} }}"
     if policy.retries is not None:
@@ -57,7 +58,7 @@ def _nextflow_error_strategy(policy: RunPolicy) -> str | None:
     return after
 
 
-def answer_policy(policy: RunPolicy, runner_name: str) -> PolicyAnswer:
+def answer_policy(policy: RunPolicy, runner_name: str, *, keep_going: bool = False) -> PolicyAnswer:
     """What `runner_name` (`'cwltool'`, `'toil-cwl-runner'`, `'nextflow'`) is given for each setting of `policy`.
 
     Raises:
@@ -93,9 +94,19 @@ def answer_policy(policy: RunPolicy, runner_name: str) -> PolicyAnswer:
             flags.extend(["-qs", str(policy.max_parallel)])
         if policy.retries is not None:
             config.append(f"process.maxRetries = {policy.retries}")
-        strategy = _nextflow_error_strategy(policy)
+        if keep_going and policy.after_failure == "stop":
+            refusals.append(
+                _refused(
+                    runner_name,
+                    "after_failure='stop'",
+                    "Omit `after_failure='stop'` when `keep_going=True` (or use `after_failure='finish_running'`).",
+                )
+            )
+        strategy = _nextflow_error_strategy(policy, keep_going=keep_going)
         if strategy is not None:
             config.append(f"process.errorStrategy = {strategy}")
+        if keep_going:
+            config.append("workflow.failOnIgnore = true")
     else:
         raise ValueError(f"no runner is called {runner_name!r}")
     if refusals:

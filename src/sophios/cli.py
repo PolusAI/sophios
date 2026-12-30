@@ -104,6 +104,11 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
     p_run.add_argument("--basepath", default=DEFAULT_BASEPATH, metavar="DIR",
                        help="Build directory for compiled files and logs.")
     p_run.add_argument("--script-only", action="store_true", help="Prepare and write `run.sh` without executing it.")
+    p_run.add_argument(
+        "--keep-going",
+        action="store_true",
+        help="Continue independent steps after a failure, skipping only dependents (exits non-zero).",
+    )
     cwl_run = _add_exec_flags(p_run)
     cwl_run.add_argument("--inline", action="store_true",
                          help="Inline CWL step `run:` targets into one `<workflow>.cwl` document.")
@@ -243,6 +248,7 @@ def run_settings_from_args(args: argparse.Namespace, passthrough: list[str]) -> 
         remove_entrypoints=getattr(args, "strip_entrypoints", _CWL.remove_entrypoints),
         cache_dir=getattr(args, "cache_dir", _CWL.cache_dir),
         quiet=bool(getattr(args, "quiet", _CWL.quiet)),
+        keep_going=bool(getattr(args, "keep_going", False)),
     )
     return RunSettings(
         runner,

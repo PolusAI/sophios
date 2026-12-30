@@ -290,7 +290,7 @@ class _Site:
             runner = build(target, DEFAULT_RUNNER[target], ())
         pol_config: tuple[str, ...] = ()
         if read_cfg.policy is not None:
-            pol_answer = answer_policy(read_cfg.policy, runner.name)
+            pol_answer = answer_policy(read_cfg.policy, runner.name, keep_going=runner.keep_going)
             runner = runner.evolve(flags=(*pol_answer.flags, *runner.flags))
             pol_config = pol_answer.config
         passed, read = self._read(runner)
@@ -438,7 +438,14 @@ class _Site:
         for Docker, which it never starts."""
         engine = 'docker' if runner.name == Nextflow.name and self.container_engine not in NF_ENGINE_CONFIG else \
             self.container_engine
-        return build(runner.target, runner.name, (), container_engine=engine, quiet=False)
+        return build(
+            runner.target,
+            runner.name,
+            (),
+            container_engine=engine,
+            quiet=False,
+            keep_going=runner.keep_going,
+        )
 
     def _there(self, runner: Runner, run: str, read: Mapping[str, str], flags: Sequence[str] = ()) -> Runner:
         """`_engined(runner)`, in the run's folder `run`, with what the scheduler adds to its launch, given the

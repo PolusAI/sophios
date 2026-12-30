@@ -53,6 +53,7 @@ _DEFAULTS: dict[str, Any] = {
     "cache_dir": "",
     "quiet": True,
     "provenance": True,
+    "keep_going": False,
     "container_engine": "docker",
     "documents": None,
 }
@@ -74,6 +75,7 @@ _REQUESTS = st.tuples(
             "cache_dir": st.one_of(st.just(""), _PATHS),
             "quiet": st.booleans(),
             "provenance": st.booleans(),
+            "keep_going": st.booleans(),
             "container_engine": st.sampled_from(["docker", "singularity", "podman", "udocker"]),
             "documents": st.lists(_PATHS, min_size=1, max_size=2).map(tuple),
             "env": st.dictionaries(
@@ -109,7 +111,7 @@ def test_each_cwl_runner_reads_its_command_line_as_the_request_says(
         os.environ, {"SOPHIOS_TEST_KEPT": "kept", "SOPHIOS_TEST_ELSE": "else"}
     ):
         settings = {key: fields[key]
-                    for key in ("container_engine", "provenance", "cache_dir", "quiet") if key in fields}
+                    for key in ("container_engine", "provenance", "cache_dir", "quiet", "keep_going") if key in fields}
         run = RunSettings(build("cwl", runner, arguments, **settings), fields.get("outdir", ""))
         request = RunRequest(name, Path(basepath), run, fields.get("documents"), fields.get("env", {}))
         launch = local.launch(request, backends.backend(run.runner))
@@ -128,6 +130,10 @@ def test_each_cwl_runner_reads_its_command_line_as_the_request_says(
         else f"{base}/outdir_{'cwltool' if is_cwltool else 'toil'}_{name}_2026_10_09_12.02.16"
     )
     assert read.quiet is (is_cwltool and asked["quiet"])
+    if is_cwltool:
+        assert read.on_error == ("continue" if asked["keep_going"] else "stop")
+    elif asked["keep_going"]:
+        assert read.stop_on_first_failure is False
     assert getattr(read, "pull_image", True) is not is_cwltool
     assert (read.cachedir or None) == (
         str(Path(asked["cache_dir"]).absolute()) if is_cwltool and asked["cache_dir"] else None)
@@ -174,9 +180,9 @@ _POLICY_VALUES: Final = {
 
 
 @pytest.mark.fast
-@given(st.data(), st.sampled_from(RUNNERS), st.sampled_from(sorted(_POLICY_VALUES)))
+@given(st.data(), st.sampled_from(RUNNERS), st.sampled_from(sorted(_POLICY_VALUES)), st.booleans())
 def test_a_runner_is_given_each_setting_of_a_policy_or_refuses_it(
-    data: st.DataObject, runner: type[Runner], name: str
+    data: st.DataObject, runner: type[Runner], name: str, keep_going: bool
 ) -> None:
     """Two values of one `RunPolicy` setting give the runner two different things, unless it refuses one (E403)."""
     policy = data.draw(st.builds(RunPolicy, **{key: st.none() | values for key, values in _POLICY_VALUES.items()}))
@@ -184,7 +190,7 @@ def test_a_runner_is_given_each_setting_of_a_policy_or_refuses_it(
 
     def given(value: Any) -> PolicyAnswer | None:
         try:
-            return answer_policy(replace(policy, **{name: value}), runner.name)
+            return answer_policy(replace(policy, **{name: value}), runner.name, keep_going=keep_going)
         except SophiosError as err:
             assert {diag.code for diag in err.diagnostics} == {Code.E403}
             return None
@@ -596,9 +602,21 @@ def test_a_nextflow_run_is_checked_prepared_and_read_back_by_its_sophios_names(
             "not a record",
             "sophios-output " + json.dumps(["text", 'a "line"\n']),
             "sophios-output " + json.dumps(["skipped", None]),
+            "sophios-tolerated " + json.dumps({"step": "bad-step", "exit_code": 2}),
         ]
     )
     outcome = backend.outcome(_NEXTFLOW_RUN, 0, stdout, "", _names)
+    assert outcome.tolerated == (("bad-step", 2),)
+    kg_docs = backend.write(cont_low, tmp_path / "kg_nf", run=RunSettings(Nextflow(keep_going=True))).documents
+    kg_cfg = (tmp_path / "kg_nf" / "nextflow_cont_wf" / "nextflow.config").read_text(encoding="utf-8")
+    assert "process.errorStrategy = 'ignore'" in kg_cfg and "workflow.failOnIgnore = true" in kg_cfg
+    combined_cfg = answer_policy(RunPolicy(retries=2), Nextflow.name, keep_going=True).config
+    assert combined_cfg == (
+        "process.maxRetries = 2",
+        "process.errorStrategy = { task.attempt <= 2 ? 'retry' : 'ignore' }",
+        "workflow.failOnIgnore = true",
+    )
+    assert kg_docs
     assert outcome.outputs == {
         "copy~result": {"class": "File", "location": file.as_uri(), "path": str(file), "basename": "copy.txt"},
         "grid": [

@@ -324,6 +324,8 @@ def _st_surface_error_case(draw: st.DrawFn) -> tuple[str, diagnostics.Code]:
         ("workflow: w\ninputs: { xs: List(Int) }\nsteps:\n  s: { run: t, each: { 'not': !* xs } }\n",
          diagnostics.Code.E102),
         ("workflow: w\ninputs: { x: Int }\nsteps:\n  s: { run: t, on_failure: { tolerate: [0] }, in: { n: !* x } }\n", diagnostics.Code.E102),
+        ("workflow: w\ninputs: { x: Int }\nsteps:\n  s: { run: t, on_failure: { tolerate: '10-5' }, in: { n: !* x } }\n", diagnostics.Code.E102),
+        ("workflow: w\ninputs: { x: Int }\nsteps:\n  s: { run: t, on_failure: { tolerate: [256] }, in: { n: !* x } }\n", diagnostics.Code.E102),
         ("workflow: w\nsteps:\n  s: { run: missing_tool }\n", diagnostics.Code.E104),
         ("tool: bad_hole\ninputs: { x: Int }\ncommand: echo {typo}\n", diagnostics.Code.E201),
         ("workflow: w\nsteps:\n  s: { run: t, in: { n: !* future } }\n", diagnostics.Code.E201),

@@ -24,6 +24,7 @@ __all__ = [
     "NF_ENGINE_CONFIG",
     "NF_MAX_SAFE_INT",
     "NF_OUTPUT_MARKER",
+    "NF_TOLERATED_MARKER",
     "NEXTFLOW_CONFIG",
     "NEXTFLOW_PARAMS",
     "NEXTFLOW_SCRIPT",
@@ -41,6 +42,7 @@ NEXTFLOW_SCRIPT = "workflow.nf"
 NEXTFLOW_CONFIG = "nextflow.config"
 NEXTFLOW_PARAMS = "nextflow_params.json"
 NF_OUTPUT_MARKER = "sophios-output"
+NF_TOLERATED_MARKER = "sophios-tolerated"
 NF_ENGINE_CONFIG = ("docker", "singularity")
 
 

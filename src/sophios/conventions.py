@@ -2,7 +2,7 @@
 
 Pure stdlib + `sophios.kernel` only: holds cross-door conventions that sit outside
 the normative Kernel specification (step-output binding, in-place writable folders,
-and Python dotted callable references).
+POSIX 1..255 exit-code ranges, and Python dotted callable references).
 """
 from dataclasses import fields, replace
 from typing import Any
@@ -10,10 +10,33 @@ from typing import Any
 from sophios.kernel import abt, types
 
 __all__ = [
+    "TOLERATE_ANY_CODES",
     "bind_step_outputs",
     "is_valid_python_fn_ref",
+    "tolerate_code_runs",
     "writable_output_dir_ports",
 ]
+
+TOLERATE_ANY_CODES: frozenset[int] = frozenset(range(1, 256))
+
+
+def tolerate_code_runs(codes: frozenset[int]) -> tuple[tuple[int, int], ...]:
+    """Group sorted POSIX exit codes into maximal inclusive `(lo, hi)` contiguous runs."""
+    ordered = sorted(codes)
+    if not ordered:
+        return ()
+    runs: list[tuple[int, int]] = []
+    lo = ordered[0]
+    hi = ordered[0]
+    for code in ordered[1:]:
+        if code == hi + 1:
+            hi = code
+        else:
+            runs.append((lo, hi))
+            lo = code
+            hi = code
+    runs.append((lo, hi))
+    return tuple(runs)
 
 
 def is_valid_python_fn_ref(fn_ref: str) -> bool:

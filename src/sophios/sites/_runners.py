@@ -172,7 +172,7 @@ def read_runner(runner: Runner, refused: frozenset[str]) -> tuple[tuple[str, ...
     problems = [f"{kind.__name__}({field.name}={getattr(runner, field.name)!r}): " + (
         "the engine is the site's container_engine=" if field.name == 'container_engine' else
         'a site pulls, checks and caches by itself') + ", so a runner value's own settings stay their defaults there"
-        for field in fields(runner) if field.name not in ('flags', 'quiet')
+        for field in fields(runner) if field.name not in ('flags', 'quiet', 'keep_going')
         and getattr(runner, field.name) != getattr(kind(), field.name)]
     if problems:
         raise ValueError('\n'.join(problems))

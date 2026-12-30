@@ -27,7 +27,7 @@ from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, types
 from sophios.diagnostics import Code, SophiosError
 from sophios.doors.cwl import CwlImporter
 from sophios.kernel import abt
-from sophios.runners import Cwltool, Nextflow, RunConfig, Runner, RunSettings, SlurmSettings, Toil
+from sophios.runners import Cwltool, Nextflow, RunConfig, Runner, RunPolicy, RunSettings, SlurmSettings, Toil
 from sophios.runtime._bundle import workflow_resource_summary
 from sophios.runtime.backends import RunRequest
 from sophios.runtime.status import RunState
@@ -540,6 +540,14 @@ def test_no_setting_is_taken_that_a_site_cannot_read(
         (Cwltool('--parallel', '--disable-pull', '--quiet', quiet=False),
          'docker', ('--parallel', '--disable-pull', '--quiet'), {}),
         (Cwltool(quiet=True), 'podman', (), {}),
+        (Cwltool(keep_going=True), 'docker', (), {}),
+        (
+            Toil(keep_going=True),
+            'docker',
+            (),
+            {'max_parallel': ('64', "Sophios's default"), 'clean': ('always', "Sophios's default")},
+        ),
+        (Nextflow(keep_going=True), 'docker', (), {'max_parallel': ('64', "Sophios's default")}),
     ],
 )
 def test_a_runner_values_flags_are_read_by_the_site_or_passed_on_in_order(
@@ -549,7 +557,24 @@ def test_a_runner_values_flags_are_read_by_the_site_or_passed_on_in_order(
     parsed: dict[str, tuple[str, str]],
 ) -> None:
     """Toil `--maxJobs`/`--clean` and Nextflow `-qs` are extracted; remaining flags pass through in order."""
-    assert sites.Machine('ssh://h', runs='/r', container_engine=engine)._read(runner) == (passed, parsed)
+    machine = sites.Machine('ssh://h', runs='/r', bin='/b', container_engine=engine)
+    assert machine._read(runner) == (passed, parsed)
+    assert machine._engined(runner).keep_going is runner.keep_going
+    values = {k: v for k, (v, _) in parsed.items()}
+    if runner.keep_going and runner.name in (Cwltool.name, Toil.name):
+        there = machine._there(runner, '/run', values)
+        script = machine._job(RunRequest('wf', Path('/run'), RunSettings(there, '/run/out')), values, ())
+        expected_flag = '--on-error continue' if runner.name == Cwltool.name else '--stopOnFirstFailure false'
+        assert expected_flag in script
+    elif runner.keep_going and runner.name == Nextflow.name:
+        with pytest.raises(SophiosError) as exc:
+            machine.check(
+                Workflow('stub'),
+                config=RunConfig('/out').policy(RunPolicy(after_failure='stop')),
+                target='nextflow',
+                runner=runner,
+            )
+        assert exc.value.diagnostic.code is Code.E403
 
 
 _NAMES = st.from_regex(r'[A-Za-z0-9_.-]{1,7}', fullmatch=True)

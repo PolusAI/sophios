@@ -643,7 +643,11 @@ class Layer2Compiler:
 
         rec_t = types.RecordT({o.name: o.typ for o in target.outputs})
         if is_tol:
-            tol_e = _opt_wrap(f"{plan.name}.out._tol", "true", "false")
+            tol_present = (
+                f"{{ println('sophios-tolerated ' + groovy.json.JsonOutput.toJson("
+                f"[step: {g_str(plan.name)}, exit_code: _v.text.trim().toInteger()])); return true }}()"
+            )
+            tol_e = _opt_wrap(f"{plan.name}.out._tol", tol_present, "false")
             tol_chs = [_Ch(tol_e, types.BOOL, ctx.rank, ctx.guarded)] + [
                 _Ch(port_map[o.name], o.typ, ctx.rank, ctx.guarded) for o in target.outputs
             ]
