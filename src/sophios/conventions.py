@@ -1,10 +1,39 @@
-"""Every port of a step a workflow reads gets one binding of its own, right after the step, as an `out:` anchor gives."""
+"""Shared surface and door conventions over Kernel ABTs.
+
+Pure stdlib + `sophios.kernel` only: holds cross-door conventions that sit outside
+the normative Kernel specification (step-output binding and in-place writable folders).
+"""
 from dataclasses import fields, replace
 from typing import Any
 
-from sophios.kernel import abt
+from sophios.kernel import abt, types
 
-__all__ = ["bind_step_outputs"]
+__all__ = [
+    "bind_step_outputs",
+    "writable_output_dir_ports",
+]
+
+
+def writable_output_dir_ports(task: abt.Task | abt.Workflow) -> set[str]:
+    """Return input port names staged writable (`StageInput.writable`) and captured as `DirT` outputs.
+
+    These are the folders a tool writes into; a folder written in place on one keeps its name as written.
+    """
+    if not isinstance(task, (abt.ExecTask, abt.ScriptTask)):
+        return set()
+    writable = {st.port for st in task.stage if isinstance(st, abt.StageInput) and st.writable}
+    returned_dirs: set[str] = set()
+    for out in task.outputs:
+        if isinstance(out.typ, types.DirT):
+            tmpl: abt.Template = ()
+            if isinstance(out.capture, abt.GlobCapture):
+                tmpl = out.capture.pattern
+            elif isinstance(out.capture, abt.PathCapture):
+                tmpl = out.capture.path
+            for part in tmpl:
+                if isinstance(part, abt.PortRef):
+                    returned_dirs.add(part.port)
+    return writable & returned_dirs
 
 
 def _port_read(expr: abt.Expr, steps: dict[str, str]) -> tuple[str, str] | None:
@@ -37,8 +66,7 @@ def _from_step(read: abt.Expr, step_var: str) -> abt.Expr:
 
 
 def bind_step_outputs(wf: abt.Workflow) -> abt.Workflow:
-    """`wf` with each read of a step's port bound once, right after the step: a binding that only reads a port is that
-    port's binding, a name given to a step's whole value reads through to the step, and every new binder is fresh."""
+    """`wf` with each read of a step's port bound once, right after the step, as an `out:` anchor gives."""
     steps: dict[str, str] = {}
     for b in wf.bindings:
         if isinstance(b.expr, abt.Var) and b.expr.name in steps:

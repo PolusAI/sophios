@@ -2,7 +2,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from sophios import diagnostics
+from sophios import conventions, diagnostics
 from sophios.doors.protocols import IntDomain, audit_workflow_common, child_exprs
 from sophios.kernel import abt, types
 from .codec import NF_MAX_SAFE_INT, OPAQUE_PROC_RE, OPAQUE_WF_RE, check_nf_service_type, nf_diag
@@ -228,7 +228,7 @@ def find_service_output_folders(wf: abt.Workflow) -> frozenset[str]:
                     if isinstance(target, abt.Workflow):
                         walk_wf(target, arg_orig)
                     elif isinstance(target, (abt.ExecTask, abt.ScriptTask)):
-                        for wp in abt.writable_output_dir_ports(target):
+                        for wp in conventions.writable_output_dir_ports(target):
                             found.update(_leaf_origins(arg_orig.get(wp, frozenset())))
                     return frozenset()
                 case abt.CaseExpr(s, arms):

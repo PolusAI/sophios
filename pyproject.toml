@@ -272,6 +272,17 @@ ignore_imports = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "Conventions imports only pure-stdlib allowlist and kernel"
+type = "forbidden"
+source_modules = ["sophios.conventions"]
+forbidden_modules = ["*"]
+ignore_imports = [
+    "sophios.conventions -> dataclasses",
+    "sophios.conventions -> typing",
+    "sophios.conventions -> sophios.kernel.**",
+]
+
+[[tool.importlinter.contracts]]
 name = "Core never imports contrib"
 type = "forbidden"
 source_modules = ["sophios", "sophios.*"]
@@ -304,8 +315,8 @@ layers = [
     "runtime",
     "settings",
     "config | runners",
-    "utils",
     "driver",
     "surface | doors | std",
+    "conventions",
     "(_version) | diagnostics | kernel",
 ]

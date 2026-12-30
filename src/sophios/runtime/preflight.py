@@ -27,8 +27,16 @@ import requests
 from ..diagnostics import Code, Diagnostic, Severity, SophiosError
 from ..doors.programs import runner_program
 from ..runners import RunSettings
-from ..utils import strip_terminal_codes
 from ._bundle import extract_input_file_entries, local_path_from_uri_or_str
+
+#: A terminal control sequence: a colour or cursor code, or a character-set switch, as cwltool and Nextflow print.
+_TERMINAL_CODE: Final = re.compile(r"\x1b(?:\[[0-9;]*[A-Za-z]|\([A-Z0-9])")
+
+
+def strip_terminal_codes(text: str) -> str:
+    """`text` without the terminal's control sequences."""
+    return _TERMINAL_CODE.sub("", text)
+
 
 type Yaml = dict[str, Any]
 

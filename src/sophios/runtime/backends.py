@@ -19,10 +19,9 @@ from sophios.doors.nextflow import (
 from ..diagnostics import Diagnostic, SophiosError
 from ..driver import write_artifact
 from ..runners import Cwltool, Nextflow, Runner, RunSettings, Toil
-from ..utils import strip_terminal_codes
 from . import preflight, setup
 from ._bundle import PreparedLowered, check_nextflow_engine, cwl_containers_from_files, directory_literal
-from .preflight import ContainerImage
+from .preflight import ContainerImage, strip_terminal_codes
 
 type Json = dict[str, Any]
 type Read = Callable[[str], str | None]

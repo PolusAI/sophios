@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
+from sophios import conventions
 from sophios.doors.protocols import sanitize_ident
 from sophios.kernel import abt, types
 
@@ -64,7 +65,7 @@ class _Lifter:
                 port_type = next(p.typ for p in target.inputs if p.name == name)
                 args.append((name, self.add(name, port_type, folder)))
         elif isinstance(target, (abt.ExecTask, abt.ScriptTask)):
-            writes_into = abt.writable_output_dir_ports(target)
+            writes_into = conventions.writable_output_dir_ports(target)
             port_types = {p.name: p.typ for p in target.inputs}
             for index, (name, arg) in enumerate(args):
                 if name in writes_into and isinstance(arg, abt.Lit) and isinstance(arg.value, abt.DirVal):

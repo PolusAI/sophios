@@ -12,7 +12,7 @@ from typing import Any
 from sophios import diagnostics
 from sophios.doors.protocols import sanitize_ident
 from sophios.kernel import abt, statics, types
-from sophios.kernel.step_outputs import bind_step_outputs
+from sophios.conventions import bind_step_outputs
 from ._jvm import CompanionConfig, ProcessConfig, extract_nf_ast, has_nextflow_jvm, read_companion_config, unit_texts
 from ._opaque_lift import (
     BRACE_GLOB_RE,

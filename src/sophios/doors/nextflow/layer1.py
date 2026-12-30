@@ -10,7 +10,7 @@ import math
 import re
 from typing import Any, assert_never
 
-from sophios import diagnostics
+from sophios import conventions, diagnostics
 from sophios.doors.protocols import sanitize_ident
 from sophios.kernel import abt, types
 from .codec import (
@@ -316,7 +316,7 @@ def native_process_refusal(task: abt.ExecTask | abt.ScriptTask) -> str | None:
         if not _is_native_output_type(o.typ):
             return f"output port {o.name!r} ({o.typ!r})"
     port_types = {p.name: p.typ for p in task.inputs}
-    for wp in abt.writable_output_dir_ports(task):
+    for wp in conventions.writable_output_dir_ports(task):
         if not isinstance(port_types.get(wp), types.DirT):
             return f"writable dir port {wp!r}"
     staged_ports: set[str] = set()
@@ -402,7 +402,7 @@ class _TaskEmit:
         self.guarded_zero_in = guarded_zero_in
         self.comp_ports = comp_ports
         self.port_types: dict[str, types.Type] = {p.name: p.typ for p in task.inputs}
-        self.wports: frozenset[str] = frozenset(abt.writable_output_dir_ports(task))
+        self.wports: frozenset[str] = frozenset(conventions.writable_output_dir_ports(task))
         self.stage_as_map: dict[str, abt.Template] = {
             st.port: st.as_name for st in task.stage if isinstance(st, abt.StageInput)
         }
