@@ -1511,6 +1511,10 @@ def _subst_zip_pred(pred: abt.Pred, aliases: Mapping[str, tuple[str, str]]) -> a
             return abt.PField(_subst_zip_pred(target, aliases), fld)
         case abt.PIndex(target, idx):
             return abt.PIndex(_subst_zip_pred(target, aliases), _subst_zip_pred(idx, aliases))
+        case abt.PLen(target):
+            return abt.PLen(_subst_zip_pred(target, aliases))
+        case abt.PHas(target, key):
+            return abt.PHas(_subst_zip_pred(target, aliases), _subst_zip_pred(key, aliases))
         case abt.PNot(inner):
             return abt.PNot(_subst_zip_pred(inner, aliases))
         case abt.PAnd(left, right):

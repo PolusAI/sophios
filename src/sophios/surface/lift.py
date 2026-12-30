@@ -205,6 +205,10 @@ def _fmt_pred(pred: abt.Pred, names: "_Names") -> str:
             return f"{_fmt_pred(target, names)}.{field}"
         case abt.PIndex(target, index):
             return f"{_fmt_pred(target, names)}[{_fmt_pred(index, names)}]"
+        case abt.PLen(target):
+            return f"len({_fmt_pred(target, names)})"
+        case abt.PHas(target, key):
+            return f"has({_fmt_pred(target, names)}, {_fmt_pred(key, names)})"
         case abt.PIsTag(target, label):
             if label == "Null":
                 return f"({_fmt_pred(target, names)} == null)"

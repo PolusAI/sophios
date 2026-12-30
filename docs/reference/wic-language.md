@@ -122,7 +122,7 @@ Every step must contain **exactly one** of these 11 operational keys:
 | `box:` | Wrap value into `Any` | `Any` |
 | `unbox:` | `{value: !* x, as: Type}` runtime-checked narrow (`E504` on mismatch) | `Type` |
 
-Modifiers allowed alongside steps: `title:`, `in:`, `out:`, `each:` (lockstep, nested, `drop_nulls: true`), `when:`, `on_failure: tolerate` (or `{tolerate: [1, "2-10"]}` / `{tolerate: "any"}`), `after: [step_a]`, `labels: [gpu]`.
+Modifiers allowed alongside steps: `title:`, `in:`, `out:`, `each:` (lockstep, nested, `drop_nulls: true`), `when:` (pure predicates: comparisons, `and`/`or`/`not`, indexing, `len(list_or_map)`, `has(map, key)`), `on_failure: tolerate` (or `{tolerate: [1, "2-10"]}` / `{tolerate: "any"}`), `after: [step_a]`, `labels: [gpu]`.
 
 ---
 

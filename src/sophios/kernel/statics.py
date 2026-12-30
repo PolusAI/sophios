@@ -235,6 +235,29 @@ def _check_pred(ctx: _CheckCtx, env: _Env, pred: abt.Pred, origin: object | None
                 case _:
                     ctx.errors.append(BadPredicate("index target must be List or Map", origin))
                     return None
+        case abt.PLen(target):
+            match _check_pred(ctx, env, target, origin):
+                case None:
+                    return None
+                case ListT() | MapT():
+                    return INT
+                case _:
+                    ctx.errors.append(BadPredicate("len() target must be List or Map", origin))
+                    return None
+        case abt.PHas(target, key):
+            t_target = _check_pred(ctx, env, target, origin)
+            t_key = _check_pred(ctx, env, key, origin)
+            match (t_target, t_key):
+                case (None, _) | (_, None):
+                    return None
+                case (MapT(), t) if t == STRING:
+                    return BOOL
+                case (MapT(), _):
+                    ctx.errors.append(BadPredicate("has() key must be String", origin))
+                    return None
+                case _:
+                    ctx.errors.append(BadPredicate("has() target must be Map", origin))
+                    return None
         case abt.PIsTag(target, label):
             match _check_pred(ctx, env, target, origin):
                 case None:

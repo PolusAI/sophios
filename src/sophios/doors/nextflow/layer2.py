@@ -79,6 +79,10 @@ def _render_pred_groovy(pred: abt.Pred, var_map: Mapping[str, str]) -> str:
             return f"({_render_pred_groovy(target, var_map)})[{g_str(field)}]"
         case abt.PIndex(target, idx):
             return f"_nf_index({_render_pred_groovy(target, var_map)}, {_render_pred_groovy(idx, var_map)})"
+        case abt.PLen(target):
+            return f"(({_render_pred_groovy(target, var_map)}).size())"
+        case abt.PHas(target, key):
+            return f"(({_render_pred_groovy(target, var_map)}).containsKey({_render_pred_groovy(key, var_map)}))"
         case abt.PNot(inner):
             return f"(!({_render_pred_groovy(inner, var_map)}))"
         case abt.PAnd(left, right):

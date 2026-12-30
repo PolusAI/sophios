@@ -43,7 +43,7 @@ type Val = (
     BoolVal | IntVal | FloatVal | StringVal | FileVal | DirVal
     | ListVal | MapVal | RecordVal | InjVal | DynVal
 )
-type Pred = PLit | PVar | PField | PIndex | PIsTag | PNot | PAnd | POr | PCmp
+type Pred = PLit | PVar | PField | PIndex | PLen | PHas | PIsTag | PNot | PAnd | POr | PCmp
 type Word = LitWord | HoleWord | JoinWord | FlagWord | OptWord | RepeatWord
 type Task = ExecTask | ScriptTask | OpaqueTask | CodeTask
 type Expr = (
@@ -349,6 +349,21 @@ class PIndex:
 
     target: Pred
     index: Pred
+
+
+@dataclass(frozen=True, slots=True)
+class PLen:
+    """Total length of a List or Map inside a predicate (`Int`)."""
+
+    target: Pred
+
+
+@dataclass(frozen=True, slots=True)
+class PHas:
+    """Total Map key membership test inside a predicate (`Bool`)."""
+
+    target: Pred
+    key: Pred
 
 
 @dataclass(frozen=True, slots=True)
@@ -1055,9 +1070,9 @@ def free_vars_pred(pred: Pred) -> frozenset[str]:
             return frozenset()
         case PVar(name):
             return frozenset({name})
-        case PField(t, _) | PIsTag(t, _) | PNot(t):
+        case PField(t, _) | PLen(t) | PIsTag(t, _) | PNot(t):
             return free_vars_pred(t)
-        case PIndex(a, b) | PAnd(a, b) | POr(a, b) | PCmp(_, a, b):
+        case PIndex(a, b) | PHas(a, b) | PAnd(a, b) | POr(a, b) | PCmp(_, a, b):
             return free_vars_pred(a) | free_vars_pred(b)
         case _:
             assert_never(pred)

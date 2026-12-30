@@ -71,6 +71,10 @@ def _rename_var_pred(pred: abt.Pred, old: str, new: str) -> abt.Pred:
             return abt.PField(_rename_var_pred(target, old, new), field)
         case abt.PIndex(target, index):
             return abt.PIndex(_rename_var_pred(target, old, new), _rename_var_pred(index, old, new))
+        case abt.PLen(target):
+            return abt.PLen(_rename_var_pred(target, old, new))
+        case abt.PHas(target, key):
+            return abt.PHas(_rename_var_pred(target, old, new), _rename_var_pred(key, old, new))
         case abt.PIsTag(target, label):
             return abt.PIsTag(_rename_var_pred(target, old, new), label)
         case abt.PNot(inner):

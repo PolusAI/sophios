@@ -168,7 +168,7 @@ class MockExecutor:
 
 @st.composite
 def st_bool_pred(draw: st.DrawFn, env: Mapping[str, types.Type]) -> abt.Pred:
-    """Synthesize a guaranteed Bool-typed predicate exercising all 9 Pred forms."""
+    """Synthesize a guaranteed Bool-typed predicate exercising all 11 Pred forms."""
     choices: list[abt.Pred] = [
         abt.PLit(abt.BoolVal(draw(st.booleans()))),
         abt.PCmp("<", abt.PLit(abt.IntVal(draw(st.integers(-5, 5)))), abt.PLit(abt.IntVal(3))),
@@ -179,6 +179,8 @@ def st_bool_pred(draw: st.DrawFn, env: Mapping[str, types.Type]) -> abt.Pred:
                 choices.extend([abt.PVar(name), abt.PNot(abt.PVar(name))])
             case types.IntT():
                 choices.append(abt.PCmp("<=", abt.PVar(name), abt.PLit(abt.IntVal(draw(st.integers(-10, 10))))))
+            case types.ListT():
+                choices.append(abt.PCmp(">=", abt.PLen(abt.PVar(name)), abt.PLit(abt.IntVal(0))))
             case types.SumT(items):
                 choices.append(abt.PIsTag(abt.PVar(name), draw(st.sampled_from(tuple(lbl for lbl, _ in items)))))
             case types.RecordT(items):
@@ -186,6 +188,11 @@ def st_bool_pred(draw: st.DrawFn, env: Mapping[str, types.Type]) -> abt.Pred:
             case types.MapT(types.BoolT()):
                 idx_p = abt.PIndex(abt.PVar(name), abt.PLit(abt.StringVal("k1")))
                 choices.append(abt.POr(abt.PLit(abt.BoolVal(True)), idx_p))
+                choices.append(abt.PHas(abt.PVar(name), abt.PLit(abt.StringVal("k1"))))
+                choices.append(abt.PCmp(">=", abt.PLen(abt.PVar(name)), abt.PLit(abt.IntVal(0))))
+            case types.MapT():
+                choices.append(abt.PHas(abt.PVar(name), abt.PLit(abt.StringVal("k1"))))
+                choices.append(abt.PCmp(">=", abt.PLen(abt.PVar(name)), abt.PLit(abt.IntVal(0))))
     first = draw(st.sampled_from(choices))
     return abt.PAnd(first, draw(st.sampled_from(choices))) if len(choices) > 1 and draw(st.booleans()) else first
 
@@ -433,6 +440,10 @@ def _subst_pred(pred: abt.Pred, mapping: dict[str, str]) -> abt.Pred:
             return abt.PField(_subst_pred(target, mapping), fld)
         case abt.PIndex(target, idx):
             return abt.PIndex(_subst_pred(target, mapping), _subst_pred(idx, mapping))
+        case abt.PLen(target):
+            return abt.PLen(_subst_pred(target, mapping))
+        case abt.PHas(target, key):
+            return abt.PHas(_subst_pred(target, mapping), _subst_pred(key, mapping))
         case abt.PNot(inner):
             return abt.PNot(_subst_pred(inner, mapping))
         case abt.PAnd(left, right):

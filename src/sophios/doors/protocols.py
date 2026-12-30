@@ -177,9 +177,9 @@ def audit_pred_ints(
             audit_val_ints(val, domain, origin, out)
         case abt.PVar():
             return
-        case abt.PField(t, _) | abt.PIsTag(t, _) | abt.PNot(t):
+        case abt.PField(t, _) | abt.PLen(t) | abt.PIsTag(t, _) | abt.PNot(t):
             audit_pred_ints(t, domain, origin, out)
-        case abt.PIndex(a, b) | abt.PAnd(a, b) | abt.POr(a, b) | abt.PCmp(_, a, b):
+        case abt.PIndex(a, b) | abt.PHas(a, b) | abt.PAnd(a, b) | abt.POr(a, b) | abt.PCmp(_, a, b):
             audit_pred_ints(a, domain, origin, out)
             audit_pred_ints(b, domain, origin, out)
         case _:

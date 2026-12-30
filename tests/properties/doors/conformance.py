@@ -314,6 +314,9 @@ def _draw_pred(draw: st.DrawFn) -> abt.Pred:
             abt.PIndex(abt.PVar("mp"), abt.PLit(abt.StringVal("k1"))),
             abt.PLit(abt.IntVal(draw(st.integers(0, 10)))),
         ),
+        abt.PCmp(">", abt.PLen(abt.PVar("xs")), abt.PLit(abt.IntVal(draw(st.integers(0, 3))))),
+        abt.PCmp(">", abt.PLen(abt.PVar("mp")), abt.PLit(abt.IntVal(draw(st.integers(0, 2))))),
+        abt.PHas(abt.PVar("mp"), abt.PLit(abt.StringVal(draw(st.sampled_from(("k1", "absent")))))),
     ]
     p = draw(st.sampled_from(atoms))
     if draw(st.booleans()):

@@ -52,6 +52,8 @@ def _render_pred_js(pred: abt.Pred, env: Mapping[str, types.Type], js_vars: Mapp
                     return json.dumps(s)
                 case abt.InjVal(lbl, _):
                     return "null" if lbl == "Null" else json.dumps(lbl)
+                case abt.ListVal() | abt.MapVal() | abt.RecordVal():
+                    return json.dumps(encode_cwl(val, pred.of or abt.runtime_val_type(val)))
                 case _:
                     return "null"
         case abt.PVar(name):
@@ -69,6 +71,16 @@ def _render_pred_js(pred: abt.Pred, env: Mapping[str, types.Type], js_vars: Mapp
                     f"return o[k];}})({ts},{is_})"
                 )
             return f"(function(a,i){{if(i<0||i>=a.length)throw new Error('INDEX_OUT_OF_BOUNDS');return a[i];}})({ts},{is_})"
+        case abt.PLen(target):
+            tt, _ = statics.check_pred(env, target)
+            ts = _render_pred_js(target, env, js_vars)
+            if isinstance(tt, types.MapT):
+                return f"(Object.keys(JSON.parse({ts})).length)"
+            return f"({ts}.length)"
+        case abt.PHas(target, key):
+            ts = _render_pred_js(target, env, js_vars)
+            ks = _render_pred_js(key, env, js_vars)
+            return f"(Object.prototype.hasOwnProperty.call(JSON.parse({ts}), {ks}))"
         case abt.PIsTag(target, lbl):
             tt, _ = statics.check_pred(env, target)
             ts = _render_pred_js(target, env, js_vars)
