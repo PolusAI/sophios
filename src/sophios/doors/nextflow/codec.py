@@ -27,11 +27,12 @@ __all__ = [
     "decode_nextflow",
     "dumps_nextflow_params",
     "encode_nextflow",
-    "gpu_scheduler_note",
     "groovy_single_quote",
+    "is_valid_nf_label",
     "is_valid_nf_output_name",
     "nf_diag",
     "render_process_directives",
+    "task_capability_notes",
     "type_spec",
 ]
 
@@ -47,6 +48,8 @@ NF_RUNSCRIPT_READ = (
     "if [ -x /.singularity.d/runscript ]; then __sophios_entrypoint=(/.singularity.d/runscript); fi"
 )
 _NF_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_NF_LABEL_PART = r"[A-Za-z](?:[A-Za-z0-9_]*[A-Za-z0-9])?"
+_NF_LABEL_RE = re.compile(rf"^{_NF_LABEL_PART}(?:={_NF_LABEL_PART})?$")
 OPAQUE_PROC_RE = re.compile(r"(?m)^\s*process\s+([A-Za-z_][A-Za-z0-9_]*)\b")
 OPAQUE_WF_RE = re.compile(r"(?m)^\s*workflow(?:\s+([A-Za-z_][A-Za-z0-9_]*))?\s*\{")
 _NF_RESERVED = frozenset({
@@ -134,31 +137,79 @@ def is_valid_nf_output_name(name: str) -> bool:
     return _NF_IDENT_RE.fullmatch(name) is not None and name not in _NF_RESERVED
 
 
-def gpu_scheduler_note(task: abt.ExecTask | abt.ScriptTask) -> diagnostics.Diagnostic | None:
-    """Return an E303 NOTE diagnostic if `task` asks for GPU runtime/capability Nextflow cannot enforce."""
+def is_valid_nf_label(label: str) -> bool:
+    """Return True iff `label` satisfies Nextflow's process `label` syntax (`ident` or `key=value`)."""
+    return _NF_LABEL_RE.fullmatch(label) is not None
+
+
+def task_capability_notes(
+    task: abt.ExecTask | abt.ScriptTask,
+    *,
+    extra_labels: frozenset[str] = frozenset(),
+) -> list[diagnostics.Diagnostic]:
+    """Return E303 NOTE diagnostics for task needs or labels Nextflow cannot natively emit."""
+    notes: list[diagnostics.Diagnostic] = []
     needs = task.needs
-    if needs.gpu_runtime is None and needs.gpu_capability is None:
-        return None
-    count = needs.gpus if needs.gpus is not None else 0
-    noun = "GPU" if count == 1 else "GPUs"
-    return diagnostics.Diagnostic(
-        diagnostics.Severity.NOTE,
-        diagnostics.Code.E303,
-        (
-            f"Ignoring GPU runtime or capability on {task.name!r}: "
-            "Nextflow has nothing native to say about them. "
-            f"The process asks for {count} {noun} and does not check them."
-        ),
-        target="nextflow",
-    )
+    if needs.gpu_runtime is not None or needs.gpu_capability is not None:
+        count = needs.gpus if needs.gpus is not None else 0
+        noun = "GPU" if count == 1 else "GPUs"
+        notes.append(
+            diagnostics.Diagnostic(
+                diagnostics.Severity.NOTE,
+                diagnostics.Code.E303,
+                (
+                    f"Ignoring GPU runtime or capability on {task.name!r}: "
+                    "Nextflow has nothing native to say about them. "
+                    f"The process asks for {count} {noun} and does not check them."
+                ),
+                target="nextflow",
+            )
+        )
+    if needs.network is not None:
+        notes.append(
+            diagnostics.Diagnostic(
+                diagnostics.Severity.NOTE,
+                diagnostics.Code.E303,
+                (
+                    f"Ignoring `needs.network={needs.network}` on {task.name!r}: "
+                    "Nextflow has no native per-process network isolation directive."
+                ),
+                target="nextflow",
+            )
+        )
+    invalid_labels = [lbl for lbl in sorted(task.labels | extra_labels) if not is_valid_nf_label(lbl)]
+    if invalid_labels:
+        bad_list = ", ".join(repr(lbl) for lbl in invalid_labels)
+        notes.append(
+            diagnostics.Diagnostic(
+                diagnostics.Severity.NOTE,
+                diagnostics.Code.E303,
+                (
+                    f"Ignoring invalid Nextflow process label(s) {bad_list} on {task.name!r}: "
+                    "Nextflow labels must start with a letter, end with a letter or digit, "
+                    "and contain only ASCII letters, digits, and '_' (optionally `key=value`)."
+                ),
+                target="nextflow",
+            )
+        )
+    return notes
 
 
-def render_process_directives(task: abt.ExecTask | abt.ScriptTask, engine: str) -> list[str]:
-    """Emit Nextflow process directives (`container`, `beforeScript`, `cpus`, `memory`, `time`, `accelerator`)."""
+def render_process_directives(
+    task: abt.ExecTask | abt.ScriptTask,
+    engine: str,
+    *,
+    extra_labels: frozenset[str] = frozenset(),
+) -> list[str]:
+    """Emit Nextflow process directives (label, container, resources, accelerator)."""
     container = task.cmd.container if isinstance(task, abt.ExecTask) else task.container
     is_sing = engine == "singularity"
     is_ep = isinstance(task, abt.ExecTask) and isinstance(task.cmd, abt.Entrypoint)
-    directives: list[str] = []
+    directives: list[str] = [
+        f"    label {groovy_single_quote(lbl)}"
+        for lbl in sorted(task.labels | extra_labels)
+        if is_valid_nf_label(lbl)
+    ]
     if container is not None:
         directives.append(f"    container {groovy_single_quote(container)}")
         has_gpu = (task.needs.gpus or 0) > 0

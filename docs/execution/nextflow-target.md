@@ -86,6 +86,7 @@ Nextflow pipelines target either **`docker`** (default) or **`singularity`** (`-
 
 - **`command` tools:** Override the image's entrypoint cleanly (`--entrypoint ''` on Docker) so `command` runs directly.
 - **`entrypoint` tools:** Preserve the image's `ENTRYPOINT` on both Docker (inspecting `.Config.Entrypoint` via `beforeScript`) and Singularity (`/.singularity.d/runscript`).
+- **Process labels & `needs.network`:** Tool and step `labels` (including enclosing subworkflow labels) emit native `label '<name>'` directives on portable Nextflow processes when valid in Nextflow (`[A-Za-z](?:[A-Za-z0-9_]*[A-Za-z0-9])?`, or `key=value` with both sides matching that pattern) so standard `withLabel:` config selectors apply; invalid Nextflow label names, labels on imported opaque Nextflow processes, and `needs.network` emit `E303` NOTEs instead.
 
 ### GPUs on Docker and Singularity
 

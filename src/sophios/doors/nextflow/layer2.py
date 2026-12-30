@@ -182,6 +182,7 @@ class Layer2Compiler:
         self._wf_seq = 0
         self._wf_blocks: list[str] = []
         self._cur_step_label = ""
+        self._cur_labels: frozenset[str] = frozenset()
 
     def _fresh(self, prefix: str = "v") -> str:
         self._counter += 1
@@ -557,6 +558,7 @@ class Layer2Compiler:
             tol_codes,
             rank=ctx.rank,
             step_label=self._cur_step_label,
+            extra_labels=self._cur_labels,
             guarded_zero_in=ctx.guarded,
             comp_ports=comp_ports,
         )
@@ -684,7 +686,7 @@ class Layer2Compiler:
         lines: list[str],
         ctx: _Ctx,
     ) -> _Ch:
-        pname = self.l1.emit_opaque(target, step_label=self._cur_step_label)
+        pname = self.l1.emit_opaque(target, step_label=self._cur_step_label, extra_labels=self._cur_labels)
         payload = target.payload if isinstance(target.payload, Mapping) else {}
         arg_map = dict(args)
         paired = self._pair_chs([self._mat(arg_map[inp.name], env, lines, ctx) for inp in target.inputs], lines, ctx)
@@ -771,9 +773,12 @@ class Layer2Compiler:
     ) -> None:
         for b in bindings:
             prev_label = self._cur_step_label
+            prev_labels = self._cur_labels
             self._cur_step_label = f"{prev_label}~{b.meta.step_id}" if prev_label else b.meta.step_id
+            self._cur_labels = prev_labels | b.meta.labels
             env[b.var] = self._lower_expr(b.expr, env, lines, ctx)
             self._cur_step_label = prev_label
+            self._cur_labels = prev_labels
 
     def _emit_subworkflow(self, wf: abt.Workflow, ctx_proto: _Ctx) -> tuple[str, dict[str, str], Mapping[str, types.Type]]:
         self._wf_seq += 1

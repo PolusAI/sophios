@@ -1610,6 +1610,45 @@ class _WorkflowEmit:
         return self.bundle.write_tool(f"wf_{self.wf.name}{'_done' if self.emit_done else ''}", dump_cwl(doc))
 
 
+def _cwl_label_notes(workflow: abt.Workflow) -> tuple[diagnostics.Diagnostic, ...]:
+    """Return one E303 NOTE if any task or step in `workflow` declares scheduling `labels`."""
+    found: set[str] = set()
+    visited: set[int] = set()
+
+    def _walk_expr(expr: abt.Expr) -> None:
+        if isinstance(expr, abt.CallExpr):
+            target = expr.target
+            if isinstance(target, abt.Workflow):
+                _walk_wf(target)
+            else:
+                found.update(target.labels)
+        for ch in child_exprs(expr):
+            _walk_expr(ch)
+
+    def _walk_wf(wf: abt.Workflow) -> None:
+        if id(wf) in visited:
+            return
+        visited.add(id(wf))
+        for b in wf.bindings:
+            found.update(b.meta.labels)
+            _walk_expr(b.expr)
+        for _, oe in wf.outputs:
+            _walk_expr(oe)
+
+    _walk_wf(workflow)
+    if not found:
+        return ()
+    names = ", ".join(sorted(found))
+    return (
+        diagnostics.Diagnostic(
+            diagnostics.Severity.NOTE,
+            diagnostics.Code.E303,
+            f"Ignoring scheduling labels ({names}): CWL v1.2 has no native process label directive.",
+            target="cwl",
+        ),
+    )
+
+
 class CwlBackdoor:
     """CWL v1.2 back door enforcing injectivity and closed capability checks."""
 
@@ -1633,4 +1672,4 @@ class CwlBackdoor:
                 return Refused(tuple(diags))
         files: dict[str, str] = {}
         root_file = _CwlBundle(files, relocated).emit_workflow(lowered_wf, is_root=True)
-        return Lowered(flatten_cwl_artifact(Artifact("cwl", root_file, files)))
+        return Lowered(flatten_cwl_artifact(Artifact("cwl", root_file, files)), notes=_cwl_label_notes(workflow))
