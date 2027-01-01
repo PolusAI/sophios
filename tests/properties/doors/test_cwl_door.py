@@ -466,11 +466,58 @@ def test_gpu_scheduler_strings_lower_on_cwl_and_note_on_nextflow(
 
 @pytest.mark.fast
 def test_cwl_v10_tool_keeps_network_access() -> None:
-    """A v1.0 tool had network with no NetworkAccess, as cwltool's upgrade keeps it; a v1.2 tool does not."""
+    """v1.0 tools keep network on CWL (and NOTE on Nextflow); labels emit NF `label` and CWL NOTE."""
     old = Tool.load("network/fetch_v10.cwl", base_dir=_CWL_FIX).to_kernel()
     new = Tool.load("echo_tag.cwl", base_dir=DOORS_FIXTURES.parents[1] / "surface/fixtures").to_kernel()
     assert isinstance(old, abt.ExecTask) and old.needs.network is True
     assert isinstance(new, abt.ExecTask) and new.needs.network is None
+
+    old_args = tuple((p.name, abt.Var(p.name)) for p in old.inputs)
+    net_wf = abt.Workflow("net", old.inputs, (abt.Binding("s", abt.CallExpr(old, old_args), abt.StepMeta("s")),), ())
+    nf_net = NextflowBackdoor().compile(net_wf)
+    assert isinstance(nf_net, Lowered)
+    assert [d.code for d in nf_net.notes if d.severity is diagnostics.Severity.NOTE] == [diagnostics.Code.E303]
+
+    labeled_t = abt.ExecTask(
+        "lbl_t", (), (), abt.Command(abt.LitWord("true")), labels=frozenset({"task_lbl", "high-mem", "tier=fast"}),
+    )
+    sub = abt.Workflow(
+        "sub_lbl", (),
+        (abt.Binding("inner", abt.CallExpr(labeled_t, ()), abt.StepMeta("inner", labels=frozenset({"inner_lbl"}))),),
+        (),
+    )
+    top = abt.Workflow(
+        "top_lbl", (),
+        (abt.Binding("outer", abt.CallExpr(sub, ()), abt.StepMeta("outer", labels=frozenset({"outer_lbl"}))),),
+        (),
+    )
+    nf_lbl = NextflowBackdoor().compile(top)
+    assert isinstance(nf_lbl, Lowered)
+    nf_src = nf_lbl.artifact.files["workflow.nf"]
+    for lbl in ("inner_lbl", "outer_lbl", "task_lbl", "tier=fast"):
+        assert f"label '{lbl}'" in nf_src
+    assert "label 'high-mem'" not in nf_src
+    nf_lbl_notes = [d for d in nf_lbl.notes if d.severity is diagnostics.Severity.NOTE]
+    assert [d.code for d in nf_lbl_notes] == [diagnostics.Code.E303] and "high-mem" in nf_lbl_notes[0].message
+
+    opaque_nf = abt.OpaqueTask(
+        "op_nf", "nextflow", {"text": "process OP {\n  script:\n  \"true\"\n}\n"}, (), (),
+    )
+    op_wf = abt.Workflow(
+        "op_lbl", (),
+        (abt.Binding("o", abt.CallExpr(opaque_nf, ()), abt.StepMeta("o", labels=frozenset({"gpu"}))),),
+        (),
+    )
+    nf_op = NextflowBackdoor().compile(op_wf)
+    assert isinstance(nf_op, Lowered)
+    assert [d.code for d in nf_op.notes if d.severity is diagnostics.Severity.NOTE] == [diagnostics.Code.E303]
+
+    cwl_lbl = CwlBackdoor().compile(top)
+    assert isinstance(cwl_lbl, Lowered)
+    cwl_notes = [d for d in cwl_lbl.notes if d.severity is diagnostics.Severity.NOTE]
+    assert [d.code for d in cwl_notes] == [diagnostics.Code.E303]
+    for lbl in ("inner_lbl", "outer_lbl", "task_lbl", "high-mem"):
+        assert lbl in cwl_notes[0].message
 
 
 @pytest.mark.fast

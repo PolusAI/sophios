@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, replace
 import json
 from pathlib import Path
 import re
+import shlex
 import tempfile
 from types import MappingProxyType
 from typing import Any, Final, Protocol
@@ -17,11 +18,17 @@ from sophios.doors.nextflow import (
     NF_OUTPUT_MARKER,
     NF_TOLERATED_MARKER,
 )
-from ..diagnostics import Diagnostic, SophiosError
+from ..diagnostics import Code, Diagnostic, Severity, SophiosError
 from ..driver import write_artifact
 from ..runners import Cwltool, Nextflow, Runner, RunPolicy, RunSettings, Toil, answer_policy
 from . import preflight, setup
-from ._bundle import PreparedLowered, check_nextflow_engine, cwl_containers_from_files, directory_literal
+from ._bundle import (
+    PreparedLowered,
+    check_nextflow_engine,
+    cwl_containers_from_files,
+    directory_literal,
+    read_inputs_yaml,
+)
 from .preflight import ContainerImage, strip_terminal_codes
 
 type Json = dict[str, Any]
@@ -29,6 +36,13 @@ type Read = Callable[[str], str | None]
 
 _ENV_VAR_NAME: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NEXTFLOW_NAMES: Final = "nextflow_names.json"
+_PIPE_SECRETS_PY: Final = (
+    "import json,os,sys;"
+    "s,*p=sys.argv[1:];"
+    "d=json.load(open(s,encoding='utf-8')) or {};"
+    "d.update({p[i+1]:os.environ[p[i]] for i in range(0,len(p),2)});"
+    "json.dump(d,sys.stdout)"
+)
 
 _JOB_ENDED: Final = re.compile(
     r"\[job (?P<job>.+?)\] (?:exited with status: (?P<status>-?\d+)"
@@ -63,19 +77,64 @@ class RunRequest:
     beside: AbstractContextManager[None] = field(default_factory=nullcontext)
     diagnostics: tuple[Diagnostic, ...] = ()
     script_wrapper: Callable[[str], str] | None = None
+    secrets: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         _check_env_var_names(self.env)
 
 
+def check_cwl_secrets(secrets: Sequence[tuple[str, str]], env: Mapping[str, str]) -> None:
+    """Raise `SophiosError(E401)` if any declared CWL secret is unset in `env`."""
+    problems = [
+        Diagnostic(
+            Severity.ERROR,
+            Code.E401,
+            f"Secret {name!r} is not set in the environment.",
+            fix=f"Export {name} in your shell (or pass env={{'{name}': ...}} in Python) before running.",
+        )
+        for name, _ in secrets
+        if name not in env
+    ]
+    if problems:
+        raise SophiosError(problems)
+
+
+def cwl_secret_stdin(
+    base_job: Path,
+    secrets: Sequence[tuple[str, str]],
+    env: Mapping[str, str],
+) -> bytes:
+    """Return in-memory CWL job JSON bytes overlaying `secrets` from `env` onto `base_job`."""
+    check_cwl_secrets(secrets, env)
+    merged = read_inputs_yaml(base_job) if base_job.is_file() else {}
+    for env_name, port_id in secrets:
+        merged[port_id] = env[env_name]
+    return json.dumps(merged).encode("utf-8")
+
+
+def cwl_secret_pipe_sh(argv: Sequence[str], secrets: Sequence[tuple[str, str]]) -> str:
+    """Pipe `argv[-1]` overlaid with secret env vars into CWL runner stdin (`-`), touching zero files."""
+    if not secrets:
+        return shlex.join(argv)
+    checks = "; ".join(
+        f"[ -n \"${{{env_name}+x}}\" ] || {{ echo 'Secret {env_name} is not set' >&2; exit 1; }}"
+        for env_name, _ in secrets
+    )
+    pairs = [arg for pair in secrets for arg in pair]
+    feeder = shlex.join(["python3", "-c", _PIPE_SECRETS_PY, argv[-1], *pairs])
+    runner = shlex.join([*argv[:-1], "-"])
+    return f"{checks}; {feeder} | {runner}"
+
+
 @dataclass(frozen=True, slots=True)
 class Launch:
-    """Child process argv, environment overlay, working directory, and output folder."""
+    """Child process argv, environment overlay, working directory, output folder, and optional stdin."""
 
     argv: tuple[str, ...]
     env: Mapping[str, str]
     cwd: Path | None
     outdir: str
+    stdin: bytes | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,17 +294,20 @@ class ToilBackend(_Cwl):
         basepath = str(request.basepath)
         runner, outdir = request.run.runner, request.run.outdir
         argv = [runner.program, *container_flags(runner.container_engine), "--relax-path-checks"]
+        if request.secrets:
+            argv.append("--enable-ext")
         if "slurm" not in runner.flags:
             argv += _provenance_flags(basepath, request)
         if runner.keep_going:
             argv += ["--stopOnFirstFailure", "false"]
+        has_clean = any(flag == "--clean" or flag.startswith("--clean=") for flag in runner.flags)
+        default_clean = "always" if request.run.script_only else "onSuccess"
         argv += [
             "--outdir",
             outdir,
             "--jobStore",
             f"file:{basepath}/jobStore_{request.workflow_name}",
-            "--clean",
-            "always",
+            *([] if has_clean else ["--clean", default_clean]),
             "--noLinkImports",
             "--disableProgress",
             *runner.flags,

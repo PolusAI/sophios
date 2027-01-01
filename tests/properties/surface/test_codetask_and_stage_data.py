@@ -8,6 +8,7 @@ import importlib.util
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import sysconfig
 from typing import Annotated
@@ -119,6 +120,42 @@ def _touch_none(msg: str) -> None:
 @task
 def _echo_file(f: Annotated[Path, T.File]) -> Annotated[Path, T.File]:
     return f
+
+
+@task(secrets=["API_TOKEN"])
+def _read_secret(tag: str) -> str:
+    return f"{tag}:{len(os.environ['API_TOKEN'])}"
+
+
+def _secrets_workflow() -> Workflow:
+    """Sub-workflow + scatter calling `@task(secrets=...)` and `Tool(script=..., secrets=...)`."""
+    sub_in = Inputs(tags=T.List(T.String))
+    sc = Step("sc", _read_secret).each(tag=sub_in.tags)
+    sub = Workflow("sec_sub", inputs=sub_in, steps=[sc], outputs=Outputs(tags=sc))
+
+    check_tool = Tool(
+        "sec_script",
+        outputs=Outputs(sig=read("sig.txt")),
+        interp="python3",
+        labels=["high-mem", "gpu"],
+        secrets=["API_TOKEN", "DB_PASS"],
+        script=(
+            "import os; from pathlib import Path\n"
+            "Path('sig.txt').write_text(f\"{len(os.environ['API_TOKEN'])}:{len(os.environ['DB_PASS'])}\", encoding='utf-8')\n"
+        ),
+    )
+    wf_in = Inputs(tags=T.List(T.String))
+    s_sub = Step("s_sub", sub).bind(tags=wf_in.tags)
+    s_scr = Step("s_scr", check_tool)
+    return Workflow("sec_wf", inputs=wf_in, steps=[s_sub, s_scr], outputs=Outputs(tags=s_sub.tags, sig=s_scr.sig))
+
+
+def _assert_no_secret_leak(root: Path, *needles: str) -> None:
+    for path in root.rglob("*"):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for needle in needles:
+                assert needle not in text, f"Secret leaked into {path}"
 
 
 @pytest.mark.fast
@@ -379,7 +416,7 @@ def test_codetask_and_at_task_refusals(
         task(_async_fn)
     assert exc_async.value.diagnostic.code is diagnostics.Code.E102
 
-    # `.wic` `python:` tool forbids `env:`, explicit output captures, and invalid Python callable paths.
+    # `.wic` `python:` tool and `Tool(..., python=...)` forbid `env:`, output captures, and invalid callable paths.
     for bad_wic in (
         "tool: p1\npython: os.path.join\nenv: { A: b }\n",
         "tool: p2\npython: os.path.join\noutputs: { x: String = read(stdout) }\n",
@@ -388,6 +425,36 @@ def test_codetask_and_at_task_refusals(
     ):
         _, bdiags = wic.from_wic(bad_wic)
         assert any(d.code is diagnostics.Code.E102 for d in bdiags)
+    for bad_py_tool in (
+        lambda: Tool("p1", python="os.path.join", env={"A": "b"}),
+        lambda: Tool("p2", python="os.path.join", outputs=Outputs(x=read("a.txt"))),
+        lambda: Tool("p3", python="__main__.fn", outputs=Outputs(x=T.Int)),
+        lambda: Tool("p4", python="os.path.join", command=["echo"]),
+    ):
+        with pytest.raises(diagnostics.SophiosError) as exc_pt:
+            bad_py_tool()
+        assert exc_pt.value.diagnostic.code is diagnostics.Code.E102
+
+    # Task secrets: bare string, bad identifier, env collision, and `.wic` round-trip.
+    with pytest.raises(TypeError):
+        Tool("bad_sec_str", command=["true"], secrets="API_TOKEN")
+    with pytest.raises(diagnostics.SophiosError) as exc_sec_bad:
+        Tool("bad_sec_id", command=["true"], secrets=["bad-name"])
+    assert exc_sec_bad.value.diagnostic.code is diagnostics.Code.E102
+    _, sec_wic_diags = wic.from_wic("tool: bad_sec_w\nsecrets: [bad-name]\ncommand: true\n")
+    assert any(d.code is diagnostics.Code.E102 for d in sec_wic_diags)
+    with pytest.raises(diagnostics.SophiosError) as exc_sec_dup:
+        Tool("bad_sec_dup", command=["true"], env={"API_TOKEN": "x"}, secrets=["API_TOKEN"])
+    assert exc_sec_dup.value.diagnostic.code is diagnostics.Code.E202
+    assert any(
+        isinstance(e, statics.TypeMismatch)
+        for e in statics.check_task(
+            abt.ExecTask("k_sec", (), (), abt.Command(abt.LitWord("true")), secrets=frozenset({"9BAD"}))
+        )
+    )
+    for sec_tool in (_read_secret, Tool("sec_sh", command=["true"], secrets=["API_TOKEN", "DB_PASS"])):
+        rt_sec, rt_diags = wic.from_wic(sec_tool.write())
+        assert not rt_diags and rt_sec == sec_tool.to_kernel()
 
     # Kernel statics stays language-neutral (non-python runtime is valid; blank runtime/fn_ref fail);
     # invalid Python fn_ref on direct CodeTask is refused at Stage 3 / lift with E302.
@@ -639,8 +706,15 @@ def test_keep_going_and_local_module_on_cwl_runners(
     with monkeypatch.context() as mp_sym:
         mp_sym.syspath_prepend(str(link_dir))
         sym_mod = importlib.import_module(sym_name)
-    raw_tool = Tool.load(
-        text=f"tool: raw_bump\npython: {mod_name}.unhinted\ninputs: {{ x: Float }}\noutputs: {{ result: String }}\n"
+    raw_tool = Tool(
+        "raw_bump",
+        inputs=Inputs(x=T.Float),
+        outputs=Outputs(result=T.String),
+        python=f"{mod_name}.unhinted",
+    )
+    assert abt.alpha_equiv(
+        Workflow("rt_py", steps=[Step("r", raw_tool)]).to_kernel(),
+        Workflow.load(text=Workflow("rt_py", steps=[Step("r", raw_tool)]).write()).to_kernel(),
     )
     sub_in = Inputs(x=T.Float)
     sub_step = Step("sb", mod.bump).bind(x=sub_in.x)
@@ -779,6 +853,57 @@ def test_keep_going_and_local_module_on_cwl_runners(
             )
         assert after_marker.is_file(), f"{rname} did not run independent step after_slow"
 
+    # Task secrets: preflight E401 when unset, zero-leak run.sh execution, and real cwltool (+ provenance) / Toil runs.
+    sec_wf = _secrets_workflow()
+    tok_val, pass_val = "SECRET_TOK_99887766", "SECRET_PASS_554433"
+    with monkeypatch.context() as mp:
+        mp.delenv("API_TOKEN", raising=False)
+        mp.delenv("DB_PASS", raising=False)
+        sec_diags = sec_wf.check(inputs=Inputs.of(tags=["a"]), runner=runners.Cwltool(), basepath=tmp_path / "sec_chk")
+        assert {d.code for d in sec_diags} == {diagnostics.Code.E401}
+    sh_base = tmp_path / "sec_sh_base"
+    watch_obs = Tool("w_obs", inputs=Inputs(f=T.File), outputs=Outputs(), command=["true"])
+    sec_wf.run(
+        inputs=Inputs.of(tags=["a", "bb"]),
+        runner=runners.Cwltool(provenance=False),
+        config=runners.RunConfig(str(tmp_path / "sec_sh_out")).watch(runners.Watch(watch_obs, live={"f": "*.txt"})),
+        basepath=sh_base,
+        env={"API_TOKEN": tok_val, "DB_PASS": pass_val},
+        script_only=True,
+    )
+    run_sh = (sh_base / "run.sh").read_text(encoding="utf-8")
+    assert " | " in run_sh and " - " not in run_sh and "mktemp" not in run_sh
+    _assert_no_secret_leak(sh_base, tok_val, pass_val)
+    clean_env = {k: v for k, v in os.environ.items() if k not in ("API_TOKEN", "DB_PASS")}
+    sh_unset = subprocess.run(
+        ["/bin/bash", str(sh_base / "run.sh")], env=clean_env, capture_output=True, text=True, check=False
+    )
+    assert sh_unset.returncode != 0
+    sh_proc = subprocess.run(
+        ["/bin/bash", str(sh_base / "run.sh")],
+        env={**clean_env, "API_TOKEN": tok_val, "DB_PASS": pass_val},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert sh_proc.returncode == 0, sh_proc.stderr
+    _assert_no_secret_leak(sh_base, tok_val, pass_val)
+
+    sec_runners: list[tuple[str, runners.Runner]] = [("cwltool", runners.Cwltool(provenance=True))]
+    if shutil.which("toil-cwl-runner"):
+        sec_runners.append(("toil", runners.Toil(provenance=False)))
+    for rname, runner in sec_runners:
+        s_base = tmp_path / f"sec_{rname}_base"
+        s_res = sec_wf.run(
+            inputs=Inputs.of(tags=["x", "yy"]),
+            runner=runner,
+            config=runners.RunConfig(str(tmp_path / f"sec_{rname}_out")),
+            basepath=s_base,
+            env={"API_TOKEN": tok_val, "DB_PASS": pass_val},
+        )
+        assert s_res.exit_code == 0 and s_res.outputs == {"tags": ["x:19", "yy:19"], "sig": "19:18"}
+        _assert_no_secret_leak(s_base, tok_val, pass_val)
+
 
 @pytest.mark.nextflow
 @pytest.mark.skipif(not _HAS_NEXTFLOW, reason="nextflow CLI required")
@@ -883,3 +1008,44 @@ def test_codetask_stagedata_tolerate_and_keep_going_on_nextflow(
         )
     assert after_marker.is_file(), "Nextflow --keep-going did not run independent step after_slow"
     assert len(bad_log.read_text(encoding="utf-8").splitlines()) == 3
+
+    # 4. Task secrets on Nextflow via throwaway NXF_HOME (incl. script_only zero-leak & hyphenated label skip).
+    sec_wf = _secrets_workflow()
+    tok_val, pass_val = "NF_SECRET_TOK_998877", "NF_SECRET_PASS_5544"
+    nxf_home = tmp_path / "nxf_secret_home"
+    nxf_home.mkdir()
+    nf_env = {"NXF_HOME": str(nxf_home)}
+    nf_sh_base = tmp_path / "nf_sec_sh_base"
+    sec_wf.run(
+        inputs=Inputs.of(tags=["x"]),
+        runner=runners.Nextflow(),
+        config=runners.RunConfig(str(tmp_path / "nf_sec_sh_out")),
+        basepath=nf_sh_base,
+        env={**nf_env, "API_TOKEN": tok_val, "DB_PASS": pass_val, "PLAIN_VAR": "kept"},
+        script_only=True,
+    )
+    nf_run_sh = (nf_sh_base / "run.sh").read_text(encoding="utf-8")
+    assert "export PLAIN_VAR=kept" in nf_run_sh and "export API_TOKEN=" not in nf_run_sh
+    _assert_no_secret_leak(nf_sh_base, tok_val, pass_val)
+    with pytest.raises(WorkflowRunError):
+        sec_wf.run(
+            inputs=Inputs.of(tags=["x"]),
+            runner=runners.Nextflow(),
+            config=runners.RunConfig(str(tmp_path / "nf_sec_fail_out")),
+            basepath=tmp_path / "nf_sec_fail_base",
+            env=nf_env,
+        )
+    full_nf_env = {**os.environ, **nf_env}
+    subprocess.run(["nextflow", "secrets", "set", "API_TOKEN", tok_val], check=True, env=full_nf_env)
+    subprocess.run(["nextflow", "secrets", "set", "DB_PASS", pass_val], check=True, env=full_nf_env)
+    nf_sec_base = tmp_path / "nf_sec_base"
+    nf_sec_res = sec_wf.run(
+        inputs=Inputs.of(tags=["x", "yy"]),
+        runner=runners.Nextflow(),
+        config=runners.RunConfig(str(tmp_path / "nf_sec_out")),
+        basepath=nf_sec_base,
+        env=nf_env,
+    )
+    assert nf_sec_res.exit_code == 0 and nf_sec_res.outputs == {"tags": ["x:20", "yy:20"], "sig": "20:19"}
+    assert any(d.code is diagnostics.Code.E303 and "high-mem" in d.message for d in nf_sec_res.diagnostics)
+    _assert_no_secret_leak(nf_sec_base, tok_val, pass_val)

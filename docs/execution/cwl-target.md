@@ -55,6 +55,7 @@ Key design details of the emitted CWL:
 - **Step preservation:** Your step names, workflow input names, and workflow output names are preserved verbatim in `greeting.cwl`.
 - **Control-flow lowering:** Steps with `each`, `when`, `match`, `choose`, `group_by`, `join`, or `on_failure: tolerate` lower into standard CWL v1.2 `scatter`, `when`, and helper `ExpressionTool` / wrapper steps named after your step (`<step>~body.cwl`, `<step>_file.cwl`). Because user identifiers cannot contain `~`, generated helper names never collide with your steps.
 - **Version preservation for imported CWL:** If your workflow calls a CWL v1.0 tool (which historically had implicit network access), the CWL door preserves `NetworkAccess` semantics when lowering to CWL v1.2.
+- **Process labels:** CWL v1.2 has no native process label directive; workflows that declare tool or step `labels` emit an `E303` NOTE during CWL compilation instead of writing non-standard keys.
 - **In-place output directories:** A directory bound in place on a tool output folder (`outDir: results`) stays a workflow literal; when running on `cwltool` or `Toil`, Sophios also names it in the job file so the runner creates the empty directory before launching the step.
 
 ---

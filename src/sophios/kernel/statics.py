@@ -48,7 +48,7 @@ class DuplicateName:
     """Duplicate input, output, binder, step_id, field, argument, or arm label."""
 
     name: str
-    kind: Literal["input", "output", "binder", "step_id", "field", "arg", "arm"]
+    kind: Literal["input", "output", "binder", "step_id", "field", "arg", "arm", "secret"]
     origin: object | None = None
 
 
@@ -234,6 +234,29 @@ def _check_pred(ctx: _CheckCtx, env: _Env, pred: abt.Pred, origin: object | None
                     return None
                 case _:
                     ctx.errors.append(BadPredicate("index target must be List or Map", origin))
+                    return None
+        case abt.PLen(target):
+            match _check_pred(ctx, env, target, origin):
+                case None:
+                    return None
+                case ListT() | MapT():
+                    return INT
+                case _:
+                    ctx.errors.append(BadPredicate("len() target must be List or Map", origin))
+                    return None
+        case abt.PHas(target, key):
+            t_target = _check_pred(ctx, env, target, origin)
+            t_key = _check_pred(ctx, env, key, origin)
+            match (t_target, t_key):
+                case (None, _) | (_, None):
+                    return None
+                case (MapT(), t) if t == STRING:
+                    return BOOL
+                case (MapT(), _):
+                    ctx.errors.append(BadPredicate("has() key must be String", origin))
+                    return None
+                case _:
+                    ctx.errors.append(BadPredicate("has() target must be Map", origin))
                     return None
         case abt.PIsTag(target, label):
             match _check_pred(ctx, env, target, origin):
@@ -634,6 +657,37 @@ def _has_multi_format_file(typ: Type) -> bool:
             return False
 
 
+def _is_env_ident(name: str) -> bool:
+    """Return True iff `name` matches `[A-Za-z_][A-Za-z0-9_]*`."""
+    return (
+        bool(name)
+        and name[0].isascii()
+        and (name[0].isalpha() or name[0] == "_")
+        and all(ch.isascii() and (ch.isalnum() or ch == "_") for ch in name[1:])
+    )
+
+
+def _check_secrets(
+    ctx: _CheckCtx,
+    task_name: str,
+    secrets: frozenset[str],
+    env_keys: frozenset[str],
+    origin: object | None,
+) -> None:
+    for sec in sorted(secrets):
+        if not _is_env_ident(sec):
+            ctx.errors.append(
+                TypeMismatch(
+                    "valid secret identifier [A-Za-z_][A-Za-z0-9_]*",
+                    repr(sec),
+                    f"task.{task_name}.secrets",
+                    origin,
+                )
+            )
+        elif sec in env_keys:
+            ctx.errors.append(DuplicateName(sec, "secret", origin))
+
+
 def _check_task(ctx: _CheckCtx, task: abt.Task, origin: object | None) -> None:
     task_key = id(task)
     if task_key in ctx.checked_tasks:
@@ -692,6 +746,7 @@ def _check_task(ctx: _CheckCtx, task: abt.Task, origin: object | None) -> None:
 
     match task:
         case abt.ExecTask() | abt.ScriptTask():
+            _check_secrets(ctx, task.name, task.secrets, frozenset(k for k, _ in task.env), origin)
             for _, env_tmpl in task.env:
                 _check_template(ctx, ports, env_tmpl, task.name, origin)
             for stg in task.stage:
@@ -731,6 +786,7 @@ def _check_task(ctx: _CheckCtx, task: abt.Task, origin: object | None) -> None:
             if task.stderr is not None:
                 _check_template(ctx, ports, task.stderr, task.name, origin)
         case abt.CodeTask(name, runtime, fn_ref, _, outputs):
+            _check_secrets(ctx, name, task.secrets, frozenset(), origin)
             if not runtime.strip():
                 ctx.errors.append(TypeMismatch("non-empty runtime", runtime, f"task.{name}.runtime", origin))
             if not fn_ref.strip():

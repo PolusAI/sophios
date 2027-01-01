@@ -77,7 +77,14 @@ def _build_relational_workflow(sink: Tool) -> Workflow:
     boxed = Step.box("boxed", wf_in.raw_num)
     unboxed = Step.unbox("unboxed", boxed, T.Int)
     guarded = Step("guarded", sink, title="Summarize\nRows").bind(n=unboxed, pairs_n=wf_in.raw_num)
-    guarded = guarded.when((wf_in.nums[0] > 0) & wf_in.flags["go"])
+    guarded = guarded.when(
+        (compact.len() >= 0)
+        & (wf_in.nums.len() > 0)
+        & (wf_in.nums[0] > 0)
+        & (wf_in.flags.len() > 0)
+        & wf_in.flags.has("go")
+        & wf_in.flags["go"]
+    )
     outputs = Outputs(
         flat=flat,
         compact=compact,
@@ -207,6 +214,19 @@ def test_unbox_mismatch_and_index_bounds_dynamics() -> None:
     res_r = dynamics.evaluate_workflow(wf_row.to_kernel(), base_args, _EchoExec())
     assert isinstance(res_r, dynamics.Ok) and isinstance(res_r.value, abt.RecordVal)
     assert res_r.value.fields["r"] == abt.InjVal("Some", abt.StringVal("2"))
+
+    # Bad .len()/.has() types fail with E206; inputs literally named `len`/`has` remain valid vars.
+    for bad_pred in (
+        lambda: wf_in.text.len(),
+        lambda: wf_in.xs.has("k"),
+        lambda: wf_in.flags.has(1),  # type: ignore[arg-type]
+    ):
+        with pytest.raises(diagnostics.SophiosError) as exc:
+            bad_pred()
+        assert exc.value.diagnostic.code is diagnostics.Code.E206
+    var_in = Inputs(len=T.Int, has=T.Bool)
+    var_s = Step("vs", sink).bind(n=1, pairs_n=1).when((var_in.len > 0) & var_in.has)
+    assert statics.check_workflow(Workflow("kw_ok", inputs=var_in, steps=[var_s]).to_kernel()).ok
 
 
 @pytest.mark.fast

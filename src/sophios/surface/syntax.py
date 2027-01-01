@@ -765,6 +765,16 @@ class _PredParser:
                 return ("null", "")
             if val in ("and", "or", "not"):
                 raise _SyntaxFail(f"Unexpected keyword {val!r}", "Check predicate syntax.")
+            if val == "len" and self._cur.eat("("):
+                target = self._req(self._expr(1))
+                self._cur.need(")")
+                return abt.PLen(target)
+            if val == "has" and self._cur.eat("("):
+                target = self._req(self._expr(1))
+                self._cur.need(",")
+                key = self._req(self._expr(1))
+                self._cur.need(")")
+                return abt.PHas(target, key)
             return abt.PVar(val)
         raise _SyntaxFail(f"Unexpected token {val!r}", "Check predicate syntax.")
 

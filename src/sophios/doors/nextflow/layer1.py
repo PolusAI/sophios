@@ -20,9 +20,9 @@ from .codec import (
     OPAQUE_PROC_RE,
     OPAQUE_WF_RE,
     alloc_ident,
-    gpu_scheduler_note,
     groovy_single_quote,
     render_process_directives,
+    task_capability_notes,
     type_spec,
 )
 
@@ -858,13 +858,12 @@ class Layer1Emitter:
         *,
         rank: Rank,
         step_label: str,
+        extra_labels: frozenset[str] = frozenset(),
         guarded_zero_in: bool = False,
         comp_ports: frozenset[str] = frozenset(),
     ) -> ProcessPlan:
         """Emit a native DSL2 Layer-1 `process` for `task`."""
-        note = gpu_scheduler_note(task)
-        if note is not None:
-            self.notes.append(note)
+        self.notes.extend(task_capability_notes(task, extra_labels=extra_labels))
         pname = alloc_ident(task.name, self._proc_names_used, prefix="P", upper=True)
         container = task.cmd.container if isinstance(task, abt.ExecTask) else task.container
         self.process_names[pname] = step_label or task.name
@@ -883,7 +882,7 @@ class Layer1Emitter:
         out_specs, output_lines, needs_stdout, needs_stderr, has_done_key = builder.build_outputs()
         groovy_defs, bash_lines = builder.build_script(container, needs_stdout, needs_stderr)
 
-        directives = render_process_directives(task, self._engine)
+        directives = render_process_directives(task, self._engine, extra_labels=extra_labels)
         proc_parts: list[str] = [f"process {pname} {{"]
         if directives:
             proc_parts.extend([*directives, ""])
@@ -906,9 +905,28 @@ class Layer1Emitter:
             tol_codes=tol_codes,
         )
 
-    def emit_opaque(self, task: abt.OpaqueTask, *, step_label: str) -> str:
+    def emit_opaque(
+        self,
+        task: abt.OpaqueTask,
+        *,
+        step_label: str,
+        extra_labels: frozenset[str] = frozenset(),
+    ) -> str:
         """Emit an `OpaqueTask('nextflow')` bundled include or inline DSL2 process/workflow."""
         assert isinstance(task.payload, Mapping)
+        if opaque_labels := (task.labels | extra_labels):
+            names = ", ".join(sorted(opaque_labels))
+            self.notes.append(
+                diagnostics.Diagnostic(
+                    diagnostics.Severity.NOTE,
+                    diagnostics.Code.E303,
+                    (
+                        f"Ignoring scheduling labels ({names}) on imported Nextflow process {task.name!r}: "
+                        "opaque Nextflow blocks are kept verbatim."
+                    ),
+                    target="nextflow",
+                )
+            )
         payload = task.payload
         is_wf = bool(payload.get("is_workflow"))
         self._proc_seq += 1

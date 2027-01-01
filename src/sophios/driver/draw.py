@@ -99,9 +99,9 @@ def _producers_of_pred(
             return list(env.get(name, ()))
         case abt.PField(abt.PVar(name), fld) if name not in bound:
             return [(qid, port or fld, inf) for qid, port, inf in env.get(name, ())]
-        case abt.PField(inner, _) | abt.PIsTag(inner, _) | abt.PNot(inner):
+        case abt.PField(inner, _) | abt.PLen(inner) | abt.PIsTag(inner, _) | abt.PNot(inner):
             return _producers_of_pred(inner, env, bound)
-        case abt.PIndex(a, b) | abt.PAnd(a, b) | abt.POr(a, b) | abt.PCmp(_, a, b):
+        case abt.PIndex(a, b) | abt.PHas(a, b) | abt.PAnd(a, b) | abt.POr(a, b) | abt.PCmp(_, a, b):
             return _producers_of_pred(a, env, bound) + _producers_of_pred(b, env, bound)
         case _:
             return []

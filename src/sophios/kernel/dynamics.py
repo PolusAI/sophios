@@ -164,6 +164,24 @@ def evaluate_pred(env: Mapping[str, abt.Val], pred: abt.Pred) -> EvalResult:
                     return Ok(v) if (v := mp.entries.get(k)) is not None else Fail(EvalError("KEY_NOT_FOUND"))
                 case _:
                     return Fail(EvalError("INVALID_INDEX"))
+        case abt.PLen(target):
+            match evaluate_pred(env, target):
+                case Fail() as fail:
+                    return fail
+                case Ok(abt.ListVal(items)):
+                    return Ok(abt.IntVal(len(items)))
+                case Ok(abt.MapVal(entries)):
+                    return Ok(abt.IntVal(len(entries)))
+                case _:
+                    return Fail(EvalError("LEN_ON_NON_COLLECTION"))
+        case abt.PHas(target, key):
+            match (evaluate_pred(env, target), evaluate_pred(env, key)):
+                case (Fail() as fail, _) | (_, Fail() as fail):
+                    return fail
+                case (Ok(abt.MapVal() as mp), Ok(abt.StringVal(k))):
+                    return Ok(abt.BoolVal(k in mp.entries))
+                case _:
+                    return Fail(EvalError("INVALID_HAS"))
         case abt.PIsTag(target, label):
             match evaluate_pred(env, target):
                 case Fail() as fail:

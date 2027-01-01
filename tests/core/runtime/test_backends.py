@@ -5,8 +5,11 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
+import subprocess
 import sys
+import time
 from typing import Any, Final
 from unittest import mock
 
@@ -15,12 +18,13 @@ import pytest
 from ruamel.yaml import YAML
 
 from sophios import driver
-from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, types
+from sophios.api.python import Inputs, Outputs, Step, Tool, Workflow, read, types
 from sophios.diagnostics import Code, Diagnostic, Severity, SophiosError
 from sophios.runners import RUNNERS, Cwltool, Nextflow, PolicyAnswer, Runner, RunPolicy, RunSettings, Toil, answer_policy, build
 from sophios.runtime import backends, local, preflight, setup
 from sophios.runtime._bundle import PreparedLowered, lower_for_runtime
 from sophios.runtime.backends import RunRequest
+from sophios.runtime.status import WorkflowRunError
 
 from ..budgets import budget
 from ..cases import DATA
@@ -44,6 +48,7 @@ _PASSTHROUGH: dict[str, list[tuple[tuple[str, ...], str, Any]]] = {
         (("--maxCores", "2"), "maxCores", 2),
         (("--retryCount", "3"), "retryCount", 3),
         (("--logLevel", "DEBUG"), "logLevel", "DEBUG"),
+        (("--clean", "always"), "clean", "always"),
         (("--batchSystem", "slurm"), "batchSystem", "slurm"),
         (("--batchSystem=slurm",), "batchSystem", "slurm"),
     ],
@@ -147,9 +152,85 @@ def test_each_cwl_runner_reads_its_command_line_as_the_request_says(
     documents = [read.workflow, *read.job_order] if is_cwltool else [read.cwltool, *read.cwljob]
     assert documents == list(asked["documents"] or [f"{base}/{name}.cwl", f"{base}/{name}_inputs.yml"])
     assert [getattr(read, option) for _, option, _ in passthrough] == [value for _, _, value in passthrough]
+    expected_clean = next((val for _, opt, val in passthrough if opt == "clean"), "onSuccess")
     assert ((read.write_summary,) if is_cwltool else (read.jobStore, read.clean)) == (
-        (f"{base}/output_{name}.json",) if is_cwltool else (f"file:{base}/jobStore_{name}", "always")
+        (f"{base}/output_{name}.json",) if is_cwltool else (f"file:{base}/jobStore_{name}", expected_clean)
     )
+
+
+@pytest.mark.fast
+@pytest.mark.needs_cwltool
+def test_local_toil_clean_on_success_restart_and_overlap(tmp_path: Path) -> None:
+    """Local Toil defaults live runs to `--clean onSuccess` (`always` for `run.sh`) and lets Toil guard jobStore."""
+    backend = backends.ToilBackend()
+    base = tmp_path / "unit_base"
+    live_argv = backend.launch(RunRequest("wf", base, RunSettings(Toil()))).argv
+    assert live_argv[live_argv.index("--clean") + 1] == "onSuccess"
+    sh_argv = backend.launch(RunRequest("wf", base, RunSettings(Toil(), script_only=True))).argv
+    assert sh_argv[sh_argv.index("--clean") + 1] == "always"
+
+    if shutil.which("toil-cwl-runner") is None:
+        return
+    gate = tmp_path / "gate.txt"
+    t = Tool(
+        "gated",
+        outputs=Outputs(out=read("out.txt")),
+        interp="python3",
+        script=(
+            f"from pathlib import Path; import sys\n"
+            f"if not Path({str(gate)!r}).exists(): sys.exit(2)\n"
+            "Path('out.txt').write_text('ok', encoding='utf-8')\n"
+        ),
+    )
+    s = Step("g", t)
+    wf = Workflow("restart_wf", steps=[s], outputs=Outputs(out=s.out))
+    run_base = tmp_path / "toil_base"
+    js = run_base / "jobStore_restart_wf"
+
+    # 1. Failed live run keeps jobStore_<wf>; fresh run refuses while it exists; --restart succeeds and cleans it.
+    with pytest.raises(WorkflowRunError):
+        wf.run(runner=Toil(provenance=False), basepath=run_base)
+    assert js.is_dir() and not wf.check(runner=Toil(provenance=False), basepath=run_base)
+    with pytest.raises(WorkflowRunError):
+        wf.run(runner=Toil(provenance=False), basepath=run_base)
+    gate.write_text("go", encoding="utf-8")
+    res = wf.run(runner=Toil("--restart", provenance=False), basepath=run_base)
+    assert res.exit_code == 0 and res.outputs == {"out": "ok"} and not js.exists()
+
+    # 2. run.sh (--clean always) cleans on failure so fixing the cause and rerunning run.sh passes.
+    gate.unlink()
+    sh_base = tmp_path / "toil_sh_base"
+    wf.run(runner=Toil(provenance=False), basepath=sh_base, script_only=True)
+    r_fail = subprocess.run(["bash", str(sh_base / "run.sh")], capture_output=True, text=True, check=False)
+    assert r_fail.returncode != 0
+    assert not (sh_base / "jobStore_restart_wf").exists()
+    gate.write_text("go", encoding="utf-8")
+    r_ok = subprocess.run(["bash", str(sh_base / "run.sh")], capture_output=True, text=True, check=False)
+    assert r_ok.returncode == 0, r_ok.stderr
+
+    # 3. Overlapping run.sh during a live run is refused by Toil without disturbing the live run.
+    slow_t = Tool(
+        "slow",
+        outputs=Outputs(out=read("out.txt")),
+        interp="python3",
+        script="from pathlib import Path; import time\ntime.sleep(1.5)\nPath('out.txt').write_text('ok', encoding='utf-8')\n",
+    )
+    slow_s = Step("s", slow_t)
+    slow_wf = Workflow("overlap_wf", steps=[slow_s], outputs=Outputs(out=slow_s.out))
+    overlap_base = tmp_path / "overlap_base"
+    slow_wf.run(runner=Toil(provenance=False), basepath=overlap_base, script_only=True)
+    first = slow_wf.start(runner=Toil(provenance=False), basepath=overlap_base)
+    try:
+        deadline = time.monotonic() + 10.0
+        while not (overlap_base / "jobStore_overlap_wf").is_dir() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert (overlap_base / "jobStore_overlap_wf").is_dir()
+        clash = subprocess.run(["bash", str(overlap_base / "run.sh")], capture_output=True, text=True, check=False)
+        assert clash.returncode != 0
+        first_res = first.collect()
+        assert first_res.exit_code == 0 and first_res.outputs == {"out": "ok"}
+    finally:
+        first.cancel()
 
 
 @pytest.mark.fast

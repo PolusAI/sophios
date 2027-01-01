@@ -17,6 +17,7 @@ from typing import Any, ClassVar, Final, Protocol
 from .. import __version__
 from ..diagnostics import Code, Diagnostic, Locator, Severity, SophiosError, report
 from ..doors.nextflow import NEXTFLOW_CONFIG, NF_ENGINE_CONFIG
+from ..doors.protocols import cwl_secret_ports
 from ..kernel import abt
 from ..runners import (
     SHELL_PATH,
@@ -407,8 +408,9 @@ class _Site:
             files[(nextflow_directory(Path(), written.name) / NEXTFLOW_CONFIG).as_posix()] += nextflow_config(
                 self._block(run, values, runner))
         files.update(watch_files)
+        site_secrets = cwl_secret_ports(lowered.workflow) if target == 'cwl' else ()
         files['job.sh'] = self._job(
-            RunRequest(written.name, Path(run), settings),
+            RunRequest(written.name, Path(run), settings, secrets=site_secrets),
             values,
             written.folders,
             has_watch=bool(compiled_watches),
@@ -670,6 +672,12 @@ class _Site:
             if has_watch
             else []
         )
+        cmd_argv = argv(self.bin, runner, launch)
+        run_cmd = (
+            backends.cwl_secret_pipe_sh(cmd_argv, request.secrets)
+            if request.secrets and runner.target == 'cwl'
+            else shlex.join(cmd_argv)
+        )
         return '\n'.join([
             '#!/bin/bash -l', *self._header(run, read), 'set -euo pipefail',
             f'ln -s {claimant} {leader} 2> /dev/null || [ -L {leader} ] || ln -s {claimant} {leader}',
@@ -680,7 +688,7 @@ class _Site:
             *(f'mkdir -p {_q(folder)}' for folder in folders), *self._before(runner),
             *watch_start,
             f'cd {_q(str(launch.cwd or run))}',
-            f'{{ {shlex.join(argv(self.bin, runner, launch))} | tee {_q(f"{run}/stdout")}; }} >> '
+            f'{{ {run_cmd} | tee {_q(f"{run}/stdout")}; }} >> '
             f'{_q(f"{run}/run.log")} 2>&1', ''])
 
     def _start(self, run: str, record: Json, files: Mapping[str, str]) -> str:

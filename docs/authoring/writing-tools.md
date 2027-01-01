@@ -99,7 +99,7 @@ Every tool declares **exactly one** execution body (`E102` if none or more than 
 | **`command`** | Standard CLI invocations naming the executable explicitly (`['samtools', 'sort', ...]`). **Preferred** for portability. | On host: runs the command directly. In a container: overrides the image's `ENTRYPOINT` so `command` runs cleanly on both CWL and Nextflow. |
 | **`entrypoint`** | Container images whose `ENTRYPOINT` *is* the program and expects only arguments (common in PolusAI / BioContainers plugins). | Preserves the image's `ENTRYPOINT` and passes your argument words on both CWL and Nextflow. |
 | **`script`** | Multi-line Bash, Python, R, or Perl scripts (`bash -euo pipefail` by default, or any custom `interp`). | Executes the script body in the task working directory (on host or inside `container`) with `{port}` interpolation. |
-| **`python` / `@task`** | Typed top-level Python functions (`@task` in Python, `python: pkg.mod.fn` in `.wic`) callable directly in Python and lowered portably to CWL and Nextflow. | On host: local runs (`Workflow.run` and `sophios run`) bind each task to the current Python interpreter and its resolved module root (or fail pre-flight with `E401` if unimportable) without altering the runner's environment; `sophios compile` stays portable (`python3`). In a container: the image must have both the task module **and** `sophios` installed (since the module imports `@task`). |
+| **`python` / `@task`** | Typed top-level Python functions (`@task` or `Tool(..., python="pkg.mod.fn")` in Python, `python: pkg.mod.fn` in `.wic`) lowered portably to CWL and Nextflow. | On host: local runs (`Workflow.run` and `sophios run`) bind each task to the current Python interpreter and its resolved module root (or fail pre-flight with `E401` if unimportable) without altering the runner's environment; `sophios compile` stays portable (`python3`). In a container: use `Tool(..., python="pkg.mod.fn", container=...)` (or `.wic` `python:`) so the container only needs plain Python + your package with zero `sophios` install; `@task` inside a container also needs `sophios` installed because the module imports `@task`. |
 
 ### Typed Python functions (`@task` / `python:`)
 
@@ -338,7 +338,16 @@ outputs:
 | `time` | `ToolTimeLimit.timelimit` (seconds) | `time "<sec> s"` |
 | `gpus` | `cwltool:CUDARequirement.cudaDeviceCountMin` | `accelerator <n>` + `--gpus all` (Docker) or `--nv` (Singularity) |
 | `gpu_runtime`, `gpu_capability` | `cudaVersionMin`, `cudaComputeCapability` | Emits an informational `E303` note and still requests `gpus` |
-| `network` | `NetworkAccess.networkAccess` | Native container networking |
+| `network` | `NetworkAccess.networkAccess` | Emits an informational `E303` note (no per-process network isolation) |
+
+### Task secrets (`secrets:`)
+
+Declare credential environment-variable names on any `Tool` or `@task` via `secrets=["API_TOKEN"]` (or `secrets: [API_TOKEN]` in `.wic`). Secret values are never stored in workflow files, job inputs, `run.sh`, `job.sh`, logs, or provenance archives:
+
+- **`cwltool`:** Lowers to `cwltool:Secrets` hints and `EnvVarRequirement` with `--enable-ext`; values are piped directly from the environment into runner stdin (`-`) with no temporary secret files on disk, and `cwltool` masks them in logs and `--provenance`.
+- **`Toil`:** Lowers to `cwltool:Secrets` piped over stdin (`-`), **but a failed local Toil run leaves secret values in plain text on disk** inside `jobStore_<workflow>/` (`shared/environment.pickle` and job files) because local Toil defaults to `--clean onSuccess`. Pass `Toil("--clean", "always")` when failed runs must not retain `jobStore_<workflow>/` on disk.
+- **Nextflow:** Lowers to native `secret '<NAME>'` process directives backed by Nextflow's secret store (`nextflow secrets set <NAME> <value>`).
+- **Compute service:** Refuses workflows declaring `secrets` (`cmp001`); run locally or on a site (`Machine`/`Slurm`).
 
 :::{admonition} When do you still need raw CWL?
 :class: tip

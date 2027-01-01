@@ -606,6 +606,8 @@ class _PredExpr:
 
     if TYPE_CHECKING:
         def is_null(self) -> "_PredExpr": ...
+        def len(self) -> "_PredExpr": ...
+        def has(self, key: str | "_PredExpr") -> "_PredExpr": ...
 
     def __bool__(self) -> bool:
         raise diagnostics.SophiosError(
@@ -621,6 +623,10 @@ class _PredExpr:
             return _PredExpr(self._typ.fields[field], f"{self._pred_source}.{field}", self._declared)
         if field == "is_null":
             return self._is_null
+        if field == "len":
+            return self._len
+        if field == "has":
+            return self._has
         raise AttributeError(f"Unknown field {field!r} on {wic.format_type(self._typ)}")
 
     def __getitem__(self, index: object) -> "_PredExpr":
@@ -727,6 +733,42 @@ class _PredExpr:
     def _is_null(self) -> "_PredExpr":
         """Return predicate testing whether an `Opt(T)` handle is `Null`."""
         return self._eq_cmp("==", Null)
+
+    def _len(self) -> "_PredExpr":
+        """Return symbolic `Int` length of a `List` or `Map` handle inside a predicate."""
+        if not isinstance(self._typ, (ktypes.ListT, ktypes.MapT)):
+            _fail(
+                diagnostics.Code.E206,
+                f"`.len()` requires List or Map, got {wic.format_type(self._typ)}",
+                "Call `.len()` only on `List` or `Map` handles in predicates.",
+            )
+        return self._predicate(ktypes.INT, f"len({self._pred_source})", None)
+
+    def _has(self, key: object) -> "_PredExpr":
+        """Return symbolic `Bool` membership test for a `String` key in a `Map` handle."""
+        if not isinstance(self._typ, ktypes.MapT):
+            _fail(
+                diagnostics.Code.E206,
+                f"`.has(...)` requires Map, got {wic.format_type(self._typ)}",
+                "Call `.has(...)` only on `Map` handles in predicates.",
+            )
+        if isinstance(key, _PredExpr):
+            if key._typ != ktypes.STRING:
+                _fail(
+                    diagnostics.Code.E206,
+                    f"`.has(...)` key must be String, got {wic.format_type(key._typ)}",
+                    "Pass a String key to `.has(...)`.",
+                )
+            key_s = key._pred_source
+        elif isinstance(key, str):
+            key_s = syntax.format_quoted(key)
+        else:
+            _fail(
+                diagnostics.Code.E206,
+                f"`.has(...)` key must be String, got {key!r}",
+                "Pass a String key to `.has(...)`.",
+            )
+        return self._predicate(ktypes.BOOL, f"has({self._pred_source}, {key_s})", key)
 
     def __and__(self, other: "_PredExpr") -> "_PredExpr":
         if not isinstance(other, _PredExpr):

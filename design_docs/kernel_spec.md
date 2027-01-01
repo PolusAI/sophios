@@ -92,6 +92,7 @@ Val v ::=
 
 Pred p ::=                                   -- pure, terminating; used in guard / choose / loop.until
   | lit(v) | var(x) | field(p, f) | index(p₁, p₂)
+  | len(p) | has(p₁, p₂)                     -- List/Map length (`Int`); Map key test (`Bool`)
   | is_tag(p, l)                             -- exact Sum label test
   | not(p) | and(p₁, p₂) | or(p₁, p₂)
   | cmp(op, p₁, p₂)                          -- op ∈ {==, !=, <, <=, >, >=}
@@ -128,15 +129,15 @@ ExecCmd ::= Command(program: Word, args: [Word], container: ContainerRef?)
 Task t ::=
   | Exec(name, inputs: [(kᵢ, τᵢ, defᵢ?)], outputs: [(oⱼ, τⱼ, Captureⱼ)],
          cmd: ExecCmd, stdin: PortRef?, stdout: Template?, stderr: Template?,
-         env: [(str, Template)], stage: [Stage], needs: Needs, labels: frozenset[Label])
-         -- direct argv execution (no shell)
+         env: [(str, Template)], stage: [Stage], needs: Needs, labels: frozenset[Label], secrets: frozenset[Name])
+         -- direct argv execution (no shell); `secrets` are env var names injected at runtime without hitting disk
   | Script(name, inputs, outputs, interp: [str], body: str, container: ContainerRef?,
            args: [Word], stdin: PortRef?, stdout: Template?, stderr: Template?,
-           env: [(str, Template)], stage: [Stage], needs: Needs, labels)
+           env: [(str, Template)], stage: [Stage], needs: Needs, labels, secrets: frozenset[Name])
          -- raw script text (no template interpolation; pass values via args/env/stage/stdin); default interp ["bash", "-euo", "pipefail"]
   | Opaque(name, dialect: str, payload: Any, inputs, outputs: [(oⱼ, τⱼ)], container: ContainerRef?, needs, labels)
          -- foreign payload opaque to the Kernel; typed boundary so DAG still checks
-  | Code(name, runtime: str, fn_ref: str, inputs, outputs: [(oⱼ, τⱼ)], container: ContainerRef?, needs, labels)
+  | Code(name, runtime: str, fn_ref: str, inputs, outputs: [(oⱼ, τⱼ)], container: ContainerRef?, needs, labels, secrets: frozenset[Name])
          -- Python `@task` / `.wic` `python: pkg.mod.fn`, lowered to a portable `Script` via `StageData` / `ReadCapture` / `GlobCapture`
 ```
 
@@ -277,7 +278,8 @@ refines(τ, τ) = true        -- where subformat(_, None) = true; subformat(a, b
 
 - **Predicates (`Γ ⊢ p : τ`):** `not`/`and`/`or` require `Bool`; `==`/`!=` require matching scalars (`Bool`, `Int`,
   `Float`, `String`) or `Enum`; `<`/`<=`/`>`/`>=` require matching `Int` or `Float`; `index`
-  indexes `List(τ)` by `Int` or `Map(τ)` by `String`; `is_tag(p, l)` checks `l ∈ dom(Sum)` ⇒ `Bool`. Surface `x == null`
+  indexes `List(τ)` by `Int` or `Map(τ)` by `String`; `len(p)` takes `List(τ)` or `Map(τ)` ⇒ `Int`;
+  `has(p₁, p₂)` takes `Map(τ)` and `String` ⇒ `Bool`; `is_tag(p, l)` checks `l ∈ dom(Sum)` ⇒ `Bool`. Surface `x == null`
   / `x != null` on `Opt(τ)` elaborates to `is_tag(x, Null)` / `not(is_tag(x, Null))`.
 - **Workflow well-formedness (`⊢ W ok`):** Distinct input/output names, unique `meta.id`, each `let yᵢ = eᵢ` typed under
   prior bindings (acyclic by construction). Cross-workflow call cycles are rejected at load time (`E102`).
@@ -449,6 +451,7 @@ pred_and     = pred_not { "and" pred_not } ;
 pred_not     = "not" pred_not | pred_cmp ;
 pred_cmp     = pred_atom [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) pred_atom ] ;
 pred_atom    = number | string | "true" | "false" | "null" | "." ident   (* "." ident = Enum label *)
+             | "len" "(" pred ")" | "has" "(" pred "," pred ")"
              | ident { "." ident | "[" pred "]" } | "(" pred ")" ;
 ```
 
